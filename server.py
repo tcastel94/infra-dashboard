@@ -16,8 +16,8 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from infradash import (actions, ai, alerts, architect, chat, claw, egress, forecast, homelab, lan, logs_ai, model, nas, netscan, network, ports,  # noqa: E402
-                       remedy, scores, vm, vulns)
+from infradash import (actions, ai, alerts, architect, chat, claw, egress, forecast, homelab, journal, lan, logs_ai, model, nas, netscan,  # noqa: E402
+                       network, ports, remedy, scores, todo, vm, vulns)
 from infradash.config import ALLOWED_NETS, LISTEN_HOST, LISTEN_PORT, STATIC_DIR  # noqa: E402
 from infradash.runner import loop  # noqa: E402
 from infradash.state import STATE  # noqa: E402
@@ -99,6 +99,8 @@ def start_collectors():
     loop("architect", 120, architect.refresh, initial_delay=60)
     loop("scores", 60, scores.run, initial_delay=60)
     loop("alerts", 30, alerts.run, initial_delay=70)
+    loop("todo", 30, todo.run, initial_delay=80)          # file « À faire » de l'accueil (alertes + axes + plan + architecte)
+    loop("journal", 60, journal.run, initial_delay=14)    # résumé du journal sur 24 h
     if not os.environ.get("INFRADASH_STAGING"):  # une instance de test n'écrit pas dans VictoriaMetrics et ne sollicite pas le GPU
         loop("vm.push", 15, vm.push, initial_delay=30)
         loop("ai", 60, ai.maybe_run, initial_delay=180)
@@ -293,6 +295,9 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/remedy/run":
                 return self._send(200, json.dumps(remedy.execute(str(body.get("plan_id") or "")[:20], str(body.get("fingerprint") or "")[:40],
                                                                  body.get("pin"), self.client_address[0]), default=str, ensure_ascii=False))
+            if p == "/api/todo/set":   # fait / plus tard / ignoré / rouvrir sur un item de la file « À faire »
+                return self._send(200, json.dumps(todo.set_status(str(body.get("key") or "")[:200], str(body.get("status") or "")[:12], body.get("days")),
+                                                  default=str, ensure_ascii=False))
             if p == "/api/alerts/ack":
                 if body.get("all"):
                     alerts.ack_all(body.get("level"))

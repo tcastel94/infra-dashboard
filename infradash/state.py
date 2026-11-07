@@ -15,14 +15,14 @@ class State:
         self.lock = threading.Lock()
         self.data = {"hosts": {}, "live": {}, "slow": {}}
         self.version = 0
-        self.events = deque(maxlen=400)
+        self.events = deque(maxlen=3000)   # ~3 jours : le résumé du journal (journal.py) travaille sur 24 h
         self.collector_status = {}
         self._load_events()
 
     def _load_events(self):
         try:
             with open(EVENTS_FILE) as f:
-                for line in f.readlines()[-400:]:
+                for line in f.readlines()[-3000:]:
                     self.events.append(json.loads(line))
         except (OSError, ValueError):
             pass

@@ -23,9 +23,12 @@ Dashboard temps réel du homelab, du NAS Unraid et de clawhost.
 
 Les métriques du NAS et de clawhost sont aussi **écrites dans VictoriaMetrics** (préfixe `infradash_*`, écriture additive via `/api/v1/import/prometheus`) : historique 12 mois et utilisables dans Grafana.
 
-## Vues
+## Pages
 
-Vue d'ensemble (notes + KPI) · **Notes & axes** (santé, sécurité, résilience, maintenance, confidentialité, axes d'amélioration chiffrés, centre d'alertes) · Flux live (topologie, galaxies `#flows/nas`, `#flows/homelab`) · Machines · **Port Docker** (un terminal portuaire par machine) · **Vulnérabilités** (CVE + fins de vie corrélées aux versions réelles, plan de correction) · **Flux sortants** (carte du monde, risques, règles de blocage) · **IA & prévisions** (Ollama local + prévisions déterministes) · Planning & crons · Stockage & montages · Sauvegardes · Réseau & exposition · Diagnostics · Journal.
+Six pages, chacune regroupant des vues en onglets (voir « Accueil Aujourd'hui… » plus bas) :
+**Aujourd'hui** (machines, file « À faire », flux live, résumé du journal, nuit, tendances) · **Machines & conteneurs** (Machines, Port Docker, Planning & crons) ·
+**Réseau** (Flux live avec topologie et galaxies `#flows/nas`, `#flows/homelab`, Réseau local, Ports, Exposition Internet, Flux sortants avec la carte du monde) ·
+**Sécurité** (Vulnérabilités, Architecte, Notes & axes avec le centre d'alertes, IA & prévisions) · **Stockage & sauvegardes** · **Journal** (Journal, Diagnostics).
 
 ## Sécurité, vulnérabilités, confidentialité
 
@@ -190,3 +193,34 @@ Les questions prêtes passent par la même recherche que les questions libres ; 
 Variables : `INFRADASH_CHAT_MODEL`, `INFRADASH_CHAT_CLOUD_MODEL`, `INFRADASH_CHAT_EFFORT` (profondeur de réflexion de Haiku, `low` par défaut), `INFRADASH_CHAT_GAP_S`, `INFRADASH_ANTHROPIC_KEY_FILE`, `INFRADASH_ANTHROPIC_URL`. Journal : `data/chat-ask.jsonl` (question, moteur, sources, réponse, citations). Petite évolution de `ai.py` : `gpu_check(tags, models)` accepte une liste de modèles candidats.
 
 API : `POST /api/chat/ask` (`{"question", "engine": "auto|local|cloud", "view", "history": [{"q","a"}]}` → flux NDJSON `start` / `delta` / `done` / `error`, corps jusqu'à 16 Ko), `GET /api/chat/status`.
+
+## Accueil « Aujourd'hui », file « À faire » unique, menu à six pages (2026-11-07)
+
+Constat de départ : 17 entrées de menu, sept listes de problèmes qui se recouvraient (diagnostics, alertes, axes, plan de correction, prévisions, architecte, analyse IA), un accueil qui affichait une soixantaine de chiffres avant le premier élément actionnable, et un diagnostic figé (« clawhost a changé d'IP ») qui restait critique même acquitté. Le journal ne gardait que 150 événements, que les scans du réseau et les connexions Tailscale chassaient en quelques heures.
+
+### Menu à six pages (`static/js/core.js`)
+- Aujourd'hui · Machines & conteneurs (Machines, Port Docker, Planning & crons) · Réseau (Flux live, Réseau local, Ports, Exposition Internet, Flux sortants) · Sécurité (Vulnérabilités, Architecte, Notes & axes, IA & prévisions) · Stockage & sauvegardes (Stockage & montages, Sauvegardes) · Journal (Journal, Diagnostics).
+- Les vues existantes sont inchangées et deviennent des onglets sous le titre ; toutes les anciennes adresses (`#flows/nas`, `#lan`, `#vulns`…) restent valables, `#overview` renvoie sur l'accueil. Badge rouge sur « Aujourd'hui » = choses à faire « maintenant », badge orange sur « Stockage & sauvegardes » = chaînes de sauvegarde en défaut.
+- Les schémas animés sont tous conservés : topologie des flux sur l'accueil et dans Flux live, galaxies, Port Docker, schéma du réseau local, carte du monde des flux sortants, chaîne de sauvegarde, horloge des tâches (déplacée dans Planning & crons, avec la liste des prochaines exécutions).
+
+### Accueil « Aujourd'hui » (`static/js/today.js`, `static/css/today.css`)
+- **Machines** : une ligne par machine, état et mesures en texte (CPU, RAM, disque, array et caches du NAS, conteneurs, GPU, onduleur, sondes de clawhost, sauvegarde), colorées aux seuils 75 / 90 % (80 / 90 % pour l'array et les caches). Ce qui n'est pas une tâche (redémarrage en attente, mises à jour, conteneurs arrêtés) reste ici, en pastille.
+- **À faire** : la file unique décrite ci-dessous, groupée Maintenant / Cette semaine / Quand tu veux (replié par défaut, choix mémorisé) / Mis de côté. Un clic (ou l'adresse `#today/<clé>`) ouvre le panneau de détail : pourquoi, constats, étapes avec commandes à copier, actions sûres du dashboard (SMART, arrêts brutaux, configuration d'Appdata Backup…), sources où le même problème apparaît aujourd'hui, boutons Fait / Plus tard / Ignorer (ou Rouvrir), lien vers la page concernée.
+- **Flux live** : la topologie animée compacte, avec raccourcis vers la vue en grand, les galaxies, le Port Docker et la carte du monde.
+- **Depuis hier** : le résumé du journal décrit ci-dessous. **Cette nuit** : les tâches lourdes (sauvegardes, stockage, médias, maintenance) des 14 prochaines heures, et le prochain contrôle de parité. **Tendances** : les prévisions « attention » et « critique », les plus proches d'abord.
+
+### File « À faire » (`infradash/todo.py`, `derived.todo`, recalculée toutes les 30 s)
+- Entrées : alertes actives (le centre d'alertes dédoublonne déjà diagnostics, vulnérabilités, prévisions, flux sortants, sauvegardes, supervision et NetScan) ∪ axes d'amélioration du barème (hors prévisions, affichées dans Tendances) ∪ constats critique / attention de l'architecte. Les diagnostics « info » ne sont pas des tâches.
+- Rattachement alerte ↔ axe ↔ plan de correction par identifiant, alias connus ou titre, puis **regroupement par cause** : domaines publics en erreur + hôtes NPM orphelins + liens morts de Homepage = « Nettoyer Nginx Proxy Manager et Homepage » ; bases exposées + Redis sans mot de passe + PostgreSQL publiés = « Bases de données publiées sur tout le LAN » ; les machines qui contournent AdGuard ; les disques chauds. Les règles sont dans `CAUSES`, `ALIAS` et `ARCH_MAP`.
+- Le titre est l'action (plan de correction, sinon axe du barème), le constat passe en sous-titre. Urgence : score = base + gain / effort, avec base 10 (critique), 2 (attention) ou 2 / 1 / 0 pour un axe seul de priorité haute / moyenne / basse ; > 3 « maintenant », ≥ 2 « cette semaine », sinon « quand tu veux ».
+- Statuts persistés dans `data/todo.json` via `POST /api/todo/set {"key", "status": "done" | "later" | "ignore" | "open", "days"?}` (en-tête `X-InfraDash: 1`). **Fait** reste « à confirmer » tant que la cause est constatée : confirmé par un événement du journal quand elle disparaît, remis en file avec la mention « signalé fait le…, toujours constaté » si elle est encore là après 48 h. **Plus tard** jusqu'au prochain 08:00 (au moins 2 h) ou N jours (30 au plus). **Ignoré** : 30 jours, puis l'item revient. Jamais de faux « corrigé ».
+- Le diagnostic figé « clawhost a changé d'IP » de `model.py` est supprimé : un domaine public qui vise encore une ancienne adresse connue (`old_ips` dans `config.py`) est annoté dans « domaines publics en erreur » et rejoint la cause NPM.
+
+### Résumé du journal (`infradash/journal.py`, `derived.digest`, toutes les 60 s)
+- 24 h glissantes sur les événements gardés en mémoire (3 000 au lieu de 400 ; le journal en produit environ 1 100 par jour). Bruit replié en compteurs (scans du réseau, connexions Tailscale, ouvertures et résolutions d'alertes) ; rafales de conteneurs (relancés, arrêtés, revenus en ligne, vus comme nouveaux) espacées de moins de 15 min regroupées en une ligne avec les noms ; répétitions d'un même titre aux chiffres près regroupées « ×N » avec première et dernière occurrence. Douze lignes au plus : les plus graves et les plus amples d'abord, affichées de la plus récente à la plus ancienne.
+
+### Recherche factuelle (en-tête, `Ctrl+K`, sans IA)
+- Sur les données en direct : un numéro de port (qui l'occupe sur chaque machine, ou libre), un conteneur (état, image, ports, CPU / RAM), une machine, un appareil du réseau (nom, IP, MAC, fabricant), un domaine public, les mots cache, sauvegarde, parité, GPU, onduleur, Tailscale, DNS, « urgent », ou un mot d'un item de la file. Entrée ouvre la page ou l'item ; « Demander à l'assistant » envoie la question au chat. `Ctrl+K` ouvre désormais cette recherche ; « / » ouvre toujours l'assistant.
+
+### Retiré
+- L'ancienne vue d'ensemble (notes en anneaux, 8 KPI, cartes machines à anneaux, 30 événements bruts) et la cloche d'alertes de l'en-tête : le centre d'alertes reste dans Notes & axes, la pastille « à faire » et le badge du menu les remplacent.

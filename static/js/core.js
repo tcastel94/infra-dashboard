@@ -244,15 +244,26 @@ async function history(key, host, range) {
 }
 
 /* ---------- navigation ---------- */
+/* Vues (une section <section class="view"> chacune ; lan.js en ajoute deux). Les adresses #vue restent valables. */
 const VIEWS = [
-  ["overview", "Vue d'ensemble", "overview"], ["scores", "Notes & axes", "gauge"], ["flows", "Flux live", "flows"],
+  ["today", "Aujourd'hui", "overview"], ["scores", "Notes & axes", "gauge"], ["flows", "Flux live", "flows"],
   ["machines", "Machines", "cpu"], ["containers", "Port Docker", "ship"], ["vulns", "Vulnérabilités", "bug"],
   ["egress", "Flux sortants", "map"], ["ai", "IA & prévisions", "ai"], ["planning", "Planning & crons", "cal"],
-  ["storage", "Stockage & montages", "db"], ["backups", "Sauvegardes", "backup"], ["network", "Réseau & exposition", "globe"], ["lan", "Réseau local", "router"],
+  ["storage", "Stockage & montages", "db"], ["backups", "Sauvegardes", "backup"], ["network", "Exposition Internet", "globe"], ["lan", "Réseau local", "router"],
   ["insights", "Diagnostics", "alert"], ["journal", "Journal", "list"],
 ];
+/* Menu : 6 pages, chacune regroupant des vues affichées en onglets sous le titre. */
+const PAGES = [
+  ["today", "Aujourd'hui", "overview", ["today"]],
+  ["machines", "Machines & conteneurs", "cpu", ["machines", "containers", "planning"]],
+  ["network", "Réseau", "globe", ["flows", "lan", "ports", "network", "egress"]],
+  ["security", "Sécurité", "shield", ["vulns", "architect", "scores", "ai"]],
+  ["storage", "Stockage & sauvegardes", "db", ["storage", "backups"]],
+  ["journal", "Journal", "list", ["journal", "insights"]],
+];
+const pageOf = (view) => (PAGES.find((p) => p[3].includes(view)) || PAGES[0]);
 const SUBS = {
-  overview: "Toute l'infra en un coup d'œil", flows: "Qui parle à qui, en temps réel", machines: "Ressources, capteurs, historique",
+  today: "Machines, choses à faire, flux en direct et ce qui a changé depuis hier", flows: "Qui parle à qui, en temps réel", machines: "Ressources, capteurs, historique",
   containers: "Tous les conteneurs Docker des 3 machines", planning: "Crons, timers systemd, User Scripts : quoi, quand, pourquoi",
   storage: "Array, parité, partages, montages réseau", backups: "Chaînes de sauvegarde, fraîcheur, volumes",
   network: "Tailscale, DNS, latences, domaines publics", lan: "Qui est sur le réseau en ce moment, avec l'identité donnée par NetScan", insights: "Ce qui mérite votre attention", journal: "Historique des changements détectés",
@@ -260,20 +271,27 @@ const SUBS = {
   vulns: "CVE et fins de vie corrélées à vos versions réelles, avec le plan de correction",
   egress: "Où partent vos données, et comment le bloquer", ai: "L'IA locale analyse la situation et anticipe les problèmes",
 };
-let CURRENT = "overview";
+let CURRENT = "today";
 function buildNav() {
-  const html = VIEWS.map(([id, label, ic]) => `<a href="#${id}" data-v="${id}">${icon(ic)}<span>${label}</span><span class="badge" data-badge="${id}" hidden></span></a>`).join("");
-  $("#nav").innerHTML = html;
-  $("#mnav").innerHTML = VIEWS.map(([id, label, ic]) => `<a href="#${id}" data-v="${id}">${icon(ic)}<span>${label.split(" ")[0]}</span></a>`).join("");
+  $("#nav").innerHTML = PAGES.map(([id, label, ic, views]) => `<a href="#${views[0]}" data-p="${id}">${icon(ic)}<span>${label}</span><span class="badge" data-badge="${id}" hidden></span></a>`).join("");
+  $("#mnav").innerHTML = PAGES.map(([id, label, ic, views]) => `<a href="#${views[0]}" data-p="${id}">${icon(ic)}<span>${label.split(" ")[0]}</span></a>`).join("");
 }
 function route() {
-  const id = (location.hash || "#overview").slice(1).split("/")[0];
-  CURRENT = VIEWS.some((v) => v[0] === id) ? id : "overview";
+  let id = (location.hash || "#today").slice(1).split("/")[0];
+  if (id === "overview") id = "today";   // ancienne adresse de l'accueil
+  CURRENT = VIEWS.some((v) => v[0] === id) ? id : "today";
+  const page = pageOf(CURRENT);
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === "v-" + CURRENT));
-  $$("[data-v]").forEach((a) => a.classList.toggle("active", a.dataset.v === CURRENT));
+  $$("[data-p]").forEach((a) => a.classList.toggle("active", a.dataset.p === page[0]));
   const v = VIEWS.find((x) => x[0] === CURRENT);
+  const tabs = $("#tabs");
+  if (tabs) {   // onglets de la page : ses vues, dans l'ordre du menu
+    const views = page[3].map((vid) => VIEWS.find((x) => x[0] === vid)).filter(Boolean);
+    tabs.hidden = views.length < 2;
+    tabs.innerHTML = views.map((x) => `<a href="#${x[0]}" class="${x[0] === CURRENT ? "on" : ""}">${x[1]}</a>`).join("");
+  }
   $("#view-title").textContent = v[1];
-  $("#view-sub").textContent = SUBS[CURRENT];
+  $("#view-sub").textContent = SUBS[CURRENT] || "";
   document.title = `${v[1]} · InfraDash`;
   window.scrollTo({ top: 0 });
   if (window.Views) Views.render(CURRENT, true);

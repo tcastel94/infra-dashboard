@@ -357,15 +357,9 @@ def build_insights():
     ncont = STATE.get("live", "nas_containers") or []
     bk = build_backups() if STATE.get("slow", "nas_backups") is not None else {"chains": []}
 
-    # 1. IP de clawhost changée : NPM pointe encore vers l'ancienne
-    old = HOSTS["clawhost"]["old_ips"]
-    stale = [e for e in (sched.get("npm") or []) if e["backend"] in old]
-    if stale and claw.get("up"):
-        bad = [f"{e['domain']} → {e['backend']}:{e['port']}" + (f" (HTTP {next((p['code'] for p in pub if p['domain'] == e['domain']), '?')})") for e in stale]
-        add("crit", "clawhost", "clawhost a changé d'IP : 192.168.2.180 → 192.168.2.5 (DHCP)",
-            "Nginx Proxy Manager envoie encore " + str(len(stale)) + " domaine(s) vers l'ancienne IP : " + " ; ".join(bad) +
-            ". Nexus (OPENCLAW_GATEWAY_URL / SSH) et le siteMonitor FitCoach de Homepage visent aussi 192.168.2.180.",
-            "Créer un bail DHCP statique pour clawhost (MAC de enp0s31f6) sur la box, puis mettre à jour NPM, Nexus et Homepage.", "réseau")
+    # 1. Anciennes adresses connues (config) : elles servent seulement à annoter les domaines publics qui les visent encore
+    #    (règle 11). L'ancien diagnostic figé « clawhost a changé d'IP » est supprimé : il restait critique même acquitté.
+    old = HOSTS["clawhost"].get("old_ips") or []
     # 2. Tailscale clawhost
     for p in ts.get("peers", []):
         exp = p.get("key_expiry")
@@ -522,13 +516,13 @@ def build_insights():
     if ups and ups.get("LOADPCT", "").startswith("0.0"):
         add("info", "nas", "Onduleur : charge non remontée (0 %)", f"{ups.get('MODEL', 'UPS')} en ligne, batterie {ups.get('BCHARGE', '?')}, autonomie {ups.get('TIMELEFT', '?')}. La charge réelle n'est pas mesurée : impossible de savoir ce qui est protégé.",
             "Vérifier que le homelab (DNS de tout le réseau) et la box sont aussi sur l'onduleur, et que l'arrêt propre du NAS est configuré.", "énergie")
-    # 11. Endpoints publics en erreur (hors ancienne IP clawhost, traitée plus haut)
+    # 11. Endpoints publics en erreur (un backend sur une ancienne IP connue est annoté)
     published = set()
     for c in ncont:
         published.update(int(p) for p in re.findall(r":(\d+)->", c.get("ports") or ""))
     orphans, broken, dnsless = [], [], []
     for e in pub:
-        if e["ok"] or e["backend"] in old:
+        if e["ok"]:
             continue
         port = int(e["port"]) if str(e["port"]).isdigit() else 0
         if e.get("issuer") == "gaierror":
@@ -538,7 +532,8 @@ def build_insights():
         elif e["backend"] == HOSTS["nas"]["ip"] and port and port not in published:
             orphans.append(f"{e['domain']} → :{port} : aucun conteneur ne publie ce port (HTTP {e.get('code')})")
         else:
-            broken.append(f"{e['domain']} → {e['backend']}:{e['port']} (HTTP {e.get('code') or 'timeout'})")
+            broken.append(f"{e['domain']} → {e['backend']}:{e['port']} (HTTP {e.get('code') or 'timeout'})"
+                          + (" — ancienne IP de clawhost, aujourd'hui " + HOSTS["clawhost"]["ip"] if e["backend"] in old else ""))
     if dnsless:
         add("warn", "internet", f"{len(dnsless)} proxy host(s) NPM sans DNS mais toujours actif(s)",
             " ; ".join(dnsless) + ". Retirer l'enregistrement DNS ne ferme pas l'accès : NPM sert toujours ces hôtes à quiconque "

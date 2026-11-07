@@ -3,7 +3,7 @@
 
 const UI = { flowMode: "topo", machHost: "homelab", machRange: "24h", ctHost: "all", ctSort: ["cpu", -1], plHost: "all", plCat: "all",
   inLevel: "all", jrHost: "all", lastFull: 0, lastEvT: 0 };
-let OV_TOPO = null, FLOW_TOPO = null, GALAXY = null, HARBOR = null, WORLD = null;
+let FLOW_TOPO = null, GALAXY = null, HARBOR = null, WORLD = null;
 const setHTML = (el, html) => { if (el && el._h !== html) { el.innerHTML = html; el._h = html; } };
 const L = () => S.live || {}, SL = () => S.slow || {}, D = () => S.derived || {};
 
@@ -26,85 +26,7 @@ function healthScore() {
 }
 function jobsList() { return (D().jobs || {}).jobs || []; }
 
-/* ===================================================================== VUE D'ENSEMBLE */
-function hostCard(id) {
-  const H = { homelab: ["server", "Homelab", "homelab-netnode · 192.168.2.4", "Réseau, DNS & supervision"],
-    nas: ["nas", "NAS Unraid", "TCASTELNAS · 192.168.2.3", "Stockage, médias, applis"],
-    clawhost: ["claw", "clawhost", "192.168.2.5 · port SSH 2211", "Agent OpenClaw, Netscan"] }[id];
-  return `<div class="card host" id="hc-${id}"><div class="host-head"><div class="host-ico" style="${id === "nas" ? "color:var(--violet);border-color:rgba(191,90,242,.3);background:rgba(191,90,242,.12)" : id === "clawhost" ? "color:var(--pink);border-color:rgba(255,55,95,.3);background:rgba(255,55,95,.12)" : ""}">${icon(H[0])}</div>
-    <div><b>${H[1]}</b><div class="meta">${H[2]}</div><div class="meta">${H[3]}</div></div><span class="st tag" data-f="st">…</span></div>
-    <div class="rings" data-f="rings"></div><div class="hstats" data-f="stats"></div><canvas class="spark" data-f="spark"></canvas></div>`;
-}
-function renderHostCards() {
-  const el = $("#ov-hosts");
-  if (!el.children.length) el.innerHTML = hostCard("homelab") + hostCard("nas") + hostCard("clawhost");
-  const lv = L();
-  const upd = (id, m, extra) => {
-    const card = $("#hc-" + id); if (!card) return;
-    const st = card.querySelector('[data-f="st"]');
-    const ringsEl = card.querySelector('[data-f="rings"]');
-    if (extra.state) { st.className = "st tag " + extra.state[0]; st.textContent = extra.state[1]; }
-    if (!ringsEl.children.length || ringsEl.dataset.k !== extra.ringKey) {
-      ringsEl.innerHTML = extra.rings.map(([v, l, c]) => ring(v, l, c)).join(""); ringsEl.dataset.k = extra.ringKey;
-    } else $$(".ring", ringsEl).forEach((r, i) => updateRing(r, extra.rings[i][0]));
-    setHTML(card.querySelector('[data-f="stats"]'), extra.stats.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join(""));
-    sparkline(card.querySelector('[data-f="spark"]'), extra.spark, extra.sparkColor || "#64D2FF");
-  };
-  const h = lv.homelab || {};
-  const rootPct = h.root_fs ? 100 * (1 - h.root_fs.free / h.root_fs.size) : null;
-  upd("homelab", h, { state: h.cpu != null ? ["ok", "en ligne"] : ["mute", "…"], ringKey: "h",
-    rings: [[h.cpu, "CPU"], [h.mem, "RAM"], [rootPct, "Disque"], [h.temps ? h.temps.cpu : null, "°C", "var(--pink)"]],
-    stats: [["Charge", (h.load || []).map((x) => nf1.format(x)).join(" ")], ["Réseau", `↓${fmtRate(h.rx)}`], ["Conteneurs", (lv.homelab_containers || []).length],
-      ["Uptime", fmtDur(h.uptime)], ["Envoi", `↑${fmtRate(h.tx)}`], ["DNS", lv.dns ? (lv.dns.ok ? lv.dns.ms + " ms" : "KO") : "–"]],
-    spark: ((h.hist || {}).rx || []).map((p, i) => p[1] + (((h.hist || {}).tx || [])[i] || [0, 0])[1]) });
-  const n = lv.nas || {};
-  const disks = (SL().nas || {}).disks || {};
-  let used = 0, size = 0; Object.values(disks).forEach((d) => { if (d.fsSize && d.type === "Data") { size += +d.fsSize; used += d.fsSize - d.fsFree; } });
-  const arr = n.array || {};
-  const parity = +arr.mdResyncPos > 0 ? (100 * arr.mdResyncPos) / (arr.mdResyncSize || arr.mdResync) : null;
-  const gpu = (SL().nas || {}).gpu;
-  upd("nas", n, { state: n.down ? ["crit", "injoignable"] : n.cpu != null ? (parity ? ["warn", `parité ${nf1.format(parity)} %`] : ["ok", "en ligne"]) : ["mute", "…"], ringKey: "n",
-    rings: [[n.cpu, "CPU", "var(--violet)"], [n.mem, "RAM", "var(--violet)"], [size ? (100 * used) / size : null, "Array"], [n.iowait, "IOwait", "var(--amber)"]],
-    stats: [["Charge", (n.load || []).map((x) => nf1.format(x)).join(" ")], ["Réseau", `↓${fmtRate(n.rx)}`], ["Conteneurs", `${(lv.nas_containers || []).filter((c) => c.state === "running").length}/${(lv.nas_containers || []).length}`],
-      ["Disques R/W", `${fmtRate(n.dread)}`], ["Envoi", `↑${fmtRate(n.tx)}`], ["GPU", gpu ? `${nf0.format(gpu.util || 0)} % · ${nf0.format(gpu.temp || 0)}°` : "–"]],
-    spark: ((n.hist || {}).cpu || []).map((p) => p[1]), sparkColor: "#BF5AF2" });
-  const c = lv.clawhost || {};
-  const pr = c.probes || [];
-  const upN = pr.filter((p) => p.up).length;
-  const m = c.metrics;
-  upd("clawhost", c, { state: c.up ? (m ? ["ok", "en ligne"] : ["ok", "en ligne · sondes"]) : c.t ? ["crit", "injoignable"] : ["mute", "…"],
-    ringKey: m ? "cm" : "cp",
-    rings: m ? [[m.cpu, "CPU", "var(--pink)"], [m.mem, "RAM", "var(--pink)"]] : [[pr.length ? (100 * upN) / pr.length : null, "Sondes", "var(--pink)"],
-      [(c.ping_hist || []).length ? (100 * c.ping_hist.filter((v) => v != null).length) / c.ping_hist.length : null, "Dispo", "var(--green)"]],
-    stats: [["Ping", c.ping != null ? nf1.format(c.ping) + " ms" : "–"], ["Gateway", (pr.find((p) => p.port === 18789) || {}).up ? "OK" : "KO"],
-      ["Netscan", (pr.find((p) => p.port === 3000) || {}).up ? "OK" : "KO"], ["SSH :2211", (pr.find((p) => p.port === 2211) || {}).up ? "ouvert" : "fermé"],
-      ["Tailscale", ((L().tailscale || {}).peers || []).find((p) => p.host === "clawhost")?.online ? "en ligne" : "hors ligne"],
-      ["Dernière sauv.", ago(((D().backups || {}).chains || []).find((x) => x.id === "clawhost")?.last_time)]],
-    spark: (c.ping_hist || []).map((v) => v ?? 0), sparkColor: "#FF375F" });
-}
-function renderKpis() {
-  const lv = L(), d = D(), hs = healthScore();
-  const conts = allContainers().filter((c) => !c.inventory);
-  const run = conts.filter((c) => c.state === "running").length;
-  const up = ["homelab", "nas"].filter((h) => lv[h] && lv[h].cpu != null && !lv[h].down).length + (lv.clawhost && lv.clawhost.up ? 1 : 0);
-  const topo = S.topology || { edges: [] };
-  const total = topo.edges.filter((e) => e.kind === "uplink").reduce((a, e) => a + e.ab + e.ba, 0);
-  const jobs = jobsList(); const runs24 = jobs.filter((j) => (j.per_day || 0) <= 30).reduce((a, j) => a + (j.runs24 || []).length, 0);
-  const ch = (d.backups || {}).chains || [];
-  const pub = (SL().public || {}).endpoints || [];
-  const sp = SL().speedtest || {};
-  const k = [
-    ["Machines", `${up}<small>/ 3</small>`, "en ligne", "var(--green)"],
-    ["Conteneurs", `${run}<small>/ ${conts.length}</small>`, "actifs sur 3 hôtes", "var(--cyan)"],
-    ["Trafic LAN", fmtRate(total).replace(" ", "<small>") + "</small>", "liens des machines", "var(--blue)"],
-    ["Tâches 24 h", `${runs24}`, `${jobs.filter((j) => j.enabled).length} planifiées`, "var(--violet)"],
-    ["Sauvegardes", `${ch.filter((c) => c.status === "ok").length}<small>/ ${ch.length}</small>`, "chaînes à jour", ch.some((c) => c.status === "crit") ? "var(--red)" : "var(--green)"],
-    ["Alertes", `${hs.crit}<small>crit.</small> ${hs.warn}<small>att.</small>`, `score santé ${hs.score}/100`, hs.crit ? "var(--red)" : "var(--amber)"],
-    ["Domaines", `${pub.filter((p) => p.ok).length}<small>/ ${pub.length}</small>`, "*.jposyno.eu joignables", pub.some((p) => !p.ok) ? "var(--red)" : "var(--green)"],
-    ["Internet", sp.download ? `${nf0.format(sp.download / 1e6)}<small>Mb/s</small>` : "–", sp.upload ? `↑ ${nf0.format(sp.upload / 1e6)} Mb/s · ${nf0.format(sp.ping || 0)} ms` : "speedtest", "var(--pink)"],
-  ];
-  setHTML($("#ov-kpis"), k.map(([l, v, f, a]) => `<div class="card kpi" style="--accent:${a}"><div class="lbl">${l}</div><div class="val">${v}</div><div class="foot">${f}</div></div>`).join(""));
-}
+/* ===================================================================== DIAGNOSTICS ET JOURNAL (lignes partagées) */
 function insightHTML(i) {
   const ic = i.level === "crit" ? "x" : i.level === "warn" ? "alert" : "info";
   return `<div class="ins ${i.level}"><div class="ii">${icon(ic)}</div><div><b>${esc(i.title)}</b><p>${esc(i.detail)}</p>
@@ -114,21 +36,6 @@ function eventHTML(e, fresh) {
   return `<div class="ev ${fresh ? "new" : ""}"><time>${new Date(e.t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</time><span class="dot ${e.level === "crit" ? "crit" : e.level === "warn" ? "warn" : e.level === "ok" ? "ok" : ""}"></span>
     <div>${esc(e.title)} <span class="tag mute">${esc(HOST_LABEL[e.host] || e.host)}</span>${e.detail ? `<small>${esc(e.detail)}</small>` : ""}</div></div>`;
 }
-function renderOverview(first) {
-  renderScoreStrip(); renderKpis(); renderHostCards();
-  if (!OV_TOPO) OV_TOPO = new Topology($("#ov-topo"), { small: true, labels: false, onNode: (id) => { if (["homelab", "nas", "clawhost"].includes(id)) { UI.machHost = id; location.hash = "#machines"; } else location.hash = "#flows"; } });
-  OV_TOPO.setData(S.topology);
-  const ins = D().insights || [];
-  setHTML($("#ov-insights"), ins.filter((i) => i.level !== "info").slice(0, 7).map(insightHTML).join("") || '<div class="empty">Rien à signaler 🎉</div>');
-  if (first || Date.now() - (UI.clockT || 0) > 30000) {
-    UI.clockT = Date.now();
-    const nxt = cronClock($("#ov-clock"), jobsList());
-    setHTML($("#ov-next"), nxt.slice(0, 9).map(([t, j]) => `<div class="nx"><time>${fmtTime(t)}</time><div>${esc(j.title)}<div class="cell-sub">${esc(HOST_LABEL[j.host])} · ${esc(j.human || "")}</div></div><span class="cd" data-cd="${t}">${fmtCountdown(t - Date.now() / 1000)}</span></div>`).join("") || '<div class="empty">Chargement…</div>');
-  }
-  const ev = (S.events || []).slice(-30).reverse();
-  setHTML($("#ov-events"), ev.map((e) => eventHTML(e, e.t > UI.lastEvT && UI.lastEvT > 0)).join("") || '<div class="empty">Les changements détectés apparaîtront ici (conteneurs, sauvegardes, pairs…)</div>');
-}
-
 /* ===================================================================== FLUX */
 function renderFlows(first) {
   const wrap = $("#flow-topo");
@@ -388,6 +295,11 @@ function renderPlanning(first) {
     ["Heure de pointe", peak ? peak[0] : "–", peak ? `${peak[1].length} tâches lourdes` : "", "var(--amber)"],
     ["Par machine", `${jobs.filter((j) => j.host === "nas").length}<small>NAS</small> ${jobs.filter((j) => j.host === "homelab").length}<small>HL</small> ${jobs.filter((j) => j.host === "clawhost").length}<small>CH</small>`, "NAS · homelab · clawhost", "var(--pink)"]]
     .map(([l, v, f, a]) => `<div class="card kpi" style="--accent:${a}"><div class="lbl">${l}</div><div class="val">${v}</div><div class="foot">${f}</div></div>`).join(""));
+  if (first || !UI.clockT || Date.now() - UI.clockT > 30000) {   // horloge des tâches et prochaines exécutions (venues de l'ancien accueil)
+    UI.clockT = Date.now();
+    const nxt = cronClock($("#pl-clock"), jobs);
+    setHTML($("#pl-next"), nxt.slice(0, 9).map(([t, j]) => `<div class="nx"><time>${fmtTime(t)}</time><div>${esc(j.title)}<div class="cell-sub">${esc(HOST_LABEL[j.host])} · ${esc(j.human || "")}</div></div><span class="cd" data-cd="${t}">${fmtCountdown(t - now)}</span></div>`).join("") || '<div class="empty">Chargement…</div>');
+  }
   if (first || !UI.ganttT || Date.now() - UI.ganttT > 30000) { UI.ganttT = Date.now(); renderGantt(enabled); renderHeat(J.week); }
   const q = $("#pl-search").value.toLowerCase();
   const list = jobs.filter((j) => (UI.plHost === "all" || j.host === UI.plHost) && (UI.plCat === "all" || j.cat === UI.plCat) && (!q || [j.title, j.desc, j.command].join(" ").toLowerCase().includes(q)));
@@ -840,12 +752,6 @@ function scoreRing(score, size, grade) {
     <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${col}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - v / 100)}" transform="rotate(-90 ${size / 2} ${size / 2})" class="sc-arc"/>
     <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" class="sc-num" style="font-size:${size * 0.3}px">${grade || nf0.format(v)}</text></svg>`;
 }
-function renderScoreStrip() {
-  const sc = D().scores; const el = $("#ov-scores"); if (!el) return;
-  if (!sc || !sc.global) { setHTML(el, ""); return; }
-  setHTML(el, `<a class="card score-main" href="#scores">${scoreRing(sc.global.score, 74, sc.global.grade)}<div><div class="lbl">Note globale</div><div class="val">${nf0.format(sc.global.score)}<small>/100</small></div><div class="foot">${esc(sc.global.label || "")}</div></div></a>` +
-    (sc.categories || []).map((c) => `<a class="card score-cat" href="#scores">${scoreRing(c.score, 46, c.grade)}<div><div class="lbl">${esc(c.label)}</div><div class="val sm">${nf0.format(c.score)}</div></div></a>`).join(""));
-}
 /* Axes d'amélioration : action exécutée par le dashboard quand c'est sûr (diagnostic en lecture seule, pause de parité),
    sinon mode opératoire pas à pas. Le catalogue et les résultats viennent du serveur (infradash/actions.py). */
 const ACT = { busy: null, res: {}, open: new Set() };
@@ -1161,7 +1067,7 @@ function renderLan(first) {
     ${ds.map((d) => `<div class="ns-dev"><span class="dot ${bad.has(d.mac) ? "crit" : d.known ? "ok" : "warn"}"></span><div><b>${esc(d.name)}</b>${d.flags.includes("nouveau") ? ' <span class="tag warn">nouveau</span>' : ""}<div class="cell-sub mono">${esc(d.ip || "")}${d.vendor && d.vendor !== d.name ? ` · ${esc(d.vendor)}` : ""}${d.flags.includes("ip") ? ` · était ${esc(d.ns_ip)}` : ""}</div></div></div>`).join("")}</div>`).join("")}</div>` : '<div class="empty">Aucun</div>');
 }
 
-const RENDER = { overview: renderOverview, flows: renderFlows, machines: renderMachines, containers: renderContainers, planning: renderPlanning,
+const RENDER = { flows: renderFlows, machines: renderMachines, containers: renderContainers, planning: renderPlanning,
   storage: renderStorage, backups: renderBackups, network: renderNetwork, insights: renderInsights, journal: renderJournal, vulns: renderVulns, ai: renderAI,
   scores: renderScores, egress: renderEgress, lan: renderLan };
 let renderBusy = false;
@@ -1175,17 +1081,21 @@ const Views = {
     const pill = $("#health-pill");
     pill.querySelector(".dot").className = "dot " + (hs.crit ? "crit" : hs.warn ? "warn" : "ok");
     pill.querySelector(".score").textContent = (hs.grade ? hs.grade + " · " : "") + hs.score + "/100";
-    const b = $('[data-badge="insights"]');
-    if (b) { b.hidden = !(hs.crit + hs.warn); b.textContent = hs.crit + hs.warn; b.className = "badge" + (hs.crit ? "" : " warn"); }
-    const bb = $('[data-badge="backups"]'); const bc = ((D().backups || {}).chains || []).filter((c) => c.status !== "ok").length;
-    if (bb) { bb.hidden = !bc; bb.textContent = bc; }
+    const td = (D().todo || {}).counts || {};   // badges du menu : choses à faire « maintenant », chaînes de sauvegarde en défaut
+    const b = $('[data-badge="today"]');
+    if (b) { b.hidden = !td.now; b.textContent = td.now || 0; b.className = "badge"; }
+    const bb = $('[data-badge="storage"]'); const bc = ((D().backups || {}).chains || []).filter((c) => c.status !== "ok").length;
+    if (bb) { bb.hidden = !bc; bb.textContent = bc; bb.className = "badge warn"; }
+    const tp = $("#todo-pill");
+    if (tp) { tp.hidden = !td.active; tp.querySelector("b").textContent = td.active || 0; tp.classList.toggle("has-crit", !!td.now); tp.classList.toggle("has-warn", !td.now && !!td.week);
+      tp.title = `${td.now || 0} maintenant · ${td.week || 0} cette semaine · ${td.later || 0} quand tu veux`; }
     renderBell();
     $("#side-foot").innerHTML = `Hébergé sur homelab:7070<br>Lecture seule · ${Object.keys(S.collectors || {}).length} collecteurs<br>MAJ ${new Date((S.t || 0) * 1000).toLocaleTimeString("fr-FR")}`;
     if (renderBusy) return;
     renderBusy = true;
     requestAnimationFrame(() => {
       // les vues lourdes ne sont rafraîchies qu'aux mises à jour complètes
-      if (full || ["overview", "flows", "machines", "storage", "network"].includes(CURRENT) || (CURRENT === "containers" && Date.now() - (UI.ctT || 0) > 4000)) {
+      if (full || ["today", "flows", "machines", "storage", "network"].includes(CURRENT) || (CURRENT === "containers" && Date.now() - (UI.ctT || 0) > 4000)) {
         if (CURRENT === "containers") UI.ctT = Date.now();
         if (CURRENT !== "planning" || full) Views.render(CURRENT, false);
       }

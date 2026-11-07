@@ -5,6 +5,7 @@
 const CH = { open: false, busy: false, turns: [], status: null, ctl: null, engine: "auto", big: false, items: [], sel: 0, menuOff: null };
 const CH_KEY = "infradash.chat.v1";
 const CH_SUGG = {
+  today: ["Qu'est-ce qui demande mon attention aujourd'hui ?", "Que s'est-il passé cette nuit ?"],
   overview: ["Qu'est-ce qui demande mon attention aujourd'hui ?", "Pourquoi ma note n'est-elle pas meilleure ?"],
   scores: ["Comment remonter ma note le plus vite ?", "Quelle catégorie pèse le plus sur la note ?"],
   machines: ["Quelle machine est la plus chargée ?", "Y a-t-il des mises à jour ou des redémarrages en attente ?"],
@@ -24,7 +25,7 @@ const CH_SUGG = {
 const CH_DEFAULT_SUGG = ["Qu'est-ce qui demande mon attention ?", "Quel conteneur consomme le plus de mémoire ?"];
 const CH_ENG = { auto: "Auto", local: "IA locale", cloud: "Haiku" };
 
-const chView = () => (location.hash || "#overview").slice(1).split("/")[0];
+const chView = () => { const v = (location.hash || "#today").slice(1).split("/")[0]; return v === "overview" ? "today" : v; };
 const chFold = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const chViews = () => (CH.status && CH.status.views) || {};
 
@@ -391,7 +392,10 @@ function chInit() {
   });
 
   document.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); chToggle(!CH.open); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {   // Ctrl+K : la recherche factuelle de l'en-tête ; l'assistant reste sur « / »
+      e.preventDefault(); const q = $("#q");
+      if (q && !CH.open) { q.focus(); q.select(); } else chToggle(!CH.open);
+    }
     else if (e.key === "Escape" && CH.open) chToggle(false);
     else if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !CH.open && !chEditable(e.target)) {   // « / » ouvre la fenêtre sur le menu des commandes
       e.preventDefault(); chToggle(true); inp.value = "/"; CH.sel = 0; chMenu(); chInput();
