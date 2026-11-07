@@ -1016,9 +1016,56 @@ async function aiPost(path, body) {
   const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-InfraDash": "1" }, body: JSON.stringify(body || {}) });
   return r.json();
 }
+/* ---- Questions sur les logs (Loki) : le plan, les requêtes exécutées et chaque preuve citée restent visibles */
+const LG = { busy: false, res: null, digest: false };
+const LG_EXAMPLES = ["Qu'est-ce qui plante le plus depuis 24 h ?", "Que fait sonarr depuis 1 heure ?", "Y a-t-il eu des redémarrages cette semaine ?", "Depuis quand frigate a-t-il des erreurs ?"];
+function lgCites(txt) {
+  return esc(txt).replace(/\[(L\d+)\]/g, (m, id) => `<a href="#lg-${id}" class="lg-cite" data-lg="${id}">${id}</a>`).replace(/\n/g, "<br>");
+}
+function renderLogs() {
+  if (!$("#lg-ask-btn").dataset.init) {
+    $("#lg-ask-btn").dataset.init = 1;
+    const go = async (path, body) => {
+      if (LG.busy) return;
+      LG.busy = true; LG.res = null; renderLogs();
+      try { LG.res = await aiPost(path, body); } catch (e) { LG.res = { error: String(e) }; }
+      LG.busy = false; renderLogs();
+    };
+    const ask = () => { const q = $("#lg-q").value.trim(); if (q) go("/api/logs/ask", { question: q }); };
+    $("#lg-ask-btn").addEventListener("click", ask);
+    $("#lg-q").addEventListener("keydown", (e) => { if (e.key === "Enter") ask(); });
+    $("#lg-digest-btn").addEventListener("click", () => go("/api/logs/digest", { window: "24h" }));
+    $("#lg-ex").addEventListener("click", (e) => { const b = e.target.closest("[data-q]"); if (b) { $("#lg-q").value = b.dataset.q; ask(); } });
+    $("#lg-out").addEventListener("click", (e) => {
+      const c = e.target.closest("[data-lg]"); if (!c) return;
+      e.preventDefault();
+      const d = $("#lg-evid"); if (d) d.open = true;
+      $$("#lg-out .lg-ev.on").forEach((x) => x.classList.remove("on"));
+      const t = $("#lg-" + c.dataset.lg); if (t) { t.classList.add("on"); t.scrollIntoView({ block: "center", behavior: "smooth" }); }
+    });
+  }
+  setHTML($("#lg-ex"), LG_EXAMPLES.map((q) => `<button class="btn ghost small" data-q="${esc(q)}">${esc(q)}</button>`).join(" "));
+  const r = LG.res;
+  if (LG.busy) return setHTML($("#lg-out"), '<div class="hint"><span class="ai-spin"></span> Requêtes Loki puis rédaction par l\'IA locale (10 à 60 s)…</div>');
+  if (!r) return setHTML($("#lg-out"), "");
+  if (r.error) return setHTML($("#lg-out"), `<div class="hint" style="color:var(--crit)">${esc(r.error)}</div>`);
+  const ev = r.evidence || [], cited = new Set(r.cited || []);
+  const plan = (r.plan || []).map((p) => `<span class="tag info">${esc(p.id)}</span> <span class="tag mute">${esc(p.conteneur)}${p.hote && p.hote !== "tous" ? " · " + esc(p.hote) : ""} · ${esc(p.fenetre)}${p.mot_cle ? " · « " + esc(p.mot_cle) + " »" : ""}</span>`).join(" ");
+  const ans = r.answer
+    ? `<div class="ai-summary">${lgCites(r.answer)}</div>${r.uncited ? '<div class="hint" style="color:var(--warn)">Réponse sans aucune citation : à vérifier dans les preuves ci-dessous.</div>' : ""}${r.dropped_citations ? `<div class="hint">${r.dropped_citations} citation(s) inexistante(s) retirée(s).</div>` : ""}`
+    : `<div class="hint" style="color:var(--warn)">${r.llm_error ? esc(r.llm_error) : (LG.digest ? "" : "Pas de réponse rédigée.")}${r.llm_error ? " Les preuves brutes sont affichées ci-dessous." : ""}</div>`;
+  setHTML($("#lg-out"), `${r.window ? "" : ans}
+    ${r.window ? `<div class="cell-sub">Vue d'ensemble sans IA · ${esc(r.window)}</div>` : `<div class="cell-sub">Plan (${esc(r.plan_source || "")}) : ${plan} · ${nf0.format(r.duration_s || 0)} s${r.model ? " · " + esc(r.model) : ""}</div>`}
+    ${(r.queries || []).map((q, i) => `<details class="lg-q" ${r.window ? "open" : ""}><summary><b>${esc(q.title)}</b> <span class="cell-sub">${nf0.format((q.lines || []).length)} ligne(s)</span></summary>
+      ${q.note ? `<div class="cell-sub">${esc(q.note)}</div>` : ""}${q.logql ? `<div class="vuln-cmd"><pre>${esc(q.logql)}</pre></div>` : ""}</details>`).join("")}
+    <details class="lg-q" id="lg-evid" ${r.window ? "open" : ""}><summary><b>Preuves</b> <span class="cell-sub">${nf0.format(ev.length)} extrait(s) de logs${cited.size ? `, ${cited.size} cité(s)` : ""}</span></summary>
+      ${ev.map((e) => `<div class="lg-ev ${cited.has(e.id) ? "cited" : ""}" id="lg-${e.id}"><span class="tag mute">${e.id}</span> <span class="mono">${esc(e.text)}</span></div>`).join("") || '<div class="empty">Aucune preuve</div>'}</details>
+    <div class="hint mt">Lecture seule : l'IA choisit des requêtes dans un catalogue fermé, le dashboard les exécute et masque mots de passe et identifiants. Les citations [L#] renvoient aux preuves.</div>`);
+}
 const ETAT = { bon: ["ok", "Bon"], a_surveiller: ["warn", "À surveiller"], degrade: ["warn", "Dégradé"], critique: ["crit", "Critique"] };
 const PROBA = { faible: "mute", moyenne: "warn", elevee: "crit" };
 function renderAI(first) {
+  renderLogs();
   if (!$("#ai-ask-btn").dataset.init) {
     $("#ai-ask-btn").dataset.init = 1;
     const ask = async () => {

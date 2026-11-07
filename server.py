@@ -16,8 +16,8 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from infradash import (actions, ai, alerts, architect, claw, egress, forecast, homelab, lan, model, nas, netscan, network, ports, remedy,  # noqa: E402
-                       scores, vm, vulns)
+from infradash import (actions, ai, alerts, architect, chat, claw, egress, forecast, homelab, lan, logs_ai, model, nas, netscan, network, ports,  # noqa: E402
+                       remedy, scores, vm, vulns)
 from infradash.config import ALLOWED_NETS, LISTEN_HOST, LISTEN_PORT, STATIC_DIR  # noqa: E402
 from infradash.runner import loop  # noqa: E402
 from infradash.state import STATE  # noqa: E402
@@ -217,6 +217,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(remedy.catalog(), default=str, ensure_ascii=False), extra={"Cache-Control": "no-store"})
             if p == "/api/remedy/status":
                 return self._send(200, json.dumps(remedy.status(), default=str, ensure_ascii=False), extra={"Cache-Control": "no-store"})
+            if p == "/api/chat/status":   # moteurs disponibles de l'assistant (modèle local, Haiku configuré ou non)
+                return self._send(200, json.dumps(chat.status(), default=str, ensure_ascii=False), extra={"Cache-Control": "no-store"})
             if p == "/api/health":
                 return self._send(200, json.dumps({"ok": True, "uptime": time.time() - STARTED}))
             if p in ("/", "/index.html"):
@@ -251,11 +253,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-InfraDash") != "1" or (origin and urlparse(origin).netloc != self.headers.get("Host")):
             return self._send(403, '{"error":"en-tête manquant"}')
         try:
+            p = urlparse(self.path).path
             n = int(self.headers.get("Content-Length") or 0)
-            if n < 0 or n > 4096:
+            if n < 0 or n > (16384 if p == "/api/chat/ask" else 4096):   # le chat envoie aussi les derniers échanges
                 return self._send(413, '{"error":"corps invalide ou trop volumineux"}')
             body = json.loads(self.rfile.read(n) or b"{}") if n else {}
-            p = urlparse(self.path).path
+            if p == "/api/chat/ask":   # assistant en langage naturel : réponse en flux NDJSON (voir infradash/chat.py)
+                return self._chat_stream(body)
             if p == "/api/ai/run":
                 return self._send(200, json.dumps(ai.request_run(), default=str, ensure_ascii=False))
             if p == "/api/ai/ask" and hasattr(ai, "ask"):
@@ -263,6 +267,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not q:
                     return self._send(400, '{"error":"question vide"}')
                 return self._send(200, json.dumps(ai.ask(q), default=str, ensure_ascii=False))
+            if p == "/api/logs/ask":   # question en langage naturel sur les logs Loki (catalogue fermé, voir infradash/logs_ai.py)
+                q = str(body.get("question", ""))[:500].strip()
+                if not q:
+                    return self._send(400, '{"error":"question vide"}')
+                return self._send(200, json.dumps(logs_ai.ask(q, use_llm=body.get("llm", True) is not False), default=str, ensure_ascii=False))
+            if p == "/api/logs/digest":   # vue d'ensemble déterministe, sans IA
+                return self._send(200, json.dumps(logs_ai.digest(str(body.get("window") or "24h")), default=str, ensure_ascii=False))
             if p == "/api/vulns/refresh":
                 focus = body.get("focus")
                 return self._send(200, json.dumps(vulns.request_refresh(str(focus)[:200] if focus else None),
@@ -296,6 +307,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, '{"error":"not found"}')
         except Exception as e:  # noqa
             return self._send(500, json.dumps({"error": str(e)}))
+
+    def _chat_stream(self, body):
+        """Flux NDJSON (une ligne JSON par événement) ; le corps se termine à la fermeture de la connexion (HTTP/1.0)."""
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+
+        def emit(ev):
+            self.wfile.write(json.dumps(ev, default=str, ensure_ascii=False).encode() + b"\n")
+            self.wfile.flush()
+
+        try:
+            chat.ask_stream(body, emit)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass   # le navigateur a fermé le panneau ou interrompu la réponse
 
     def _stream(self):
         self.send_response(200)

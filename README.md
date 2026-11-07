@@ -94,6 +94,7 @@ infradash/vm.py        VictoriaMetrics (écriture + historique)
 infradash/vulns.py     vulnérabilités (+ cvss.py)    infradash/egress.py  flux sortants (+ egress_kb.py)
 infradash/scores.py    notes & axes                  infradash/alerts.py  centre d'alertes, notification Unraid
 infradash/forecast.py  prévisions                    infradash/ai.py      IA locale (Ollama)
+infradash/chat.py      assistant en langage naturel (corpus, recherche BM25, Ollama / Haiku)
 static/                interface (HTML/CSS/JS, ECharts embarqué)
 data/                  journal d'événements persistant, verrou, socket SSH
 ```
@@ -135,3 +136,57 @@ Des règles vérifiables détectent les incohérences (bases ouvertes au LAN, co
 5. Périmètre : **NAS** (SSH root par clé). **Homelab** seulement si `sudo -n` fonctionne (non configuré : commandes à copier). **clawhost** reste en lecture seule (par conception) ; `apt`, `reboot`, `npm -g` ne sont jamais exécutés par le dashboard.
 
 API : `POST /api/lan/scan`, `POST /api/lan/device`, `GET /api/lan/scan|inventory`, `GET /api/ports`, `GET /api/ports/free`, `POST /api/architect/run`, `GET /api/remedy/catalog|status`, `POST /api/remedy/plan|run` (toutes les écritures : en-tête `X-InfraDash: 1`).
+
+## Interroger les logs en langage naturel (2026-11-01)
+
+Carte « Interroger les logs » dans la vue **IA & prévisions** (`infradash/logs_ai.py`). Source : Loki (`http://192.168.2.4:3100`, variable `INFRADASH_LOKI_URL`), qui reçoit les logs de tous les conteneurs du homelab et du NAS (Alloy), 30 jours.
+
+**Le modèle n'écrit jamais de LogQL et n'exécute rien** :
+1. **Plan** : le modèle choisit 1 à 3 requêtes dans un catalogue fermé (`top_erreurs`, `volume`, `erreurs`, `derniers_logs`, `recherche`, `chronologie_erreurs`, `cycle_de_vie`) ; identifiant, conteneur (liste réelle de Loki), hôte et fenêtre (15m → 30d) sont des énumérations imposées par la grammaire d'Ollama. Garde-fous déterministes : un conteneur cité dans la question l'emporte, une durée explicite (« 2 heures », « cette semaine ») aussi. Le mot-clé de `recherche` est assaini puis utilisé comme filtre **littéral** (sensible à la casse).
+2. **Exécution** : le LogQL est construit par le dashboard (filtres littéraux `|= "a" or "b"`, ~7× plus rapides qu'une regex sur 7 jours). Lignes dédoublonnées par motif (« ×N, dernière à HH:MM:SS »), **mots de passe, jetons et identifiants dans les URL masqués**, preuves numérotées L1, L2… plafonnées à 7 000 caractères.
+3. **Réponse** : le modèle rédige à partir des seules preuves et cite `[L#]` ; les citations inexistantes sont retirées, une réponse sans citation est signalée. Le plan, le LogQL exécuté et chaque preuve restent visibles dans l'interface.
+
+Sans IA disponible (GPU occupé, Ollama injoignable), les preuves d'un plan par défaut (avec mots-clés : redémarrage, « depuis quand »…) s'affichent quand même. Le bouton « Vue d'ensemble » ne sollicite jamais l'IA. Mêmes garde-fous GPU et mêmes verrous que `ai.py` ; 30 s minimum entre deux questions (`INFRADASH_LOGS_GAP_S`). Journal : `data/logs-ask.jsonl` (question, plan, réponse, citations).
+
+**Correction du garde-fou GPU (`ai.py`)** : avec Frigate qui décode ses caméras sur le GPU (NVDEC ≈ 5 % en permanence, processus `ffmpeg`), le contrôle « transcodage en cours » bloquait l'IA en continu. Les processus du conteneur Frigate (`docker top frigate`, comparés par PID) sont désormais écartés et le seuil du décodeur est ignoré tant que Frigate est sur le GPU ; tout autre `ffmpeg` ou `jellyfin` (vrai transcodage) bloque toujours.
+
+API : `POST /api/logs/ask` (`{"question": "...", "llm": true|false}`), `POST /api/logs/digest` (`{"window": "24h"}`).
+
+## Assistant en langage naturel — « pseudo-RAG » (2026-11-02)
+
+Bouton étincelle en bas à droite de **toutes les pages** (ou `Ctrl+K`, ou `/` hors d'un champ de saisie) : une fenêtre flottante façon messagerie s'ouvre, on pose une question en français, la réponse s'affiche au fil de l'eau avec ses **sources** (`[D3]`, `[L2]` cliquables). Module `infradash/chat.py`, interface `static/js/chat.js` + `static/css/chat.css`. Lecture seule : le modèle lit des documents et répond, il n'exécute rien.
+
+**Pas de base vectorielle, aucune dépendance** — trois étapes à chaque question :
+1. **Corpus** : tout ce que le dashboard collecte est découpé en ~400 petits documents de texte français (machines et leurs mesures, chaque conteneur, disques, chaque appareil du LAN, ports, vulnérabilités et fins de vie, alertes et diagnostics, tâches planifiées, sauvegardes, domaines publics, Tailscale, flux sortants, notes, analyses de l'IA et de l'architecte, journal, état des collecteurs). Reconstruit au plus toutes les 15 s. Des **classements précalculés** (conteneurs par mémoire/CPU, disques par occupation/température) répondent aux « le plus… » qu'une recherche par mots ne sait pas trier.
+2. **Recherche** : BM25 en Python standard, avec synonymes (« plante » → erreur, arrêté…), bonus pour les noms cités (conteneur, IP, appareil, domaine), pour la **page affichée** et pour la question précédente (« et sur le NAS ? »). Si la question parle de logs, erreurs ou redémarrages, les requêtes déterministes de `logs_ai.py` (Loki, catalogue fermé) ajoutent des extraits `[L#]`. Une synthèse de l'état est toujours jointe.
+3. **Réponse** : le modèle rédige à partir des seuls documents retenus (≈ 9 000 caractères en local) ; les citations inexistantes sont retirées, une réponse sans aucune source est signalée, et chaque source reste consultable (avec lien vers la page du dashboard).
+
+**Fenêtre** : 410 px ancrée en bas à droite (bouton « agrandir » pour 760 px sur toute la hauteur, mémorisé), plein écran sur téléphone. L'étincelle tourne pendant la recherche et la rédaction ; une pastille verte sur le bouton signale une réponse arrivée fenêtre fermée. Sous chaque réponse : moteur et durée, bouton copier, sources repliables. `↑` dans le champ vide rappelle la dernière question.
+
+**Commandes `/`** (menu d'autocomplétion : `↑ ↓` pour choisir, `Tab` pour compléter, `Entrée` pour lancer, `Échap` pour fermer le menu) :
+
+| Commande | Effet |
+|---|---|
+| `/resume`, `/urgent`, `/page` | Résumé de l'infra ; actions à mener classées par urgence ; explication de la page affichée |
+| `/failles`, `/conteneurs`, `/disques`, `/sauvegardes`, `/reseau`, `/nuit` | Question prête, avec les documents de la page correspondante favorisés |
+| `/machine <nom>`, `/logs <service>` | Point complet sur `homelab`, `nas` ou `clawhost` ; erreurs récentes dans les logs (Loki) |
+| `/haiku <question>`, `/local <question>` | Pose cette question à un moteur précis, sans changer le choix par défaut |
+| `/moteur auto\|local\|haiku` | Change le moteur par défaut |
+| `/aller <page>` | Ouvre une page du dashboard (noms proposés) |
+| `/copier`, `/statut`, `/nouveau`, `/aide` | Copie la dernière réponse (sans les citations) ; modèles, index et quota Haiku ; nouvelle conversation ; liste des commandes |
+
+Les questions prêtes passent par la même recherche que les questions libres ; `/aller`, `/moteur`, `/copier`, `/statut`, `/nouveau` et `/aide` s'exécutent dans le navigateur sans appeler de modèle.
+
+**Moteurs** (sélecteur Auto / Local / Haiku sous le champ de saisie, ou `/moteur`) :
+- **IA locale** (Ollama du NAS, `qwen3.5:9b` sans réflexion, puis `gemma4:e4b` et `qwen2.5:3b` si la VRAM libre ne suffit pas ; `INFRADASH_CHAT_MODEL` pour en changer) avec les mêmes garde-fous GPU que `ai.py` (Jellyfin/Immich prioritaires, verrou partagé entre instances). Pas de limite de 5 min comme pour « Poser une question » : 2 s entre deux questions.
+- **Claude Haiku** (`claude-haiku-5-5`, API Anthropic) : **désactivé tant qu'aucune clé n'est installée**. Quand il l'est, mode **Auto** = IA locale d'abord, Haiku si elle est indisponible (GPU occupé…) ; mode « Haiku » pour le forcer ; bouton « Redemander à Haiku » sous une réponse locale douteuse.
+  ```bash
+  install -m 600 /dev/null ~/.config/infradash/anthropic.key && nano ~/.config/infradash/anthropic.key   # coller la clé sk-ant-…
+  ```
+  (ou variable `INFRADASH_ANTHROPIC_KEY`). **Ce que Haiku reçoit** : la question, les derniers échanges et les documents retenus ; les **adresses IP publiques sont remplacées par `<ip-publique>`**, les **MAC sont tronquées** (fabricant conservé) et les mots de passe/jetons masqués avant envoi — mais les IP privées, noms de conteneurs, d'appareils et de domaines partent tels quels. Plafond `INFRADASH_CHAT_CLOUD_MAX` (100 questions/jour). `INFRADASH_CHAT_CLOUD=0` coupe tout envoi externe. Aucune dépendance : requête HTTPS en flux (SSE) avec `urllib`, sans `temperature` (refusée par l'API).
+
+**Limites assumées** : ce n'est pas une recherche sémantique (un mot absent des documents et des synonymes ne trouve rien) ; au banc (5 questions difficiles, mêmes documents), `gemma4:e4b` répondait à tort « Oui » à « y a-t-il des failles critiques exposées ? » alors que `qwen3.5:9b` répondait « Non » en nuançant, à vitesse comparable (3 à 7 s une fois chargé, ≈ 10 s de chargement) ; même le meilleur modèle local reste en dessous de Haiku sur les questions de jugement — d'où l'avertissement « aucune source citée » et le bouton Haiku ; l'historique n'est pas interrogeable (seules les mesures du moment, les prévisions, le journal et les logs le sont).
+
+Variables : `INFRADASH_CHAT_MODEL`, `INFRADASH_CHAT_CLOUD_MODEL`, `INFRADASH_CHAT_EFFORT` (profondeur de réflexion de Haiku, `low` par défaut), `INFRADASH_CHAT_GAP_S`, `INFRADASH_ANTHROPIC_KEY_FILE`, `INFRADASH_ANTHROPIC_URL`. Journal : `data/chat-ask.jsonl` (question, moteur, sources, réponse, citations). Petite évolution de `ai.py` : `gpu_check(tags, models)` accepte une liste de modèles candidats.
+
+API : `POST /api/chat/ask` (`{"question", "engine": "auto|local|cloud", "view", "history": [{"q","a"}]}` → flux NDJSON `start` / `delta` / `done` / `error`, corps jusqu'à 16 Ko), `GET /api/chat/status`.

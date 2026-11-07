@@ -558,3 +558,12 @@ input.search:focus { border-color: rgba(74, 158, 255, .6); box-shadow: 0 0 0 3px
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001s !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
+
+/* Interroger les logs */
+.lg-ex { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.lg-q { margin-top: 8px; }
+.lg-q summary { cursor: pointer; padding: 4px 0; }
+.lg-ev { padding: 4px 6px; border-radius: 6px; font-size: 12px; word-break: break-word; }
+.lg-ev.cited { background: rgba(74, 158, 255, .10); }
+.lg-ev.on { outline: 1px solid var(--info, #4A9EFF); }
+.lg-cite { font-size: 11px; padding: 0 5px; border-radius: 6px; background: rgba(74, 158, 255, .18); text-decoration: none; color: inherit; white-space: nowrap; }

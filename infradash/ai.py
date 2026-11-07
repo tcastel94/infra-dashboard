@@ -244,15 +244,19 @@ def _num(x):
 def _gpu_reading():
     """Mesure fraîche via nvidia-smi sur le NAS (lecture seule) ; repli sur l'état collecté (< 2 min)."""
     out = nas.SSHC.run("nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,utilization.encoder,utilization.decoder "
-                       "--format=csv,noheader,nounits; echo @@apps; nvidia-smi --query-compute-apps=process_name,used_memory "
-                       "--format=csv,noheader,nounits", timeout=12)
+                       "--format=csv,noheader,nounits; echo @@apps; nvidia-smi --query-compute-apps=pid,process_name,used_memory "
+                       "--format=csv,noheader,nounits; echo @@frigate; docker top frigate -eo pid 2>/dev/null", timeout=12)
     if out and "," in out.split("@@apps")[0]:
-        head, _, apps = out.partition("@@apps")
+        head, _, rest = out.partition("@@apps")
+        apps, _, fr = rest.partition("@@frigate")
         f = [x.strip() for x in head.strip().splitlines()[0].split(",")]
-        procs = [a.split(",")[0].strip() for a in apps.strip().splitlines() if "," in a]
+        # Les ffmpeg de Frigate (décodage NVDEC des caméras, en continu) ne sont pas un transcodage Jellyfin : on les écarte par PID
+        fpids = {x.strip() for x in fr.strip().splitlines()[1:] if x.strip().isdigit()}
+        rows = [[c.strip() for c in a.split(",")] for a in apps.strip().splitlines() if a.count(",") >= 2]
+        procs = [r[1] for r in rows if r[0] not in fpids]
         return {"util": _num(f[0]), "mem_used": _num(f[1]), "mem_total": _num(f[2]),
                 "enc": _num(f[3]) if len(f) > 3 else None, "dec": _num(f[4]) if len(f) > 4 else None,
-                "procs": procs, "source": "nvidia-smi (instantané)"}
+                "procs": procs, "frigate_gpu": any(r[0] in fpids for r in rows), "source": "nvidia-smi (instantané)"}
     slow = STATE.get("slow", "nas") or {}
     g = slow.get("gpu")
     if g and time.time() - (slow.get("t") or 0) < 120:
@@ -291,13 +295,16 @@ def _vram_need(model, tags):
     return (seen * 1.1 if seen else tags[model].get("size", 0) / 2**20) + VRAM_MARGIN_MB
 
 
-def gpu_check(tags=None):
-    """Décide si le GPU peut accueillir une analyse maintenant ; choisit le modèle. Renvoie un dict (ok, raison, mesures)."""
+def gpu_check(tags=None, models=None):
+    """Décide si le GPU peut accueillir une analyse maintenant ; choisit le modèle. Renvoie un dict (ok, raison, mesures).
+
+    `models` : modèles candidats par ordre de préférence (par défaut MODEL puis FALLBACK)."""
     tags = tags if tags is not None else _tags()
     chk = {"ok": False, "util": None, "vram_free_mb": None, "vram_total_mb": None, "reason": "", "model": None, "t": time.time()}
-    cands = [m for m in (MODEL, FALLBACK) if m in tags]
+    wanted = tuple(models or (MODEL, FALLBACK))
+    cands = [m for m in wanted if m in tags]
     if not cands:
-        chk["reason"] = f"Modèle {MODEL} absent d'Ollama (ni {FALLBACK})."
+        chk["reason"] = f"Modèle {wanted[0]} absent d'Ollama (ni {', '.join(wanted[1:]) or 'aucun repli'})."
         return chk
     rt = ollama_runtime()
     if rt and not rt["gpu"]:
@@ -321,7 +328,8 @@ def gpu_check(tags=None):
         return chk
     codec = max(g.get("enc") or 0, g.get("dec") or 0)
     trans = [p for p in g.get("procs") or [] if re.search(r"jellyfin|ffmpeg", p, re.I)]
-    if codec > CODEC_MAX_UTIL or trans:
+    # Avec Frigate sur le GPU, le décodeur n'est jamais à zéro (≈ 5 %) et ne peut pas être attribué : seuls les processus comptent
+    if (codec > CODEC_MAX_UTIL and not g.get("frigate_gpu")) or trans:
         chk["reason"] = (f"Transcodage en cours (encodeur {g.get('enc') or 0:.0f} %, décodeur {g.get('dec') or 0:.0f} %"
                          + (", " + ", ".join(sorted(set(os.path.basename(p) for p in trans))) if trans else "") + ") : Jellyfin prioritaire.")
         return chk
@@ -332,7 +340,7 @@ def gpu_check(tags=None):
             chk.update({"ok": True, "model": m, "vram_needed_mb": round(need),
                         "reason": (f"GPU disponible : {g['util']:.0f} %, {_mo(free)} Mo libres"
                                    + (f" (besoin {_mo(need)} Mo)" if need else f" ({m} déjà chargé)")
-                                   + (f" ; VRAM insuffisante pour {MODEL}, modèle de repli" if m != MODEL and MODEL in tags else ""))})
+                                   + (f" ; VRAM insuffisante pour {wanted[0]}, modèle de repli" if m != wanted[0] and wanted[0] in tags else ""))})
             return chk
     need = _vram_need(cands[-1], tags)
     chk.update({"vram_needed_mb": round(need),
