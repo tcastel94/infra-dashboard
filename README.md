@@ -224,3 +224,29 @@ Constat de départ : 17 entrées de menu, sept listes de problèmes qui se recou
 
 ### Retiré
 - L'ancienne vue d'ensemble (notes en anneaux, 8 KPI, cartes machines à anneaux, 30 événements bruts) et la cloche d'alertes de l'en-tête : le centre d'alertes reste dans Notes & axes, la pastille « à faire » et le badge du menu les remplacent.
+
+## Opérateur de nuit — phase 1 : veille déterministe (2026-11-17)
+
+Première brique de l'« opérateur de nuit » (IA locale qui résume la nuit et prépare le rapport du matin). Principe non négociable : **l'IA ne détecte rien, elle interprète**. Cette phase complète donc la détection par des règles à seuils fixes, sans IA. Module `infradash/watch.py`, boucle `watch` toutes les 60 s ; chaque constat rejoint les diagnostics, donc le centre d'alertes, la file « À faire » et le journal.
+
+| Règle | Condition | Niveau | Clé d'alerte |
+|---|---|---|---|
+| SMART santé | `smartctl -H` répond FAILED | critique | `smart:<disque>` |
+| SMART compteur critique | secteurs réalloués (5), non corrigibles (187, 198), en attente (197), erreurs d'intégrité NVMe : **hausse** depuis le relevé précédent | critique, visible 7 j | `smart:<disque>` |
+| SMART en attente | attributs 197 ou 198 > 0, même stables | attention | `smart:<disque>` |
+| SMART CRC | attribut 199 en hausse (câble ou connecteur SATA) | attention, visible 7 j | `smart:<disque>` |
+| SMART usure NVMe | « Percentage Used » ≥ 90 % | attention | `smart:<disque>` |
+| Hausse de température | disque ≥ 40 °C et +6 °C ou plus en 1 h (25 min d'historique au moins) | attention | `disk-temp-rise:<disque>` |
+| Boucle de redémarrage | même conteneur : 3 arrêts/redémarrages ou plus en 30 min, hors épisode collectif (5 conteneurs en moins de 5 min : reboot, auto-update) | critique, visible 1 h | `container:<nom>:restarting` |
+| Home Assistant | VM arrêtée (`virsh list`), ou 2 sondes ratées de suite sur `/manifest.json` (sans jeton) | critique | `home-assistant` |
+
+- **Relevé SMART** toutes les 6 h par SSH (`smartctl -n standby -i -H -A`, lecture seule) : un disque en veille n'est **pas réveillé** et garde son dernier relevé. Historique dans `data/smart-hist.json` ; un disque remplacé (numéro de série différent) repart d'une base neuve. NAS injoignable : nouvel essai 15 min plus tard, le dernier relevé reste affiché avec sa date (jamais de faux « corrigé »).
+- **Conteneurs en cours de retrait** (`RETIRED_CONTAINERS` dans `infradash/config.py` : `nexus*`, `n8n`) : plus de diagnostic ni d'alerte sur leur état ; ils restent visibles dans l'inventaire.
+- **Instantané quotidien** à 06:45 (`INFRADASH_NIGHT_AT`, avant l'auto-update de 07:00) dans `data/night/snap-AAAA-MM-JJ.json`, 14 jours gardés : conteneurs (image, identifiant) et occupation de l'array, du cache et de l'image Docker. `watch.diff_snapshots()` en tire le « depuis hier » du futur rapport du matin : conteneurs ajoutés, supprimés, recréés (image mise à jour), tag changé, écart d'espace.
+- Les seuils sont des constantes en tête de `infradash/watch.py`. Variable : `INFRADASH_HA_URL`.
+
+Test de non-régression (aucune machine contactée, 35 cas) :
+
+```bash
+python3 -I tools/test-watch.py
+```

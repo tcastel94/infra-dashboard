@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from infradash import (actions, ai, alerts, architect, chat, claw, egress, forecast, homelab, journal, lan, logs_ai, model, nas, netscan,  # noqa: E402
-                       network, ports, remedy, scores, todo, vm, vulns)
+                       network, ports, remedy, scores, todo, vm, vulns, watch)
 from infradash.config import ALLOWED_NETS, LISTEN_HOST, LISTEN_PORT, STATIC_DIR  # noqa: E402
 from infradash.runner import loop  # noqa: E402
 from infradash.state import STATE  # noqa: E402
@@ -100,6 +100,7 @@ def start_collectors():
     loop("scores", 60, scores.run, initial_delay=60)
     loop("alerts", 30, alerts.run, initial_delay=70)
     loop("todo", 30, todo.run, initial_delay=80)          # file « À faire » de l'accueil (alertes + axes + plan + architecte)
+    loop("watch", 60, watch.run, initial_delay=45)        # veille : SMART, températures, boucles, Home Assistant (voir infradash/watch.py)
     loop("journal", 60, journal.run, initial_delay=14)    # résumé du journal sur 24 h
     if not os.environ.get("INFRADASH_STAGING"):  # une instance de test n'écrit pas dans VictoriaMetrics et ne sollicite pas le GPU
         loop("vm.push", 15, vm.push, initial_delay=30)
