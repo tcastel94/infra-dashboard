@@ -227,6 +227,11 @@ class Handler(BaseHTTPRequestHandler):
                 day = parse_qs(u.query).get("date", [None])[0]
                 return self._send(200, json.dumps({"report": night.public(night.load(day)), "dates": night.dates(), "live": night.live(), "build": BUILD},
                                                   default=str, ensure_ascii=False), extra={"Cache-Control": "no-store"})
+            if p == "/api/night/dossier":   # dossier d'escalade en Markdown (sans appel à l'IA ; POST pour y joindre ses hypothèses)
+                md = night.dossier_for(parse_qs(u.query).get("date", [None])[0])
+                if md is None:
+                    return self._send(404, '{"error":"aucun rapport"}')
+                return self._send(200, md, "text/markdown; charset=utf-8", {"Cache-Control": "no-store"})
             if p == "/api/health":
                 return self._send(200, json.dumps({"ok": True, "uptime": time.time() - STARTED}))
             if p in ("/", "/index.html"):
@@ -303,6 +308,9 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/remedy/run":
                 return self._send(200, json.dumps(remedy.execute(str(body.get("plan_id") or "")[:20], str(body.get("fingerprint") or "")[:40],
                                                                  body.get("pin"), self.client_address[0]), default=str, ensure_ascii=False))
+            if p == "/api/night/dossier":   # idem, en demandant à l'IA locale les hypothèses examinées (une seule fois par rapport)
+                md = night.dossier_for(str(body.get("date") or "")[:10] or None, with_hypotheses=bool(body.get("hypotheses", True)))
+                return self._send(200, json.dumps({"ok": md is not None, "markdown": md}, ensure_ascii=False))
             if p == "/api/night/run":   # régénère le rapport du jour (5 min minimum entre deux demandes)
                 return self._send(200, json.dumps(night.run_now(), default=str, ensure_ascii=False))
             if p == "/api/todo/set":   # fait / plus tard / ignoré / rouvrir sur un item de la file « À faire »

@@ -347,3 +347,33 @@ curl -fsS -X POST -H 'X-InfraDash: 1' http://127.0.0.1:7070/api/night/run | pyth
 
 ### Accueil
 Le rapport du matin s'affiche en tête de la carte « Depuis hier » (état, résumé, 3 incidents au plus avec l'action, changements, lien vers le détail) ; le résumé du journal passe de 7 à 4 lignes en dessous. Aucune carte ajoutée.
+
+## Opérateur de nuit — phase 5 : dossier d'escalade et remédiation proposée (2026-11-22)
+
+### Remédiation : proposition uniquement (`night.proposals`)
+- **Rien n'est exécuté.** Le dashboard affiche la commande exacte avec un bouton « Copier » ; c'est toi qui la lances sur la machine indiquée. La grammaire de `remedy.py` n'est pas modifiée.
+- Les propositions ne viennent **pas** du texte libre de l'IA : elles sont déduites des faits par des règles, et chaque commande doit correspondre à l'un des trois gabarits de `ALLOWED_CMDS` — `docker logs --tail 100 <conteneur>`, `docker restart <conteneur>`, `/usr/local/sbin/mover start` — sans rien de la liste noire `FORBIDDEN` (arrêt de l'array, suppression de données, `prune`, réseau).
+
+| Fait constaté | Proposition |
+|---|---|
+| Conteneur en boucle de redémarrage, resté arrêté ou resté unhealthy | lire ses 100 dernières lignes de log, puis `docker restart` |
+| Cache NVMe presque plein | `/usr/local/sbin/mover start` (avec un avertissement si un contrôle de parité tourne) |
+| Compteur SMART en défaut | relancer la lecture SMART (bouton du dashboard, lecture seule) |
+| Appareil inconnu sur le réseau | relancer le scan du réseau local (bouton du dashboard) |
+
+- Jamais de commande sur un nom que la supervision ne connaît pas (le conteneur doit exister dans l'inventaire), ni sur un conteneur en cours de retrait, ni pour un fait revenu à la normale. Quatre propositions au plus, chacune avec sa vérification et son risque.
+
+### Dossier d'escalade (`night.dossier`)
+Schéma niveau 1 → niveau 2 : l'IA locale traite le courant ; quand elle ne trouve pas de cause (`escalade`), ou à la demande, le dashboard assemble un **dossier Markdown autonome à coller tel quel dans une IA plus forte**. Dix sections : synthèse, incidents, chronologie de tous les faits, mesures au moment du rapport, extraits de logs, hypothèses déjà examinées, remédiations proposées, changements, contexte de l'infra, questions posées.
+- **Mesures** figées à la génération du rapport (CPU, RAM, cache, disques les plus chauds, état des disques, parité, onduleur, conteneurs, SMART, Home Assistant, sauvegardes).
+- **Extraits de logs** : erreurs distinctes sur 24 h des conteneurs encore en panne (3 au plus, 8 lignes chacun), par la requête fixe `erreurs` du catalogue de `logs_ai.py` (Loki) ; relevés une fois par rapport.
+- **Hypothèses écartées par les mesures**, sans IA (`ruled_out`) : coupure de courant (onduleur ONLINE), disque en défaut (tous DISK_OK), dégradation matérielle (aucun compteur SMART en hausse), contrôle de parité, clawhost arrêté. S'y ajoutent, sur demande, cinq hypothèses de l'IA locale (écartée / non écartée, faits cités), soumises à la même règle : aucun nombre absent des faits.
+- Mots de passe, jetons et clés masqués partout (`util.redact`).
+
+Accès : sur l'accueil, carte « Depuis hier » → lien « dossier d'escalade » (s'ouvre dans un onglet) ou bouton **« Copier le dossier »** (y joint les hypothèses de l'IA, ~20 s) ; sur la vue iPad, en bas du détail.
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/night/dossier > ~/dossier-incident.md
+```
+
+API : `GET /api/night/dossier[?date=AAAA-MM-JJ]` (Markdown, sans appel à l'IA), `POST /api/night/dossier {"date"?, "hypotheses": true}` (en-tête `X-InfraDash: 1`, renvoie `{"ok", "markdown"}`).

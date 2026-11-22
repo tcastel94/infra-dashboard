@@ -67,6 +67,8 @@
   #detail .inc p { font-size: 2vw; line-height: 1.35; color: #c7c7cc; margin-top: .5vh; }
   #detail .inc p i { font-style: normal; color: #98989f; }
   #detail .inc small { display: block; font-size: 1.6vw; color: #636366; margin-top: .9vh; }
+  #detail code { font-family: Menlo, Consolas, monospace; font-size: .92em; color: #f5f5f7; background: #000; border-radius: .5vw; padding: .2vh .6vw; }
+  #detail a { color: #4A9EFF; text-decoration: none; }
   #detail li { font-size: 2vw; line-height: 1.4; color: #c7c7cc; margin-left: 2.4vw; }
   #fermer { position: fixed; top: 4vh; right: 3.4vw; }
   @media (orientation: portrait) {
@@ -165,12 +167,26 @@
       for (j = 0; j < src.length && j < 4; j++) box.appendChild(el("small", "", src[j]));
       c.appendChild(box);
     }
+    if (rep.proposals && rep.proposals.length) {      /* propositions : affichées, jamais exécutées */
+      c.appendChild(el("h2", "", "Actions proposées (rien n'est exécuté)"));
+      for (i = 0; i < rep.proposals.length; i++) {
+        var pr = rep.proposals[i];
+        box = el("div", "inc");
+        box.appendChild(el("b", "", pr.title));
+        for (j = 0; j < pr.steps.length; j++) { p = el("p"); p.appendChild(el("i", "", pr.steps[j].label + " : ")); p.appendChild(el("code", "", pr.steps[j].cmd)); box.appendChild(p); }
+        box.appendChild(el("small", "", pr.check));
+        box.appendChild(el("small", "", "Risque : " + pr.risk));
+        c.appendChild(box);
+      }
+    }
     if (rep.changes && rep.changes.length) {
       c.appendChild(el("h2", "", rep.changes_label || "Depuis hier"));
       var ul = el("ul");
       for (i = 0; i < rep.changes.length; i++) ul.appendChild(el("li", "", rep.changes[i]));
       c.appendChild(ul);
     }
+    var a = el("a", "", "Dossier d'escalade (Markdown) →"); a.href = "/api/night/dossier?date=" + encodeURIComponent(rep.date); a.target = "_blank";
+    p = el("h2"); p.appendChild(a); c.appendChild(p);
     $("detail").style.display = "block";
     $("detail").scrollTop = 0;
   }

@@ -150,4 +150,31 @@ check("Vue iPad : 10 lignes au plus avec l'état et le résumé, incidents info 
 w0, w1 = night.window(T0)
 check("Fenêtre du rapport : depuis 22:00 la veille", night._hm(w0) == "22:00" and 0 < w1 - w0 <= 86400)
 
+# ----------------------------------------------------------------------------------------------- phase 5 : remédiation et escalade
+PF = night.number_facts([{"t0": T0, "t1": T0, "level": "crit", "host": "nas", "txt": "binhex-sonarr redémarre en boucle — 3 arrêts ou redémarrages entre 02:10 et 02:40"},
+                         {"t0": T0, "t1": T0, "level": "warn", "host": "nas", "txt": "Cache NVMe à 97 % — le mover ne tourne qu'à 04:00"},
+                         {"t0": T0, "t1": T0, "level": "crit", "host": "nas", "txt": "evil;rm -rf / redémarre en boucle"},
+                         {"t0": T0, "t1": T0, "level": "crit", "host": "nas", "txt": "fantome redémarre en boucle"},
+                         {"t0": T0, "t1": T0, "level": "crit", "host": "nas", "txt": "nexus-db redémarre en boucle"},
+                         {"t0": T0, "t1": T0, "level": "crit", "host": "nas", "txt": "6 conteneurs arrêtés à 07:02, tous revenus en ligne à 07:07 — radarr", "resolu": True}])
+PI = [{"gravite": "critique", "faits": [f["id"] for f in PF], "titre": "x", "cause_probable": "", "action": "", "confiance": "faible"}]
+KN = {"binhex-sonarr": "nas", "radarr": "nas", "nexus-db": "nas"}
+pr = night.proposals(PI, PF, KN)
+cmds = [s["cmd"] for p in pr for s in p["steps"]]
+check("Remédiation : logs puis redémarrage du conteneur en boucle, et mover pour le cache",
+      cmds == ["docker logs --tail 100 binhex-sonarr", "docker restart binhex-sonarr", "/usr/local/sbin/mover start"])
+check("Remédiation : rien pour un conteneur inconnu, retiré, revenu à la normale ou au nom piégé", len(pr) == 2 and all(night.safe_cmd(c) for c in cmds))
+check("Remédiation : incident « info » = aucune proposition", night.proposals([dict(PI[0], gravite="info")], PF, KN) == [])
+for bad in ("docker restart a; rm -rf /", "docker system prune -af", "docker restart $(cat /etc/passwd)", "docker rm -f sonarr", "mover stop", "docker restart a b"):
+    assert not night.safe_cmd(bad), bad
+check("Liste blanche : tout ce qui sort des trois gabarits est refusé", night.safe_cmd("docker restart binhex-sonarr") and night.safe_cmd("/usr/local/sbin/mover start"))
+REP = dict(night.validate({"incidents": [inc()], "escalade": False, "resume": "Un incident."}, FACTS), date="2027-01-15", t=T1, t0=T0, t1=T1, facts=FACTS, model="m",
+           changes=["1 nouveau(x) conteneur(s) : a"], changes_label="Depuis hier", proposals=pr)
+md = night.dossier(REP, logs=[{"container": "sonarr", "lines": ["×14 database is locked | secret"]}], ctx=["Onduleur : ONLINE, batterie 100 %", "clawhost : joignable"])
+check("Dossier : toutes les sections, tableau des faits, logs, remédiation",
+      all(x in md for x in ("# Dossier d'incident", "## 3. Chronologie des faits", "| F1 |", "database is locked", "`docker restart binhex-sonarr`", "## 10. Ce qui est demandé")))
+check("Dossier : hypothèses écartées par les mesures", "Écartée par les mesures** — Coupure de courant en cours" in md)
+check("Dossier : une barre verticale dans un texte ne casse pas le tableau", "secret" in md and night.dossier(dict(REP, facts=[dict(FACTS[0], txt="a | b")]), logs=[], ctx=[]).count("a \\| b") == 1)
+check("Dossier : mesures écartantes absentes = rien d'affirmé", "Écartée par les mesures" not in night.dossier(REP, logs=[], ctx=["Onduleur : ONBATT"]))
+
 print(f"\n{N[0]} tests passés.")
