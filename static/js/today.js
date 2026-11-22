@@ -131,11 +131,22 @@
     TD.topo.setData(S.topology);
   }
   const lvlDot = (l) => (l === "crit" ? "crit" : l === "warn" ? "warn" : l === "ok" ? "ok" : "");
+  /* Rapport du matin (derived.night, infradash/night.py) : état, résumé, incidents avec cause et action, changements depuis la veille. */
+  function nightHTML(nr) {
+    if (!nr) return "";
+    const lvl = { vert: "ok", orange: "warn", rouge: "crit" }[nr.etat] || "", g = { critique: "crit", attention: "warn" };
+    const cut = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
+    const inc = (nr.incidents || []).filter((i) => i.gravite !== "info").slice(0, 3).map((i) => `<div class="td-ev"><time></time><span class="dot ${g[i.gravite] || ""}"></span><div>${esc(i.titre)}<small>${
+      esc(cut(i.action && !/^aucune$/i.test(i.action) ? "À faire : " + i.action : (i.cause_probable || ""), 120))}</small></div></div>`).join("");
+    const chg = (nr.changes || []).length ? `<div class="td-ev"><time></time><span class="dot"></span><div>${esc(nr.changes_label || "Depuis hier")}<small>${esc(nr.changes.join(" · "))}</small></div></div>` : "";
+    return `<div class="td-ev"><time>${fmtTime(nr.t)}</time><span class="dot ${lvl}"></span><div><b>Rapport du matin</b> — ${esc(nr.resume || "")}<small>${
+      nr.ia ? "rédigé par l'IA locale, relu par le dashboard" : "sans IA : " + esc(nr.raison || "alertes brutes")}${nr.escalade ? " · escalade conseillée" : ""} · <a href="/kiosk#detail">détail</a></small></div></div>${inc}${chg}`;
+  }
   function renderDigest() {
     const dg = D().digest, el = $("#td-digest");
     if (!dg) { setHTML(el, '<div class="empty">Calcul en cours…</div>'); return; }
-    const lines = (dg.lines || []).slice(0, 7);
-    let html = lines.map((l) => `<div class="td-ev"><time>${l.kind === "repeat" ? "×" + l.n : fmtTime(l.t)}</time><span class="dot ${lvlDot(l.level)}"></span><div>${esc(l.title)}${l.detail ? `<small>${esc(l.detail)}</small>` : ""}</div></div>`).join("");
+    const nr = D().night, lines = (dg.lines || []).slice(0, nr ? 4 : 7);
+    let html = nightHTML(nr) + lines.map((l) => `<div class="td-ev"><time>${l.kind === "repeat" ? "×" + l.n : fmtTime(l.t)}</time><span class="dot ${lvlDot(l.level)}"></span><div>${esc(l.title)}${l.detail ? `<small>${esc(l.detail)}</small>` : ""}</div></div>`).join("");
     if (dg.n_noise) html += `<div class="td-ev"><time>${nf0.format(dg.n_noise)} ×</time><span class="dot"></span><div>Bruit replié<small>${esc((dg.noise || []).map((x) => `${x.n} ${x.label}`).join(" · "))}</small></div></div>`;
     setHTML(el, (html || '<div class="empty">Rien depuis hier</div>') + '<div class="td-more"><a href="#journal">Tout le journal →</a></div>');
     $("#td-digest-sub").textContent = `${nf0.format(dg.n_events || 0)} événements · ${lines.length} ligne${lines.length > 1 ? "s" : ""}`;

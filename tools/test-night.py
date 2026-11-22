@@ -123,4 +123,31 @@ i3 = next(i for i in v["incidents"] if i["faits"] == ["F3"])
 check("Relecture : une cause qui redit le constat devient « cause inconnue »", i3["cause_probable"] == "cause inconnue" and i3["confiance"] == "faible" and v["escalade"])
 check("Nombres : un chiffre dans un nom (disk4) n'autorise pas « 4 »", "4" not in night.numbers("disk4 : DISK_DSBL sur sda1"))
 
+# ----------------------------------------------------------------------------------------------- ajouts de la phase 4
+R = [ev(600 + i, "crit", f"c{i} : running → exited") for i in range(6)] + [ev(900 + i, "ok", f"c{i} : exited → running") for i in range(6)]
+R += [ev(620 + i, "crit", f"Nouvelle alerte : c{i} : unhealthy", "", "alerte") for i in range(3)]
+Q = night.qualify(R, T0, T1)
+check("Retour à la normale : arrêts + retours = un seul fait « tous revenus », niveau attention, alertes redondantes écartées",
+      len(Q) == 1 and "6 conteneurs arrêtés" in Q[0]["txt"] and "tous revenus en ligne" in Q[0]["txt"] and Q[0]["level"] == "attention" and Q[0]["resolu"])
+Q = night.qualify(R[:6] + R[7:12], T0, T1)                 # c0 ne revient pas
+q0 = next(f for f in Q if "conteneurs arrêtés" in f["txt"])
+check("Retour partiel : reste critique et nomme ce qui est toujours en panne", q0["level"] == "critique" and "toujours en panne : c0" in q0["txt"])
+Q = night.qualify([ev(10, "crit", "frigate : running → exited"), ev(20, "crit", "frigate : exited → created"), ev(30, "ok", "frigate : created → running")], T0, T1)
+check("État intermédiaire d'un redémarrage non compté comme une panne", len(Q) == 1 and Q[0]["level"] == "attention")
+FR = [dict(FACTS[1])]                                      # un seul fait, de niveau attention
+v = night.validate({"incidents": [inc(faits=["F2"], gravite="critique")], "escalade": False, "resume": "x"}, FR)
+check("Relecture : l'IA ne peut pas classer critique un incident sans fait critique", v["incidents"][0]["gravite"] == "attention" and v["etat"] == "orange"
+      and v["controle"]["gravites_recalees"] == 1)
+D = {"from": T0 - 86400, "to": T0, "added": ["a"], "removed": [], "recreated": ["b", "c"], "image_changed": [{"name": "d", "from": "x:1", "to": "x:2"}],
+     "space": [{"name": "cache", "delta": 63e9, "pct": 57.1, "pct_before": 50.7}, {"name": "docker", "delta": 2e8, "pct": 38.8, "pct_before": 38.8}]}
+cl = night.changes_lines(D)
+check("Depuis hier : phrases courtes, petits écarts d'espace ignorés", cl == ["1 nouveau(x) conteneur(s) : a", "3 conteneur(s) mis à jour ou recréé(s) : b, c, d",
+                                                                              "Espace disque : Cache +63 Go (57,1 %)"])
+check("Depuis hier : sans instantané de la veille, rien n'est affirmé", night.changes_lines(None) == [] and night.changes_lines({"from": None}) == [])
+rep = {"incidents": [{"gravite": "critique", "titre": f"i{k}"} for k in range(7)] + [{"gravite": "info", "titre": "routine"}], "changes": ["x"] * 5, "todo_now": 9}
+kl = night.kiosk_lines(rep)
+check("Vue iPad : 10 lignes au plus avec l'état et le résumé, incidents info masqués", len(kl) + 2 <= 10 and all(l["txt"] != "routine" for l in kl))
+w0, w1 = night.window(T0)
+check("Fenêtre du rapport : depuis 22:00 la veille", night._hm(w0) == "22:00" and 0 < w1 - w0 <= 86400)
+
 print(f"\n{N[0]} tests passés.")

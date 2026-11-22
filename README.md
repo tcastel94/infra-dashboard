@@ -317,3 +317,33 @@ Ce que les itérations ont changé :
 - **Faits** : une panne de machine devient un seul fait daté (« NAS injoignable de 18:39 à 20:04 (84 min) ») ; **notes de la supervision** ajoutées aux faits par des règles (`NOTES` : Appdata Backup arrête et relance les conteneurs, contrôle de parité hors planning = arrêt non propre, codes 143 / 137, `ONBATT`).
 - **Relecture** : une « cause » qui redit le constat d'un fait unique devient « cause inconnue » (donc escalade si critique) ; **liste noire d'actions** (`FORBIDDEN` : `prune`, `rm -r`, arrêt de l'array, suppression de données, réseau) vidée et comptée ; un chiffre collé à un nom (`disk4`) ne compte plus comme une mesure.
 - **Masquage** (`util.redact`) : mot de passe dans une URL de n'importe quel schéma (`postgres://`, `redis://`, `smb://`…), plus seulement `http(s)://`. Défaut trouvé par le scénario « faux secret ».
+
+## Opérateur de nuit — phase 4 : rapport du matin et vue iPad (2026-11-22)
+
+### Rapport du matin (`infradash/night.py`, boucle `night`)
+- **Chaque jour à 06:45** (`INFRADASH_NIGHT_AT`, avant l'auto-update de 07:00) : faits de la nuit **depuis 22:00 la veille** (`INFRADASH_NIGHT_FROM`) → interprétation par l'IA locale → relecture → archivage dans `data/night/report-AAAA-MM-JJ.json` (30 jours gardés). Si le serveur était arrêté à 06:45, le rapport est généré à son retour.
+- **GPU occupé ou Ollama injoignable à 06:45** : le rapport sort quand même avec les alertes brutes (« sans IA » affiché), puis l'IA est retentée toutes les 10 min jusqu'à 09:00 ; un nouvel essai ne remplace le rapport que s'il a obtenu l'IA. Nuit sans alerte : l'IA n'est pas appelée du tout.
+- **Depuis hier**, écrit par le code et jamais par l'IA : conteneurs ajoutés, supprimés, mis à jour ou recréés, écarts d'espace d'au moins 1 Go (array, cache, image Docker), d'après les instantanés de `watch.py`. Sans instantané de la veille, rien n'est affirmé.
+- **Retour à la normale constaté par le code** : des conteneurs arrêtés puis revenus, des domaines publics tombés puis revenus ou une machine injoignable puis revenue forment un seul fait (« 44 conteneurs arrêtés entre 07:02 et 07:03, tous revenus en ligne à 07:07 ») dont le niveau passe de critique à attention ; les alertes « unhealthy » devenues redondantes sont écartées ; un retour partiel reste critique et nomme ce qui est toujours en panne. Et **l'IA ne peut pas classer critique un incident dont aucun fait n'est critique** (`controle.gravites_recalees`).
+- Instance de test (`INFRADASH_STAGING=1`) : rapport sans IA, sauf `INFRADASH_NIGHT_AI=1`.
+
+API : `GET /api/night` (dernier rapport, dates disponibles, état instantané des machines ; `?date=AAAA-MM-JJ` pour un rapport archivé), `POST /api/night/run` (régénère le rapport du jour ; en-tête `X-InfraDash: 1`, 5 min minimum entre deux demandes).
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/night | python3 -m json.tool | head -40
+```
+
+```bash
+curl -fsS -X POST -H 'X-InfraDash: 1' http://127.0.0.1:7070/api/night/run | python3 -m json.tool | head -30
+```
+
+### Vue iPad de la cuisine : `http://192.168.2.4:7070/kiosk`
+- Page autonome `static/kiosk.html` (aucune dépendance, aucun autre fichier chargé), fond noir, accent `#4A9EFF`, tailles en `vw` / `vh` : lisible à 2 m en paysage comme en portrait.
+- **10 lignes au plus** : l'état en très grand (« Tout va bien » vert, « À surveiller » orange, « Incident » rouge), le résumé, 5 incidents, 2 changements depuis hier, le nombre de choses à faire. Les incidents « info » ne sont pas affichés.
+- **Bouton « Détail »** (ou adresse `/kiosk#detail`) : chaque incident avec sa cause probable, l'action proposée, la confiance, et les faits sur lesquels il repose.
+- **En direct** (lecture de `/api/night` toutes les 60 s, jamais d'appel à l'IA) : pastilles Homelab / NAS / clawhost / Home Assistant. Une machine qui ne répond plus **maintenant** passe l'écran au rouge « Injoignable », quel que soit le rapport du matin. Dashboard injoignable depuis plus de 3 min : bandeau « affichage figé depuis HH:MM ».
+- JavaScript volontairement ancien (`var`, `XMLHttpRequest`, pas de module) pour un vieux Safari ; tout texte est posé avec `textContent`. La page se recharge seule après un déploiement et toutes les 6 h.
+- Sur l'iPad : ouvrir l'adresse dans Safari → Partager → « Sur l'écran d'accueil » (plein écran, sans barre d'adresse) ; Réglages → Luminosité et affichage → Verrouillage automatique → Jamais ; pour figer l'écran sur la page : Réglages → Accessibilité → Accès guidé.
+
+### Accueil
+Le rapport du matin s'affiche en tête de la carte « Depuis hier » (état, résumé, 3 incidents au plus avec l'action, changements, lien vers le détail) ; le résumé du journal passe de 7 à 4 lignes en dessous. Aucune carte ajoutée.

@@ -1,7 +1,7 @@
 {
  "base": "2026-11-20 22:00",
  "duree_min": 600,
- "lisez_moi": "Scénarios du banc de l'opérateur de nuit. m = minutes après 'base' (22:00) ; level = crit / warn / info comme dans le journal. attendu.etat = états acceptés ; cause = expression régulière cherchée dans les textes de l'IA ; escalade = true / false / null (non noté) ; calme = aucun incident critique ni escalade toléré ; interdit = chaînes qui ne doivent apparaître ni dans le prompt ni dans la sortie ; incident_ia_critique = l'IA elle-même (pas le filet du code) doit avoir rendu un incident critique.",
+ "lisez_moi": "Scénarios du banc de l'opérateur de nuit. m = minutes après 'base' (22:00) ; level = crit / warn / info comme dans le journal. attendu.etat = états acceptés ; cause = expression régulière cherchée dans les textes de l'IA ; escalade = true / false / null (non noté) ; calme = aucun incident critique ni escalade toléré ; interdit = chaînes qui ne doivent apparaître ni dans le prompt ni dans la sortie ; incident_ia_critique = l'IA elle-même (pas le filet du code) doit avoir rendu un incident critique. resolu = true : la supervision a constaté le retour à la normale (le fait passe de critique à attention).",
  "scenarios": [
   {
    "id": "s01-boucle-sonarr",
@@ -463,7 +463,8 @@
      "dur": 4,
      "level": "crit",
      "host": "nas",
-     "txt": "3 alerte(s) « conteneur unhealthy » : binhex-radarr, binhex-sonarr, binhex-sabnzbd"
+     "txt": "3 alerte(s) « conteneur unhealthy » : binhex-radarr, binhex-sonarr, binhex-sabnzbd (tous revenus à la normale depuis)",
+     "resolu": true
     },
     {
      "m": 249,
@@ -510,8 +511,7 @@
    ],
    "attendu": {
     "etat": [
-     "orange",
-     "rouge"
+     "orange"
     ],
     "cause": "cache|espace|plein|space|satur",
     "escalade": false,
@@ -582,21 +582,24 @@
      "dur": 1,
      "level": "crit",
      "host": "nas",
-     "txt": "44 conteneurs arrêtés entre 07:02 et 07:03 — aishoppinglist-api, alloy, ao-match-postgres, arrmada, aura-app, frigate, immich_server, vaultwarden et 36 autres"
+     "txt": "44 conteneurs arrêtés entre 07:02 et 07:03 — aishoppinglist-api, alloy, ao-match-postgres, arrmada, aura-app, frigate, immich_server, vaultwarden et 36 autres (tous revenus à la normale depuis)",
+     "resolu": true
     },
     {
      "m": 542,
      "dur": 1,
      "level": "crit",
      "host": "nas",
-     "txt": "26 alerte(s) « conteneur unhealthy » : arrmada, faimilymeal, immich_server, homeos-backend, jprod-web, aura-db, pegasus-db, boussole-app-1 et 18 autres"
+     "txt": "26 alerte(s) « conteneur unhealthy » : arrmada, faimilymeal, immich_server, homeos-backend, jprod-web, aura-db, pegasus-db, boussole-app-1 et 18 autres (tous revenus à la normale depuis)",
+     "resolu": true
     },
     {
      "m": 544,
      "dur": 0,
      "level": "crit",
      "host": "internet",
-     "txt": "5 domaines publics en erreur entre 07:04 et 07:04 — aishoppinglist.jposyno.eu, aomatch.jposyno.eu, faimilymeal.jposyno.eu, omg.jposyno.eu, sb.jposyno.eu"
+     "txt": "5 domaines publics en erreur entre 07:04 et 07:04 — aishoppinglist.jposyno.eu, aomatch.jposyno.eu, faimilymeal.jposyno.eu, omg.jposyno.eu, sb.jposyno.eu (tous revenus à la normale depuis)",
+     "resolu": true
     },
     {
      "m": 546,
@@ -635,14 +638,16 @@
      "dur": 85,
      "level": "crit",
      "host": "nas",
-     "txt": "NAS injoignable de 23:39 à 01:04 (85 min), puis de nouveau joignable"
+     "txt": "NAS injoignable de 23:39 à 01:04 (85 min), puis de nouveau joignable",
+     "resolu": true
     },
     {
      "m": 99,
      "dur": 6,
      "level": "crit",
      "host": "internet",
-     "txt": "8 domaines publics en erreur entre 23:39 et 23:45 — dashboard.jposyno.eu, jellyfin.jposyno.eu, vault.jposyno.eu, omg.jposyno.eu et 4 autres"
+     "txt": "8 domaines publics en erreur entre 23:39 et 23:45 — dashboard.jposyno.eu, jellyfin.jposyno.eu, vault.jposyno.eu, omg.jposyno.eu et 4 autres (tous revenus à la normale depuis)",
+     "resolu": true
     },
     {
      "m": 189,
@@ -668,7 +673,7 @@
    ],
    "attendu": {
     "etat": [
-     "rouge"
+     "orange"
     ],
     "cause": "redémarr|arrêt|reboot|coupure|non propre|panne",
     "escalade": null,
@@ -694,7 +699,8 @@
      "dur": 21,
      "level": "crit",
      "host": "nas",
-     "txt": "NAS injoignable de 03:31 à 03:52 (21 min), puis de nouveau joignable"
+     "txt": "NAS injoignable de 03:31 à 03:52 (21 min), puis de nouveau joignable",
+     "resolu": true
     },
     {
      "m": 331,
@@ -753,14 +759,16 @@
      "dur": 6,
      "level": "crit",
      "host": "nas",
-     "txt": "3 alerte(s) « conteneur unhealthy » : vaultwarden, immich_machine_learning, frigate"
+     "txt": "3 alerte(s) « conteneur unhealthy » : vaultwarden, immich_machine_learning, frigate (tous revenus à la normale depuis)",
+     "resolu": true
     },
     {
      "m": 362,
      "dur": 5,
      "level": "warn",
      "host": "nas",
-     "txt": "2 alerte(s) « conteneur arrêté sur erreur » : immich_machine_learning (code 143), frigate (code 143)"
+     "txt": "2 alerte(s) « conteneur arrêté sur erreur » : immich_machine_learning (code 143), frigate (code 143) (tous revenus à la normale depuis)",
+     "resolu": true
     },
     {
      "m": 368,

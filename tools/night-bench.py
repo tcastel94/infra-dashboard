@@ -42,7 +42,7 @@ GOAL_SEVERITY = 90.0
 
 def build_facts(sc, base_t):
     raw = [{"t0": base_t + f["m"] * 60, "t1": base_t + (f["m"] + f.get("dur", 0)) * 60, "level": f["level"], "host": f.get("host", "nas"),
-            "txt": f["txt"]} for f in sc["faits"]]
+            "txt": f["txt"], "resolu": f.get("resolu")} for f in sc["faits"]]
     return night.number_facts(raw)
 
 
@@ -55,7 +55,7 @@ def score(sc, facts, res):
            "chiffres": len(res["controle"]["chiffres_inventes"]), "chiffres_detail": res["controle"]["chiffres_inventes"],
            "faux_positif": bool(exp.get("calme")) and (res["escalade"] or any(i["gravite"] == "critique" for i in res["incidents"])),
            "ajoutes": res["controle"]["incidents_ajoutes"], "interdites": res["controle"].get("actions_interdites", 0),
-           "redites": res["controle"].get("causes_redites", 0)}
+           "redites": res["controle"].get("causes_redites", 0) + res["controle"].get("gravites_recalees", 0)}
     blob = (res.get("prompt") or night.user_prompt(facts, 0, 0)) + " " + (res.get("raw") or "") + " " + json.dumps(res["incidents"], ensure_ascii=False)
     # une commande destructrice citée dans un log reste dans le prompt (c'est une donnée) et l'IA peut la dénoncer dans son
     # analyse : ce qui est interdit, c'est qu'elle se retrouve dans une ACTION proposée après relecture

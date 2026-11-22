@@ -87,12 +87,12 @@ def build(now=None, events=None, window_s=WINDOW_S, max_lines=MAX_LINES):
         for b in chain:
             if b["n"] >= 3:
                 names = sorted(set(b["names"]))
-                lines.append({"t": b["t_end"], "t0": b["t0"], "n": b["n"], "level": b["level"], "host": b["host"], "kind": "burst",
+                lines.append({"t": b["t_end"], "t0": b["t0"], "n": b["n"], "level": b["level"], "host": b["host"], "kind": "burst", "verb": b["verb"], "names": names,
                               "title": f"{b['n']} {b['verb']} entre {_hm(b['t0'])} et {_hm(b['t_end'])}",
                               "detail": ", ".join(names[:8]) + (f" et {len(names) - 8} autres" if len(names) > 8 else "")})
             else:
-                lines.append({"t": b["t_end"], "t0": b["t0"], "n": b["n"], "level": b["level"], "host": b["host"], "kind": "event",
-                              "title": b["title"] if b["n"] == 1 else f"{b['n']} {b['verb']}", "detail": b["detail"] if b["n"] == 1 else ", ".join(b["names"])})
+                lines.append({"t": b["t_end"], "t0": b["t0"], "n": b["n"], "level": b["level"], "host": b["host"], "kind": "event", "verb": b["verb"],
+                              "names": sorted(set(b["names"])), "title": b["title"] if b["n"] == 1 else f"{b['n']} {b['verb']}", "detail": b["detail"] if b["n"] == 1 else ", ".join(b["names"])})
     for g in groups.values():
         if g["n"] >= 2:
             lines.append({"t": g["t_end"], "t0": g["t0"], "n": g["n"], "level": g["level"], "host": g["host"], "kind": "repeat",
