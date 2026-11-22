@@ -250,3 +250,37 @@ Test de non-régression (aucune machine contactée, 35 cas) :
 ```bash
 python3 -I tools/test-watch.py
 ```
+
+## Opérateur de nuit — phase 2 : interprétation par l'IA locale (2026-11-22)
+
+Module `infradash/night.py`. L'IA ne voit jamais le journal brut : elle reçoit des **faits qualifiés** et rend du JSON que le code relit avant tout affichage. Pas encore de page ni de route : la phase 4 branchera le rapport du matin dessus.
+
+| Étape | Fonction | Ce qu'elle fait |
+|---|---|---|
+| 1. Qualifier | `qualify(events, t0, t1, crons)` | Replie le journal d'une fenêtre en 30 faits au plus, numérotés F1…Fn : rafales de conteneurs, alertes regroupées (« 26 alertes conteneur unhealthy »), alertes qui battent (« ouverte 3 fois »), et les **tâches planifiées lourdes qui ont démarré dans la fenêtre** (crontab du NAS), pour que l'IA puisse relier un arrêt collectif à l'auto-update. Secrets masqués ici (`util.redact`). Déterministe. |
+| 2. Interpréter | `interpret(facts, t0, t1)` | **Aucun fait attention/critique → l'IA n'est pas appelée**, « nuit calme » écrit par le code (zéro incident inventé par construction). Sinon appel d'Ollama avec un schéma JSON où les identifiants de faits sont une énumération. Mêmes garde-fous GPU, même verrou et mêmes `num_ctx` / `keep_alive` que `ai.py`. |
+| 3. Relire | `validate(obj, facts)` | Identifiants vérifiés ; **tout nombre écrit par l'IA doit figurer dans les faits**, sinon le champ est vidé et l'écart compté (`controle.chiffres_inventes`) ; un fait critique oublié est rajouté (« ajouté par le dashboard ») ; état vert / orange / rouge recalculé par le code ; escalade forcée si un incident critique reste sans cause. |
+
+Sortie : `{etat, resume, incidents: [{titre, gravite, faits, cause_probable, action, confiance, source}], escalade, ia, raison, controle}`.
+
+**Mode dégradé** : Ollama injoignable, GPU occupé (Jellyfin), autre analyse en cours ou réponse inexploitable → `fallback()` rend les alertes brutes sans cause ni action, avec la raison dans `raison`. `interpret()` ne lève jamais d'exception.
+
+Modèle : `qwen3.5:9b`, puis `gemma4:e4b` si la VRAM manque (`INFRADASH_NIGHT_MODEL` pour forcer). Mesuré sur trois fenêtres réelles : 10 à 16 s par compte rendu, ~45 tokens/s, 1 500 à 2 200 tokens de prompt.
+
+Rejouer une fenêtre du journal réel, étape par étape (lecture seule) :
+
+```bash
+python3 -I tools/night-demo.py --from "2026-11-22 06:30" --to "2026-11-22 07:30"
+```
+
+Options : `--no-llm` (faits seulement), `--json`, `--model <nom>`, `--events <fichier>`, `--state-url <dashboard d'où lire la crontab>`.
+
+Tests sans machine ni IA (24 cas : regroupement, masquage, nuit calme, nombre inventé, fait critique oublié, mode dégradé) :
+
+```bash
+python3 -I tools/test-night.py
+```
+
+Petite évolution de `journal.py` : `build()` accepte une liste d'événements et une fenêtre ; les suppressions de conteneurs, les sondes muettes et les domaines « de nouveau en ligne » sont désormais regroupés en rafales (l'accueil en profite aussi).
+
+Limites connues, à traiter au banc de test (phase 3) : le contrôle des nombres accepte un chiffre qui figure dans un nom (`disk4` autorise « 4 ») ; un redémarrage du NAS n'est pas encore un fait explicite ; la sauvegarde Appdata, planifiée par son plugin et non par la crontab, n'apparaît pas comme tâche planifiée.
