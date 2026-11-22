@@ -577,8 +577,17 @@ def load(day=None):
         return None
 
 
+def _log(msg):
+    """Ligne horodatée dans le journal du serveur (logs/infradash.log), préfixée « nuit : » pour le grep."""
+    print(f"{datetime.now(TZ).strftime('%F %T')} nuit : {msg}", flush=True)
+
+
 def _store(rep):
     watch._atomic_write(_path(rep["date"]), rep)
+    c = rep.get("controle") or {}
+    _log(f"rapport {rep['date']} ({rep.get('trigger', '?')}) : état {rep['etat']}, {len(rep.get('facts') or [])} faits, {len(rep['incidents'])} incident(s), "
+         + (f"IA {rep.get('model')} en {(rep.get('stats') or {}).get('llm_s')} s" if rep.get("ia") else f"sans IA ({rep.get('raison')})")
+         + f", escalade {'oui' if rep.get('escalade') else 'non'}, corrigé par la relecture : {sum(v for v in c.values() if isinstance(v, int)) + len(c.get('chiffres_inventes') or [])}")
     for d in dates()[REPORT_KEEP:]:
         try:
             os.remove(_path(d))
@@ -654,6 +663,8 @@ def maybe_run():
         rep["trigger"] = "planifié"
         if cur is None or rep["ia"]:               # un nouvel essai ne remplace le rapport brut que s'il a obtenu l'IA
             _store(rep)
+        else:
+            _log(f"nouvel essai de l'IA sans succès ({rep.get('raison')}) : rapport brut conservé, prochain essai dans {AI_RETRY_S // 60} min jusqu'à {AI_RETRY_UNTIL}")
             if cur is None:
                 STATE.event("info" if rep["etat"] == "vert" else "warn" if rep["etat"] == "orange" else "crit", "homelab",
                             f"Rapport du matin : {rep['etat']}", rep["resume"], "night")
@@ -959,6 +970,7 @@ def dossier_for(day=None, with_hypotheses=False):
     if with_hypotheses and not rep.get("hypotheses"):
         rep["hypotheses"], rep["hypotheses_reason"] = hypotheses(rep)
         changed = True
+        _log(f"dossier d'escalade {rep['date']} : {len(rep['hypotheses'])} hypothèse(s) de l'IA" + (f" ({rep['hypotheses_reason']})" if rep["hypotheses_reason"] else ""))
     if changed:
         try:
             watch._atomic_write(_path(rep["date"]), rep)

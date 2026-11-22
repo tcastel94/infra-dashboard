@@ -98,6 +98,9 @@ infradash/vulns.py     vulnérabilités (+ cvss.py)    infradash/egress.py  flux
 infradash/scores.py    notes & axes                  infradash/alerts.py  centre d'alertes, notification Unraid
 infradash/forecast.py  prévisions                    infradash/ai.py      IA locale (Ollama)
 infradash/chat.py      assistant en langage naturel (corpus, recherche BM25, Ollama / Haiku)
+infradash/watch.py     veille : SMART, températures, boucles, Home Assistant, instantané quotidien
+infradash/night.py     opérateur de nuit : faits qualifiés, IA locale, rapport du matin, escalade, remédiation proposée
+tools/                 tests (test-watch.py, test-night.py), banc de l'IA (night-bench.py, bench/), démo (night-demo.py)
 static/                interface (HTML/CSS/JS, ECharts embarqué)
 data/                  journal d'événements persistant, verrou, socket SSH
 ```
@@ -377,3 +380,134 @@ curl -fsS http://127.0.0.1:7070/api/night/dossier > ~/dossier-incident.md
 ```
 
 API : `GET /api/night/dossier[?date=AAAA-MM-JJ]` (Markdown, sans appel à l'IA), `POST /api/night/dossier {"date"?, "hypotheses": true}` (en-tête `X-InfraDash: 1`, renvoie `{"ok", "markdown"}`).
+
+## Opérateur de nuit — exploitation (2026-11-22)
+
+Mode d'emploi de tout ce qui précède (phases 1 à 5). En une phrase : chaque matin à 06:45, le dashboard replie le journal de la nuit en faits, les fait interpréter par l'Ollama du NAS, relit la réponse, archive le rapport et l'affiche sur l'accueil et sur l'iPad (`/kiosk`).
+
+| Couche | Rôle | Où | IA ? |
+|---|---|---|---|
+| 1. Collecte | mesures, états, événements | collecteurs existants + `watch.py` (SMART, Home Assistant) | non |
+| 2. Détection | seuils, hausses, boucles, retour à la normale, faits qualifiés | `watch.py`, `model.py`, `night.qualify` | non |
+| 3. Interprétation | regrouper, expliquer, résumer, prioriser | `night.interpret` (Ollama) puis `night.validate` (relecture par le code) | oui, relue |
+
+### Mise en service (une fois)
+
+```bash
+cd ~/infra-dashboard && git merge --no-ff operateur-nuit
+```
+
+```bash
+python3 -I tools/test-watch.py && python3 -I tools/test-night.py
+```
+
+```bash
+kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
+```
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/health && curl -fsS http://127.0.0.1:7070/api/night | head -c 300
+```
+
+Rien d'autre à installer : pas de paquet, pas de base, pas de nouveau cron (la boucle `night` tourne dans le serveur). Le premier rapport arrive au prochain 06:45 ; le « depuis hier » demande deux instantanés, donc le surlendemain. Pour un premier rapport tout de suite :
+
+```bash
+curl -fsS -X POST -H 'X-InfraDash: 1' http://127.0.0.1:7070/api/night/run | head -c 400
+```
+
+Retour arrière : `cd ~/infra-dashboard && git revert -m 1 HEAD`, puis relancer le serveur comme ci-dessus. Les fichiers de `data/night/` et `data/smart-hist.json` peuvent rester, plus rien ne les lit.
+
+### Journaux : où regarder
+
+```bash
+grep -E ' (nuit|veille) : ' ~/infra-dashboard/logs/infradash.log | tail -20
+```
+
+Une ligne horodatée par rapport (`nuit : rapport 2026-11-23 (planifié) : état orange, 15 faits, 4 incident(s), IA qwen3.5:9b en 16.6 s, escalade non, corrigé par la relecture : 1`), par nouvel essai de l'IA, par dossier d'escalade et par relevé SMART (`veille : relevé SMART, 11 disque(s) lu(s) sur 11, 0 compteur(s) en hausse`). « Corrigé par la relecture » compte ce que le code a dû reprendre dans la réponse du modèle (nombre inventé, cause redite, gravité plafonnée, action interdite, incident ajouté) : une valeur qui monte de jour en jour est le signal qu'il faut relancer le banc.
+
+| Quoi | Où |
+|---|---|
+| Rapports archivés (30 jours) | `data/night/report-AAAA-MM-JJ.json` (faits, réponse brute du modèle, contrôles, propositions, mesures) |
+| Instantanés quotidiens (14 jours) | `data/night/snap-AAAA-MM-JJ.json` |
+| Historique SMART | `data/smart-hist.json` |
+| État des boucles `watch` et `night` | `curl -s http://127.0.0.1:7070/api/state` → `collectors.watch`, `collectors.night` (dernier passage, erreurs) |
+| Événement « Rapport du matin : … » | page Journal du dashboard |
+| Dernier banc | `data/night-bench-last.json` |
+
+Voir ce que le modèle a réellement répondu un matin donné (avant relecture) :
+
+```bash
+python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r.get("raw") or r.get("raison")); print(r["controle"])' ~/infra-dashboard/data/night/report-2026-11-23.json
+```
+
+### Réglages
+
+Les variables se posent dans `~/.config/infradash/env` (hors dépôt, lu par `run.sh` au démarrage ; une ligne `VARIABLE=valeur`), puis on relance le serveur :
+
+```bash
+install -m 600 /dev/null ~/.config/infradash/env && vi ~/.config/infradash/env
+```
+
+| Variable | Défaut | Effet |
+|---|---|---|
+| `INFRADASH_NIGHT_AT` | `06:45` | heure de l'instantané et du rapport (avant l'auto-update de 07:00) |
+| `INFRADASH_NIGHT_FROM` | `22:00` | début de la nuit couverte par le rapport |
+| `INFRADASH_NIGHT_MODEL` | (vide) | force un modèle Ollama ; sinon `qwen3.5:9b`, puis `gemma4:e4b` si la VRAM manque |
+| `INFRADASH_NIGHT_AI` | `1` (`0` en instance de test) | `0` = rapports sans IA, alertes brutes seulement |
+| `INFRADASH_HA_URL` | `http://192.168.2.240:8123` | adresse sondée pour Home Assistant |
+| `INFRADASH_OLLAMA_URL` | `http://192.168.2.3:11434` | Ollama (commun à toutes les fonctions IA) |
+
+Les seuils de détection sont des constantes en tête de `infradash/watch.py` ; les conteneurs en cours de retrait dans `RETIRED_CONTAINERS` (`infradash/config.py`) ; les notes de la supervision (`NOTES`), la liste noire d'actions (`FORBIDDEN`) et les gabarits de commande autorisés (`ALLOWED_CMDS`) dans `infradash/night.py`.
+
+### Changer de modèle (ou retoucher le prompt)
+
+Règle : **aucun modèle ni prompt ne passe en production sans le banc.** Le banc est le test de non-régression ; il prend environ 8 minutes pour 3 passages.
+
+1. Télécharger le modèle sur le NAS (SSH root) : `docker exec ollama ollama pull <modèle>`. Vérifier qu'il tient dans la VRAM : la RTX 3060 a 12 Go, Frigate en garde environ 1.
+2. Le comparer à l'actuel :
+
+```bash
+cd ~/infra-dashboard && python3 -I tools/night-bench.py --models qwen3.5:9b,<modèle> --runs 3
+```
+
+3. Ne le retenir que si la dernière ligne dit « Objectifs atteints » (gravité ≥ 90 %, 0 chiffre inventé, 0 faux positif, 0 fuite) **et** si la colonne « Rattrapés par le code » ne grimpe pas. Regarder les échecs avec `--only <scénario> --verbose`.
+4. Poser `INFRADASH_NIGHT_MODEL=<modèle>` dans `~/.config/infradash/env`, relancer le serveur, puis vérifier sur une vraie nuit : `python3 -I tools/night-demo.py --from "AAAA-MM-JJ 22:00" --to "AAAA-MM-JJ 06:45"`.
+
+Pour le prompt (`SYSTEM` dans `night.py`) : même banc avant et après la retouche. Quand un vrai incident a été mal interprété, l'ajouter d'abord comme scénario dans `tools/bench/scenarios.json` (faits copiés de `data/night/report-….json`, résultat attendu écrit à la main), constater l'échec, puis corriger. Préférer une règle (un fait mieux qualifié, une note dans `NOTES`) à une phrase de plus dans le prompt : la règle est déterministe, la phrase ne l'est pas.
+
+### Mode dégradé : ce qui se passe quand l'IA manque
+
+Le dashboard ne dépend jamais de l'IA pour **signaler** : alertes, file « À faire » et pastilles de l'iPad viennent des règles. Seule la rédaction du rapport en dépend.
+
+| Situation | Ce que fait le dashboard | Ce que tu vois |
+|---|---|---|
+| Ollama arrêté ou injoignable | rapport sans IA à 06:45, nouvel essai toutes les 10 min jusqu'à 09:00 | « alertes brutes, sans IA », incidents sans cause ni action |
+| GPU occupé (transcodage Jellyfin, VRAM insuffisante) | idem ; l'IA n'est jamais lancée en concurrence d'un transcodage | idem, la raison est dans le détail |
+| Ollama recréé sans GPU par l'auto-update | idem, plus le diagnostic « Ollama tourne sans le GPU » | Unraid → Docker → ollama → Extra Parameters `--runtime=nvidia` |
+| Réponse du modèle inexploitable (JSON cassé, tronquée) | repli sur les alertes brutes | « réponse de l'IA inexploitable » dans le détail |
+| Nuit sans aucun fait attention / critique | IA non appelée, par conception | « Nuit calme : aucun incident. » en vert |
+| NAS injoignable | faits « NAS injoignable depuis… », dernier relevé SMART conservé avec sa date | état rouge ; pastille NAS rouge sur l'iPad |
+| Dashboard arrêté à 06:45 | rapport généré à son retour (le watchdog le relance sous 2 min) | rapport daté de l'heure réelle |
+| iPad sans réponse du dashboard depuis 3 min | affichage conservé | bandeau « affichage figé depuis HH:MM » |
+| Loki arrêté | dossier d'escalade sans extraits de logs | « logs indisponibles » dans la section 5 |
+
+Vérifier pourquoi l'IA n'a pas tourné ce matin : `grep ' nuit : ' ~/infra-dashboard/logs/infradash.log | tail -5`, puis l'état d'Ollama et du GPU :
+
+```bash
+curl -s -m 5 http://192.168.2.3:11434/api/ps; ssh root@192.168.2.3 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader
+```
+
+### Dépannage rapide
+
+| Symptôme | Cause probable | Quoi faire |
+|---|---|---|
+| Pas de rapport à 07:00 | serveur redémarré trop tard, ou branche non fusionnée | `grep ' nuit : '` dans le journal ; `curl …/api/night/run` pour le forcer |
+| Rapport toujours « sans IA » | Ollama sans GPU, ou transcodage à l'heure du rapport | voir le tableau ci-dessus ; déplacer `INFRADASH_NIGHT_AT` |
+| Rapport rouge pour une opération de routine | un fait n'est pas reconnu comme revenu à la normale | rejouer avec `tools/night-demo.py --no-llm` et lire les faits ; compléter `_STATE_RX` ou `NOTES` |
+| Un conteneur retiré revient dans les alertes | nom non couvert | l'ajouter à `RETIRED_CONTAINERS` |
+| iPad figé sur une vieille page | Safari a suspendu l'onglet | fermer et rouvrir l'icône ; vérifier Verrouillage automatique → Jamais |
+| « Copier le dossier » échoue | IA occupée ou navigateur sans presse-papiers | lien « dossier d'escalade » (s'ouvre dans un onglet), puis copier à la main |
+
+### Ce que l'opérateur ne fait pas
+
+Il ne détecte rien (les règles s'en chargent), n'exécute rien (les commandes sont proposées à la copie), n'écrit sur aucune machine, n'envoie rien hors du réseau local (Ollama est sur le NAS) et ne remplace pas la file « À faire » : il raconte la nuit.

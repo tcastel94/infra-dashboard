@@ -25,6 +25,15 @@ if ! flock -n 9; then
     exit 0
 fi
 
+# Réglages locaux facultatifs, hors dépôt : une ligne VARIABLE=valeur par réglage (INFRADASH_NIGHT_MODEL, INFRADASH_NIGHT_AT…)
+ENVF="${HOME}/.config/infradash/env"
+if [[ -f "$ENVF" ]]; then
+    set -a
+    # shellcheck source=/dev/null
+    . "$ENVF"
+    set +a
+fi
+
 # Rotation simple du journal
 if [[ -f logs/infradash.log ]] && (( $(stat -c %s logs/infradash.log) > 5000000 )); then
     mv -f logs/infradash.log logs/infradash.log.1

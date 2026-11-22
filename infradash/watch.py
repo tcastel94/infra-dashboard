@@ -215,6 +215,8 @@ def smart_collect(now=None):
         readings[name.strip()] = parse_smart(body)
     with _lock:
         _S["smart"] = smart_update(_S["smart"] or _smart_load(), readings, now)
+        print(f"{datetime.fromtimestamp(now, TZ).strftime('%F %T')} veille : relevé SMART, {sum(v is not None for v in readings.values())} disque(s) lu(s) "
+              f"sur {len(readings)}, {len(_S['smart']['rises'])} compteur(s) en hausse", flush=True)
         try:
             _atomic_write(SMART_FILE, _S["smart"])
         except OSError:
