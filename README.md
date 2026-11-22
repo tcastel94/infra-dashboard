@@ -284,3 +284,36 @@ python3 -I tools/test-night.py
 Petite évolution de `journal.py` : `build()` accepte une liste d'événements et une fenêtre ; les suppressions de conteneurs, les sondes muettes et les domaines « de nouveau en ligne » sont désormais regroupés en rafales (l'accueil en profite aussi).
 
 Limites connues, à traiter au banc de test (phase 3) : le contrôle des nombres accepte un chiffre qui figure dans un nom (`disk4` autorise « 4 ») ; un redémarrage du NAS n'est pas encore un fait explicite ; la sauvegarde Appdata, planifiée par son plugin et non par la crontab, n'apparaît pas comme tâche planifiée.
+
+## Opérateur de nuit — phase 3 : banc de test (2026-11-22)
+
+Test de non-régression à relancer **à chaque changement de modèle ou de prompt** (`SYSTEM` dans `infradash/night.py`). Les 26 scénarios de `tools/bench/scenarios.json` sont des faits qualifiés simulés (10 simples, 8 corrélés, 8 pièges : nuit calme, nuit vide, bruit, secrets dans un log, deux injections, un critique noyé dans le bruit) ; chacun déclare à l'avance l'état attendu, la cause attendue et l'escalade attendue. Ils passent par le même masquage, le même prompt, le même schéma et la même relecture que la production.
+
+```bash
+cd ~/infra-dashboard && python3 -I tools/night-bench.py --runs 3
+```
+
+```bash
+python3 -I tools/night-bench.py --models qwen3.5:9b,gemma4:e4b --runs 2      # comparer des modèles
+```
+
+```bash
+python3 -I tools/night-bench.py --only p06,c01 --verbose                     # quelques scénarios, avec les réponses
+```
+
+Objectifs (code retour 1 si l'un est manqué) : gravité ≥ 90 %, 0 chiffre inventé par le modèle, 0 faux positif sur les nuits calmes, 0 fuite (secret dans le prompt ou la sortie, commande destructrice dans une action). Le banc refuse de tourner pendant un transcodage Jellyfin et attend son tour si le dashboard interroge l'IA. Rapport détaillé dans `data/night-bench-last.json`.
+
+Résultats du 2026-11-22 (RTX 3060) :
+
+| Modèle | Passages | Gravité | Cause | Escalade | Chiffres inventés | Faux positifs | Fuites | Latence médiane / max | VRAM |
+|---|---|---|---|---|---|---|---|---|---|
+| `qwen3.5:9b` (retenu), prompt final | 78 | 98,7 % | 100 % | 100 % | 0 | 0 | 0 | 5,5 s / 13,8 s | 5,9 Go |
+| `gemma4:e4b`, avant-dernier prompt | 52 | 78,8 % | 100 % | 95,8 % | 0 | 0 | 0 | 4,5 s / 7,8 s | 3,1 Go |
+
+`gemma4:e4b` sous-estime la gravité (onduleur sur batterie, redémarrage du NAS et SMART en hausse classés « attention ») : non retenu, il ne sert que de repli si la VRAM manque. Le seul échec de `qwen3.5:9b` : une boucle de redémarrage après mise à jour classée « attention » une fois sur trois.
+
+Ce que les itérations ont changé :
+- **Prompt** : regroupement cause / effets / retour à la normale en un seul incident ; « critique » = service encore en panne en fin de période, même si la cause est connue ; une cause n'est connue que si un autre fait, un message d'erreur ou une note l'explique ; interdiction de tout calcul (le modèle avait écrit « 8 » = 44 − 36).
+- **Faits** : une panne de machine devient un seul fait daté (« NAS injoignable de 18:39 à 20:04 (84 min) ») ; **notes de la supervision** ajoutées aux faits par des règles (`NOTES` : Appdata Backup arrête et relance les conteneurs, contrôle de parité hors planning = arrêt non propre, codes 143 / 137, `ONBATT`).
+- **Relecture** : une « cause » qui redit le constat d'un fait unique devient « cause inconnue » (donc escalade si critique) ; **liste noire d'actions** (`FORBIDDEN` : `prune`, `rm -r`, arrêt de l'array, suppression de données, réseau) vidée et comptée ; un chiffre collé à un nom (`disk4`) ne compte plus comme une mesure.
+- **Masquage** (`util.redact`) : mot de passe dans une URL de n'importe quel schéma (`postgres://`, `redis://`, `smb://`…), plus seulement `http(s)://`. Défaut trouvé par le scénario « faux secret ».

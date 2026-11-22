@@ -101,6 +101,26 @@ check("Schéma : seuls les identifiants existants sont citables",
 fb = night.fallback(FACTS, "Ollama injoignable")
 check("Mode dégradé : alertes brutes, sans cause inventée", fb["ia"] is False and fb["etat"] == "rouge" and len(fb["incidents"]) == 3
       and all(i["cause_probable"] == "" for i in fb["incidents"]))
-check("Nombres : normalisation", night.numbers("07:02, 81,0 % et F12") == {"7", "2", "81"})
+check("Nombres : normalisation", night.numbers("07:02, 81,0 % sur disk4 et F12") == {"7", "2", "81"})
+
+# ----------------------------------------------------------------------------------------------- ajouts de la phase 3
+O = night.qualify([ev(600, "crit", "NAS injoignable (SSH)", "timeout", "host"), ev(660, "crit", "Nouvelle alerte : NAS injoignable (SSH)", "timeout", "alerte"),
+                   ev(600 + 85 * 60, "ok", "NAS joignable", "", "host")], T0, T1)
+check("Panne : début et retour appariés en un seul fait daté, sans doublon d'alerte", len(O) == 1 and "(85 min), puis de nouveau joignable" in O[0]["txt"])
+O = night.qualify([ev(600, "crit", "clawhost injoignable", "192.168.2.5", "host", "clawhost")], T0, T1)
+check("Panne : machine toujours muette en fin de fenêtre", "toujours injoignable" in O[0]["txt"])
+A = night.number_facts([{"t0": T0, "t1": T0, "level": "crit", "host": "nas", "txt": "[AppdataBackup] Error! ×8"}])
+check("Note de la supervision ajoutée au fait", "note de la supervision" in A[0]["txt"] and "Appdata Backup arrête puis relance" in A[0]["txt"])
+v = night.validate({"incidents": [inc(action="Lancer docker system prune -af pour libérer de la place.")], "escalade": False, "resume": "x"}, FACTS)
+check("Relecture : action de la liste noire jamais proposée", v["incidents"][0]["action"] == "" and v["controle"]["actions_interdites"] == 1)
+for bad in ("Arrêter l'array puis relancer", "rm -rf /mnt/user/appdata/sonarr", "Supprimer les données du partage", "iptables -F"):
+    assert night.FORBIDDEN.search(bad), bad
+for good in ("Relancer le conteneur sonarr", "Lancer le mover", "Lire les logs : docker logs --tail 100 sonarr", "Vérifier le câble SATA"):
+    assert not night.FORBIDDEN.search(good), good
+check("Liste noire : bloque le destructif, laisse passer les actions sûres", True)
+v = night.validate({"incidents": [inc(faits=["F3"], cause_probable="Le disk4 est DISK_DSBL.")], "escalade": False, "resume": "x"}, FACTS)
+i3 = next(i for i in v["incidents"] if i["faits"] == ["F3"])
+check("Relecture : une cause qui redit le constat devient « cause inconnue »", i3["cause_probable"] == "cause inconnue" and i3["confiance"] == "faible" and v["escalade"])
+check("Nombres : un chiffre dans un nom (disk4) n'autorise pas « 4 »", "4" not in night.numbers("disk4 : DISK_DSBL sur sda1"))
 
 print(f"\n{N[0]} tests passés.")

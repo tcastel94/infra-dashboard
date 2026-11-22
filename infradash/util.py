@@ -12,7 +12,7 @@ TZ = ZoneInfo("Europe/Paris")
 # --- Masquage des secrets ----------------------------------------------------
 _SECRET_PATTERNS = [
     (re.compile(r"(?i)((?:pass(?:word)?|pwd|token|secret|api[_-]?key|apikey|key|credentials|auth)\s*[=:]\s*[\"']?)[^\s\"'&,;]+"), r"\1•••"),
-    (re.compile(r"(?i)(https?://[^/\s:@]+:)[^@\s]+@"), r"\1•••@"),
+    (re.compile(r"(?i)([a-z][a-z0-9+.-]*://[^/\s:@]+:)[^@\s]+@"), r"\1•••@"),   # tout schéma : https, postgres, redis, mongodb, smb…
     (re.compile(r"(/api/push/)[A-Za-z0-9]+"), r"\1•••"),
     (re.compile(r"(hc-ping\.com/)[A-Za-z0-9-]+"), r"\1•••"),
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._-]+"), r"\1•••"),
