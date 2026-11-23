@@ -17,6 +17,21 @@ CADVISOR_URL = "http://127.0.0.1:8081"
 
 SSH_KEY = os.path.expanduser("~/.ssh/id_ed25519")
 
+# --- Veille (infradash/watch.py) -----------------------------------------------------
+HA_URL = os.environ.get("INFRADASH_HA_URL", "http://192.168.2.240:8123").rstrip("/")   # sonde sans jeton sur /manifest.json
+HA_VM_RX = re.compile(r"home.?assistant|haos", re.I)                                    # nom de la VM dans « virsh list »
+NIGHT_SNAPSHOT_AT = os.environ.get("INFRADASH_NIGHT_AT", "06:45")                       # instantané quotidien + rapport du matin, avant l'auto-update de 07:00
+NIGHT_FROM = os.environ.get("INFRADASH_NIGHT_FROM", "22:00")                            # début de la « nuit » couverte par le rapport
+
+# Conteneurs en cours de retrait : ni diagnostic ni alerte sur leur état (ils restent visibles dans l'inventaire).
+# Motifs sur le nom complet du conteneur. Retirer une ligne ici suffit à les surveiller de nouveau.
+RETIRED_CONTAINERS = [r"nexus(-.+)?", r"n8n"]
+_RETIRED = [re.compile(rf"^(?:{p})$") for p in RETIRED_CONTAINERS]
+
+
+def is_retired(name):
+    return any(rx.match(name or "") for rx in _RETIRED)
+
 HOSTS = {
     "homelab": {
         "label": "Homelab", "hostname": "homelab-netnode", "ip": "192.168.2.4", "ts_ip": "100.115.23.106",

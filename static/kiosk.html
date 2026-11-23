@@ -1,0 +1,222 @@
+<!doctype html>
+<!--
+  InfraDash — vue « cuisine » pour iPad : santé globale + rapport du matin, lisible à 2 m.
+  @author : Jeff Pomponne
+
+  Page autonome : aucune dépendance, aucun autre fichier chargé. Elle ne fait que LIRE /api/night toutes les 60 s ;
+  elle ne déclenche jamais l'IA et n'envoie rien. Tout texte reçu est posé avec textContent (jamais interprété comme du HTML).
+  JavaScript volontairement « à l'ancienne » (var, function, XMLHttpRequest) pour tourner sur un vieux Safari.
+  Tailles en vw / vh : la page remplit l'écran quel que soit l'iPad, en paysage comme en portrait.
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="InfraDash">
+<meta name="theme-color" content="#000000">
+<title>InfraDash — cuisine</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; background: #000; color: #f5f5f7; overflow: hidden;
+    font-family: -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  body { --c: #636366; }                               /* couleur de l'état, posée par le script */
+  body.vert { --c: #30D158; } body.orange { --c: #FF9F0A; } body.rouge { --c: #FF453A; }
+  #page { position: absolute; top: 0; left: 0; right: 0; bottom: 0; padding: 3.2vh 3.4vw 2.4vh; display: -webkit-flex; display: flex;
+    -webkit-flex-direction: column; flex-direction: column; border-top: 1.4vh solid var(--c); }
+  /* --- bandeau : état + horloge --- */
+  #top { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-justify-content: space-between; justify-content: space-between; }
+  #etat { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+  #pastille { width: 9vw; height: 9vw; max-width: 15vh; max-height: 15vh; border-radius: 50%; background: var(--c); margin-right: 2.4vw;
+    box-shadow: 0 0 6vw -1vw var(--c); -webkit-flex-shrink: 0; flex-shrink: 0; }
+  #mot { font-size: 8vw; font-weight: 800; letter-spacing: -.03em; line-height: 1; color: var(--c); }
+  #sous { font-size: 2vw; color: #98989f; margin-top: .8vh; }
+  #horloge { text-align: right; }
+  #heure { font-size: 7vw; font-weight: 300; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+  #jour { font-size: 2vw; color: #98989f; margin-top: .8vh; }
+  /* --- résumé + lignes --- */
+  #resume { font-size: 3.3vw; line-height: 1.25; font-weight: 500; margin-top: 3.2vh; display: -webkit-box; -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3; overflow: hidden; }
+  #lignes { -webkit-flex: 1; flex: 1; margin-top: 2.4vh; overflow: hidden; list-style: none; }
+  #lignes li { font-size: 2.55vw; line-height: 1.25; padding: 1vh 0 1vh 3.4vw; position: relative; color: #e5e5ea; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; border-top: 1px solid rgba(255,255,255,.07); }
+  #lignes li:before { content: ""; position: absolute; left: .6vw; top: 50%; width: 1.5vw; height: 1.5vw; margin-top: -.75vw; border-radius: 50%; background: #636366; }
+  #lignes li.critique:before { background: #FF453A; } #lignes li.attention:before { background: #FF9F0A; }
+  #lignes li.change:before { background: #4A9EFF; border-radius: 25%; } #lignes li.todo:before { background: none; border: .3vw solid #4A9EFF; }
+  #lignes li.change, #lignes li.todo { color: #c7c7cc; }
+  /* --- pied : machines + bouton détail --- */
+  #pied { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-justify-content: space-between; justify-content: space-between;
+    margin-top: 1.6vh; }
+  #machines span { display: inline-block; font-size: 1.9vw; padding: .7vh 1.4vw; margin-right: 1vw; border-radius: 3vw; background: #1c1c1e; color: #c7c7cc; }
+  #machines span:before { content: ""; display: inline-block; width: 1.1vw; height: 1.1vw; border-radius: 50%; background: #30D158; margin-right: .8vw; }
+  #machines span.ko { background: #3a1210; color: #fff; } #machines span.ko:before { background: #FF453A; }
+  #machines span.inconnu:before { background: #636366; }
+  button { font: inherit; font-size: 2vw; font-weight: 600; color: #4A9EFF; background: #1c1c1e; border: 0; border-radius: 3vw; padding: 1.1vh 2.6vw; }
+  button:active { background: #2c2c2e; }
+  #alerte { display: none; font-size: 2vw; color: #000; background: #FF9F0A; border-radius: 1vw; padding: .8vh 1.6vw; margin-top: 1.6vh; font-weight: 600; }
+  /* --- panneau de détail (un toucher) --- */
+  #detail { display: none; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: #000; padding: 3vh 3.4vw; overflow-y: auto;
+    -webkit-overflow-scrolling: touch; border-top: 1.4vh solid var(--c); }
+  #detail h1 { font-size: 2.7vw; font-weight: 700; line-height: 1.25; margin-bottom: 1vh; padding-right: 20vw; }
+  #detail .meta { font-size: 1.8vw; color: #98989f; margin-bottom: 2.4vh; }
+  #detail h2 { font-size: 2.3vw; color: #4A9EFF; font-weight: 600; margin: 2.6vh 0 1vh; }
+  #detail .inc { background: #1c1c1e; border-radius: 1.4vw; padding: 1.6vh 1.8vw; margin-bottom: 1.4vh; border-left: .7vw solid #636366; }
+  #detail .inc.critique { border-left-color: #FF453A; } #detail .inc.attention { border-left-color: #FF9F0A; }
+  #detail .inc b { display: block; font-size: 2.4vw; margin-bottom: .8vh; }
+  #detail .inc p { font-size: 2vw; line-height: 1.35; color: #c7c7cc; margin-top: .5vh; }
+  #detail .inc p i { font-style: normal; color: #98989f; }
+  #detail .inc small { display: block; font-size: 1.6vw; color: #636366; margin-top: .9vh; }
+  #detail code { font-family: Menlo, Consolas, monospace; font-size: .92em; color: #f5f5f7; background: #000; border-radius: .5vw; padding: .2vh .6vw; }
+  #detail a { color: #4A9EFF; text-decoration: none; }
+  #detail li { font-size: 2vw; line-height: 1.4; color: #c7c7cc; margin-left: 2.4vw; }
+  #fermer { position: fixed; top: 4vh; right: 3.4vw; }
+  @media (orientation: portrait) {
+    #mot { font-size: 9vw; } #heure { font-size: 8vw; } #resume { font-size: 4.4vw; -webkit-line-clamp: 4; } #lignes li { font-size: 3.4vw; white-space: normal; }
+    #sous, #jour, #machines span, button, #alerte { font-size: 2.6vw; } #detail h1 { font-size: 4.6vw; } #detail h2 { font-size: 3.2vw; }
+    #detail .inc b { font-size: 3.3vw; } #detail .inc p, #detail li { font-size: 2.8vw; } #detail .inc small, #detail .meta { font-size: 2.3vw; }
+  }
+</style>
+</head>
+<body>
+<div id="page">
+  <div id="top">
+    <div id="etat"><div id="pastille"></div><div><div id="mot">…</div><div id="sous">Chargement</div></div></div>
+    <div id="horloge"><div id="heure">--:--</div><div id="jour"></div></div>
+  </div>
+  <div id="alerte"></div>
+  <div id="resume"></div>
+  <ul id="lignes"></ul>
+  <div id="pied"><div id="machines"></div><button id="voir" type="button">Détail</button></div>
+</div>
+<div id="detail"><button id="fermer" type="button">Fermer</button><div id="corps"></div></div>
+<script>
+(function () {
+  "use strict";
+  var MOT = { vert: "Tout va bien", orange: "À surveiller", rouge: "Incident" };
+  var JOURS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+  var MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+  var REFRESH_MS = 60000, RELOAD_MS = 6 * 3600 * 1000, started = Date.now();
+  var last = null, lastOk = 0, build = null;
+
+  function $(id) { return document.getElementById(id); }
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  function hm(ts) { var d = new Date(ts * 1000); return two(d.getHours()) + ":" + two(d.getMinutes()); }
+  function ymd(d) { return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()); }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+
+  function clock() {
+    var d = new Date();
+    $("heure").textContent = two(d.getHours()) + ":" + two(d.getMinutes());
+    var j = JOURS[d.getDay()];
+    $("jour").textContent = j.charAt(0).toUpperCase() + j.slice(1) + " " + d.getDate() + " " + MOIS[d.getMonth()];
+  }
+
+  function render() {
+    var data = last, rep = data && data.report, live = (data && data.live) || { machines: [] };
+    var down = [], i, m;
+    clear($("machines"));
+    for (i = 0; i < live.machines.length; i++) {
+      m = live.machines[i];
+      $("machines").appendChild(el("span", !m.known ? "inconnu" : m.ok ? "" : "ko", m.label));
+      if (m.known && !m.ok) down.push(m.label);
+    }
+    var etat = rep ? rep.etat : "", mot, sous;
+    if (down.length) {                         /* une machine muette MAINTENANT passe avant le rapport de ce matin */
+      etat = "rouge"; mot = "Injoignable"; sous = down.join(", ") + " ne répond pas en ce moment";
+    } else if (!rep) {
+      mot = "Pas de rapport"; sous = "Le premier rapport sera généré à 06:45";
+    } else {
+      mot = MOT[rep.etat] || rep.etat;
+      var today = rep.date === ymd(new Date());
+      sous = (today ? "Rapport de " + hm(rep.t) : "Dernier rapport : " + rep.date.split("-").reverse().join("/") + " à " + hm(rep.t)) +
+        (rep.ia ? " · IA locale" : " · alertes brutes, sans IA");
+    }
+    document.body.className = etat;
+    $("mot").textContent = mot;
+    $("sous").textContent = sous;
+    $("resume").textContent = rep ? rep.resume : "";
+    clear($("lignes"));
+    var lines = (rep && rep.lines) || [];
+    for (i = 0; i < lines.length; i++) $("lignes").appendChild(el("li", lines[i].kind, lines[i].txt));
+    $("voir").style.display = rep ? "" : "none";
+    var stale = lastOk && Date.now() - lastOk > 3 * REFRESH_MS;
+    $("alerte").style.display = stale ? "block" : "none";
+    if (stale) $("alerte").textContent = "Dashboard injoignable depuis " + hm(lastOk / 1000) + " — affichage figé";
+  }
+
+  function detail() {
+    var rep = last && last.report, c = $("corps"), i, j, inc, box, p;
+    if (!rep) return;
+    clear(c);
+    c.appendChild(el("h1", "", (MOT[rep.etat] || rep.etat) + " — " + rep.resume));
+    c.appendChild(el("div", "meta", "Période du " + hm(rep.t0) + " au " + hm(rep.t1) + " · " +
+      (rep.ia ? "rédigé par l'IA locale (" + (rep.model || "") + "), relu par le dashboard" : "sans IA : " + (rep.raison || "alertes brutes")) +
+      (rep.escalade ? " · escalade conseillée" : "")));
+    c.appendChild(el("h2", "", rep.incidents.length ? "Incidents" : "Aucun incident"));
+    for (i = 0; i < rep.incidents.length; i++) {
+      inc = rep.incidents[i];
+      box = el("div", "inc " + inc.gravite);
+      box.appendChild(el("b", "", inc.titre));
+      if (inc.cause_probable) { p = el("p"); p.appendChild(el("i", "", "Cause probable : ")); p.appendChild(document.createTextNode(inc.cause_probable)); box.appendChild(p); }
+      if (inc.action && inc.action.toLowerCase() !== "aucune") { p = el("p"); p.appendChild(el("i", "", "À faire : ")); p.appendChild(document.createTextNode(inc.action)); box.appendChild(p); }
+      var src = [];
+      for (j = 0; j < (rep.facts || []).length; j++) if (inc.faits.indexOf(rep.facts[j].id) >= 0) src.push(rep.facts[j].when + " — " + rep.facts[j].txt);
+      box.appendChild(el("small", "", inc.gravite + " · confiance " + inc.confiance + " · " + inc.source));
+      for (j = 0; j < src.length && j < 4; j++) box.appendChild(el("small", "", src[j]));
+      c.appendChild(box);
+    }
+    if (rep.proposals && rep.proposals.length) {      /* propositions : affichées, jamais exécutées */
+      c.appendChild(el("h2", "", "Actions proposées (rien n'est exécuté)"));
+      for (i = 0; i < rep.proposals.length; i++) {
+        var pr = rep.proposals[i];
+        box = el("div", "inc");
+        box.appendChild(el("b", "", pr.title));
+        for (j = 0; j < pr.steps.length; j++) { p = el("p"); p.appendChild(el("i", "", pr.steps[j].label + " : ")); p.appendChild(el("code", "", pr.steps[j].cmd)); box.appendChild(p); }
+        box.appendChild(el("small", "", pr.check));
+        box.appendChild(el("small", "", "Risque : " + pr.risk));
+        c.appendChild(box);
+      }
+    }
+    if (rep.changes && rep.changes.length) {
+      c.appendChild(el("h2", "", rep.changes_label || "Depuis hier"));
+      var ul = el("ul");
+      for (i = 0; i < rep.changes.length; i++) ul.appendChild(el("li", "", rep.changes[i]));
+      c.appendChild(ul);
+    }
+    var a = el("a", "", "Dossier d'escalade (Markdown) →"); a.href = "/api/night/dossier?date=" + encodeURIComponent(rep.date); a.target = "_blank";
+    p = el("h2"); p.appendChild(a); c.appendChild(p);
+    $("detail").style.display = "block";
+    $("detail").scrollTop = 0;
+  }
+
+  function load() {
+    var x = new XMLHttpRequest();
+    x.open("GET", "/api/night", true);
+    x.timeout = 15000;
+    x.onload = function () {
+      if (x.status !== 200) return render();
+      try { last = JSON.parse(x.responseText); } catch (e) { return render(); }
+      lastOk = Date.now();
+      if (build && last.build && last.build !== build) return location.reload();   /* nouvelle version déployée */
+      build = last.build || build;
+      render();
+      if (location.hash === "#detail" && $("detail").style.display !== "block") detail();   /* /kiosk#detail ouvre directement le détail */
+    };
+    x.onerror = x.ontimeout = render;
+    x.send();
+  }
+
+  $("voir").onclick = detail;
+  $("fermer").onclick = function () { $("detail").style.display = "none"; };
+  clock(); load();
+  setInterval(clock, 5000);
+  setInterval(function () {
+    if (Date.now() - started > RELOAD_MS && $("detail").style.display !== "block") return location.reload();   /* évite toute dérive sur un écran allumé des semaines */
+    load();
+  }, REFRESH_MS);
+})();
+</script>
+</body>
+</html>

@@ -203,6 +203,9 @@ def insight_key(i, backups=None):
         (r"^(\S+) : DISK_", lambda m: f"disk-status:{m.group(1)}"),
         (r"^(\S+) : \d+ erreurs de lecture", lambda m: f"disk-errors:{m.group(1)}"),
         (r"^Onduleur : ", lambda m: "ups-status"),
+        (r"^SMART (\S+) :", lambda m: f"smart:{m.group(1)}"),
+        (r"^(\S+) : \+\d+ °C en ", lambda m: f"disk-temp-rise:{m.group(1)}"),
+        (r"^Home Assistant ", lambda m: "home-assistant"),
     ]
     for rx, fn in rules:
         m = re.search(rx, t)

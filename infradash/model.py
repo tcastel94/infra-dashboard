@@ -3,7 +3,7 @@ import re
 import time
 from datetime import datetime, timedelta
 
-from .config import BACKUP_CHAINS, HOSTS, KNOWN_IPS, PORT_PROTO, describe
+from .config import BACKUP_CHAINS, HOSTS, KNOWN_IPS, PORT_PROTO, describe, is_retired
 from .state import STATE
 from .util import TZ, Cron, cron_human, is_private, is_tailscale, redact
 
@@ -467,8 +467,10 @@ def build_insights():
         add("warn", "nas", f"{len(dbs)} bases de données exposées sur tout le LAN",
             "Publiées sur 0.0.0.0 : " + ", ".join(dbs) + ". Tout appareil du réseau (TV, IoT, invités) peut les atteindre ; les Redis n'ont souvent pas de mot de passe.",
             "Publier ces ports sur 127.0.0.1 ou ne pas les publier (réseau Docker interne).", "sécurité")
-    # 7. Conteneurs en difficulté
+    # 7. Conteneurs en difficulté (ceux en cours de retrait, config.RETIRED_CONTAINERS, sont ignorés)
     for c in ncont:
+        if is_retired(c["name"]):
+            continue
         if c.get("health") == "unhealthy":
             add("crit", "nas", f"{c['name']} : unhealthy", c.get("status", ""), "", "docker")
         if c["state"] == "restarting":
@@ -557,6 +559,11 @@ def build_insights():
             f"« {ort.get('runtime') or '?'} » sans accès à la RTX 3060 : chaque requête IA (J.Prod, Nexus, analyse InfraDash…) part sur le CPU du NAS, "
             "lente et très gourmande. L'auto-update de 07:00 recrée les conteneurs avec leur template, qui ne contient pas l'option GPU.",
             "Unraid → Docker → ollama → Edit → Extra Parameters : --runtime=nvidia (et NVIDIA_VISIBLE_DEVICES=all), puis Apply.", "ia")
+    # 11 ter. Veille (infradash/watch.py) : SMART, hausse rapide de température, boucle de redémarrage, Home Assistant
+    seen = {i["title"] for i in ins}
+    for f in (STATE.get("slow", "watch") or {}).get("findings") or []:
+        if f["title"] not in seen:      # « x redémarre en boucle » peut déjà venir de l'état Docker (règle 7)
+            ins.append(dict(f))
     # 12. Liens Homepage morts
     hl_links = (STATE.get("slow", "homepage_links") or {}).get("links") or []
     listen_local = {p["port"] for p in (hl.get("listen") or []) if p["addr"].startswith("127.")}

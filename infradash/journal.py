@@ -24,8 +24,9 @@ NOISE = [(re.compile(r"^Scan du réseau"), "scans du réseau"),
          (re.compile(r"^(Nouvelle alerte|Alerte résolue|Alerte aggravée) :"), "alertes ouvertes ou résolues")]
 BURSTS = [(re.compile(r"^(.+) a redémarré$"), "conteneurs relancés"), (re.compile(r"^(.+) : running → exited$"), "conteneurs arrêtés"),
           (re.compile(r"^(.+) : exited → running$"), "conteneurs revenus en ligne"), (re.compile(r"^(.+) : \S+ → \S+$"), "conteneurs qui ont changé d'état"),
-          (re.compile(r"^Nouveau conteneur : (.+)$"), "conteneurs vus comme nouveaux"), (re.compile(r"^Conteneur disparu : (.+)$"), "conteneurs disparus"),
-          (re.compile(r"^([a-z0-9.-]+\.[a-z]{2,}) en erreur \("), "domaines publics en erreur"), (re.compile(r"^([a-z0-9.-]+\.[a-z]{2,}) de nouveau joignable"), "domaines publics revenus")]
+          (re.compile(r"^Nouveau conteneur : (.+)$"), "conteneurs vus comme nouveaux"), (re.compile(r"^Conteneur (?:disparu|supprimé) : (.+)$"), "conteneurs supprimés"),
+          (re.compile(r"^(.+ \(\d+\)) ne répond plus$"), "services qui ne répondent plus"), (re.compile(r"^(.+ \(\d+\)) répond$"), "services qui répondent de nouveau"),
+          (re.compile(r"^([a-z0-9.-]+\.[a-z]{2,}) en erreur \("), "domaines publics en erreur"), (re.compile(r"^([a-z0-9.-]+\.[a-z]{2,}) de nouveau (?:joignable|en ligne)"), "domaines publics revenus")]
 SEV = {"crit": 3, "warn": 2}
 
 
@@ -43,9 +44,12 @@ def _hm(t):
     return time.strftime("%H:%M", time.localtime(t))
 
 
-def build(now=None):
+def build(now=None, events=None, window_s=WINDOW_S, max_lines=MAX_LINES):
+    """Sans argument : résumé des 24 dernières heures. `events`, `window_s` et `max_lines` permettent à l'opérateur de nuit
+    (night.py) de replier de la même façon une fenêtre quelconque du journal, [now - window_s, now]."""
     now = now or time.time()
-    evs = [e for e in STATE.recent_events(3000) if isinstance(e, dict) and (e.get("t") or 0) > now - WINDOW_S]
+    evs = [e for e in (STATE.recent_events(3000) if events is None else events)
+           if isinstance(e, dict) and now - window_s < (e.get("t") or 0) <= now]
     evs.sort(key=lambda e: e.get("t") or 0)
     noise, bursts, groups = {}, {}, {}
     for e in evs:
@@ -83,23 +87,23 @@ def build(now=None):
         for b in chain:
             if b["n"] >= 3:
                 names = sorted(set(b["names"]))
-                lines.append({"t": b["t_end"], "t0": b["t0"], "n": b["n"], "level": b["level"], "host": b["host"], "kind": "burst",
+                lines.append({"t": b["t_end"], "t0": b["t0"], "n": b["n"], "level": b["level"], "host": b["host"], "kind": "burst", "verb": b["verb"], "names": names,
                               "title": f"{b['n']} {b['verb']} entre {_hm(b['t0'])} et {_hm(b['t_end'])}",
                               "detail": ", ".join(names[:8]) + (f" et {len(names) - 8} autres" if len(names) > 8 else "")})
             else:
-                lines.append({"t": b["t_end"], "t0": b["t0"], "n": b["n"], "level": b["level"], "host": b["host"], "kind": "event",
-                              "title": b["title"] if b["n"] == 1 else f"{b['n']} {b['verb']}", "detail": b["detail"] if b["n"] == 1 else ", ".join(b["names"])})
+                lines.append({"t": b["t_end"], "t0": b["t0"], "n": b["n"], "level": b["level"], "host": b["host"], "kind": "event", "verb": b["verb"],
+                              "names": sorted(set(b["names"])), "title": b["title"] if b["n"] == 1 else f"{b['n']} {b['verb']}", "detail": b["detail"] if b["n"] == 1 else ", ".join(b["names"])})
     for g in groups.values():
         if g["n"] >= 2:
             lines.append({"t": g["t_end"], "t0": g["t0"], "n": g["n"], "level": g["level"], "host": g["host"], "kind": "repeat",
                           "title": f"{g['title']} ×{g['n']}", "detail": f"première {_hm(g['t0'])}, dernière {_hm(g['t_end'])}" + (f" · {g['detail']}" if g["detail"] else "")})
         else:
             lines.append({"t": g["t_end"], "t0": g["t0"], "n": 1, "level": g["level"], "host": g["host"], "kind": "event", "title": g["title"], "detail": g["detail"]})
-    kept = sorted(lines, key=_weight, reverse=True)[:MAX_LINES]   # les plus graves et les plus amples d'abord…
+    kept = sorted(lines, key=_weight, reverse=True)[:max_lines]   # les plus graves et les plus amples d'abord…
     kept.sort(key=lambda l: -l["t"])                                # … affichées de la plus récente à la plus ancienne
     for l in kept:
         l["detail"] = str(l["detail"] or "")[:300]
-    return {"t": now, "window_h": WINDOW_S // 3600, "n_events": len(evs), "n_lines": len(lines), "lines": kept,
+    return {"t": now, "window_h": window_s // 3600, "n_events": len(evs), "n_lines": len(lines), "lines": kept,
             "noise": [{"label": k, "n": v} for k, v in sorted(noise.items(), key=lambda kv: -kv[1])],
             "n_noise": sum(noise.values()), "tz": datetime_tz()}
 

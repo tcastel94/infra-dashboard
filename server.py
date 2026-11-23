@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from infradash import (actions, ai, alerts, architect, chat, claw, egress, forecast, homelab, journal, lan, logs_ai, model, nas, netscan,  # noqa: E402
-                       network, ports, remedy, scores, todo, vm, vulns)
+                       network, night, ports, remedy, scores, todo, vm, vulns, watch)
 from infradash.config import ALLOWED_NETS, LISTEN_HOST, LISTEN_PORT, STATIC_DIR  # noqa: E402
 from infradash.runner import loop  # noqa: E402
 from infradash.state import STATE  # noqa: E402
@@ -100,6 +100,8 @@ def start_collectors():
     loop("scores", 60, scores.run, initial_delay=60)
     loop("alerts", 30, alerts.run, initial_delay=70)
     loop("todo", 30, todo.run, initial_delay=80)          # file « À faire » de l'accueil (alertes + axes + plan + architecte)
+    loop("watch", 60, watch.run, initial_delay=45)        # veille : SMART, températures, boucles, Home Assistant (voir infradash/watch.py)
+    loop("night", 60, night.maybe_run, initial_delay=100)  # rapport du matin à 06:45 (voir infradash/night.py) ; sans IA en instance de test
     loop("journal", 60, journal.run, initial_delay=14)    # résumé du journal sur 24 h
     if not os.environ.get("INFRADASH_STAGING"):  # une instance de test n'écrit pas dans VictoriaMetrics et ne sollicite pas le GPU
         loop("vm.push", 15, vm.push, initial_delay=30)
@@ -221,10 +223,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(remedy.status(), default=str, ensure_ascii=False), extra={"Cache-Control": "no-store"})
             if p == "/api/chat/status":   # moteurs disponibles de l'assistant (modèle local, Haiku configuré ou non)
                 return self._send(200, json.dumps(chat.status(), default=str, ensure_ascii=False), extra={"Cache-Control": "no-store"})
+            if p == "/api/night":   # rapport du matin (le plus récent, ou ?date=AAAA-MM-JJ) + état instantané pour la vue iPad
+                day = parse_qs(u.query).get("date", [None])[0]
+                return self._send(200, json.dumps({"report": night.public(night.load(day)), "dates": night.dates(), "live": night.live(), "build": BUILD},
+                                                  default=str, ensure_ascii=False), extra={"Cache-Control": "no-store"})
+            if p == "/api/night/dossier":   # dossier d'escalade en Markdown (sans appel à l'IA ; POST pour y joindre ses hypothèses)
+                md = night.dossier_for(parse_qs(u.query).get("date", [None])[0])
+                if md is None:
+                    return self._send(404, '{"error":"aucun rapport"}')
+                return self._send(200, md, "text/markdown; charset=utf-8", {"Cache-Control": "no-store"})
             if p == "/api/health":
                 return self._send(200, json.dumps({"ok": True, "uptime": time.time() - STARTED}))
             if p in ("/", "/index.html"):
                 p = "/index.html"
+            if p in ("/kiosk", "/kiosk/"):   # vue iPad de la cuisine
+                p = "/kiosk.html"
             path = os.path.realpath(os.path.join(STATIC_DIR, p.lstrip("/")))
             if not path.startswith(os.path.realpath(STATIC_DIR) + os.sep) or not os.path.isfile(path):
                 return self._send(404, '{"error":"not found"}')
@@ -295,6 +308,11 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/remedy/run":
                 return self._send(200, json.dumps(remedy.execute(str(body.get("plan_id") or "")[:20], str(body.get("fingerprint") or "")[:40],
                                                                  body.get("pin"), self.client_address[0]), default=str, ensure_ascii=False))
+            if p == "/api/night/dossier":   # idem, en demandant à l'IA locale les hypothèses examinées (une seule fois par rapport)
+                md = night.dossier_for(str(body.get("date") or "")[:10] or None, with_hypotheses=bool(body.get("hypotheses", True)))
+                return self._send(200, json.dumps({"ok": md is not None, "markdown": md}, ensure_ascii=False))
+            if p == "/api/night/run":   # régénère le rapport du jour (5 min minimum entre deux demandes)
+                return self._send(200, json.dumps(night.run_now(), default=str, ensure_ascii=False))
             if p == "/api/todo/set":   # fait / plus tard / ignoré / rouvrir sur un item de la file « À faire »
                 return self._send(200, json.dumps(todo.set_status(str(body.get("key") or "")[:200], str(body.get("status") or "")[:12], body.get("days")),
                                                   default=str, ensure_ascii=False))
