@@ -655,3 +655,66 @@ Tests sans réseau : `python3 -I tools/test-agenda.py` (79 tests ; le moteur d'e
 Le collecteur ne lisait que les 50 premiers fichiers de `backups/appdata`, toujours ceux du dossier le plus ancien : la sauvegarde
 paraissait vieille de 276 h alors qu'elle tourne chaque nuit. Il lit maintenant un dossier `ab_…` par nuit. Le seuil passe de 7 jours
 à 26 h, puisque le contrôle « sauvegarde fraîche » de l'agenda s'appuie dessus.
+
+## Créneaux de maintenance — phase C : pilotage par Telegram (2026-11-23)
+
+Un bot Telegram **dédié** à InfraDash propose les créneaux avec des boutons et rend compte des exécutions. Il ne décide rien et
+n'exécute rien : il transmet tes choix à l'agenda, qui rejoue tous ses contrôles.
+
+### Mise en service (une fois)
+
+1. Dans Telegram, discussion avec **@BotFather** : `/newbot`, un nom (ex. « InfraDash maison »), un identifiant se terminant par `bot`.
+   BotFather donne un jeton.
+2. Ouvre la discussion avec ce nouveau bot.
+3. Sur le homelab :
+
+```bash
+python3 ~/infra-dashboard/tools/telegram-setup.py
+```
+
+Le script demande le jeton (saisie masquée), attend que tu envoies `/start` au bot, t'affiche le compte reconnu et te demande de
+confirmer. Il écrit `~/.config/infradash/telegram.json` (droits 600). Aucun redémarrage : InfraDash le lit dans la minute.
+Pour débrancher : `python3 ~/infra-dashboard/tools/telegram-setup.py --disable`.
+
+### Ce que tu reçois
+
+| Quand | Quoi |
+|---|---|
+| Chaque soir à 18:30 (`INFRADASH_TELEGRAM_AT`) | un message par action validable à distance : 3 créneaux en boutons, **Maintenant**, **Autres créneaux**, **Refuser 7 jours** |
+| Dès qu'une action de priorité haute apparaît (entre 08:00 et 22:00) | la même proposition, sans attendre le soir |
+| Avec les propositions | la liste des actions à valider **dans l'app** |
+| À chaque changement d'état d'un créneau | lancé, fait, échec, à confirmer, reporté, périmé, ou « c'est l'heure » pour une action manuelle |
+
+Une action déjà proposée n'est pas renvoyée avant 3 jours. Commandes : `/creneaux` (propositions tout de suite), `/agenda`, `/aide`.
+Après une validation, le message est remplacé par la confirmation et un bouton **Annuler ce créneau**.
+
+### Ce qui se valide par Telegram, et ce qui reste dans l'app
+
+Un bouton n'est pas une phrase secrète : qui tient ton téléphone déverrouillé peut valider. D'où la règle (`remote_ok`, dans `maint.py`) :
+
+| Action | Telegram | App (phrase secrète) |
+|---|---|---|
+| Priorité haute, exécutable par InfraDash (ex. Immich exposé sur Internet) | oui | oui |
+| Simple téléchargement d'image, hors base de données (ex. Forgejo, Browserless) | oui | oui |
+| Base de données (PostgreSQL, Redis…) | non | oui |
+| Reconstruction d'image maison, priorité moyenne ou basse | non | oui |
+| Action manuelle (redémarrage de machine, `apt`, clawhost) | non | rappel seulement |
+
+Les reconstructions d'images maison sont exclues depuis l'essai du 23/11 : une dépendance non épinglée (`kombu`) a changé pendant
+la reconstruction d'Aura Metrics et mis son worker en boucle de redémarrage.
+
+### Sécurité et confidentialité
+
+- **Une seule personne écoutée** : l'expéditeur et la discussion doivent être ceux enregistrés. Tout autre message est ignoré sans
+  réponse (une ligne au journal, au plus une par heure).
+- **Un bouton ne transporte ni commande ni heure** : seulement un jeton aléatoire créé par le serveur, valable 3 jours, qui désigne
+  une proposition gardée côté serveur. Un texte libre n'est jamais interprété : il renvoie l'aide.
+- **Aucun port ouvert** : le bot est interrogé en sortie vers `api.telegram.org`.
+- **Les messages sont stockés chez Telegram** : ils ne contiennent ni adresse IP, ni commande, ni détail de faille. Les détails
+  d'échec sont expurgés et tronqués à 400 caractères ; le détail complet reste dans l'app.
+- **Le jeton** n'est ni dans le dépôt, ni dans `data/`, ni dans les journaux. S'il fuit : `/revoke` auprès de @BotFather, puis relancer
+  le script de configuration.
+- **Instance de test** : elle ne parle jamais à Telegram.
+
+Dans l'app, les actions validables à distance portent l'étiquette « Telegram ». `GET /api/maint` indique si le bot est actif (`telegram`).
+Tests sans réseau : `python3 -I tools/test-tgbot.py` (59 tests ; l'API de Telegram y est remplacée par un témoin).

@@ -165,8 +165,12 @@ def _item(item_id):
     return next((i for i in m.get("items") or [] if i.get("id") == item_id), None), m
 
 
-def approve(item_id, slot=None, start=None, now=False, pin=None, ip=""):
-    """Valide un créneau : un des 3 proposés (`slot` = 0, 1 ou 2), une heure choisie (`start`, horodatage), ou tout de suite."""
+def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None, proposed=False):
+    """Valide un créneau : un des 3 proposés (`slot` = 0, 1 ou 2), une heure choisie (`start`, horodatage), ou tout de suite.
+
+    `via="telegram"` : validation à distance par le bot (tgbot.py), sans phrase secrète, réservée aux actions marquées
+    `remote_ok` par maint.py ; l'authentification est alors celle du bot (jeton + identifiant de discussion autorisé).
+    Les routes HTTP ne passent jamais `via`. `proposed=True` : l'heure donnée dans `start` est un créneau proposé par maint.py."""
     from . import maint
     _load()
     it, m = _item(str(item_id)[:200])
@@ -192,7 +196,7 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip=""):
             return {"ok": False, "error": "Heure invalide."}
         if not (t - 60 <= when <= t + MAX_AHEAD_S):
             return {"ok": False, "error": "Heure hors plage : entre maintenant et dans 14 jours."}
-        origin = "choisi"
+        origin = "proposé" if proposed and via == "telegram" else "choisi"
     end = when + it["duration_min"] * 60
     if origin != "proposé":   # ton choix prime, mais tu es prévenu de ce qu'il croise
         for j in (m.get("jobs") or {}).get(it["host"]) or []:
@@ -204,9 +208,15 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip=""):
          "start": when, "end": end, "duration_min": it["duration_min"], "origin": origin, "created": t, "ip": ip, "units": [], "skipped": [],
          "warnings": warns, "titles": it.get("titles") or [it["title"]]}
     if it["auto"]:
-        ok, msg = remedy.verify_pin(pin, ip)
-        if not ok:
-            return {"ok": False, "error": msg, "pin": True}
+        if via == "telegram":
+            if not it.get("remote_ok"):
+                return {"ok": False, "error": "Cette action se valide dans l'app, avec la phrase secrète."}
+            ip = "telegram"
+            e["ip"] = ip
+        else:
+            ok, msg = remedy.verify_pin(pin, ip)
+            if not ok:
+                return {"ok": False, "error": msg, "pin": True}
         units, skipped, err = units_for(it, (STATE.get("slow", "vulns") or {}).get("actions"), maint._RETIRED_RX)
         if err:
             return {"ok": False, "error": err}
@@ -264,7 +274,7 @@ def windows(host=None):
 
 
 def _pub(e):
-    d = {k: e.get(k) for k in ("id", "item_id", "title", "host", "auto", "start", "end", "duration_min", "origin", "status", "detail",
+    d = {k: e.get(k) for k in ("id", "item_id", "title", "host", "auto", "start", "end", "duration_min", "origin", "status", "detail", "ip",
                                "warnings", "titles", "created", "result")}
     d["n_units"], d["n_skipped"] = len(e.get("units") or []), len(e.get("skipped") or [])
     d["phase"], d["phase_t"], d["checks"] = e.get("phase"), e.get("phase_t"), e.get("checks") or []

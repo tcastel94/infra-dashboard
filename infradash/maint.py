@@ -47,6 +47,7 @@ HORIZON_DAYS = 7          # on propose dans les 7 jours qui viennent
 LEAD_S = 2 * 3600         # jamais avant 2 h : le temps de lire la proposition et de la valider
 MARGIN_S = 15 * 60        # distance minimale à une tâche planifiée, avant comme après
 N_SLOTS = 3
+N_ALT = 3                 # créneaux de rechange, proposés quand on demande « un autre créneau » (Telegram)
 MIN_SCORE = 50            # en dessous, le créneau n'est pas proposé (occupé une fois sur deux)
 CALM_SCORE = 80           # à partir de là, le créneau est « calme » : on ne départage plus sur la note
 MIN_WEEKS = 3             # moins de 3 semaines observées → confiance « faible »
@@ -340,6 +341,10 @@ def build_items(actions, executable=None):
         it = {"id": a["id"], "title": a.get("title") or a["id"], "host": a["host"], "priority": a.get("priority") or "basse",
               "kind": kind, "duration_min": duration_min(a), "impact": KINDS[kind][2], "auto": auto, "actions": [a["id"]],
               "titles": [a.get("title") or a["id"]], "exposure": a.get("exposure"), "notes": []}
+        # Validable à distance (Telegram, sans phrase secrète) : les plus urgentes, et les simples téléchargements d'images
+        # hors base de données. Jamais une reconstruction d'image maison de priorité moyenne ou basse (dépendances non épinglées),
+        # jamais une base de données, jamais une action manuelle : celles-là se confirment dans l'app.
+        it["remote_ok"] = auto and (it["priority"] == "haute" or (kind == "nas-compose" and not _DB_RX.search(text)))
         if _RETIRED_RX.search(text):
             it["notes"].append("Contient un projet retiré (NEXUS ou n8n) : à exclure avant toute exécution.")
         if it["priority"] == "basse" and auto and kind in ("nas-compose", "nas-custom"):
@@ -386,7 +391,7 @@ def plan(now, items, profiles, jobs_by_host, unknown=(), reserved=None):
     for it in items:
         host = it["host"]
         if host in unknown:
-            out.append(dict(it, slots=[], confidence="faible",
+            out.append(dict(it, slots=[], alt=[], confidence="faible",
                             notes=it["notes"] + ["Tâches planifiées de cette machine pas encore lues : aucun créneau proposé pour l'instant."]))
             continue
         prof = profiles.get(host) or {"cells": {}, "hours": {}, "days": 0}
@@ -395,12 +400,14 @@ def plan(now, items, profiles, jobs_by_host, unknown=(), reserved=None):
         dur = it["duration_min"] * 60
         cands = candidates(now, prof, jobs, dur, manual=not it["auto"], taken=taken.get(host))
         slots = []
-        for c in pick(cands):
+        picks = pick(cands, N_SLOTS + N_ALT)
+        for c in picks[:N_SLOTS]:
             slots.append({"start": c["start"], "end": c["end"], "score": c["score"], "label": slot_label(c["start"], c["end"]),
                           "reasons": _reasons(prof, c["start"], c["end"], jobs, weeks)})
+        alt = [{"start": c["start"], "end": c["end"], "score": c["score"], "label": slot_label(c["start"], c["end"])} for c in picks[N_SLOTS:]]
         if slots:
             taken.setdefault(host, []).append((slots[0]["start"], slots[0]["end"], it["title"]))
-        res = dict(it, slots=slots, confidence="faible" if weeks < MIN_WEEKS else "normale")
+        res = dict(it, slots=slots, alt=alt, confidence="faible" if weeks < MIN_WEEKS else "normale")
         if not slots:
             res["notes"] = it["notes"] + [f"Aucun créneau calme de {_dur_txt(dur)} trouvé dans les {HORIZON_DAYS} prochains jours."]
         out.append(res)
