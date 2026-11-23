@@ -5,13 +5,18 @@ Principes (aucun ne dépend du navigateur) :
    relit la commande qu'il a lui-même générée (STATE slow.vulns).
 2. La commande est analysée par une grammaire stricte, jeton par jeton (pas de shell pour l'interpréter) : cd dans un dossier
    autorisé, docker compose pull / build --pull / up -d / stop / logs, docker pull, docker rm -f d'un conteneur connu, sed -i.bak -E
-   avec une substitution s#…#…# sans drapeau dangereux, tar vers /mnt/user/backups, sleep. Tout le reste est refusé avec la raison.
+   avec une substitution s#…#…# sans drapeau dangereux, tar vers /mnt/user/backups, sleep. Depuis la phase D (2026-11-23, décision
+   explicite de l'utilisateur) : docker restart d'un conteneur connu, et sur le homelab seulement « sudo apt-get update » et
+   « sudo apt-get -y --with-new-pkgs upgrade », mot pour mot. Tout le reste est refusé avec la raison.
 3. Chaque étape est reconstruite à partir des jetons validés et citée avec shlex.quote : aucune injection possible.
 4. Deux temps : « plan » (vérifications préalables en lecture seule : dossiers, services du compose, espace disque, images actuelles
    conservées pour revenir en arrière) puis « exécution », qui exige l'empreinte du plan affiché ET la phrase secrète.
 5. Désactivé tant que ~/.config/infradash/exec.json n'existe pas (tools/exec-setup.py) ; phrase secrète hachée (scrypt), verrouillage
    15 min après 5 échecs ; une exécution à la fois, 6 par heure ; arrêt à la première erreur ; sauvegarde .bak / tar avant toute
    modification de fichier ; journal d'audit data/remedy-audit.jsonl + journal de l'interface ; sortie tronquée et expurgée.
+6. Retour arrière (phase D) : `undo_approved` rejoue des étapes FIXES construites ici à partir de valeurs relevées avant l'exécution
+   (copie .bak → fichier, `docker image tag <identifiant d'avant> <référence d'avant>`, `docker compose up -d` des mêmes services).
+   Ces étapes ne viennent jamais d'un texte de commande : elles ne font pas partie de la grammaire et aucune route HTTP n'y mène.
 Seul le NAS (SSH root par clé) et le homelab (sudo sans mot de passe, s'il est configuré) peuvent exécuter ; clawhost reste en lecture seule.
 """
 import hashlib
@@ -25,7 +30,7 @@ import threading
 import time
 import uuid
 
-from .config import DATA_DIR, HOSTS
+from .config import DATA_DIR, HOSTS, is_retired
 from .state import STATE
 from .util import redact
 
@@ -36,7 +41,19 @@ MAX_RUNS_H = 6
 LOCK_AFTER, LOCK_S = 5, 900
 BACKUP_DIR = "/mnt/user/backups"
 ROOTS = {"nas": ("/mnt/user/appdata/", "/mnt/cache/appdata/"), "homelab": ("/opt/homelab",)}
-TIMEOUTS = {"pull": 1200, "build": 2400, "up": 600, "stop": 300, "logs": 30, "dpull": 1200, "rm": 60, "sed": 30, "tar": 1800, "sleep": 130, "cd": 5}
+TIMEOUTS = {"pull": 1200, "build": 2400, "up": 600, "stop": 300, "logs": 30, "dpull": 1200, "rm": 60, "sed": 30, "tar": 1800, "sleep": 130, "cd": 5,
+            "restart": 180, "aptu": 300, "apt": 2400, "restore": 15, "tag": 30}
+# apt (homelab) : seules ces deux formes exactes sont admises. Ce qui est réellement lancé est fixé ici : sans question posée
+# (les fichiers de configuration modifiés à la main sont gardés), sans redémarrage automatique de services par needrestart.
+APT_FORMS = {("apt-get", "update"): "aptu", ("apt-get", "-y", "--with-new-pkgs", "upgrade"): "apt"}
+_APT_ENV = ["env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=l"]
+# Si une autre installation tient le verrou de dpkg, apt attend 2 min puis échoue proprement (rien n'est forcé).
+_APT_RUN = {"aptu": _APT_ENV + ["apt-get", "-o", "DPkg::Lock::Timeout=120", "update"],
+            "apt": _APT_ENV + ["apt-get", "-y", "-o", "DPkg::Lock::Timeout=120", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "--with-new-pkgs", "upgrade"]}
+_APT_SIM = "apt-get -s -o Debug::NoLocking=1 --with-new-pkgs upgrade"
+_APT_DOCKER = re.compile(r"^(docker-ce|docker-ce-cli|docker\.io|containerd\.io|containerd|runc)$")
+_IMG_ID = re.compile(r"^sha256:[0-9a-f]{64}$")
+UNDO_TTL = 3 * 3600
 _DB_IMG = re.compile(r"postgres|mysql|mariadb|mongo|timescale|pgvector|influx", re.I)
 
 SVC = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
@@ -52,6 +69,7 @@ _HIST = []
 _FAIL = {"n": 0, "until": 0}
 _RUN = {}
 _PLAN_T = [0]
+_UNDO = {}
 
 
 # --------------------------------------------------------------------------------------------- configuration et secret
@@ -264,6 +282,24 @@ def parse(host, cmd, today=None):
             steps.append({"kind": "tar", "argv": argv, "cwd": None, "sudo": False, "dest": dest, "src": [os.path.normpath(os.path.join(base, n)) for n in names],
                           "text": f"Sauvegarder {', '.join(names)} dans {dest}"})
             continue
+        if head == "docker" and len(argv) == 3 and argv[1] == "restart":
+            name = argv[2]
+            if not SVC.match(name) or not _known_container(host, name):
+                raise Refused("docker restart : conteneur inconnu du dashboard")
+            if is_retired(name):
+                raise Refused("docker restart : projet retiré")
+            steps.append({"kind": "restart", "argv": argv, "cwd": None, "sudo": sudo, "names": [name], "text": f"Redémarrer le conteneur {name}"})
+            continue
+        if head == "apt-get":
+            kind = APT_FORMS.get(tuple(argv))
+            if host != "homelab" or not sudo:
+                raise Refused("apt : seulement sur le homelab, avec sudo")
+            if not kind:
+                raise Refused("apt : seules « apt-get update » et « apt-get -y --with-new-pkgs upgrade » sont autorisées")
+            steps.append({"kind": kind, "argv": argv, "run": _APT_RUN[kind], "cwd": None, "sudo": True,
+                          "text": "Relire la liste des paquets disponibles" if kind == "aptu" else
+                                  "Installer les mises à jour des paquets (aucun paquet retiré, fichiers de configuration conservés, pas de redémarrage de la machine)"})
+            continue
         raise Refused(f"commande non autorisée : {' '.join(argv)[:70]}")
     if not steps:
         raise Refused("commande vide")
@@ -276,6 +312,11 @@ def _known_container(host, name):
 
 
 # --------------------------------------------------------------------------------------------- catalogue
+def all_actions():
+    """Actions exécutables connues du serveur : le plan de correction (vulns.py) et les redémarrages proposés (maint.py)."""
+    return list((STATE.get("slow", "vulns") or {}).get("actions") or []) + list(STATE.get("derived", "ops_actions") or [])
+
+
 def _commands(a):
     ssh = a.get("ssh")
     return [(i, c) for i, c in enumerate(a.get("commands") or []) if c != ssh and not str(c).startswith("ssh ")]
@@ -293,7 +334,7 @@ def catalog():
     """Par action du plan : chaque commande, exécutable ou non (avec la raison), et ses étapes lisibles."""
     v = STATE.get("slow", "vulns") or {}
     out = {}
-    for a in v.get("actions") or []:
+    for a in all_actions():
         items = []
         for i, c in _commands(a):
             try:
@@ -338,7 +379,7 @@ def _exec(host, step, timeout=None):
             from . import nas
             p = subprocess.run(nas.SSHC._base(timeout) + [_remote(step)], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
             return p.returncode, _clean_out(p.stdout + p.stderr)
-        argv = (["sudo", "-n"] if step.get("sudo") else []) + step["argv"]
+        argv = (["sudo", "-n"] if step.get("sudo") else []) + (step.get("run") or step["argv"])
         p = subprocess.run(argv, cwd=step.get("cwd"), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
         return p.returncode, _clean_out(p.stdout + p.stderr)
     except subprocess.TimeoutExpired:
@@ -361,9 +402,12 @@ def _exec_ro_nas(cmd, timeout):
         return 255, f"{type(e).__name__}"
 
 
-def preflight(host, steps):
-    """Contrôles en lecture seule avant d'autoriser l'exécution : renvoie (checks, ok, avertissements, état actuel des images)."""
+def preflight(host, steps, meta=None):
+    """Contrôles en lecture seule avant d'autoriser l'exécution : renvoie (checks, ok, avertissements, état actuel des images).
+    `meta` (dictionnaire, facultatif) reçoit ce qui sert au retour arrière : `db_dirs` = projets qui contiennent une base."""
     checks, warns, before = [], [], []
+    meta = meta if meta is not None else {}
+    meta.setdefault("db_dirs", [])
 
     def add(ok, text, level=None):
         checks.append({"ok": ok, "text": text, "level": level or ("ok" if ok else "crit")})
@@ -385,13 +429,32 @@ def preflight(host, steps):
         wanted = {x for s in steps if s.get("cwd") == d for x in s.get("services", [])}
         miss = sorted(wanted - have)
         add(rc == 0 and not miss, "Services demandés présents dans le compose : " + ", ".join(sorted(wanted)) if wanted and rc == 0 and not miss
-            else ("compose illisible : " + svc[-120:] if rc else f"Service(s) absent(s) du compose : {', '.join(miss)}"))
+            else "Compose lisible (tous les services du projet)" if rc == 0 and not miss else ("compose illisible : " + svc[-120:] if rc else f"Service(s) absent(s) du compose : {', '.join(miss)}"))
         if rc == 0 and not miss:
             targets = " ".join(shlex.quote(x) for x in sorted(wanted))
             rc2, cur = _ro(host, f"cd {q} && {pre}docker compose ps -q {targets} | xargs -r {pre}docker inspect -f '{{{{.Name}}}} {{{{.Config.Image}}}} {{{{.Image}}}}'", 30)
             if rc2 == 0:
                 before += [{"dir": d, "line": l.strip()[:200]} for l in cur.splitlines() if l.strip()][:20]
+            rc3, imgs = _ro(host, f"cd {q} && {pre}docker compose config --images", 30)
+            if rc3 != 0 or _DB_IMG.search(imgs):   # illisible = on suppose une base : pas de retour arrière automatique
+                meta["db_dirs"].append(d)
+    pre = "sudo -n " if host == "homelab" else ""
     for s in steps:
+        if s["kind"] == "restart":
+            n = s["names"][0]
+            rc, out = _ro(host, f"{pre}docker inspect -f '{{{{.State.Status}}}} {{{{.Config.Image}}}}' {shlex.quote(n)}", 15)
+            add(rc == 0 and bool(out.strip()), f"Conteneur {n} présent ({out.split()[0]})" if rc == 0 and out.strip() else f"Conteneur {n} introuvable sur la machine")
+            if rc == 0 and _DB_IMG.search(out):
+                warns.append(f"{n} est une base de données : les applications qui en dépendent perdent leur connexion pendant le redémarrage.")
+        if s["kind"] == "apt":
+            rc, out = _ro(host, _APT_SIM, 90)
+            pk = [l.split()[1] for l in out.splitlines() if l.startswith("Inst ") and len(l.split()) > 1]
+            add(rc == 0, f"Simulation apt réussie : {len(pk)} paquet(s) à mettre à jour (liste d'avant la relecture des dépôts)" if rc == 0 else "Simulation apt en échec : " + out[-160:])
+            if any(_APT_DOCKER.match(x) for x in pk):
+                warns.append("Docker fait partie des paquets mis à jour : TOUS les conteneurs du homelab redémarrent (DNS AdGuard, supervision).")
+            rc, out = _ro(host, "df -Pk /var | tail -1 | awk '{print $4}'", 10)
+            if rc == 0 and out.strip().isdigit():
+                add(int(out.strip()) > 1048576, f"Espace libre sur /var : {int(out.strip()) // 1048576} Go")
         if s["kind"] == "sed":
             for fl in s["files"]:
                 p = shlex.quote(os.path.join(s["cwd"], fl))
@@ -425,6 +488,10 @@ def _impact(host, steps):
     """Phrase d'impact : services redémarrés et criticité (bases, reverse proxy, DNS)."""
     from .config import CONTAINER_INFO
     ups = [x for s in steps if s["kind"] == "up" for x in (s.get("services") or ["*"])]
+    if any(s["kind"] == "apt" for s in steps):
+        return "Les services dont un paquet est mis à jour sont relancés par apt. La machine n'est pas redémarrée."
+    if any(s["kind"] == "restart" for s in steps):
+        return "Redémarrage de " + ", ".join(n for s in steps for n in s.get("names", [])) + " : coupure brève du service."
     if not ups:
         return ""
     if "*" in ups:
@@ -438,10 +505,88 @@ def _fingerprint(host, steps):
     return hashlib.sha256(json.dumps([host] + [[s["argv"], s.get("cwd"), s.get("sudo")] for s in steps], sort_keys=True).encode()).hexdigest()[:16]
 
 
+# --------------------------------------------------------------------------------------------- retour arrière
+def undo_steps(host, steps, before, db_dirs=()):
+    """Étapes de retour arrière d'une commande du plan → (étapes, raison si impossible). Fonction pure.
+
+    Rien ne vient d'un texte libre : fichiers et services sont ceux des étapes déjà validées par `parse`, identifiants et
+    références d'images sont ceux relevés par `preflight` et revérifiés ici par expression régulière.
+    Chaque étape « restore » porte `after` = rang de l'étape sed d'origine : elle n'est jouée que si ce sed a réussi
+    (sinon le .bak présent date d'une exécution plus ancienne)."""
+    ups = [s for s in steps if s["kind"] == "up"]
+    if not ups:
+        return [], "cette commande ne recrée aucun conteneur"
+    if any(s["kind"] == "tar" for s in steps):
+        return [], "la commande sauvegarde des données avant de les modifier : la restauration se fait à la main, à partir de l'archive"
+    dirs = {s["cwd"] for s in ups}
+    if dirs & set(db_dirs or ()):
+        return [], "le projet contient une base de données : une migration ne se défait pas en remettant l'ancienne image"
+    tags = []
+    for b in before or []:
+        parts = (b.get("line") or "").split()
+        if b.get("dir") not in dirs or len(parts) != 3:
+            continue
+        ref, iid = parts[1], parts[2]
+        if not _IMG_ID.match(iid):
+            return [], "identifiant de l'image d'avant illisible"
+        if IMG.match(ref) and "@" not in ref and not ref.startswith("sha256"):
+            tags.append({"kind": "tag", "argv": ["docker", "image", "tag", iid, ref], "cwd": None, "sudo": host == "homelab",
+                         "text": f"Remettre l'étiquette {ref} sur l'image d'avant ({iid[7:19]})"})
+    if not tags:
+        return [], "images d'avant non relevées (conteneur arrêté ou image épinglée par empreinte)"
+    out = []
+    for i, s in enumerate(steps):
+        if s["kind"] == "sed":
+            out += [{"kind": "restore", "argv": ["cp", "-p", f + ".bak", f], "cwd": s["cwd"], "sudo": False, "after": i,
+                     "text": f"Remettre {os.path.join(s['cwd'], f)} tel qu'avant (copie .bak)"} for f in s["files"]]
+    out += [t for i, t in enumerate(tags) if t["argv"] not in [x["argv"] for x in tags[:i]]]
+    out += [{"kind": "up", "argv": list(s["argv"]), "cwd": s["cwd"], "sudo": s["sudo"], "services": s.get("services", []),
+             "text": "Recréer avec l'ancienne image : " + (", ".join(s.get("services") or []) or "tous les services du projet")} for s in ups]
+    return out, None
+
+
+def undo_approved(run_id, origin):
+    """Retour arrière d'une exécution terminée (agenda.py, après un échec). Aucune route HTTP n'y mène. Hors limite horaire :
+    revenir en arrière ne doit pas être bloqué par le quota. Rend {"ok", "run"} ou {"ok": False, "error"} ; "nothing" = rien à défaire."""
+    now = time.time()
+    with _mx:
+        for k in [k for k, v in _UNDO.items() if now - v["t"] > UNDO_TTL]:
+            del _UNDO[k]
+        u = _UNDO.pop(str(run_id)[:20], None)
+    if not u:
+        return {"ok": False, "error": "aucun retour arrière enregistré pour cette exécution"}
+    if not u["steps"]:
+        return {"ok": False, "error": u["why"], "nothing": u.get("nothing", False)}
+    if config()[0] is None:
+        return {"ok": False, "error": "exécution désactivée"}
+    if not _run_lock.acquire(blocking=False):
+        return {"ok": False, "error": "une exécution est déjà en cours"}
+    p = {"host": u["host"], "_steps": u["steps"], "title": "Retour arrière : " + str(u["title"]), "action": u["action"],
+         "command": f"retour arrière de l'exécution {run_id}", "fingerprint": "retour-arrière", "undo": True}
+    run = {"run_id": uuid.uuid4().hex[:10], "status": "en_cours", "action": p["action"], "host": p["host"], "title": p["title"], "started": now,
+           "steps": [{"text": s["text"], "kind": s["kind"], "status": "attente"} for s in p["_steps"]], "ip": "agenda", "fingerprint": p["fingerprint"]}
+    _RUN.clear()
+    _RUN.update(run)
+    _publish()
+    STATE.event("warn", p["host"], f"Retour arrière lancé : {u['title']}", f"{len(run['steps'])} étapes, {str(origin)[:120]}", "remedy")
+    threading.Thread(target=_worker, args=(p,), daemon=True, name="remedy-undo").start()
+    return {"ok": True, "run": _public()}
+
+
+def _keep_undo(p):
+    """Fin d'une exécution : garde ce qu'il faudrait rejouer pour revenir en arrière, d'après ce qui a VRAIMENT été fait."""
+    done = [i for i, st in enumerate(_RUN.get("steps") or []) if st.get("status") == "ok" and st.get("kind") in ("sed", "pull", "build", "dpull", "up", "rm")]
+    steps = [s for s in p.get("_undo") or [] if s["kind"] != "restore" or s["after"] in done]
+    why, nothing = p.get("_undo_why"), False
+    if p.get("_undo") and not done:
+        steps, why, nothing = [], "rien n'avait encore été modifié sur la machine", True
+    with _mx:
+        _UNDO[_RUN.get("run_id")] = {"t": time.time(), "host": p["host"], "steps": steps, "why": why, "nothing": nothing, "title": p["title"], "action": p["action"]}
+
+
 # --------------------------------------------------------------------------------------------- API : plan puis exécution
 def _find(aid, idx):
-    v = STATE.get("slow", "vulns") or {}
-    a = next((x for x in v.get("actions") or [] if x.get("id") == aid), None)
+    a = next((x for x in all_actions() if x.get("id") == aid), None)
     if not a:
         return None, None, "Cette action n'est plus dans le plan (il a été recalculé)."
     for i, c in _commands(a):
@@ -471,7 +616,10 @@ def plan(aid, idx, ip=""):
         steps = parse(host, cmd)
     except Refused as e:
         return {"ok": False, "refused": True, "error": str(e), "command": cmd}
-    checks, ok, warns, before = preflight(host, steps)
+    meta = {}
+    checks, ok, warns, before = preflight(host, steps, meta)
+    undo, undo_why = undo_steps(host, steps, before, meta.get("db_dirs"))
+    names = sorted({b["line"].split()[0].lstrip("/") for b in before if b.get("line")} | {n for s in steps for n in s.get("names", [])})
     now = time.time()
     pid = uuid.uuid4().hex[:12]
     fp = _fingerprint(host, steps)
@@ -485,11 +633,12 @@ def plan(aid, idx, ip=""):
         rollback.append("images actuelles (pour revenir en arrière en les épinglant dans le compose) : " + " ; ".join(b["line"] for b in before[:6]))
     p = {"plan_id": pid, "fingerprint": fp, "action": a["id"], "index": idx, "host": host, "title": a.get("title"), "command": cmd,
          "steps": [{"kind": s["kind"], "text": s["text"]} for s in steps], "checks": checks, "preflight_ok": ok, "warnings": warns,
-         "impact": _impact(host, steps), "rollback": rollback, "before": before, "expires": now + PLAN_TTL, "t": now}
+         "impact": _impact(host, steps), "rollback": rollback, "before": before, "expires": now + PLAN_TTL, "t": now,
+         "undo": [s["text"] for s in undo], "undo_why": undo_why, "names": names, "whole_host": any(s["kind"] == "apt" for s in steps)}
     with _mx:
         for k in [k for k, v in _PLANS.items() if v["expires"] < now]:
             del _PLANS[k]
-        _PLANS[pid] = dict(p, _steps=steps)
+        _PLANS[pid] = dict(p, _steps=steps, _undo=undo, _undo_why=undo_why)
     return dict(p, ok=True, caps=caps())
 
 
@@ -582,12 +731,14 @@ def _worker(p):
         ok = False
         _RUN.update(status="erreur", finished=time.time(), error=f"{type(e).__name__}: {e}"[:200])
     finally:
+        if not p.get("undo"):
+            _keep_undo(p)
         _audit(p, ok)
         STATE.event("ok" if ok else "crit", host, f"Correction {'terminée' if ok else 'en échec'} : {p['title']}",
                     " → ".join(f"{s['kind']}:{s['status']}" for s in _RUN["steps"]), "remedy")
         _publish()
         _run_lock.release()
-    if ok:
+    if ok and not str(p["action"]).startswith("restart:"):   # un redémarrage ne change aucune version : rien à réanalyser
         try:
             from . import vulns
             vulns.request_refresh(p["action"])   # revérification des versions réellement installées (jamais de faux « corrigé »)

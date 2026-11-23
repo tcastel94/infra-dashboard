@@ -2122,7 +2122,9 @@ def _remediate(key, comps, findings, eols, gh_latest, remote=None):
             lines.append("Correctifs disponibles dans les dépôts Debian : " +
                          ", ".join(f"{n} {d['from']} → {d['to']} ({d['n']} CVE)" for n, d in top[:15]) +
                          (f" et {len(top) - 15} autre(s)" if len(top) > 15 else "") + ".")
-            cmds = ["sudo apt update && sudo apt full-upgrade"]
+            # Forme exécutable par remedy.py (phase D) : met à jour sans retirer aucun paquet. Si un paquet reste retenu parce
+            # qu'il en ferait retirer un autre, la CVE reste au plan : « sudo apt full-upgrade » est alors à lancer à la main.
+            cmds = ["sudo apt-get update && sudo apt-get -y --with-new-pkgs upgrade"]
             if any(n in ("glibc", "openssl", "systemd", "openssh") for n in pk):
                 lines.append("Redémarrer ensuite les services concernés (sudo needrestart) ou le homelab.")
         lines += _eol_lines(eols, c0, comps)

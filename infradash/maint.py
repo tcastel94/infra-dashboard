@@ -20,7 +20,7 @@ Règles de choix (constantes ci-dessous, à ajuster ici et nulle part ailleurs) 
 - occupation d'une demi-heure = 60 % « ce jour de la semaine » + 40 % « cette heure, tous jours confondus » (4 semaines ne
   donnent que 4 mardis : la seconde part évite de conclure sur 4 points) ;
 - une action qu'InfraDash sait exécuter est proposée de préférence la nuit ; une action MANUELLE (redémarrage de machine,
-  apt, clawhost) n'est proposée qu'entre 08:00 et 23:00, puisque c'est toi qui tapes les commandes ;
+  clawhost) n'est proposée qu'entre 08:00 et 23:00, puisque c'est toi qui tapes les commandes ;
 - les 3 propositions tombent sur 3 jours différents ; deux actions de la même machine ne reçoivent pas le même créneau ;
 - les petites mises à jour de priorité basse sont regroupées en lots par machine : images à télécharger, images maison à
   reconstruire, bases de données (à part, parce qu'elles méritent une sauvegarde fraîche juste avant).
@@ -83,6 +83,7 @@ KINDS = {
     "nas-compose": (10, 5, "le ou les conteneurs concernés redémarrent (quelques minutes chacun)"),
     "nas-custom": (10, 6, "les images sont reconstruites puis les conteneurs redémarrent"),
     "apt-homelab": (15, 0, "services du homelab brièvement relancés par apt"),
+    "restart": (5, 0, "le service est coupé le temps du redémarrage (moins d'une minute en général)"),
     "apt-docker": (20, 0, "Docker du homelab redémarre : AdGuard (DNS), supervision et ce dashboard coupés quelques minutes"),
     "kernel-homelab": (20, 0, "le homelab redémarre : DNS (AdGuard), supervision et ce dashboard coupés pendant le redémarrage"),
     "claw-openclaw": (15, 0, "le gateway OpenClaw redémarre"),
@@ -99,6 +100,8 @@ PARITY_DEFAULT_S = 16 * 3600
 _LOT_TITLES = {"db": "mises à jour de bases de données", "build": "reconstructions d'images maison", "app": "mises à jour d'applications"}
 JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 _last = {"t": 0}
+UNHEALTHY_MIN_S = 600     # un conteneur « unhealthy » depuis 10 min au moins : on propose de le redémarrer (phase D)
+_unhealthy = {}           # (machine, conteneur) → première fois vu « unhealthy »
 
 
 # ------------------------------------------------------------------------------------------------ plan de charge
@@ -337,14 +340,20 @@ def build_items(actions, executable=None):
         if kind not in KINDS or (not a.get("commands") and kind != "unraid-os"):
             continue
         auto = bool(executable.get(a["id"]))
-        text = " ".join([a.get("title") or ""] + [str(c) for c in a.get("commands") or []])
+        text = " ".join([a.get("title") or "", a.get("image") or ""] + [str(c) for c in a.get("commands") or []])
         it = {"id": a["id"], "title": a.get("title") or a["id"], "host": a["host"], "priority": a.get("priority") or "basse",
               "kind": kind, "duration_min": duration_min(a), "impact": KINDS[kind][2], "auto": auto, "actions": [a["id"]],
               "titles": [a.get("title") or a["id"]], "exposure": a.get("exposure"), "notes": []}
         # Validable à distance (Telegram, sans phrase secrète) : les plus urgentes, et les simples téléchargements d'images
         # hors base de données. Jamais une reconstruction d'image maison de priorité moyenne ou basse (dépendances non épinglées),
         # jamais une base de données, jamais une action manuelle : celles-là se confirment dans l'app.
-        it["remote_ok"] = auto and (it["priority"] == "haute" or (kind == "nas-compose" and not _DB_RX.search(text)))
+        # Phase D : un redémarrage de conteneur hors base de données est validable à distance ; apt ne l'est jamais.
+        if kind == "restart":
+            it["remote_ok"] = auto and not _DB_RX.search(text)
+        elif kind in ("apt-homelab", "apt-docker"):
+            it["remote_ok"] = False
+        else:
+            it["remote_ok"] = auto and (it["priority"] == "haute" or (kind == "nas-compose" and not _DB_RX.search(text)))
         if _RETIRED_RX.search(text):
             it["notes"].append("Contient un projet retiré (NEXUS ou n8n) : à exclure avant toute exécution.")
         if it["priority"] == "basse" and auto and kind in ("nas-compose", "nas-custom"):
@@ -377,6 +386,31 @@ def build_items(actions, executable=None):
         solo.append(lot)
     order = {"haute": 0, "moyenne": 1, "basse": 2}
     return sorted(solo, key=lambda i: order.get(i["priority"], 3))
+
+
+def restart_actions(containers, seen, now):
+    """Conteneurs « unhealthy » depuis UNHEALTHY_MIN_S → actions « docker restart » (phase D). Fonction pure, hormis `seen`
+    ({(machine, nom): première fois vu}), tenu à jour ici : un conteneur redevenu sain en sort.
+
+    containers = {machine: [{name, state, health, image}]}. Le nom vient de la supervision, jamais d'un texte libre ; la
+    commande est revalidée par la grammaire de remedy.py avant toute exécution. Un redémarrage ne répare pas une erreur de
+    configuration : c'est une proposition, à valider comme les autres."""
+    from .config import is_retired
+    out, cur = [], set()
+    for host in ("nas", "homelab"):
+        for c in containers.get(host) or []:
+            name = c.get("name") or ""
+            if c.get("state") != "running" or c.get("health") != "unhealthy" or is_retired(name) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}", name):
+                continue
+            cur.add((host, name))
+            if now - seen.setdefault((host, name), now) < UNHEALTHY_MIN_S:
+                continue
+            out.append({"id": f"restart:{host}:{name}", "kind": "restart", "host": host, "priority": "moyenne", "rank": 0, "exposure": None,
+                        "title": f"Redémarrer le conteneur {name} (unhealthy)", "image": c.get("image") or "",
+                        "commands": [("sudo " if host == "homelab" else "") + f"docker restart {name}"]})
+    for k in [k for k in seen if k not in cur]:
+        del seen[k]
+    return out
 
 
 def plan(now, items, profiles, jobs_by_host, unknown=(), reserved=None):
@@ -469,7 +503,9 @@ def compute(now=None):
     unknown = [h for h, src in (("nas", sched), ("homelab", hl)) if not src.get("crons")]   # machine injoignable ou collecte pas encore passée
     from . import agenda   # import tardif : agenda importe remedy, qui lit sa configuration
     reserved = {h: agenda.windows(h) for h in SIGNALS}
-    items = plan(now, build_items(vul.get("actions"), _executable()), profiles, jobs, unknown, reserved)
+    ops = restart_actions({h: STATE.get("live", f"{h}_containers") for h in ("nas", "homelab")}, _unhealthy, now)
+    STATE.set("derived", "ops_actions", ops)   # lu par remedy.all_actions : même chemin de validation que le plan de correction
+    items = plan(now, build_items(ops + list(vul.get("actions") or []), _executable()), profiles, jobs, unknown, reserved)
     return {"t": now, "unknown_hosts": unknown, "items": items, "errors": errors, "weeks": WEEKS, "horizon_days": HORIZON_DAYS,
             "vulns_t": vul.get("generated_at"),
             "profiles": {h: {"days": p["days"], "grid": grid(p), "signals": [s[3] for s in SIGNALS[h]]} for h, p in profiles.items()},
@@ -484,6 +520,10 @@ def refresh_soon():
 def run():
     """Boucle : recalcul toutes les 30 min, dès que le plan de correction existe."""
     now = time.time()
+    # Les redémarrages proposés suivent l'état des conteneurs à chaque passage (2 min) : dès que la liste change, on recalcule.
+    ops = restart_actions({h: STATE.get("live", f"{h}_containers") for h in ("nas", "homelab")}, _unhealthy, now)
+    if {a["id"] for a in ops} != {a["id"] for a in STATE.get("derived", "ops_actions") or []}:
+        _last["t"] = 0
     if now - _last["t"] < REFRESH_S and STATE.get("slow", "maint"):
         return
     if not (STATE.get("slow", "vulns") or {}).get("actions"):
