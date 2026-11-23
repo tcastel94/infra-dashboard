@@ -332,7 +332,7 @@ function renderMaint() {
       + `<span class="mt-tags"><span class="tag mute">refusé jusqu'au ${new Date(refused * 1000).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}</span>`
       + `<button class="btn small ghost" data-mt="1" data-mt-refuse="undo">Reproposer</button></span></div>`;
     const stTag = en && (active || recent) ? `<span class="tag ${MT_ST[en.status] || "mute"}">${esc(en.status)}</span>` : "";
-    const entryBox = en && (active || recent) ? `<div class="mt-slot mt-entry"><b>${esc(en.status === "planifié" ? (it.auto ? "Exécution prévue" : "Rappel prévu") : "Dernier créneau")} · ${esc(maintWhen(en.start))}</b>`
+    const entryBox = en && (active || recent) ? `<div class="mt-slot mt-entry"><b>${esc(en.status === "planifié" ? (it.auto ? "Exécution prévue" : "Rappel prévu") : en.status === "en cours" ? "Exécution en cours" : "Dernier créneau")} · ${esc(maintWhen(en.start))}</b>`
       + `<p class="mt-p">${esc(en.detail || "")}</p>${(en.warnings || []).map((w) => `<p class="mt-p warn">${esc(w)}</p>`).join("")}`
       + (en.n_skipped ? `<p class="mt-p">${en.n_skipped} commande(s) d'un projet retiré exclue(s).</p>` : "")
       + (en.status === "planifié" ? `<button class="btn small" data-mt="1" data-mt-cancel="${esc(en.id)}">Annuler ce créneau</button>` : "") + `</div>` : "";
