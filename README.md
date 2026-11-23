@@ -619,6 +619,13 @@ Une action manuelle (redémarrage du homelab ou du NAS, `apt`, clawhost) ne s'ex
 9. **Redémarrage du dashboard** : un créneau « en cours » à ce moment-là devient « à confirmer » ; un créneau dépassé de plus de
    45 min est « reporté », jamais rattrapé.
 
+### Suivre une exécution en direct
+
+Pendant une exécution, l'action se déplie toute seule dans Planning & crons et affiche, rafraîchi toutes les 2 secondes :
+la phase en cours (« Commande 1/2 : exécution », « Vérification 1/2 »), les contrôles joués juste avant, l'état de chaque
+commande du créneau avec sa durée, les étapes en cours sur la machine et les dernières lignes de leur sortie. Une fois le créneau
+terminé, le déroulé horodaté reste visible 7 jours. La carte « Créneaux proposés » de l'accueil affiche la phase et un lien « suivre ».
+
 ### États d'un créneau
 
 `planifié` → `en cours` → `fait` | `échec` | `à confirmer` ; ou `reporté`, `périmé`, `annulé`, `rappel envoyé`, `simulé`.

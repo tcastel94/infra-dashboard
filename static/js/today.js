@@ -178,7 +178,8 @@
     const day = (t) => new Date(t * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "2-digit", month: "2-digit" });
     const rows = its.slice(0, 4).map((it) => { const e = plan[it.id];
       return `<div class="td-ev"><time>${fmtTime(at(it))}</time><span class="dot ${dot[it.priority] || ""}"></span><div>${esc(it.title)}<small>${esc(day(at(it)))} · ${it.duration_min} min · `
-        + `${e ? `<b>${esc(e.status)}</b>` : "proposé"} · ${it.auto ? "exécutable par InfraDash" : "manuelle"}</small></div></div>`; });
+        + `${e ? `<b>${esc(e.status)}</b>` : "proposé"} · ${it.auto ? "exécutable par InfraDash" : "manuelle"}</small>`
+        + (e && e.status === "en cours" && e.phase ? `<small class="td-live"><span class="dot live"></span> ${esc(e.phase)} · <a href="#planning">suivre →</a></small>` : "") + `</div></div>`; });
     setHTML(el, (rows.join("") || '<div class="empty">Aucune action à planifier</div>') + '<div class="td-more"><a href="#planning">Tous les créneaux et leur justification →</a></div>');
     $("#td-maint-sub").textContent = `${M.items.length} action${M.items.length > 1 ? "s" : ""} · ${Object.keys(plan).length} validée(s)`;
   }

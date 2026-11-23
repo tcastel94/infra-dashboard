@@ -97,6 +97,18 @@ def _set(e, status, msg):
     e["detail"] = msg
 
 
+def _phase(e, text, unit=None, status=None, dur=None):
+    """Suivi en direct : où en est l'exécution (affiché dans l'app), et l'état de chaque commande du créneau."""
+    with _mx:
+        e["phase"], e["phase_t"] = text, time.time()
+        if unit is not None:
+            st = e.setdefault("unit_status", [{"title": u["title"], "status": "attente"} for u in e["units"]])
+            st[unit]["status"] = status
+            if dur is not None:
+                st[unit]["dur"] = round(dur, 1)
+    STATE.set("derived", "agenda", public())
+
+
 def _when(ts):
     return datetime.fromtimestamp(ts, TZ).strftime("%d/%m à %H:%M")
 
@@ -247,6 +259,8 @@ def _pub(e):
     d = {k: e.get(k) for k in ("id", "item_id", "title", "host", "auto", "start", "end", "duration_min", "origin", "status", "detail",
                                "warnings", "titles", "created", "result")}
     d["n_units"], d["n_skipped"] = len(e.get("units") or []), len(e.get("skipped") or [])
+    d["phase"], d["phase_t"], d["checks"] = e.get("phase"), e.get("phase_t"), e.get("checks") or []
+    d["unit_status"] = e.get("unit_status") or [{"title": u["title"], "status": "attente"} for u in e.get("units") or []]
     d["history"] = (e.get("history") or [])[-8:]
     return d
 
@@ -400,13 +414,17 @@ def _execute(e):
     """Fil d'exécution d'un créneau : chaque commande passe par remedy.plan (vérifications SSH) puis remedy.execute_approved."""
     names, rollback, done = set(), [], 0
     try:
-        for u in e["units"]:
+        for k, u in enumerate(e["units"]):
+            n, t_unit = len(e["units"]), time.time()
+            _phase(e, f"Commande {k + 1}/{n} : vérifications préalables sur la machine — {u['title']}", k, "préparation")
             p = None
             for _ in range(5):   # remedy.plan refuse deux préparations à moins de 2 s d'écart
                 p = remedy.plan(u["aid"], u["idx"], "agenda")
                 if p.get("ok") or "trop rapprochée" not in (p.get("error") or ""):
                     break
                 time.sleep(3)
+            if not p.get("ok") or p["fingerprint"] != u["fp"] or not p["preflight_ok"]:
+                _phase(e, "Arrêt avant exécution", k, "refusée")
             if not p.get("ok"):
                 return _finish(e, "échec", f"Préparation refusée pour « {u['title']} » : {p.get('error')}", done, rollback)
             if p["fingerprint"] != u["fp"]:
@@ -416,16 +434,20 @@ def _execute(e):
                 return _finish(e, "échec" if done else "reporté", f"Vérifications préalables en échec pour « {u['title']} » : {ko}", done, rollback)
             names.update(b["line"].split()[0].lstrip("/") for b in p.get("before") or [] if b.get("line"))
             rollback += [r for r in p.get("rollback") or [] if r not in rollback]
+            _phase(e, f"Commande {k + 1}/{n} : exécution — {u['title']}", k, "en cours")
             r = remedy.execute_approved(p["plan_id"], p["fingerprint"], f"créneau validé le {_when(e['created'])}")
             if not r.get("ok"):
+                _phase(e, "Lancement refusé", k, "refusée")
                 return _finish(e, "échec" if done else "reporté", f"Lancement refusé pour « {u['title']} » : {r.get('error')}", done, rollback)
             res = _wait_run(r["run"]["run_id"])
+            _phase(e, f"Commande {k + 1}/{n} terminée", k, "ok" if res.get("status") == "ok" else "erreur", time.time() - t_unit)
             if res.get("status") != "ok":
                 step = next((s for s in res.get("steps") or [] if s.get("status") == "erreur"), {})
                 return _finish(e, "échec", f"« {u['title']} » a échoué à l'étape « {step.get('text', '?')} » : {(step.get('out') or res.get('error') or '')[-300:]}", done, rollback)
             done += 1
         rounds = []
-        for _ in range(VERIFY_ROUNDS):
+        for i in range(VERIFY_ROUNDS):
+            _phase(e, f"Vérification {i + 1}/{VERIFY_ROUNDS} : relevé des conteneurs dans {VERIFY_WAIT_S} s")
             time.sleep(VERIFY_WAIT_S)
             rounds.append(_reading(e["host"]))
         status, detail = verify_after(sorted(names), rounds)
@@ -439,6 +461,7 @@ def _execute(e):
 def _finish(e, status, detail, done, rollback):
     with _mx:
         e["result"] = {"done": done, "total": len(e["units"]), "rollback": rollback[:6], "finished": time.time()}
+        e["phase"] = None
         if status in ("échec", "à confirmer") and rollback:
             detail += " Pour revenir en arrière : " + " | ".join(rollback[:3])[:500]
         _set(e, status, detail)

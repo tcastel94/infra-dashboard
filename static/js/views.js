@@ -331,9 +331,18 @@ function renderMaint() {
     if (refused && !active) return `<div class="mt-item mt-refused" data-id="${esc(it.id)}"><span class="mt-title">${esc(it.title)}</span>`
       + `<span class="mt-tags"><span class="tag mute">refusé jusqu'au ${new Date(refused * 1000).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}</span>`
       + `<button class="btn small ghost" data-mt="1" data-mt-refuse="undo">Reproposer</button></span></div>`;
+    const running = en && en.status === "en cours", RUN = D().remedy;
+    const ic = { ok: "✓", erreur: "✗", "refusée": "✗", "en cours": "▶", "préparation": "…", en_cours: "▶", attente: "·", "annulé": "–" };
+    const live = !en || !(active || recent) ? "" :
+      (running && en.phase ? `<p class="mt-phase"><span class="dot live"></span>${esc(en.phase)}${en.phase_t ? ` <span class="mt-ago" data-t="${en.phase_t}"></span>` : ""}</p>` : "")
+      + ((en.checks || []).length && (running || en.status === "reporté" || en.status === "périmé") ? `<div class="mt-log"><b>Contrôles juste avant</b>${en.checks.map((c) => `<div class="${c.ok ? "ok" : "ko"}">${c.ok ? "✓" : "✗"} ${esc(c.text)}</div>`).join("")}</div>` : "")
+      + (en.auto && (en.unit_status || []).length && en.status !== "planifié" ? `<div class="mt-log"><b>Commandes</b>${en.unit_status.map((u, i) => `<div class="${u.status === "ok" ? "ok" : /erreur|refus/.test(u.status) ? "ko" : ""}">${ic[u.status] || "·"} ${i + 1}. ${esc(u.title)} <span class="mt-ago">${esc(u.status)}${u.dur != null ? ` · ${Math.round(u.dur)} s` : ""}</span></div>`).join("")}</div>` : "")
+      + (running && RUN && RUN.status === "en_cours" ? `<div class="mt-log"><b>En ce moment sur ${esc(MT_HOST[RUN.host] || RUN.host)}</b>${(RUN.steps || []).map((s) => `<div class="${s.status === "ok" ? "ok" : s.status === "erreur" ? "ko" : ""}">${ic[s.status] || "·"} ${esc(s.text)}${s.dur != null ? ` <span class="mt-ago">${Math.round(s.dur)} s</span>` : s.status === "en_cours" && s.t0 ? ` <span class="mt-ago" data-t="${s.t0}"></span>` : ""}</div>`).join("")}`
+        + (((RUN.steps || []).filter((s) => s.out).pop() || {}).out ? `<pre class="mt-out">${esc((RUN.steps.filter((s) => s.out).pop().out || "").split("\n").slice(-8).join("\n"))}</pre>` : "") + `</div>` : "")
+      + (!active && (en.history || []).length ? `<div class="mt-log"><b>Déroulé</b>${en.history.map((h) => `<div>${esc(new Date(h.t * 1000).toLocaleTimeString("fr-FR"))} · ${esc(h.status)}</div>`).join("")}</div>` : "");
     const stTag = en && (active || recent) ? `<span class="tag ${MT_ST[en.status] || "mute"}">${esc(en.status)}</span>` : "";
     const entryBox = en && (active || recent) ? `<div class="mt-slot mt-entry"><b>${esc(en.status === "planifié" ? (it.auto ? "Exécution prévue" : "Rappel prévu") : en.status === "en cours" ? "Exécution en cours" : "Dernier créneau")} · ${esc(maintWhen(en.start))}</b>`
-      + `<p class="mt-p">${esc(en.detail || "")}</p>${(en.warnings || []).map((w) => `<p class="mt-p warn">${esc(w)}</p>`).join("")}`
+      + `<p class="mt-p">${esc(en.detail || "")}</p>${live}${(en.warnings || []).map((w) => `<p class="mt-p warn">${esc(w)}</p>`).join("")}`
       + (en.n_skipped ? `<p class="mt-p">${en.n_skipped} commande(s) d'un projet retiré exclue(s).</p>` : "")
       + (en.status === "planifié" ? `<button class="btn small" data-mt="1" data-mt-cancel="${esc(en.id)}">Annuler ce créneau</button>` : "") + `</div>` : "";
     const canDo = !it.auto || canExec;
@@ -350,10 +359,11 @@ function renderMaint() {
     const lot = it.actions.length > 1 ? `<p class="mt-p">Contenu du lot : ${it.titles.map(esc).join(" · ")}</p>` : "";
     const notes = (it.notes || []).map((n) => `<p class="mt-p warn">${esc(n)}</p>`).join("");
     const head = active ? `${en.status === "en cours" ? "en cours depuis" : "validé pour"} ${maintWhen(en.start)}` : s0 ? s0.label : "aucun créneau calme";
-    return `<details class="mt-item" data-id="${esc(it.id)}"${open.has(it.id) ? " open" : ""}><summary><span class="mt-when${active ? " on" : ""}">${esc(head)}</span>`
+    return `<details class="mt-item" data-id="${esc(it.id)}"${open.has(it.id) || running ? " open" : ""}><summary><span class="mt-when${active ? " on" : ""}">${esc(head)}</span>`
       + `<span class="mt-title">${esc(it.title)}</span><span class="mt-tags">${stTag}${tags}</span></summary>`
       + `<p class="mt-p">${esc(MT_HOST[it.host] || it.host)} · fenêtre estimée ${maintDur(it.duration_min)} · ${esc(it.impact)}.</p>${lot}${notes}${entryBox}${slots}${ask}</details>`;
   }).join("") || '<div class="empty">Aucune action à planifier</div>');
+  el.querySelectorAll(".mt-ago[data-t]").forEach((x) => { const s = Math.max(0, Math.round(Date.now() / 1000 - +x.dataset.t)); x.textContent = `depuis ${s < 90 ? s + " s" : Math.round(s / 60) + " min"}`; });
   const host = UI.mtHost || "nas", P = (M.profiles || {})[host], days = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"];
   const picked = new Set();
   M.items.filter((it) => it.host === host && it.slots[0]).forEach((it) => {
@@ -366,6 +376,17 @@ function renderMaint() {
   setHTML($("#mt-grid"), P && P.days ? g + "</div>" : '<div class="empty">Pas d\'historique d\'activité pour cette machine</div>');
   $("#mt-grid-sub").textContent = P && P.days ? `${P.days} jours mesurés · par heure` : "";
 }
+
+/* Pendant une exécution (ou juste avant), l'état est relu toutes les 2 s : le flux normal ne pousse l'agenda que par à-coups. */
+setInterval(async () => {
+  const AG = (S.derived || {}).agenda, now = Date.now() / 1000;
+  if (!AG || document.hidden || !(AG.entries || []).some((e) => e.status === "en cours" || (e.status === "planifié" && e.start < now + 60))) return;
+  try {
+    const [m, r] = await Promise.all([fetch("/api/maint").then((x) => x.json()), fetch("/api/remedy/status").then((x) => x.json())]);
+    S.slow.maint = m; S.derived.agenda = m.agenda; S.derived.remedy = r.run;
+    renderMaint();
+  } catch (e) { /* le prochain passage réessaiera */ }
+}, 2000);
 
 function renderPlanning(first) {
   renderMaint();
