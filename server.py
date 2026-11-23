@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from infradash import (actions, agenda, ai, alerts, architect, chat, claw, egress, forecast, homelab, journal, lan, logs_ai, model, nas, netscan,  # noqa: E402
-                       maint, network, night, ports, remedy, scores, todo, vm, vulns, watch)
+                       maint, network, night, ports, remedy, scores, tgbot, todo, vm, vulns, watch)
 from infradash.config import ALLOWED_NETS, LISTEN_HOST, LISTEN_PORT, STATIC_DIR  # noqa: E402
 from infradash.runner import loop  # noqa: E402
 from infradash.state import STATE  # noqa: E402
@@ -103,6 +103,8 @@ def start_collectors():
     loop("watch", 60, watch.run, initial_delay=45)        # veille : SMART, températures, boucles, Home Assistant (voir infradash/watch.py)
     loop("night", 60, night.maybe_run, initial_delay=100)  # rapport du matin à 06:45 (voir infradash/night.py) ; sans IA en instance de test
     loop("agenda", 30, agenda.tick, initial_delay=150)     # créneaux validés : contrôles puis exécution à l'heure dite (voir infradash/agenda.py)
+    loop("tgbot.poll", 1, tgbot.poll, initial_delay=160)   # bot Telegram : écoute des boutons et commandes (inactif sans telegram.json ou en instance de test)
+    loop("tgbot.notify", 20, tgbot.notify, initial_delay=170)  # bot Telegram : propositions du soir et comptes rendus d'exécution
     loop("maint", 120, maint.run, initial_delay=130)       # créneaux de maintenance proposés (voir infradash/maint.py) : calcul seul, aucune exécution
     loop("journal", 60, journal.run, initial_delay=14)    # résumé du journal sur 24 h
     if not os.environ.get("INFRADASH_STAGING"):  # une instance de test n'écrit pas dans VictoriaMetrics et ne sollicite pas le GPU
@@ -231,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps({"report": night.public(night.load(day)), "dates": night.dates(), "live": night.live(), "build": BUILD},
                                                   default=str, ensure_ascii=False), extra={"Cache-Control": "no-store"})
             if p == "/api/maint":   # créneaux de maintenance proposés et agenda des créneaux validés (lecture seule)
-                return self._send(200, json.dumps(dict(STATE.get("slow", "maint") or {"items": [], "pending": True}, agenda=agenda.public()), default=str, ensure_ascii=False),
+                return self._send(200, json.dumps(dict(STATE.get("slow", "maint") or {"items": [], "pending": True}, agenda=agenda.public(), telegram=tgbot.status()), default=str, ensure_ascii=False),
                                   extra={"Cache-Control": "no-store"})
             if p == "/api/night/dossier":   # dossier d'escalade en Markdown (sans appel à l'IA ; POST pour y joindre ses hypothèses)
                 md = night.dossier_for(parse_qs(u.query).get("date", [None])[0])

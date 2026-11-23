@@ -33,7 +33,7 @@ for f in static/js/*.js; do node --check "$f" || echo "ÉCHEC $f"; done
 bash -n run.sh install-autostart.sh tools/clawhost-ro-setup.sh
 
 # Règles de veille, opérateur de nuit et créneaux de maintenance : exemples écrits à la main, ni machine ni IA contactée
-python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py
+python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py
 ```
 
 Le banc de l'IA (`tools/night-bench.py`) interroge l'Ollama du NAS : il ne tourne que sur le homelab, jamais dans le cloud.
@@ -75,6 +75,8 @@ Puis fournir les `curl` ciblés sur les routes `/api/...` concernées par la mod
   navigateur n'est passée à un shell. Ne jamais assouplir la grammaire de `remedy.py` ni la liste des chemins autorisés.
 - **Exécution planifiée** (`agenda.py`) : seul un créneau validé par l'utilisateur avec la phrase secrète s'exécute, par `remedy.py` et
   sa grammaire inchangée. `remedy.execute_approved` ne doit être reliée à aucune route HTTP. Une instance de test n'exécute rien.
+- **Telegram** (`tgbot.py`) : ne valide que les actions `remote_ok`, pour le seul `chat_id` configuré. Aucun message ne doit contenir
+  d'adresse IP, de commande ni de détail de faille ; le jeton (`~/.config/infradash/telegram.json`) ne va ni au dépôt ni aux journaux.
 - **Sans dépendance** : Python 3 standard uniquement (pas de pip), ECharts embarqué dans `static/vendor`.
 - Toute route d'écriture (`POST`) exige l'en-tête `X-InfraDash: 1`.
 - **Jamais de faux « corrigé »** : si une machine n'a pas pu être relue, l'état est « à confirmer ».

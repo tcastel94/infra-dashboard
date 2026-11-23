@@ -352,6 +352,7 @@ function renderMaint() {
         + (it.auto ? `<button class="btn small ghost" data-mt="1" data-mt-now="1">Maintenant</button>` : "") : "")
       + `<button class="btn small ghost" data-mt="1" data-mt-refuse="1">Refuser 7 jours</button><span class="mt-err"></span></div>`;
     const tags = `<span class="tag ${MT_PRIO[it.priority] || "mute"}">${esc(it.priority)}</span><span class="tag ${it.auto ? "info" : "mute"}">${it.auto ? "exécutable par InfraDash" : "manuelle"}</span>`
+      + (it.remote_ok ? '<span class="tag mute" title="Peut aussi être validée depuis le bot Telegram">Telegram</span>' : "")
       + (it.confidence === "faible" ? '<span class="tag warn">confiance faible</span>' : "");
     const slots = active ? "" : it.slots.map((s, i) => `<div class="mt-slot"><b>${i === 0 ? "1er choix" : i + 1 + "e choix"} · ${esc(s.label)}</b><span class="tag ${s.score >= 80 ? "ok" : "warn"}">note ${s.score}</span>`
       + (canDo ? `<button class="btn small" data-mt="1" data-mt-slot="${i}">${it.auto ? "Valider" : "Poser un rappel"}</button>` : "")
