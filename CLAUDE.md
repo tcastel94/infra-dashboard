@@ -33,7 +33,7 @@ for f in static/js/*.js; do node --check "$f" || echo "ÉCHEC $f"; done
 bash -n run.sh install-autostart.sh tools/clawhost-ro-setup.sh
 
 # Règles de veille, opérateur de nuit et créneaux de maintenance : exemples écrits à la main, ni machine ni IA contactée
-python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py
+python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py
 ```
 
 Le banc de l'IA (`tools/night-bench.py`) interroge l'Ollama du NAS : il ne tourne que sur le homelab, jamais dans le cloud.
@@ -73,6 +73,10 @@ Puis fournir les `curl` ciblés sur les routes `/api/...` concernées par la mod
 
 - **Lecture seule par défaut** : les collecteurs n'exécutent que des chaînes fixes définies dans le code ; aucune entrée du
   navigateur n'est passée à un shell. Ne jamais assouplir la grammaire de `remedy.py` ni la liste des chemins autorisés.
+  Seuls ajouts, décidés par l'utilisateur le 2026-11-23 (phase D) : `docker restart` d'un conteneur connu, et sur le homelab
+  `apt-get update` / `apt-get -y --with-new-pkgs upgrade` mot pour mot. Tout autre ajout demande son accord explicite.
+- **Retour arrière** (`remedy.undo_steps`) : étapes construites par le code à partir de valeurs relevées et revalidées, jamais à
+  partir d'un texte ; jamais pour un projet avec base de données. `remedy.undo_approved` ne doit être reliée à aucune route HTTP.
 - **Exécution planifiée** (`agenda.py`) : seul un créneau validé par l'utilisateur avec la phrase secrète s'exécute, par `remedy.py` et
   sa grammaire inchangée. `remedy.execute_approved` ne doit être reliée à aucune route HTTP. Une instance de test n'exécute rien.
 - **Telegram** (`tgbot.py`) : ne valide que les actions `remote_ok`, pour le seul `chat_id` configuré. Aucun message ne doit contenir

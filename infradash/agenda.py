@@ -15,13 +15,15 @@ Garde-fous (aucun ne dépend du navigateur) :
    de la nuit présente, pas de contrôle de parité, personne devant un film, pas d'autre exécution en cours.
    Activité en cours → on réessaie toutes les 5 min pendant 45 min, puis le créneau est « reporté ». Jamais de passage en force.
 4. L'exécution passe par `remedy.plan` puis `remedy.execute_approved` : vérifications préalables SSH, une commande à la fois,
-   arrêt à la première erreur, limite de 6 commandes par heure, journal d'audit. Aucune nouvelle commande n'est possible.
+   arrêt à la première erreur, limite de 6 commandes par heure, journal d'audit. L'agenda n'ajoute aucune commande à la grammaire.
 5. Vérification après (`verify_after`) : les conteneurs concernés doivent tourner, sans être « unhealthy » ni redémarrer en
    boucle, à deux relevés d'écart. Si la machine n'a pas pu être relue : « à confirmer », jamais « fait ».
-6. Pas de retour arrière automatique : il demanderait des commandes hors grammaire (`docker tag`). En cas d'échec, l'agenda
-   s'arrête, alerte, et rappelle les images d'avant (relevées par `remedy.preflight`) pour revenir en arrière à la main.
+6. Retour arrière automatique (phase D) : si une commande échoue, ou si un conteneur est en panne à la vérification, l'agenda
+   demande à `remedy.undo_approved` de remettre le fichier d'avant et l'image d'avant, puis revérifie. Jamais pour un projet qui
+   contient une base de données, ni pour apt ou un simple redémarrage : là, il s'arrête, alerte et rappelle l'état d'avant.
+   Le créneau reste « échec » dans tous les cas ; le détail dit si l'ancienne version tourne de nouveau, et c'est vérifié.
 7. Les commandes d'un projet retiré (NEXUS, n8n) sont exclues à la validation. Une action manuelle (redémarrage de machine,
-   apt, clawhost) ne s'exécute jamais : son créneau validé n'est qu'un rappel à l'heure dite.
+   clawhost) ne s'exécute jamais : son créneau validé n'est qu'un rappel à l'heure dite.
 8. Une instance de test (`INFRADASH_STAGING=1`) n'exécute rien : le créneau passe à « simulé ».
 
 États d'un créneau : planifié → en cours → fait | échec | à confirmer ; ou reporté, périmé, annulé, rappel envoyé, simulé.
@@ -217,7 +219,7 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
             ok, msg = remedy.verify_pin(pin, ip)
             if not ok:
                 return {"ok": False, "error": msg, "pin": True}
-        units, skipped, err = units_for(it, (STATE.get("slow", "vulns") or {}).get("actions"), maint._RETIRED_RX)
+        units, skipped, err = units_for(it, remedy.all_actions(), maint._RETIRED_RX)
         if err:
             return {"ok": False, "error": err}
         key = remedy.approval_key()
@@ -374,7 +376,7 @@ def _ctx(e, now):
     with remedy._mx:
         runs = len([x for x in remedy._HIST if now - x < 3600])
     return {"now": now, "key": remedy.approval_key(), "enabled": remedy.config()[0] is not None,
-            "actions": (STATE.get("slow", "vulns") or {}).get("actions"), "fp": fp,
+            "actions": remedy.all_actions(), "fp": fp,
             "host_up": bool(live) and not live.get("down") and now - (live.get("t") or 0) < FRESH_S,
             "backup_age_h": age, "parity": parity, "lan_bps": (edge["ab"] + edge["ba"]) if edge else None, "gpu_util": gpu,
             "remedy_busy": (remedy._RUN or {}).get("status") == "en_cours", "runs_last_hour": runs, "max_runs_h": remedy.MAX_RUNS_H,
@@ -428,9 +430,60 @@ def _wait_run(run_id):
     return {"status": "erreur", "error": "délai dépassé"}
 
 
+def rollback_targets(units_names, rounds):
+    """Après une vérification en échec : rangs des commandes dont au moins un conteneur est en panne. Fonction pure."""
+    return [k for k, names in enumerate(units_names) if names and verify_after(sorted(names), rounds)[0] == "échec"]
+
+
+def _rounds(e, what):
+    rounds = []
+    for i in range(VERIFY_ROUNDS):
+        _phase(e, f"{what} {i + 1}/{VERIFY_ROUNDS} : relevé des conteneurs dans {VERIFY_WAIT_S} s")
+        time.sleep(VERIFY_WAIT_S)
+        rounds.append(_reading(e["host"]))
+    return rounds
+
+
+def _rollback(e, ks, runs, unit_names):
+    """Retour arrière des commandes de rangs `ks` (la plus récente d'abord), puis vérification → (état, phrase).
+    état = "fait" | "échec" | "à confirmer" | "non" (pas de retour arrière automatique pour ces commandes)."""
+    undone, notes, names = [], [], set()
+    for k in sorted(ks, reverse=True):
+        u = e["units"][k]
+        if not runs.get(k):
+            continue
+        _phase(e, f"Retour arrière — {u['title']}", k, "retour arrière")
+        r = remedy.undo_approved(runs[k], f"créneau validé le {_when(e['created'])}")
+        if not r.get("ok"):
+            if not r.get("nothing"):
+                notes.append(f"« {u['title']} » : {r.get('error')}")
+            _phase(e, "Retour arrière non joué", k, "erreur")
+            continue
+        res = _wait_run(r["run"]["run_id"])
+        if res.get("status") != "ok":
+            step = next((x for x in res.get("steps") or [] if x.get("status") == "erreur"), {})
+            _phase(e, "Retour arrière en échec", k, "erreur")
+            return "échec", f"Retour arrière en échec pour « {u['title']} » à l'étape « {step.get('text', '?')} » : à reprendre à la main."
+        undone.append(k)
+        names |= unit_names[k]
+        _phase(e, "Ancienne version remise", k, "annulée")
+    if not undone:
+        return "non", ("Pas de retour arrière automatique : " + " ; ".join(notes)[:300] + ".") if notes else ""
+    status, detail = verify_after(sorted(names), _rounds(e, "Vérification après retour arrière"))
+    if status == "fait":
+        return "fait", "Retour arrière fait : l'ancienne version tourne de nouveau (" + ", ".join(sorted(names)[:6]) + "), relue en marche."
+    return status, "Retour arrière joué, mais " + ("l'ancienne version ne tourne pas correctement. " if status == "échec" else "non vérifié. ") + detail
+
+
 def _execute(e):
     """Fil d'exécution d'un créneau : chaque commande passe par remedy.plan (vérifications SSH) puis remedy.execute_approved."""
     names, rollback, done = set(), [], 0
+    runs, unit_names, whole, before_run = {}, [set() for _ in e["units"]], False, set()
+
+    def fail(k, detail):
+        """Une commande a échoué en cours de route : retour arrière de celle-ci, les précédentes restent en place."""
+        st, txt = _rollback(e, [k], runs, unit_names)
+        return _finish(e, "échec", detail + (" " + txt if txt else ""), done, [] if st == "fait" else rollback, undo=st)
     try:
         for k, u in enumerate(e["units"]):
             n, t_unit = len(e["units"]), time.time()
@@ -450,25 +503,31 @@ def _execute(e):
             if not p["preflight_ok"]:
                 ko = "; ".join(c["text"] for c in p["checks"] if not c["ok"])[:300]
                 return _finish(e, "échec" if done else "reporté", f"Vérifications préalables en échec pour « {u['title']} » : {ko}", done, rollback)
-            names.update(b["line"].split()[0].lstrip("/") for b in p.get("before") or [] if b.get("line"))
+            unit_names[k] = set(p.get("names") or [b["line"].split()[0].lstrip("/") for b in p.get("before") or [] if b.get("line")])
+            if p.get("whole_host"):   # apt : tout ce qui tournait avant doit tourner après
+                whole = True
+                before_run = {c["name"] for c in _reading(e["host"])["containers"] if c.get("state") == "running"}
+            names |= unit_names[k]
             rollback += [r for r in p.get("rollback") or [] if r not in rollback]
             _phase(e, f"Commande {k + 1}/{n} : exécution — {u['title']}", k, "en cours")
             r = remedy.execute_approved(p["plan_id"], p["fingerprint"], f"créneau validé le {_when(e['created'])}")
             if not r.get("ok"):
                 _phase(e, "Lancement refusé", k, "refusée")
                 return _finish(e, "échec" if done else "reporté", f"Lancement refusé pour « {u['title']} » : {r.get('error')}", done, rollback)
-            res = _wait_run(r["run"]["run_id"])
+            runs[k] = r["run"]["run_id"]
+            res = _wait_run(runs[k])
             _phase(e, f"Commande {k + 1}/{n} terminée", k, "ok" if res.get("status") == "ok" else "erreur", time.time() - t_unit)
             if res.get("status") != "ok":
                 step = next((s for s in res.get("steps") or [] if s.get("status") == "erreur"), {})
-                return _finish(e, "échec", f"« {u['title']} » a échoué à l'étape « {step.get('text', '?')} » : {(step.get('out') or res.get('error') or '')[-300:]}", done, rollback)
+                return fail(k, f"« {u['title']} » a échoué à l'étape « {step.get('text', '?')} » : {(step.get('out') or res.get('error') or '')[-300:]}")
             done += 1
-        rounds = []
-        for i in range(VERIFY_ROUNDS):
-            _phase(e, f"Vérification {i + 1}/{VERIFY_ROUNDS} : relevé des conteneurs dans {VERIFY_WAIT_S} s")
-            time.sleep(VERIFY_WAIT_S)
-            rounds.append(_reading(e["host"]))
-        status, detail = verify_after(sorted(names), rounds)
+        rounds = _rounds(e, "Vérification")
+        status, detail = verify_after(sorted(names | before_run), rounds)
+        if whole and os.path.exists("/var/run/reboot-required"):
+            detail += " Un redémarrage du homelab est nécessaire pour finir (noyau ou bibliothèque) : à faire toi-même, quand tu veux."
+        if status == "échec":
+            st, txt = _rollback(e, rollback_targets(unit_names, rounds), runs, unit_names)
+            return _finish(e, "échec", detail + (" " + txt if txt else ""), done, [] if st == "fait" else rollback, undo=st)
         _finish(e, status, detail, done, rollback)
     except Exception as ex:  # noqa
         _finish(e, "à confirmer", f"Erreur interne pendant l'exécution ({type(ex).__name__}) : état réel à vérifier sur la machine.", done, rollback)
@@ -476,9 +535,9 @@ def _execute(e):
         _running["id"] = None
 
 
-def _finish(e, status, detail, done, rollback):
+def _finish(e, status, detail, done, rollback, undo=None):
     with _mx:
-        e["result"] = {"done": done, "total": len(e["units"]), "rollback": rollback[:6], "finished": time.time()}
+        e["result"] = {"done": done, "total": len(e["units"]), "rollback": rollback[:6], "finished": time.time(), "undo": undo}
         e["phase"] = None
         if status in ("échec", "à confirmer") and rollback:
             detail += " Pour revenir en arrière : " + " | ".join(rollback[:3])[:500]

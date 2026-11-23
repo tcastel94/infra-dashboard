@@ -633,10 +633,10 @@ Chaque changement d'état écrit une ligne au journal (type `maint`). L'agenda e
 
 ### Ce que la phase B ne fait pas
 
-- **Pas de retour arrière automatique.** Il demanderait des commandes hors grammaire (`docker tag`). En cas d'échec, l'agenda s'arrête,
+- **Pas de retour arrière automatique** (ajouté en phase D, voir plus bas). En cas d'échec, l'agenda s'arrête,
   alerte, et rappelle les images d'avant, relevées juste avant l'exécution.
 - **Pas de Telegram** : c'est la phase C.
-- **Pas de nouvelles commandes** : ni `docker restart`, ni `apt`, ni redémarrage de machine (phase D, à décider type par type).
+- **Pas de nouvelles commandes** : ni `docker restart`, ni `apt`, ni redémarrage de machine (les deux premières arrivent en phase D).
 
 ### Vérifier après mise en service
 
@@ -718,3 +718,78 @@ la reconstruction d'Aura Metrics et mis son worker en boucle de redémarrage.
 
 Dans l'app, les actions validables à distance portent l'étiquette « Telegram ». `GET /api/maint` indique si le bot est actif (`telegram`).
 Tests sans réseau : `python3 -I tools/test-tgbot.py` (59 tests ; l'API de Telegram y est remplacée par un témoin).
+
+## Créneaux de maintenance — phase D : redémarrage de conteneur, apt, retour arrière (2026-11-23)
+
+Trois capacités ajoutées à l'exécution planifiée, chacune décidée explicitement (la règle « ne jamais assouplir la grammaire »
+reste vraie pour tout le reste). Les redémarrages de machine restent manuels.
+
+### Redémarrer un conteneur
+
+- **Ce qui est proposé** : un conteneur en marche mais `unhealthy` depuis 10 minutes au moins reçoit une action
+  « Redémarrer le conteneur X », avec ses créneaux, dans Planning & crons. La liste suit l'état réel toutes les 2 minutes :
+  un conteneur redevenu sain disparaît des propositions. Jamais pour un projet retiré (NEXUS, n8n), jamais sur clawhost.
+- **Ce qui est admis par `remedy.py`** : `docker restart <nom>` (`sudo docker restart <nom>` sur le homelab), un seul conteneur,
+  aucune option, et seulement si la supervision connaît ce conteneur sur cette machine.
+- **Telegram** : validable à distance, sauf si le conteneur est une base de données (là, phrase secrète dans l'app).
+- **Limite** : redémarrer ne répare pas une erreur de configuration. La vérification après (2 relevés) dit s'il tourne ; s'il
+  est toujours `unhealthy`, le créneau est en « échec ».
+
+### Mises à jour apt du homelab
+
+- **Ce qui est admis**, mot pour mot et sur le homelab seulement : `sudo apt-get update` et
+  `sudo apt-get -y --with-new-pkgs upgrade`. Pas de `full-upgrade`, `install`, `remove`, `autoremove`, ni aucune option.
+  L'action « Mettre à jour N paquet(s) Debian du homelab » du plan de correction utilise désormais cette forme et devient exécutable.
+- **Ce qui est réellement lancé** est fixé dans le code : sans question posée (`DEBIAN_FRONTEND=noninteractive`), les fichiers de
+  configuration que tu as modifiés sont conservés (`--force-confold`), `needrestart` ne relance rien de lui-même, et apt attend
+  2 minutes si une autre installation tient le verrou, puis échoue proprement.
+- **Aucun paquet n'est retiré.** Si une mise à jour exige d'en retirer un, le paquet reste en attente et la faille reste au plan :
+  `sudo apt full-upgrade` est alors à lancer à la main.
+- **Contrôles avant** : simulation `apt-get -s` (nombre de paquets), espace libre sur `/var`. Si Docker fait partie des paquets,
+  un avertissement le dit : tous les conteneurs du homelab redémarrent (DNS AdGuard, supervision).
+- **Vérification après** : tous les conteneurs du homelab qui tournaient avant doivent tourner après, à 2 relevés d'écart.
+- **Jamais de redémarrage de la machine.** Si `/var/run/reboot-required` existe à la fin, le compte rendu le dit : à toi de jouer.
+- **Telegram** : jamais. apt se valide dans l'app, avec la phrase secrète.
+- **Pas de retour arrière** : un paquet Debian ne se « dé-met » pas à jour proprement. En cas d'échec, l'agenda s'arrête et alerte.
+
+### Retour arrière automatique
+
+Quand une commande de mise à jour échoue, ou qu'un de ses conteneurs est en panne à la vérification, l'agenda remet l'état d'avant :
+
+1. le fichier modifié par `sed` est restauré depuis sa copie `.bak` (seulement si ce `sed` a réussi pendant CETTE exécution :
+   un `.bak` plus ancien n'est jamais restauré) ;
+2. l'étiquette de l'image est remise sur l'identifiant relevé juste avant (`docker image tag sha256:… nom:étiquette`) ;
+3. `docker compose up -d` des mêmes services ;
+4. deux relevés à 90 s : si l'ancienne version tourne, le détail dit « Retour arrière fait » ; sinon il dit qu'elle ne tourne pas.
+
+Le créneau reste **« échec »** dans tous les cas (la mise à jour n'est pas passée) ; `result.undo` vaut `fait`, `échec`,
+`à confirmer` ou `non`. Seule la commande fautive est défaite : les commandes précédentes du lot, qui ont réussi, restent en place.
+
+Ces étapes ne passent pas par la grammaire : elles sont construites par `remedy.undo_steps` à partir de valeurs déjà validées
+(fichiers et services de la commande d'origine, identifiant d'image `sha256:` et référence relevés par les contrôles préalables).
+`remedy.undo_approved`, comme `execute_approved`, n'est reliée à aucune route HTTP. Chaque retour arrière est au journal d'audit.
+
+**Pas de retour arrière automatique**, et la raison est écrite dans le compte rendu, quand :
+
+- le projet contient une base de données (une migration de schéma ne se défait pas en remettant l'ancienne image) ;
+- la commande sauvegarde des données avant de les modifier (`tar`) : la restauration se fait à la main, depuis l'archive ;
+- l'image d'avant n'a pas pu être relevée (conteneur arrêté, image épinglée par empreinte) ;
+- c'est un redémarrage ou apt.
+
+**Portée réelle au 2026-11-23** : sur les 22 commandes du plan de correction du NAS, 2 ont un retour arrière automatique
+(`jprod-hq`) ; 19 sont dans un projet avec base de données, 1 n'a pas d'image relevée. Une application qui garde ses données
+dans des fichiers (SQLite) peut aussi refuser de redémarrer sur l'ancienne version après une migration : dans ce cas le retour
+arrière est joué, la vérification échoue, et le compte rendu le dit.
+
+### Vérifier après mise en service
+
+```bash
+python3 -I tools/test-remedy.py
+```
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/maint | python3 -c 'import json,sys; print([(i["title"], i["auto"], i["remote_ok"]) for i in json.load(sys.stdin)["items"] if i["kind"] in ("restart", "apt-homelab")])'
+```
+
+Retour arrière de la phase D : `cd ~/infra-dashboard && git revert -m 1 HEAD`, puis relancer le serveur. Un créneau apt ou
+redémarrage déjà validé deviendrait « périmé » à son heure (commande refusée par la grammaire), sans rien exécuter.
