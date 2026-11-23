@@ -54,6 +54,7 @@ AWAKE = (8, 23)           # plage des actions manuelles (heure de début ≥ 8, 
 NIGHT = (0, 6)            # plage préférée des actions automatiques
 W_DOW, W_HOUR = 0.6, 0.4
 MAX_PER_DAY = 6           # une tâche planifiée plus fréquente n'est pas un obstacle
+LOT_MAX_CMDS = 5          # un lot reste sous la limite de 6 commandes par heure de remedy.py (une de marge)
 REFRESH_S = 1800
 RETRY_S = 120             # si les tâches planifiées d'une machine manquent encore, nouveau calcul 2 min plus tard
 
@@ -312,6 +313,11 @@ def _n_cmd(a):
     return max(1, len([c for c in a.get("commands") or [] if not str(c).startswith("ssh ")]))
 
 
+def _n_live_cmd(a):
+    """Commandes réellement à lancer : hors connexion SSH et hors projet retiré."""
+    return len([c for c in a.get("commands") or [] if not str(c).startswith("ssh ") and not _RETIRED_RX.search(str(c))])
+
+
 def duration_min(a):
     fixed, per, _ = KINDS[a["kind"]]
     return fixed + per * _n_cmd(a)
@@ -337,38 +343,46 @@ def build_items(actions, executable=None):
         if _RETIRED_RX.search(text):
             it["notes"].append("Contient un projet retiré (NEXUS ou n8n) : à exclure avant toute exécution.")
         if it["priority"] == "basse" and auto and kind in ("nas-compose", "nas-custom"):
-            key = (a["host"], "db" if _DB_RX.search(text) else "build" if kind == "nas-custom" else "app")
+            what = "db" if _DB_RX.search(text) else "build" if kind == "nas-custom" else "app"
+            n_cmd, n = _n_live_cmd(a), 1
+            while (a["host"], what, n) in lots and lots[(a["host"], what, n)]["n_cmd"] + n_cmd > LOT_MAX_CMDS:
+                n += 1   # lot plein : on ouvre le suivant
+            key = (a["host"], what, n)
             lot = lots.get(key)
             if lot is None:
-                lot = lots[key] = dict(it, id=f"lot:{key[0]}:{key[1]}", kind="lot", actions=[], titles=[], duration_min=0, notes=[],
+                lot = lots[key] = dict(it, id=f"lot:{key[0]}:{key[1]}:{n}", kind="lot", actions=[], titles=[], duration_min=0, notes=[], n_cmd=0,
                                        impact="les conteneurs concernés redémarrent l'un après l'autre")
+            lot["n_cmd"] += n_cmd
             lot["actions"].append(a["id"])
             lot["titles"].append(it["title"])
             lot["duration_min"] += it["duration_min"] - (KINDS[kind][0] if lot["actions"][1:] else 0)   # la part fixe n'est comptée qu'une fois
             lot["notes"] = sorted(set(lot["notes"] + it["notes"]))
             continue
         solo.append(it)
-    for (host, what), lot in lots.items():
+    for (host, what, num), lot in lots.items():
         n = len(lot["actions"])
+        lot.pop("n_cmd", None)
+        many = (host, what, 2) in lots
         if n == 1:
             lot["id"], lot["kind"] = lot["actions"][0], "nas-custom" if what == "build" else "nas-compose"
             lot["impact"] = KINDS[lot["kind"]][2]
             lot["title"] = lot["titles"][0]
         else:
-            lot["title"] = f"Lot de {n} " + _LOT_TITLES[what] + f" ({host})"
+            lot["title"] = f"Lot de {n} " + _LOT_TITLES[what] + f" ({host}" + (f", lot {num}" if many else "") + ")"
         solo.append(lot)
     order = {"haute": 0, "moyenne": 1, "basse": 2}
     return sorted(solo, key=lambda i: order.get(i["priority"], 3))
 
 
-def plan(now, items, profiles, jobs_by_host, unknown=()):
+def plan(now, items, profiles, jobs_by_host, unknown=(), reserved=None):
     """Attribue ses créneaux à chaque élément, dans l'ordre des priorités. Fonction pure.
 
     Deux éléments de la même machine ne reçoivent pas le même premier choix : le premier choix d'un élément devient une
     fenêtre occupée pour les suivants. `unknown` = machines dont les tâches planifiées n'ont pas pu être lues : on ne propose
     rien pour elles plutôt que de proposer à l'aveugle (un créneau pourrait tomber en pleine sauvegarde).
+    `reserved` = {machine: [(début, fin, titre)]} : créneaux déjà validés dans l'agenda, sur lesquels on ne propose rien.
     """
-    taken, out = {}, []
+    taken, out = {h: list(w) for h, w in (reserved or {}).items()}, []
     for it in items:
         host = it["host"]
         if host in unknown:
@@ -446,11 +460,18 @@ def compute(now=None):
             "clawhost": []}
     profiles, errors = load_profiles(now)
     unknown = [h for h, src in (("nas", sched), ("homelab", hl)) if not src.get("crons")]   # machine injoignable ou collecte pas encore passée
-    items = plan(now, build_items(vul.get("actions"), _executable()), profiles, jobs, unknown)
+    from . import agenda   # import tardif : agenda importe remedy, qui lit sa configuration
+    reserved = {h: agenda.windows(h) for h in SIGNALS}
+    items = plan(now, build_items(vul.get("actions"), _executable()), profiles, jobs, unknown, reserved)
     return {"t": now, "unknown_hosts": unknown, "items": items, "errors": errors, "weeks": WEEKS, "horizon_days": HORIZON_DAYS,
             "vulns_t": vul.get("generated_at"),
             "profiles": {h: {"days": p["days"], "grid": grid(p), "signals": [s[3] for s in SIGNALS[h]]} for h, p in profiles.items()},
             "jobs": {h: [{"start": j[0], "end": j[1], "title": j[2]} for j in js if j[0] < now + 2 * 86400][:40] for h, js in jobs.items()}}
+
+
+def refresh_soon():
+    """Demande un recalcul au prochain passage de la boucle (un créneau vient d'être validé, annulé ou refusé)."""
+    _last["t"] = 0
 
 
 def run():

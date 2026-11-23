@@ -162,11 +162,12 @@ def build_backups():
         else:
             c["status"] = "crit"
         if ch["id"] == "appdata":
-            u = us.get("backup_appdata", {})
-            c["enabled"] = u.get("frequency") not in ("disabled", None, "")
+            u = us.get("backup_appdata", {})   # ancien User Script, remplacé par le plugin Appdata Backup (tâche planifiée du NAS)
+            plugin = any("appdata.backup" in (cr.get("command") or "") for cr in ns.get("crons") or [])
+            c["enabled"] = plugin or u.get("frequency") not in ("disabled", None, "")
             if not items:
                 c["status"] = "crit"
-                c["problem"] = "Aucune sauvegarde des appdata : le User Script backup_appdata est désactivé et le dossier backups/appdata est vide."
+                c["problem"] = "Aucune sauvegarde des appdata : aucun dossier ab_… dans backups/appdata (plugin Appdata Backup)."
         chains.append(c)
     rf = b.get("root_files") or {}
     legacy = {"duplicati_files": rf.get("count", 0), "duplicati_size": rf.get("size", 0), "newest": rf.get("newest")}

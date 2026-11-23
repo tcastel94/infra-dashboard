@@ -152,3 +152,14 @@ a.pill:hover { color: var(--text); border-color: var(--border-hi); }
   .mt-item summary { grid-template-columns: minmax(0, 1fr); }
   .mt-tags { justify-content: flex-start; }
 }
+
+/* Agenda de maintenance : validation, heure choisie, refus (infradash/agenda.py) */
+.mt-when.on { color: var(--ok); }
+.mt-slot .btn { float: right; margin-left: 8px; }
+.mt-entry { border-left: 2px solid var(--blue); }
+.mt-entry .btn { float: none; margin: 8px 0 0; }
+.mt-act { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.mt-act input { background: var(--fill); border: 1px solid var(--border-hi); border-radius: var(--radius-sm); color: var(--text); padding: 6px 9px; font-size: 13px; color-scheme: dark; }
+.mt-act .mt-pin { flex: 1 1 180px; min-width: 0; }
+.mt-err { color: var(--crit); font-size: 12.5px; flex-basis: 100%; }
+.mt-refused { display: flex; justify-content: space-between; gap: 10px; align-items: center; opacity: .75; }

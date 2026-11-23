@@ -274,7 +274,34 @@ function renderContainers(first) {
 }
 
 /* ===================================================================== PLANNING */
-/* Créneaux de maintenance proposés (slow.maint, infradash/maint.py). Affichage seul : la validation arrive avec la phase B. */
+/* Créneaux de maintenance : propositions (slow.maint, infradash/maint.py) et agenda des créneaux validés (derived.agenda,
+   infradash/agenda.py). Le navigateur n'envoie que l'identifiant d'une proposition, une heure et la phrase secrète. */
+const MT_ST = { "planifié": "info", "en cours": "warn", "fait": "ok", "échec": "crit", "à confirmer": "warn", "reporté": "warn", "périmé": "warn",
+  "annulé": "mute", "rappel envoyé": "info", "simulé": "mute" };
+function maintWhen(t) { return new Date(t * 1000).toLocaleString("fr-FR", { weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
+async function maintAct(btn) {
+  const box = btn.closest(".mt-item"), id = box.dataset.id, err = box.querySelector(".mt-err"), pinEl = box.querySelector(".mt-pin");
+  const say = (t) => { if (err) err.textContent = t; };
+  let path = "/api/maint/approve", body = { item: id };
+  if (btn.dataset.mtCancel) { path = "/api/maint/cancel"; body = { entry: btn.dataset.mtCancel }; }
+  else if (btn.dataset.mtRefuse) { path = "/api/maint/refuse"; body = { item: id, undo: btn.dataset.mtRefuse === "undo" }; }
+  else {
+    if (btn.dataset.mtSlot != null) body.slot = +btn.dataset.mtSlot;
+    else if (btn.dataset.mtNow) { if (!confirm("Lancer cette action maintenant ?")) return; body.now = true; }
+    else { const v = box.querySelector(".mt-at").value; if (!v) return say("Choisis une date et une heure."); body.start = new Date(v).getTime() / 1000; }
+    if (pinEl) { if (!pinEl.value) { pinEl.focus(); return say("Phrase secrète requise pour valider une action exécutable."); } body.pin = pinEl.value; }
+  }
+  say(""); btn.disabled = true;
+  let r;
+  try { r = await postJSON(path, body); } catch (e) { btn.disabled = false; return say("Le serveur n'a pas répondu."); }
+  btn.disabled = false;
+  if (pinEl) pinEl.value = "";
+  if (!r.ok) return say(r.error || "Refusé");
+  UI.mtWarn = (r.warnings || []).join(" ");
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  try { const m = await (await fetch("/api/maint")).json(); S.slow.maint = m; S.derived.agenda = m.agenda; } catch (e) { /* le prochain état poussé rafraîchira */ }
+  renderMaint();
+}
 const MT_PRIO = { haute: "crit", moyenne: "warn", basse: "mute" };
 const MT_HOST = { nas: "NAS", homelab: "Homelab", clawhost: "clawhost" };
 function maintDur(m) { return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? " " + String(m % 60).padStart(2, "0") : ""}`; }
@@ -284,21 +311,48 @@ function renderMaint() {
   if (!$("#mt-host").dataset.init) {
     $("#mt-host").dataset.init = 1;
     segment($("#mt-host"), (b) => { UI.mtHost = b.dataset.h; renderMaint(); });
+    el.addEventListener("click", (e) => { const b = e.target.closest("button[data-mt]"); if (b && !b.disabled) maintAct(b); });
   }
+  const typing = el.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
+  const filled = [...el.querySelectorAll("input")].some((i) => i.value);
+  if (typing || filled) return;   // ne pas effacer une phrase secrète ou une heure en cours de saisie
   if (!M || !M.items) { setHTML(el, '<div class="empty">Calcul en cours (après le premier plan de correction)…</div>'); return; }
   const open = new Set([...el.querySelectorAll("details[open]")].map((d) => d.dataset.id));
-  $("#mt-sub").textContent = `${M.items.length} action${M.items.length > 1 ? "s" : ""} · propositions seulement, rien n'est planifié`;
+  const AG = D().agenda || M.agenda || { entries: [], refused: {} }, nowS = Date.now() / 1000;
+  const lastOf = (id) => (AG.entries || []).filter((e) => e.item_id === id).sort((a, b) => b.created - a.created)[0];
+  const nPlan = (AG.entries || []).filter((e) => e.status === "planifié" || e.status === "en cours").length;
+  $("#mt-sub").textContent = `${M.items.length} action${M.items.length > 1 ? "s" : ""} · ${nPlan} créneau${nPlan > 1 ? "x" : ""} validé${nPlan > 1 ? "s" : ""}`
+    + (AG.staging ? " · instance de test : rien ne s'exécute" : "");
+  const canExec = (AG.caps || {}).enabled;
   setHTML(el, M.items.map((it) => {
-    const s0 = it.slots[0];
+    const s0 = it.slots[0], en = lastOf(it.id), active = en && (en.status === "planifié" || en.status === "en cours");
+    const recent = en && !active && en.status !== "annulé" && nowS - en.start < 7 * 86400;
+    const refused = (AG.refused || {})[it.id];
+    if (refused && !active) return `<div class="mt-item mt-refused" data-id="${esc(it.id)}"><span class="mt-title">${esc(it.title)}</span>`
+      + `<span class="mt-tags"><span class="tag mute">refusé jusqu'au ${new Date(refused * 1000).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}</span>`
+      + `<button class="btn small ghost" data-mt="1" data-mt-refuse="undo">Reproposer</button></span></div>`;
+    const stTag = en && (active || recent) ? `<span class="tag ${MT_ST[en.status] || "mute"}">${esc(en.status)}</span>` : "";
+    const entryBox = en && (active || recent) ? `<div class="mt-slot mt-entry"><b>${esc(en.status === "planifié" ? (it.auto ? "Exécution prévue" : "Rappel prévu") : "Dernier créneau")} · ${esc(maintWhen(en.start))}</b>`
+      + `<p class="mt-p">${esc(en.detail || "")}</p>${(en.warnings || []).map((w) => `<p class="mt-p warn">${esc(w)}</p>`).join("")}`
+      + (en.n_skipped ? `<p class="mt-p">${en.n_skipped} commande(s) d'un projet retiré exclue(s).</p>` : "")
+      + (en.status === "planifié" ? `<button class="btn small" data-mt="1" data-mt-cancel="${esc(en.id)}">Annuler ce créneau</button>` : "") + `</div>` : "";
+    const canDo = !it.auto || canExec;
+    const ask = active ? "" : `<div class="mt-act">`
+      + (it.auto ? (canExec ? `<input class="mt-pin" type="password" autocomplete="off" placeholder="Phrase secrète">` : `<p class="mt-p warn">Exécution désactivée (exec.json) : validation impossible.</p>`) : "")
+      + (canDo ? `<input class="mt-at" type="datetime-local"><button class="btn small ghost" data-mt="1" data-mt-at="1">${it.auto ? "Planifier à cette heure" : "Rappel à cette heure"}</button>`
+        + (it.auto ? `<button class="btn small ghost" data-mt="1" data-mt-now="1">Maintenant</button>` : "") : "")
+      + `<button class="btn small ghost" data-mt="1" data-mt-refuse="1">Refuser 7 jours</button><span class="mt-err"></span></div>`;
     const tags = `<span class="tag ${MT_PRIO[it.priority] || "mute"}">${esc(it.priority)}</span><span class="tag ${it.auto ? "info" : "mute"}">${it.auto ? "exécutable par InfraDash" : "manuelle"}</span>`
       + (it.confidence === "faible" ? '<span class="tag warn">confiance faible</span>' : "");
-    const slots = it.slots.map((s, i) => `<div class="mt-slot"><b>${i === 0 ? "1er choix" : i + 1 + "e choix"} · ${esc(s.label)}</b><span class="tag ${s.score >= 80 ? "ok" : "warn"}">note ${s.score}</span>`
+    const slots = active ? "" : it.slots.map((s, i) => `<div class="mt-slot"><b>${i === 0 ? "1er choix" : i + 1 + "e choix"} · ${esc(s.label)}</b><span class="tag ${s.score >= 80 ? "ok" : "warn"}">note ${s.score}</span>`
+      + (canDo ? `<button class="btn small" data-mt="1" data-mt-slot="${i}">${it.auto ? "Valider" : "Poser un rappel"}</button>` : "")
       + `<ul>${s.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>`).join("");
     const lot = it.actions.length > 1 ? `<p class="mt-p">Contenu du lot : ${it.titles.map(esc).join(" · ")}</p>` : "";
     const notes = (it.notes || []).map((n) => `<p class="mt-p warn">${esc(n)}</p>`).join("");
-    return `<details class="mt-item" data-id="${esc(it.id)}"${open.has(it.id) ? " open" : ""}><summary><span class="mt-when">${s0 ? esc(s0.label) : "aucun créneau calme"}</span>`
-      + `<span class="mt-title">${esc(it.title)}</span><span class="mt-tags">${tags}</span></summary>`
-      + `<p class="mt-p">${esc(MT_HOST[it.host] || it.host)} · fenêtre estimée ${maintDur(it.duration_min)} · ${esc(it.impact)}.</p>${lot}${notes}${slots}</details>`;
+    const head = active ? `${en.status === "en cours" ? "en cours depuis" : "validé pour"} ${maintWhen(en.start)}` : s0 ? s0.label : "aucun créneau calme";
+    return `<details class="mt-item" data-id="${esc(it.id)}"${open.has(it.id) ? " open" : ""}><summary><span class="mt-when${active ? " on" : ""}">${esc(head)}</span>`
+      + `<span class="mt-title">${esc(it.title)}</span><span class="mt-tags">${stTag}${tags}</span></summary>`
+      + `<p class="mt-p">${esc(MT_HOST[it.host] || it.host)} · fenêtre estimée ${maintDur(it.duration_min)} · ${esc(it.impact)}.</p>${lot}${notes}${entryBox}${slots}${ask}</details>`;
   }).join("") || '<div class="empty">Aucune action à planifier</div>');
   const host = UI.mtHost || "nas", P = (M.profiles || {})[host], days = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"];
   const picked = new Set();

@@ -242,5 +242,5 @@ BACKUP_CHAINS = [
      "nas_dir": "forgejo", "pattern": "forgejo-backup-*.tar.zst", "max_age_h": 26, "when": "04:00 chaque nuit", "method": "forgejo dump + zstd"},
     {"id": "appdata", "label": "Appdata NAS", "from": "nas", "to": "nas",
      "src": "/mnt/user/appdata (bases de toutes les applis)", "dest": "NAS backups/appdata",
-     "nas_dir": "appdata", "pattern": "any", "max_age_h": 26 * 7, "when": "désactivé", "method": "User Script backup_appdata (désactivé)"},
+     "nas_dir": "appdata", "pattern": "dirs", "max_age_h": 26, "when": "04:00 chaque nuit", "method": "plugin Appdata Backup (un dossier ab_… par nuit)"},
 ]

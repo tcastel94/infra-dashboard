@@ -170,12 +170,17 @@
     const M = (S.slow || {}).maint, el = $("#td-maint");
     if (!el) return;
     if (!M || !M.items) { setHTML(el, '<div class="empty">Calcul en cours…</div>'); $("#td-maint-sub").textContent = ""; return; }
-    const its = M.items.filter((it) => it.slots.length).sort((a, b) => a.slots[0].start - b.slots[0].start);
+    const AG = D().agenda || { entries: [], refused: {} };
+    const plan = {}; (AG.entries || []).filter((e) => e.status === "planifié" || e.status === "en cours").forEach((e) => { plan[e.item_id] = e; });
+    const at = (it) => (plan[it.id] ? plan[it.id].start : it.slots[0].start);
+    const its = M.items.filter((it) => (it.slots.length || plan[it.id]) && !(AG.refused || {})[it.id]).sort((a, b) => (plan[b.id] ? 1 : 0) - (plan[a.id] ? 1 : 0) || at(a) - at(b));
     const dot = { haute: "crit", moyenne: "warn" };
-    const rows = its.slice(0, 4).map((it) => { const s = it.slots[0], w = s.label.split(" de ");
-      return `<div class="td-ev"><time>${fmtTime(s.start)}</time><span class="dot ${dot[it.priority] || ""}"></span><div>${esc(it.title)}<small>${esc(w[0])} · ${it.duration_min} min · ${it.auto ? "exécutable par InfraDash" : "manuelle"}</small></div></div>`; });
+    const day = (t) => new Date(t * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "2-digit", month: "2-digit" });
+    const rows = its.slice(0, 4).map((it) => { const e = plan[it.id];
+      return `<div class="td-ev"><time>${fmtTime(at(it))}</time><span class="dot ${dot[it.priority] || ""}"></span><div>${esc(it.title)}<small>${esc(day(at(it)))} · ${it.duration_min} min · `
+        + `${e ? `<b>${esc(e.status)}</b>` : "proposé"} · ${it.auto ? "exécutable par InfraDash" : "manuelle"}</small></div></div>`; });
     setHTML(el, (rows.join("") || '<div class="empty">Aucune action à planifier</div>') + '<div class="td-more"><a href="#planning">Tous les créneaux et leur justification →</a></div>');
-    $("#td-maint-sub").textContent = `${M.items.length} action${M.items.length > 1 ? "s" : ""} · rien n'est planifié`;
+    $("#td-maint-sub").textContent = `${M.items.length} action${M.items.length > 1 ? "s" : ""} · ${Object.keys(plan).length} validée(s)`;
   }
   function renderTrends() {
     const fc = ((D().forecasts || {}).items || []).filter((f) => f.severity === "crit" || f.severity === "warn");

@@ -1,0 +1,505 @@
+"""Agenda de maintenance : créneaux validés, ordonnanceur, contrôles avant, exécution, vérification après (phase B).
+
+@author : Jeff Pomponne
+
+`maint.py` propose des créneaux ; ce module gère ce que TU en fais : valider, refuser, décaler, lancer maintenant. Une fois un
+créneau validé, l'ordonnanceur exécute l'action à l'heure dite, sans autre intervention.
+
+Garde-fous (aucun ne dépend du navigateur) :
+1. Rien ne s'exécute sans validation. Valider une action exécutable exige la phrase secrète de `remedy.py` (mêmes verrous :
+   5 échecs → 15 min). Le navigateur n'envoie jamais de commande : seulement l'identifiant d'une proposition et une heure.
+2. À la validation, le serveur relit les commandes dans SON plan de correction, les passe par la grammaire de `remedy.py`
+   (inchangée) et scelle l'ensemble (HMAC) avec une clé dérivée de la phrase secrète. À l'heure dite, il refait le chemin :
+   si une seule commande a changé (nouvelle version, autre conteneur), le créneau est « périmé » et te revient.
+3. Contrôles juste avant (`precheck`) : exécution toujours activée, sceau intact, plan inchangé, machine joignable, sauvegarde
+   de la nuit présente, pas de contrôle de parité, personne devant un film, pas d'autre exécution en cours.
+   Activité en cours → on réessaie toutes les 5 min pendant 45 min, puis le créneau est « reporté ». Jamais de passage en force.
+4. L'exécution passe par `remedy.plan` puis `remedy.execute_approved` : vérifications préalables SSH, une commande à la fois,
+   arrêt à la première erreur, limite de 6 commandes par heure, journal d'audit. Aucune nouvelle commande n'est possible.
+5. Vérification après (`verify_after`) : les conteneurs concernés doivent tourner, sans être « unhealthy » ni redémarrer en
+   boucle, à deux relevés d'écart. Si la machine n'a pas pu être relue : « à confirmer », jamais « fait ».
+6. Pas de retour arrière automatique : il demanderait des commandes hors grammaire (`docker tag`). En cas d'échec, l'agenda
+   s'arrête, alerte, et rappelle les images d'avant (relevées par `remedy.preflight`) pour revenir en arrière à la main.
+7. Les commandes d'un projet retiré (NEXUS, n8n) sont exclues à la validation. Une action manuelle (redémarrage de machine,
+   apt, clawhost) ne s'exécute jamais : son créneau validé n'est qu'un rappel à l'heure dite.
+8. Une instance de test (`INFRADASH_STAGING=1`) n'exécute rien : le créneau passe à « simulé ».
+
+États d'un créneau : planifié → en cours → fait | échec | à confirmer ; ou reporté, périmé, annulé, rappel envoyé, simulé.
+Fichier : data/agenda.json (droits 600). Boucle `agenda` toutes les 30 s. Routes : POST /api/maint/approve|cancel|refuse.
+"""
+import hashlib
+import hmac
+import json
+import os
+import threading
+import time
+import uuid
+from datetime import datetime
+
+from . import remedy
+from .config import DATA_DIR
+from .state import STATE
+from .util import TZ
+
+FILE = os.path.join(DATA_DIR, "agenda.json")
+LATE_S = 45 * 60          # au-delà de 45 min de retard (activité, serveur arrêté), le créneau est reporté
+RETRY_S = 300             # nouvel essai toutes les 5 min quand le contrôle demande d'attendre
+VERIFY_WAIT_S = 90        # délai avant chaque relevé de vérification
+VERIFY_ROUNDS = 2
+FRESH_S = 90              # un relevé de conteneurs plus vieux que ça ne prouve rien
+BACKUP_MAX_H = 26         # la sauvegarde de la nuit doit dater de moins de 26 h
+REFUSE_DAYS = 7           # une proposition refusée ne revient pas avant 7 jours
+MAX_AHEAD_S = 14 * 86400  # heure choisie à la main : au plus 14 jours à l'avance
+KEEP_S = 30 * 86400       # historique gardé 30 jours
+RUN_TIMEOUT_S = 3 * 3600
+LAN_BUSY = 0.8e6          # mêmes seuils que maint.SIGNALS : trafic maison → NAS, GPU
+GPU_BUSY = 30.0
+ACTIVE = ("planifié", "en cours")
+
+_mx = threading.RLock()
+_A = {"loaded": False, "entries": [], "refused": {}}
+_running = {"id": None}
+
+
+# ------------------------------------------------------------------------------------------------------- stockage
+def _load():
+    with _mx:
+        if _A["loaded"]:
+            return
+        try:
+            with open(FILE) as f:
+                d = json.load(f)
+            _A["entries"] = [e for e in d.get("entries") or [] if isinstance(e, dict)]
+            _A["refused"] = {k: float(v) for k, v in (d.get("refused") or {}).items()}
+        except (OSError, ValueError):
+            pass
+        for e in _A["entries"]:   # un redémarrage du serveur en pleine exécution : on ne sait pas où elle s'est arrêtée
+            if e.get("status") == "en cours":
+                _set(e, "à confirmer", "Le dashboard a redémarré pendant l'exécution : état réel à vérifier sur la machine.")
+        _A["loaded"] = True
+
+
+def _save():
+    tmp = FILE + ".tmp"
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with open(tmp, "w") as f:
+            json.dump({"entries": _A["entries"], "refused": _A["refused"]}, f, ensure_ascii=False)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, FILE)
+    except OSError:
+        pass
+
+
+def _set(e, status, msg):
+    e["status"] = status
+    e.setdefault("history", []).append({"t": time.time(), "status": status, "msg": msg})
+    e["detail"] = msg
+
+
+def _when(ts):
+    return datetime.fromtimestamp(ts, TZ).strftime("%d/%m à %H:%M")
+
+
+# ---------------------------------------------------------------------------------------------------------- sceau
+def seal(e, key):
+    """Empreinte HMAC de ce qui a été validé : l'action, la machine, l'heure et chaque commande avec son empreinte."""
+    body = json.dumps([e["id"], e["item_id"], e["host"], round(e["start"]), [[u["aid"], u["idx"], u["command"], u["fp"]] for u in e["units"]]],
+                      ensure_ascii=False, sort_keys=True)
+    return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
+
+
+def seal_ok(e, key):
+    return bool(key) and hmac.compare_digest(str(e.get("mac") or ""), seal(e, key))
+
+
+# ------------------------------------------------------------------------------------------------------- commandes
+def units_for(item, actions, retired_rx=None):
+    """Commandes à exécuter pour un élément (action ou lot) → (unités, exclues, erreur). Pure hormis `remedy.parse`, qui ne
+    contacte aucune machine. Une unité = une commande du plan avec l'empreinte de ses étapes."""
+    by = {a["id"]: a for a in actions or []}
+    units, skipped = [], []
+    for aid in item.get("actions") or []:
+        a = by.get(aid)
+        if not a:
+            return [], [], "Cette action n'est plus dans le plan de correction."
+        for i, c in remedy._commands(a):
+            if retired_rx is not None and retired_rx.search(c):
+                skipped.append(c)
+                continue
+            try:
+                steps = remedy.parse(a["host"], c)
+            except remedy.Refused as ex:
+                return [], [], f"Commande non exécutable par InfraDash : {ex}"
+            units.append({"aid": aid, "idx": i, "command": c, "fp": remedy._fingerprint(a["host"], steps), "title": a.get("title") or aid})
+    if not units:
+        return [], skipped, "Aucune commande à exécuter (toutes concernent un projet retiré)."
+    if len(units) > remedy.MAX_RUNS_H:
+        return [], skipped, f"{len(units)} commandes : au-delà de la limite de {remedy.MAX_RUNS_H} par heure, à faire à la main ou à découper."
+    return units, skipped, None
+
+
+# ------------------------------------------------------------------------------------------- validation, refus
+def _item(item_id):
+    m = STATE.get("slow", "maint") or {}
+    return next((i for i in m.get("items") or [] if i.get("id") == item_id), None), m
+
+
+def approve(item_id, slot=None, start=None, now=False, pin=None, ip=""):
+    """Valide un créneau : un des 3 proposés (`slot` = 0, 1 ou 2), une heure choisie (`start`, horodatage), ou tout de suite."""
+    from . import maint
+    _load()
+    it, m = _item(str(item_id)[:200])
+    if not it:
+        return {"ok": False, "error": "Proposition introuvable (le plan a été recalculé) : rechargez la page."}
+    t = time.time()
+    with _mx:
+        if any(e["item_id"] == it["id"] and e["status"] in ACTIVE for e in _A["entries"]):
+            return {"ok": False, "error": "Cette action a déjà un créneau validé : annulez-le d'abord pour en changer."}
+    warns = []
+    if now:
+        when, origin = t, "maintenant"
+    elif slot is not None:
+        try:
+            s = it["slots"][int(slot)]
+        except (ValueError, TypeError, IndexError):
+            return {"ok": False, "error": "Créneau proposé introuvable."}
+        when, origin = float(s["start"]), "proposé"
+    else:
+        try:
+            when = float(start)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Heure invalide."}
+        if not (t - 60 <= when <= t + MAX_AHEAD_S):
+            return {"ok": False, "error": "Heure hors plage : entre maintenant et dans 14 jours."}
+        origin = "choisi"
+    end = when + it["duration_min"] * 60
+    if origin != "proposé":   # ton choix prime, mais tu es prévenu de ce qu'il croise
+        for j in (m.get("jobs") or {}).get(it["host"]) or []:
+            if j["start"] - maint.MARGIN_S < end and j["end"] + maint.MARGIN_S > when:
+                warns.append(f"Chevauche une tâche planifiée : {j['title']} à {datetime.fromtimestamp(j['start'], TZ).strftime('%H:%M')}.")
+    if when < t - 60:
+        return {"ok": False, "error": "Ce créneau est déjà passé."}
+    e = {"id": uuid.uuid4().hex[:12], "item_id": it["id"], "title": it["title"], "host": it["host"], "auto": bool(it["auto"]),
+         "start": when, "end": end, "duration_min": it["duration_min"], "origin": origin, "created": t, "ip": ip, "units": [], "skipped": [],
+         "warnings": warns, "titles": it.get("titles") or [it["title"]]}
+    if it["auto"]:
+        ok, msg = remedy.verify_pin(pin, ip)
+        if not ok:
+            return {"ok": False, "error": msg, "pin": True}
+        units, skipped, err = units_for(it, (STATE.get("slow", "vulns") or {}).get("actions"), maint._RETIRED_RX)
+        if err:
+            return {"ok": False, "error": err}
+        key = remedy.approval_key()
+        if not key:
+            return {"ok": False, "error": "Exécution désactivée : validation impossible."}
+        e.update(units=units, skipped=skipped)
+        e["mac"] = seal(e, key)
+        _set(e, "planifié", f"Validé depuis {ip or 'le dashboard'} : exécution le {_when(when)} ({len(units)} commande(s)).")
+    else:
+        _set(e, "planifié", f"Rappel posé pour le {_when(when)} : action manuelle, rien ne sera exécuté.")
+    with _mx:
+        _A["entries"].append(e)
+        _A["refused"].pop(it["id"], None)
+        _save()
+    STATE.event("info", it["host"], f"Créneau validé : {it['title']}", e["detail"], "maint")
+    _publish()
+    return {"ok": True, "entry": _pub(e), "warnings": warns}
+
+
+def cancel(entry_id, ip=""):
+    """Annule un créneau validé qui n'a pas commencé. Sans phrase secrète : annuler ne peut rien casser."""
+    _load()
+    with _mx:
+        e = next((x for x in _A["entries"] if x["id"] == str(entry_id)[:20]), None)
+        if not e:
+            return {"ok": False, "error": "Créneau introuvable."}
+        if e["status"] != "planifié":
+            return {"ok": False, "error": f"Ce créneau est « {e['status']} » : il ne peut plus être annulé."}
+        _set(e, "annulé", f"Annulé depuis {ip or 'le dashboard'}.")
+        _save()
+    STATE.event("info", e["host"], f"Créneau annulé : {e['title']}", "", "maint")
+    _publish()
+    return {"ok": True}
+
+
+def refuse(item_id, undo=False):
+    """Refuse une proposition : elle n'est plus proposée pendant REFUSE_DAYS jours (ou la rétablit avec undo)."""
+    _load()
+    with _mx:
+        if undo:
+            _A["refused"].pop(str(item_id)[:200], None)
+        else:
+            _A["refused"][str(item_id)[:200]] = time.time() + REFUSE_DAYS * 86400
+        _save()
+    _publish()
+    return {"ok": True}
+
+
+def windows(host=None):
+    """Fenêtres déjà réservées par des créneaux validés → [(début, fin, titre)] : `maint.py` ne propose rien par-dessus."""
+    _load()
+    with _mx:
+        return [(e["start"], e["end"], e["title"]) for e in _A["entries"] if e["status"] in ACTIVE and (host is None or e["host"] == host)]
+
+
+def _pub(e):
+    d = {k: e.get(k) for k in ("id", "item_id", "title", "host", "auto", "start", "end", "duration_min", "origin", "status", "detail",
+                               "warnings", "titles", "created", "result")}
+    d["n_units"], d["n_skipped"] = len(e.get("units") or []), len(e.get("skipped") or [])
+    d["history"] = (e.get("history") or [])[-8:]
+    return d
+
+
+def public():
+    _load()
+    now = time.time()
+    with _mx:
+        return {"entries": sorted((_pub(e) for e in _A["entries"]), key=lambda e: -e["start"])[:40],
+                "refused": {k: v for k, v in _A["refused"].items() if v > now}, "caps": {"enabled": bool(remedy.approval_key())},
+                "staging": bool(os.environ.get("INFRADASH_STAGING")), "t": now}
+
+
+def _publish():
+    STATE.set("derived", "agenda", public())
+    try:
+        from . import maint
+        maint.refresh_soon()   # les propositions tiennent compte des créneaux réservés
+    except Exception:  # noqa
+        pass
+
+
+# ------------------------------------------------------------------------------------------------- contrôles avant
+def precheck(e, ctx):
+    """Contrôles juste avant l'exécution. Fonction pure : tout vient de `ctx`.
+
+    ctx = {now, key, enabled, actions, fp(host, cmd) → empreinte ou None, host_up, backup_age_h, parity, lan_bps, gpu_util,
+           remedy_busy, runs_last_hour, max_runs_h, forced}
+    Rend (verdict, [{"ok", "text"}]) ; verdict = "go" | "attendre" | "reporter" | "périmé".
+    """
+    checks, verdict = [], "go"
+
+    def add(ok, text, fail):
+        nonlocal verdict
+        checks.append({"ok": bool(ok), "text": text})
+        order = ["go", "attendre", "reporter", "périmé"]
+        if not ok and order.index(fail) > order.index(verdict):
+            verdict = fail
+    add(ctx.get("enabled"), "Exécution activée" if ctx.get("enabled") else "Exécution désactivée (exec.json)", "périmé")
+    add(seal_ok(e, ctx.get("key")), "Validation intacte" if seal_ok(e, ctx.get("key")) else "Validation invalide : créneau modifié ou phrase secrète changée", "périmé")
+    by = {a["id"]: a for a in ctx.get("actions") or []}
+    changed = []
+    for u in e.get("units") or []:
+        a = by.get(u["aid"])
+        cmds = dict(remedy._commands(a)) if a else {}
+        if cmds.get(u["idx"]) != u["command"] or ctx["fp"](e["host"], u["command"]) != u["fp"]:
+            changed.append(u["title"])
+    add(not changed, "Plan de correction inchangé depuis la validation" if not changed
+        else "Le plan a changé depuis la validation : " + ", ".join(sorted(set(changed)))[:160], "périmé")
+    add(ctx.get("host_up"), "Machine joignable" if ctx.get("host_up") else "Machine injoignable", "reporter")
+    if e["host"] == "nas":
+        age = ctx.get("backup_age_h")
+        add(age is not None and age <= BACKUP_MAX_H, f"Sauvegarde Appdata de {age:.0f} h" if age is not None else "Âge de la sauvegarde Appdata inconnu", "reporter")
+        par = ctx.get("parity")
+        add(par not in ("en_cours", "inconnu"), "Pas de contrôle de parité en cours" if par not in ("en_cours", "inconnu")
+            else ("Contrôle de parité en cours" if par == "en_cours" else "État de la parité illisible"), "reporter")
+        if not ctx.get("forced"):   # « maintenant » ou heure choisie à la main : tu assumes l'activité en cours
+            lan, gpu = ctx.get("lan_bps"), ctx.get("gpu_util")
+            add(lan is not None and lan < LAN_BUSY, "Pas de visionnage en cours" if lan is not None and lan < LAN_BUSY
+                else ("Trafic maison → NAS inconnu" if lan is None else f"Visionnage en cours ({lan / 1e6:.1f} Mo/s entre la maison et le NAS)"), "attendre")
+            add(gpu is None or gpu < GPU_BUSY, "GPU disponible" if gpu is None or gpu < GPU_BUSY else f"GPU occupé à {gpu:.0f} %", "attendre")
+    add(not ctx.get("remedy_busy"), "Aucune autre exécution en cours" if not ctx.get("remedy_busy") else "Une autre exécution est en cours", "attendre")
+    room = ctx.get("max_runs_h", 6) - ctx.get("runs_last_hour", 0)
+    add(room >= len(e.get("units") or []), f"Limite horaire respectée ({len(e.get('units') or [])} commande(s), {room} possible(s))", "attendre")
+    return verdict, checks
+
+
+def _ctx(e, now):
+    """Rassemble l'état réel pour `precheck`. Lecture seule : état en mémoire + deux lectures déjà faites par les collecteurs."""
+    from . import actions as act_mod
+    live = STATE.get("live", e["host"]) or {}
+    chain = next((c for c in (STATE.get("derived", "backups") or {}).get("chains") or [] if c.get("id") == "appdata"), {})
+    age = (now - chain["last_time"]) / 3600 if chain.get("last_time") else None
+    edge = next((x for x in (STATE.get("derived", "topology") or {}).get("edges") or [] if x.get("from") == "lan" and x.get("to") == "nas"), None)
+    parity, gpu = "inconnu", None
+    if e["host"] == "nas":
+        try:
+            parity = act_mod._parity_state(live.get("array") or None)[0] if live.get("array") else "inconnu"
+        except Exception:  # noqa
+            parity = "inconnu"
+        try:
+            from . import ai
+            g = ai._gpu_reading()
+            gpu = g.get("util") if g else None
+        except Exception:  # noqa
+            gpu = None
+
+    def fp(host, cmd):
+        try:
+            return remedy._fingerprint(host, remedy.parse(host, cmd))
+        except remedy.Refused:
+            return None
+    with remedy._mx:
+        runs = len([x for x in remedy._HIST if now - x < 3600])
+    return {"now": now, "key": remedy.approval_key(), "enabled": remedy.config()[0] is not None,
+            "actions": (STATE.get("slow", "vulns") or {}).get("actions"), "fp": fp,
+            "host_up": bool(live) and not live.get("down") and now - (live.get("t") or 0) < FRESH_S,
+            "backup_age_h": age, "parity": parity, "lan_bps": (edge["ab"] + edge["ba"]) if edge else None, "gpu_util": gpu,
+            "remedy_busy": (remedy._RUN or {}).get("status") == "en_cours", "runs_last_hour": runs, "max_runs_h": remedy.MAX_RUNS_H,
+            "forced": e.get("origin") != "proposé"}
+
+
+# ---------------------------------------------------------------------------------------------- vérification après
+def verify_after(names, rounds):
+    """Verdict après exécution. Fonction pure.
+
+    names = conteneurs concernés ; rounds = relevés successifs, chacun {"fresh": bool, "containers": [{name, state, health, restarts}]}.
+    Rend (statut, détail) ; statut = "fait" | "échec" | "à confirmer". Sans relevé frais ou sans nom, jamais « fait ».
+    """
+    if not names:
+        return "à confirmer", "Conteneurs concernés inconnus : exécution terminée sans erreur, état à vérifier."
+    if not rounds or not all(r.get("fresh") for r in rounds):
+        return "à confirmer", "La machine n'a pas pu être relue après l'exécution."
+    last = {c["name"]: c for c in rounds[-1]["containers"]}
+    first = {c["name"]: c for c in rounds[0]["containers"]}
+    bad = []
+    for n in names:
+        c = last.get(n)
+        if not c:
+            bad.append(f"{n} absent")
+        elif c.get("state") != "running":
+            bad.append(f"{n} {c.get('state') or 'arrêté'}")
+        elif c.get("health") == "unhealthy":
+            bad.append(f"{n} unhealthy")
+        elif len(rounds) > 1 and (c.get("restarts") or 0) > ((first.get(n) or {}).get("restarts") or 0):
+            bad.append(f"{n} redémarre en boucle")
+    if bad:
+        return "échec", "Après l'exécution : " + ", ".join(bad) + "."
+    return "fait", f"{len(names)} conteneur(s) relu(s) en marche à {len(rounds)} relevés d'écart : " + ", ".join(sorted(names)[:8]) + "."
+
+
+def _reading(host):
+    live = STATE.get("live", host) or {}
+    cts = STATE.get("live", f"{host}_containers") or []
+    return {"fresh": bool(live) and not live.get("down") and time.time() - (live.get("t") or 0) < FRESH_S,
+            "containers": [{k: c.get(k) for k in ("name", "state", "health", "restarts")} for c in cts if isinstance(c, dict)]}
+
+
+# ----------------------------------------------------------------------------------------------------- exécution
+def _wait_run(run_id):
+    t0 = time.time()
+    while time.time() - t0 < RUN_TIMEOUT_S:
+        r = remedy._public() or {}
+        if r.get("run_id") == run_id and r.get("status") != "en_cours":
+            return r
+        time.sleep(3)
+    return {"status": "erreur", "error": "délai dépassé"}
+
+
+def _execute(e):
+    """Fil d'exécution d'un créneau : chaque commande passe par remedy.plan (vérifications SSH) puis remedy.execute_approved."""
+    names, rollback, done = set(), [], 0
+    try:
+        for u in e["units"]:
+            p = None
+            for _ in range(5):   # remedy.plan refuse deux préparations à moins de 2 s d'écart
+                p = remedy.plan(u["aid"], u["idx"], "agenda")
+                if p.get("ok") or "trop rapprochée" not in (p.get("error") or ""):
+                    break
+                time.sleep(3)
+            if not p.get("ok"):
+                return _finish(e, "échec", f"Préparation refusée pour « {u['title']} » : {p.get('error')}", done, rollback)
+            if p["fingerprint"] != u["fp"]:
+                return _finish(e, "périmé", f"« {u['title']} » a changé entre la validation et l'exécution : rien n'a été lancé pour elle.", done, rollback)
+            if not p["preflight_ok"]:
+                ko = "; ".join(c["text"] for c in p["checks"] if not c["ok"])[:300]
+                return _finish(e, "échec" if done else "reporté", f"Vérifications préalables en échec pour « {u['title']} » : {ko}", done, rollback)
+            names.update(b["line"].split()[0].lstrip("/") for b in p.get("before") or [] if b.get("line"))
+            rollback += [r for r in p.get("rollback") or [] if r not in rollback]
+            r = remedy.execute_approved(p["plan_id"], p["fingerprint"], f"créneau validé le {_when(e['created'])}")
+            if not r.get("ok"):
+                return _finish(e, "échec" if done else "reporté", f"Lancement refusé pour « {u['title']} » : {r.get('error')}", done, rollback)
+            res = _wait_run(r["run"]["run_id"])
+            if res.get("status") != "ok":
+                step = next((s for s in res.get("steps") or [] if s.get("status") == "erreur"), {})
+                return _finish(e, "échec", f"« {u['title']} » a échoué à l'étape « {step.get('text', '?')} » : {(step.get('out') or res.get('error') or '')[-300:]}", done, rollback)
+            done += 1
+        rounds = []
+        for _ in range(VERIFY_ROUNDS):
+            time.sleep(VERIFY_WAIT_S)
+            rounds.append(_reading(e["host"]))
+        status, detail = verify_after(sorted(names), rounds)
+        _finish(e, status, detail, done, rollback)
+    except Exception as ex:  # noqa
+        _finish(e, "à confirmer", f"Erreur interne pendant l'exécution ({type(ex).__name__}) : état réel à vérifier sur la machine.", done, rollback)
+    finally:
+        _running["id"] = None
+
+
+def _finish(e, status, detail, done, rollback):
+    with _mx:
+        e["result"] = {"done": done, "total": len(e["units"]), "rollback": rollback[:6], "finished": time.time()}
+        if status in ("échec", "à confirmer") and rollback:
+            detail += " Pour revenir en arrière : " + " | ".join(rollback[:3])[:500]
+        _set(e, status, detail)
+        _save()
+    lvl = {"fait": "ok", "échec": "crit", "à confirmer": "warn", "reporté": "warn", "périmé": "warn"}.get(status, "info")
+    STATE.event(lvl, e["host"], f"Maintenance {status} : {e['title']}", f"{done}/{len(e['units'])} commande(s). {detail}"[:600], "maint")
+    _publish()
+
+
+def tick():
+    """Boucle (30 s) : lance les créneaux arrivés à l'heure, après contrôle. Un seul à la fois."""
+    _load()
+    now = time.time()
+    changed = False
+    with _mx:
+        n0 = len(_A["entries"])
+        _A["entries"] = [e for e in _A["entries"] if e["status"] in ACTIVE or now - e.get("start", now) < KEEP_S]
+        _A["refused"] = {k: v for k, v in _A["refused"].items() if v > now}
+        changed = len(_A["entries"]) != n0
+        due = sorted((e for e in _A["entries"] if e["status"] == "planifié" and e["start"] <= now and e.get("retry_at", 0) <= now), key=lambda e: e["start"])
+    for e in due:
+        if not e["auto"]:
+            with _mx:
+                _set(e, "rappel envoyé", "C'est l'heure : action manuelle, les commandes sont dans le plan de correction (Sécurité).")
+                changed = True
+            STATE.event("warn", e["host"], f"Créneau de maintenance, c'est l'heure : {e['title']}", "Action manuelle : à toi de jouer. " + e["detail"], "maint")
+            continue
+        if _running["id"]:
+            break
+        if os.environ.get("INFRADASH_STAGING"):
+            with _mx:
+                _set(e, "simulé", "Instance de test : contrôles non joués, rien n'a été exécuté.")
+                changed = True
+            continue
+        verdict, checks = precheck(e, _ctx(e, now))
+        ko = "; ".join(c["text"] for c in checks if not c["ok"])
+        with _mx:
+            e["checks"] = checks
+            if verdict == "attendre" and now - e["start"] < LATE_S:
+                e["retry_at"] = now + RETRY_S
+                e["detail"] = f"En attente, nouvel essai à {datetime.fromtimestamp(e['retry_at'], TZ).strftime('%H:%M')} : {ko}"
+                changed = True
+                continue
+            if verdict != "go":
+                status = "périmé" if verdict == "périmé" else "reporté"
+                _set(e, status, ("Créneau dépassé de 45 min. " if verdict == "attendre" else "") + ko + " Rien n'a été exécuté : choisis un nouveau créneau.")
+                changed = True
+                STATE.event("warn", e["host"], f"Maintenance {status} : {e['title']}", e["detail"], "maint")
+                continue
+            if now - e["start"] > LATE_S:
+                _set(e, "reporté", "Créneau dépassé de plus de 45 min (dashboard arrêté ?). Rien n'a été exécuté : choisis un nouveau créneau.")
+                changed = True
+                continue
+            _set(e, "en cours", f"Contrôles réussis, exécution de {len(e['units'])} commande(s).")
+            _running["id"] = e["id"]
+            changed = True
+        STATE.event("warn", e["host"], f"Maintenance lancée : {e['title']}", f"Créneau validé le {_when(e['created'])}, {len(e['units'])} commande(s).", "maint")
+        threading.Thread(target=_execute, args=(e,), daemon=True, name="agenda").start()
+        break
+    if changed:
+        with _mx:
+            _save()
+    if changed or not STATE.get("derived", "agenda"):
+        _publish()

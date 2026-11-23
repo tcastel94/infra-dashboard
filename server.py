@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from infradash import (actions, ai, alerts, architect, chat, claw, egress, forecast, homelab, journal, lan, logs_ai, model, nas, netscan,  # noqa: E402
+from infradash import (actions, agenda, ai, alerts, architect, chat, claw, egress, forecast, homelab, journal, lan, logs_ai, model, nas, netscan,  # noqa: E402
                        maint, network, night, ports, remedy, scores, todo, vm, vulns, watch)
 from infradash.config import ALLOWED_NETS, LISTEN_HOST, LISTEN_PORT, STATIC_DIR  # noqa: E402
 from infradash.runner import loop  # noqa: E402
@@ -102,6 +102,7 @@ def start_collectors():
     loop("todo", 30, todo.run, initial_delay=80)          # file « À faire » de l'accueil (alertes + axes + plan + architecte)
     loop("watch", 60, watch.run, initial_delay=45)        # veille : SMART, températures, boucles, Home Assistant (voir infradash/watch.py)
     loop("night", 60, night.maybe_run, initial_delay=100)  # rapport du matin à 06:45 (voir infradash/night.py) ; sans IA en instance de test
+    loop("agenda", 30, agenda.tick, initial_delay=150)     # créneaux validés : contrôles puis exécution à l'heure dite (voir infradash/agenda.py)
     loop("maint", 120, maint.run, initial_delay=130)       # créneaux de maintenance proposés (voir infradash/maint.py) : calcul seul, aucune exécution
     loop("journal", 60, journal.run, initial_delay=14)    # résumé du journal sur 24 h
     if not os.environ.get("INFRADASH_STAGING"):  # une instance de test n'écrit pas dans VictoriaMetrics et ne sollicite pas le GPU
@@ -229,8 +230,8 @@ class Handler(BaseHTTPRequestHandler):
                 day = parse_qs(u.query).get("date", [None])[0]
                 return self._send(200, json.dumps({"report": night.public(night.load(day)), "dates": night.dates(), "live": night.live(), "build": BUILD},
                                                   default=str, ensure_ascii=False), extra={"Cache-Control": "no-store"})
-            if p == "/api/maint":   # créneaux de maintenance proposés (lecture seule : rien n'est planifié ni exécuté ici)
-                return self._send(200, json.dumps(STATE.get("slow", "maint") or {"items": [], "pending": True}, default=str, ensure_ascii=False),
+            if p == "/api/maint":   # créneaux de maintenance proposés et agenda des créneaux validés (lecture seule)
+                return self._send(200, json.dumps(dict(STATE.get("slow", "maint") or {"items": [], "pending": True}, agenda=agenda.public()), default=str, ensure_ascii=False),
                                   extra={"Cache-Control": "no-store"})
             if p == "/api/night/dossier":   # dossier d'escalade en Markdown (sans appel à l'IA ; POST pour y joindre ses hypothèses)
                 md = night.dossier_for(parse_qs(u.query).get("date", [None])[0])
@@ -307,6 +308,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(lan.set_meta(body.get("mac"), fields), default=str, ensure_ascii=False))
             if p == "/api/architect/run":
                 return self._send(200, json.dumps(architect.request_run(), default=str, ensure_ascii=False))
+            if p == "/api/maint/approve":   # valide un créneau : slot (0-2), start (horodatage) ou now ; phrase secrète exigée si l'action est exécutable
+                slot, start = body.get("slot"), body.get("start")
+                return self._send(200, json.dumps(agenda.approve(str(body.get("item") or "")[:200], slot=slot if isinstance(slot, int) else None,
+                                                                 start=start if isinstance(start, (int, float)) else None, now=body.get("now") is True,
+                                                                 pin=body.get("pin"), ip=self.client_address[0]), default=str, ensure_ascii=False))
+            if p == "/api/maint/cancel":   # annule un créneau validé qui n'a pas commencé
+                return self._send(200, json.dumps(agenda.cancel(str(body.get("entry") or "")[:20], self.client_address[0]), ensure_ascii=False))
+            if p == "/api/maint/refuse":   # refuse une proposition pendant 7 jours (undo : la rétablit)
+                return self._send(200, json.dumps(agenda.refuse(str(body.get("item") or "")[:200], undo=body.get("undo") is True), ensure_ascii=False))
             if p == "/api/remedy/plan":
                 return self._send(200, json.dumps(remedy.plan(str(body.get("action") or "")[:200], body.get("index"), self.client_address[0]),
                                                   default=str, ensure_ascii=False))

@@ -147,8 +147,8 @@ check("actions : sans commande, pas de créneau", "a3" not in by and "a9" not in
 check("actions : Unraid OS gardé même sans commande, manuel", by["a4"]["auto"] is False and by["a4"]["duration_min"] == 60)
 check("actions : durée d'un compose = 10 min + 5 min par commande", by["a1"]["duration_min"] == 15)
 check("actions : priorité haute jamais mise en lot", by["a1"]["actions"] == ["a1"])
-check("actions : lot d'applications", by["lot:nas:app"]["actions"] == ["a5", "a6"] and by["lot:nas:app"]["title"] == "Lot de 2 mises à jour d'applications (nas)")
-check("actions : durée d'un lot, part fixe comptée une fois", by["lot:nas:app"]["duration_min"] == 20)
+check("actions : lot d'applications", by["lot:nas:app:1"]["actions"] == ["a5", "a6"] and by["lot:nas:app:1"]["title"] == "Lot de 2 mises à jour d'applications (nas)")
+check("actions : durée d'un lot, part fixe comptée une fois", by["lot:nas:app:1"]["duration_min"] == 20)
 check("actions : une base de données ne va pas dans le lot d'applications", by["a7"]["actions"] == ["a7"] and by["a7"]["kind"] == "nas-compose")
 check("actions : un lot d'un seul élément redevient une action simple", by["a8"]["title"] == "Reconstruire nexus" and by["a8"]["kind"] == "nas-custom")
 check("actions : projet retiré signalé", by["a8"]["notes"] and "retiré" in by["a8"]["notes"][0])
@@ -156,6 +156,11 @@ check("actions : non exécutable par InfraDash → manuelle, hors lot", by["a11"
 check("actions : sans catalogue d'exécution, tout est manuel", not any(i["auto"] for i in maint.build_items(ACTIONS, {})))
 check("actions : ordre par priorité", [i["priority"] for i in IT] == sorted([i["priority"] for i in IT], key=["haute", "moyenne", "basse"].index))
 
+MANY = [act(20 + k, "nas-compose", "basse", [SSH] + [f"cd /mnt/user/appdata/p{k} && docker compose pull s{j} && docker compose up -d s{j}" for j in range(2)]) for k in range(4)]
+LOTS = [i for i in maint.build_items(MANY, {a["id"]: True for a in MANY}) if i["kind"] == "lot"]
+check("lots : jamais plus de 5 commandes par lot", [len(i["actions"]) for i in LOTS] == [2, 2] and "lot 2" in LOTS[1]["title"])
+RSV = maint.plan(NOW, [by["a1"]], {"nas": PROF}, {"nas": JOBS}, reserved={"nas": [(ts(2026, 11, 24, 0), ts(2026, 11, 24, 0, 15), "déjà validé")]})
+check("plan : un créneau déjà validé dans l'agenda est réservé", RSV[0]["slots"][0]["label"] == "mardi 24/11 de 00:30 à 00:45")
 PL = maint.plan(NOW, IT, {"nas": PROF}, {"nas": JOBS})
 pb = {i["id"]: i for i in PL}
 firsts = [(i["slots"][0]["start"], i["slots"][0]["end"]) for i in PL if i["host"] == "nas" and i["slots"]]
