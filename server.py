@@ -143,7 +143,8 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 60   # une connexion lente ne monopolise pas un fil indéfiniment (s'applique à chaque envoi, pas à la durée du flux)
 
     def log_message(self, fmt, *args):  # journal discret
-        if "/api/stream" not in (args[0] if args else ""):
+        # args[0] n'est pas toujours du texte : sur une connexion muette, http.server passe l'exception TimeoutError
+        if "/api/stream" not in (str(args[0]) if args else ""):
             sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
 
     def _host_ok(self):
