@@ -31,6 +31,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -126,6 +127,13 @@ def seal_ok(e, key):
 
 
 # ------------------------------------------------------------------------------------------------------- commandes
+def _unit_title(a, cmd):
+    """Libellé d'une commande : le titre de l'action, suivi du projet visé quand l'action en compte plusieurs (dossier du cd)."""
+    title = a.get("title") or a["id"]
+    m = re.match(r"cd (\S+)", cmd)
+    return f"{title} — {os.path.basename(m.group(1).rstrip('/'))}" if m and len(remedy._commands(a)) > 1 else title
+
+
 def units_for(item, actions, retired_rx=None):
     """Commandes à exécuter pour un élément (action ou lot) → (unités, exclues, erreur). Pure hormis `remedy.parse`, qui ne
     contacte aucune machine. Une unité = une commande du plan avec l'empreinte de ses étapes."""
@@ -143,7 +151,7 @@ def units_for(item, actions, retired_rx=None):
                 steps = remedy.parse(a["host"], c)
             except remedy.Refused as ex:
                 return [], [], f"Commande non exécutable par InfraDash : {ex}"
-            units.append({"aid": aid, "idx": i, "command": c, "fp": remedy._fingerprint(a["host"], steps), "title": a.get("title") or aid})
+            units.append({"aid": aid, "idx": i, "command": c, "fp": remedy._fingerprint(a["host"], steps), "title": _unit_title(a, c)})
     if not units:
         return [], skipped, "Aucune commande à exécuter (toutes concernent un projet retiré)."
     if len(units) > remedy.MAX_RUNS_H:

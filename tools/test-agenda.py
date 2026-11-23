@@ -63,6 +63,7 @@ check("commandes : une unité par commande, avec son empreinte", ERR is None and
 check("commandes : la connexion SSH n'est pas une commande", all(not u["command"].startswith("ssh ") for u in U))
 U2, SK2, _ = agenda.units_for(ITEMS[2], ACTIONS, RX)
 check("commandes : projet retiré (NEXUS) exclu, le reste gardé", [u["command"] for u in U2] == [C_FORGEJO] and SK2 == [C_NEXUS])
+check("commandes : action à plusieurs commandes → le libellé nomme le projet", U2[0]["title"] == "Lot applis — forgejo" and U[0]["title"] == "Mettre à jour Immich")
 check("commandes : rien que du retiré → refus", agenda.units_for({"actions": ["a3"]}, ACTIONS, RX)[2].startswith("Aucune commande"))
 check("commandes : hors grammaire de remedy.py → refus", "non exécutable" in agenda.units_for({"actions": ["a4"]}, ACTIONS, RX)[2])
 check("commandes : action disparue du plan → refus", "plus dans le plan" in agenda.units_for({"actions": ["zz"]}, ACTIONS, RX)[2])
