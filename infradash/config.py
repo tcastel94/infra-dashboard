@@ -186,6 +186,7 @@ CRON_KB = [
     (r"daily-pipeline\.sh post-mortem", "Pegasus : post-mortem", "Analyse des résultats du jour.", "apps"),
     (r"daily-pipeline\.sh train", "Pegasus : entraînement", "Ré-entraînement hebdomadaire du modèle.", "apps"),
     (r"daily-pipeline\.sh fetch-results", "Pegasus : résultats", "Récupère les résultats toutes les 30 min en journée.", "apps"),
+    (r"appdata\.backup", "Appdata Backup", "Sauvegarde des dossiers appdata des conteneurs (plugin Appdata Backup) : les conteneurs sont arrêtés le temps de la copie.", "backup"),
     (r"e2scrub_all", "e2scrub", "Vérification en ligne des systèmes de fichiers ext4 sur LVM.", "systeme"),
     (r"anacron", "anacron", "Rattrape les tâches cron.daily/weekly/monthly manquées.", "systeme"),
     (r"logrotate", "logrotate", "Rotation et compression des journaux.", "systeme"),

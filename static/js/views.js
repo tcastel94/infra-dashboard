@@ -274,7 +274,47 @@ function renderContainers(first) {
 }
 
 /* ===================================================================== PLANNING */
+/* Créneaux de maintenance proposés (slow.maint, infradash/maint.py). Affichage seul : la validation arrive avec la phase B. */
+const MT_PRIO = { haute: "crit", moyenne: "warn", basse: "mute" };
+const MT_HOST = { nas: "NAS", homelab: "Homelab", clawhost: "clawhost" };
+function maintDur(m) { return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? " " + String(m % 60).padStart(2, "0") : ""}`; }
+function renderMaint() {
+  const M = SL().maint, el = $("#mt-items");
+  if (!el) return;
+  if (!$("#mt-host").dataset.init) {
+    $("#mt-host").dataset.init = 1;
+    segment($("#mt-host"), (b) => { UI.mtHost = b.dataset.h; renderMaint(); });
+  }
+  if (!M || !M.items) { setHTML(el, '<div class="empty">Calcul en cours (après le premier plan de correction)…</div>'); return; }
+  const open = new Set([...el.querySelectorAll("details[open]")].map((d) => d.dataset.id));
+  $("#mt-sub").textContent = `${M.items.length} action${M.items.length > 1 ? "s" : ""} · propositions seulement, rien n'est planifié`;
+  setHTML(el, M.items.map((it) => {
+    const s0 = it.slots[0];
+    const tags = `<span class="tag ${MT_PRIO[it.priority] || "mute"}">${esc(it.priority)}</span><span class="tag ${it.auto ? "info" : "mute"}">${it.auto ? "exécutable par InfraDash" : "manuelle"}</span>`
+      + (it.confidence === "faible" ? '<span class="tag warn">confiance faible</span>' : "");
+    const slots = it.slots.map((s, i) => `<div class="mt-slot"><b>${i === 0 ? "1er choix" : i + 1 + "e choix"} · ${esc(s.label)}</b><span class="tag ${s.score >= 80 ? "ok" : "warn"}">note ${s.score}</span>`
+      + `<ul>${s.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>`).join("");
+    const lot = it.actions.length > 1 ? `<p class="mt-p">Contenu du lot : ${it.titles.map(esc).join(" · ")}</p>` : "";
+    const notes = (it.notes || []).map((n) => `<p class="mt-p warn">${esc(n)}</p>`).join("");
+    return `<details class="mt-item" data-id="${esc(it.id)}"${open.has(it.id) ? " open" : ""}><summary><span class="mt-when">${s0 ? esc(s0.label) : "aucun créneau calme"}</span>`
+      + `<span class="mt-title">${esc(it.title)}</span><span class="mt-tags">${tags}</span></summary>`
+      + `<p class="mt-p">${esc(MT_HOST[it.host] || it.host)} · fenêtre estimée ${maintDur(it.duration_min)} · ${esc(it.impact)}.</p>${lot}${notes}${slots}</details>`;
+  }).join("") || '<div class="empty">Aucune action à planifier</div>');
+  const host = UI.mtHost || "nas", P = (M.profiles || {})[host], days = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"];
+  const picked = new Set();
+  M.items.filter((it) => it.host === host && it.slots[0]).forEach((it) => {
+    for (let t = it.slots[0].start; t < it.slots[0].end; t += 1800) { const d = new Date(t * 1000); picked.add(((d.getDay() + 6) % 7) + "-" + d.getHours()); }
+  });
+  let g = '<div class="mt-grid"><span></span>' + Array.from({ length: 24 }, (_, h) => `<span class="mt-h">${h % 3 ? "" : h}</span>`).join("");
+  ((P || {}).grid || []).forEach((row, d) => {
+    g += `<span class="mt-d">${days[d]}</span>` + row.map((v, h) => `<i class="${v == null ? "mt-cx" : v < 0.2 ? "mt-c0" : v < 0.5 ? "mt-c1" : "mt-c2"}${picked.has(d + "-" + h) ? " mt-cs" : ""}" title="${days[d]} ${h} h : ${v == null ? "pas de mesure" : "occupé " + Math.round(v * 100) + " % du temps"}"></i>`).join("");
+  });
+  setHTML($("#mt-grid"), P && P.days ? g + "</div>" : '<div class="empty">Pas d\'historique d\'activité pour cette machine</div>');
+  $("#mt-grid-sub").textContent = P && P.days ? `${P.days} jours mesurés · par heure` : "";
+}
+
 function renderPlanning(first) {
+  renderMaint();
   const jobs = jobsList(), J = D().jobs || {};
   if (!$("#pl-host").dataset.init) {
     $("#pl-host").dataset.init = 1;

@@ -165,6 +165,18 @@
     if (par && par.eta_days != null) rows.push(`<div class="td-ev"><time>${esc(fmtDate(t0 + par.eta_days * 86400, false))}</time><span class="dot"></span><div>Prochain contrôle de parité<small>${esc(par.detail || "")}</small></div></div>`);
     setHTML($("#td-night"), rows.join("") || '<div class="empty">Aucune tâche lourde dans les 14 prochaines heures</div>');
   }
+  /* Créneaux de maintenance proposés (slow.maint) : le premier choix de chaque action, du plus proche au plus lointain. */
+  function renderMaintCard() {
+    const M = (S.slow || {}).maint, el = $("#td-maint");
+    if (!el) return;
+    if (!M || !M.items) { setHTML(el, '<div class="empty">Calcul en cours…</div>'); $("#td-maint-sub").textContent = ""; return; }
+    const its = M.items.filter((it) => it.slots.length).sort((a, b) => a.slots[0].start - b.slots[0].start);
+    const dot = { haute: "crit", moyenne: "warn" };
+    const rows = its.slice(0, 4).map((it) => { const s = it.slots[0], w = s.label.split(" de ");
+      return `<div class="td-ev"><time>${fmtTime(s.start)}</time><span class="dot ${dot[it.priority] || ""}"></span><div>${esc(it.title)}<small>${esc(w[0])} · ${it.duration_min} min · ${it.auto ? "exécutable par InfraDash" : "manuelle"}</small></div></div>`; });
+    setHTML(el, (rows.join("") || '<div class="empty">Aucune action à planifier</div>') + '<div class="td-more"><a href="#planning">Tous les créneaux et leur justification →</a></div>');
+    $("#td-maint-sub").textContent = `${M.items.length} action${M.items.length > 1 ? "s" : ""} · rien n'est planifié`;
+  }
   function renderTrends() {
     const fc = ((D().forecasts || {}).items || []).filter((f) => f.severity === "crit" || f.severity === "warn");
     fc.sort((a, b) => (a.eta_days == null ? 999 : a.eta_days) - (b.eta_days == null ? 999 : b.eta_days));
@@ -173,7 +185,7 @@
   }
 
   function renderToday(first) {
-    renderMachines(); renderTopo(); renderTodo(); renderDigest(); renderNight(); renderTrends();
+    renderMachines(); renderTopo(); renderTodo(); renderDigest(); renderNight(); renderMaintCard(); renderTrends();
     if (first) {   // #today/<clé> ouvre directement le panneau d'un item (lien partageable, résultats de recherche)
       const sub = location.hash.split("/").slice(1).join("/");
       if (sub) { try { TD.want = decodeURIComponent(sub); } catch (e) { TD.want = sub; } }

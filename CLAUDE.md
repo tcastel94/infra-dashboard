@@ -32,8 +32,8 @@ for f in static/js/*.js; do node --check "$f" || echo "ÉCHEC $f"; done
 # Syntaxe des scripts shell (+ shellcheck s'il est installé)
 bash -n run.sh install-autostart.sh tools/clawhost-ro-setup.sh
 
-# Règles de veille et opérateur de nuit : exemples écrits à la main, ni machine ni IA contactée
-python3 -I tools/test-watch.py && python3 -I tools/test-night.py
+# Règles de veille, opérateur de nuit et créneaux de maintenance : exemples écrits à la main, ni machine ni IA contactée
+python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py
 ```
 
 Le banc de l'IA (`tools/night-bench.py`) interroge l'Ollama du NAS : il ne tourne que sur le homelab, jamais dans le cloud.

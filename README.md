@@ -511,3 +511,68 @@ curl -s -m 5 http://192.168.2.3:11434/api/ps; ssh root@192.168.2.3 nvidia-smi --
 ### Ce que l'opérateur ne fait pas
 
 Il ne détecte rien (les règles s'en chargent), n'exécute rien (les commandes sont proposées à la copie), n'écrit sur aucune machine, n'envoie rien hors du réseau local (Ollama est sur le NAS) et ne remplace pas la file « À faire » : il raconte la nuit.
+
+## Créneaux de maintenance — phase A : propositions (2026-11-23)
+
+Première brique de l'agent de maintenance : InfraDash **propose** des fenêtres pour appliquer le plan de correction. Dans cette phase il
+ne valide rien, ne planifie rien et n'exécute rien ; il n'y a ni bouton ni route d'écriture. Aucune IA n'intervient : un créneau est choisi
+par des règles fixes, et chaque proposition cite les mesures qui la justifient.
+
+### D'où viennent les créneaux (`infradash/maint.py`, boucle `maint`)
+
+| Source | Ce qu'on en tire |
+|---|---|
+| VictoriaMetrics, 4 semaines | un **plan de charge** : pour chaque demi-heure de la semaine, combien de fois elle a été occupée |
+| Tâches planifiées (crontab du NAS et du homelab, timers systemd) | les fenêtres interdites, avec 15 min de marge avant et après |
+| Plan de correction (`vulns.py`) et `remedy.py` | ce qu'il y a à faire, sa durée estimée, et si InfraDash sait l'exécuter |
+
+Une demi-heure est « occupée » dès qu'un signal dépasse son seuil (constantes `SIGNALS`) :
+
+| Machine | Signal | Seuil | Ce qu'il révèle |
+|---|---|---|---|
+| NAS | trafic entre les appareils de la maison et le NAS | 0,8 Mo/s | un visionnage (au repos : ~0,25 Mo/s) |
+| NAS | CPU du conteneur Jellyfin | 60 % | un transcodage ou un scan de bibliothèque |
+| NAS | GPU | 30 % | Jellyfin, Immich ou Ollama |
+| NAS | attente disque (iowait) | 10 % | mover, sauvegarde, contrôle de parité |
+| NAS, homelab | CPU | 40 % / 20 % | charge générale |
+| Homelab | requêtes DNS venant de la maison | 1 000 octets/s | des gens devant un écran : une coupure d'AdGuard se verrait |
+
+Le débit total du NAS n'est volontairement pas un signal : il compte les échanges de fond avec Internet, jour et nuit. clawhost n'a pas
+d'historique d'activité : ses créneaux sont marqués « confiance faible ».
+
+### Règles de choix
+
+- **Note** = 100 × (1 − occupation de la pire demi-heure couverte). L'occupation mélange 60 % « ce jour de la semaine » et 40 % « cette heure,
+  tous jours confondus », parce que 4 semaines ne donnent que 4 mardis.
+- **À partir de 80, un créneau est « calme »** : on ne départage plus sur la note mais sur la plage horaire, puis sur la date la plus proche.
+  Sous 50, il n'est pas proposé.
+- **Action qu'InfraDash sait exécuter** (toutes ses commandes passent la grammaire de `remedy.py`) : la nuit d'abord (00:00–06:00).
+  **Action manuelle** (redémarrage de machine, `apt`, clawhost) : uniquement entre 08:00 et 23:00, puisque c'est toi qui tapes les commandes.
+- Jamais avant 2 h, jamais sur une tâche planifiée ; le contrôle de parité bloque pendant sa durée médiane réelle ; le rapport du matin de
+  06:45 est réservé.
+- 3 propositions sur 3 jours différents. Deux actions de la même machine n'ont pas le même premier choix.
+- Les mises à jour de priorité basse sont regroupées en **lots** par machine : applications, images maison à reconstruire, bases de données.
+- Une action sans commande (constat d'exposition, « attendre une image », « surveiller ») n'a pas de créneau : il n'y a rien à lancer.
+- **Jamais de créneau à l'aveugle** : si les tâches planifiées d'une machine n'ont pas pu être lues, rien n'est proposé pour elle, et le
+  calcul est refait 2 min plus tard.
+
+### Où le voir
+
+- **Machines & conteneurs → Planning & crons** : la liste des actions avec leur premier choix ; un clic déplie les 3 créneaux, leur
+  justification, la coupure attendue et le contenu d'un lot. À côté, le plan de charge 7 jours × 24 heures (NAS ou homelab), avec les
+  créneaux proposés entourés en bleu.
+- **Aujourd'hui → Créneaux proposés** : les 4 actions les plus proches.
+- `GET /api/maint` : le JSON complet (lecture seule).
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/maint | python3 -m json.tool | head -60
+```
+
+Recalcul toutes les 30 min. Tests sans réseau : `python3 -I tools/test-maint.py` (65 tests).
+
+### Limites connues
+
+- Les durées sont des estimations prudentes (`KINDS`), pas des mesures.
+- Avec 4 semaines de recul, chaque case de la semaine n'a que 4 observations.
+- Le visionnage est déduit du trafic réseau, pas des sessions Jellyfin : un téléchargement depuis un PC de la maison compte aussi.
+- Un lot peut contenir un projet retiré (NEXUS) : il est signalé, et devra être exclu avant toute exécution (phase B).
