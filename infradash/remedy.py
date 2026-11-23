@@ -511,6 +511,7 @@ def undo_steps(host, steps, before, db_dirs=()):
 
     Rien ne vient d'un texte libre : fichiers et services sont ceux des étapes déjà validées par `parse`, identifiants et
     références d'images sont ceux relevés par `preflight` et revérifiés ici par expression régulière.
+    Projet avec base de données : seulement pour une reconstruction d'image maison, jamais pour une nouvelle version téléchargée.
     Chaque étape « restore » porte `after` = rang de l'étape sed d'origine : elle n'est jouée que si ce sed a réussi
     (sinon le .bak présent date d'une exécution plus ancienne)."""
     ups = [s for s in steps if s["kind"] == "up"]
@@ -520,7 +521,15 @@ def undo_steps(host, steps, before, db_dirs=()):
         return [], "la commande sauvegarde des données avant de les modifier : la restauration se fait à la main, à partir de l'archive"
     dirs = {s["cwd"] for s in ups}
     if dirs & set(db_dirs or ()):
-        return [], "le projet contient une base de données : une migration ne se défait pas en remettant l'ancienne image"
+        # Projet avec base de données. Une NOUVELLE version téléchargée (pull, étiquette changée par sed) peut migrer le schéma :
+        # pas de retour arrière. Une image maison RECONSTRUITE (build --pull seul) rejoue le même code sur une base à jour :
+        # pas de migration, le retour arrière est sûr (décision de l'utilisateur, 2026-11-23), tant que la commande ne
+        # touche pas au conteneur de la base lui-même.
+        rebuilt_only = any(s["kind"] == "build" for s in steps) and not any(s["kind"] in ("pull", "dpull", "sed") for s in steps)
+        if not rebuilt_only:
+            return [], "le projet contient une base de données : une migration ne se défait pas en remettant l'ancienne image"
+        if any(_DB_IMG.search((b.get("line") or "").split()[1]) for b in before or [] if b.get("dir") in dirs and len((b.get("line") or "").split()) == 3):
+            return [], "la commande recrée le conteneur de la base de données elle-même"
     tags = []
     for b in before or []:
         parts = (b.get("line") or "").split()

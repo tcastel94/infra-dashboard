@@ -771,13 +771,17 @@ Ces étapes ne passent pas par la grammaire : elles sont construites par `remedy
 
 **Pas de retour arrière automatique**, et la raison est écrite dans le compte rendu, quand :
 
-- le projet contient une base de données (une migration de schéma ne se défait pas en remettant l'ancienne image) ;
+- le projet contient une base de données ET la commande installe une nouvelle version (téléchargement, ou étiquette changée par
+  `sed`) : une migration de schéma ne se défait pas en remettant l'ancienne image. Exception décidée le 2026-11-23 : une image
+  maison simplement reconstruite (`docker compose build --pull`, même code sur une base à jour) a un retour arrière, tant que
+  la commande ne recrée pas le conteneur de la base lui-même ;
 - la commande sauvegarde des données avant de les modifier (`tar`) : la restauration se fait à la main, depuis l'archive ;
 - l'image d'avant n'a pas pu être relevée (conteneur arrêté, image épinglée par empreinte) ;
 - c'est un redémarrage ou apt.
 
-**Portée réelle au 2026-11-23** : sur les 22 commandes du plan de correction du NAS, 2 ont un retour arrière automatique
-(`jprod-hq`) ; 19 sont dans un projet avec base de données, 1 n'a pas d'image relevée. Une application qui garde ses données
+**Portée réelle au 2026-11-23** : sur les 22 commandes du plan de correction du NAS, 10 ont un retour arrière automatique
+(8 reconstructions d'images maison, 2 commandes de `jprod-hq`) ; 10 installent une nouvelle version dans un projet avec base de
+données (Immich…), 2 n'ont pas d'image relevée. Une application qui garde ses données
 dans des fichiers (SQLite) peut aussi refuser de redémarrer sur l'ancienne version après une migration : dans ce cas le retour
 arrière est joué, la vérification échoue, et le compte rendu le dit.
 

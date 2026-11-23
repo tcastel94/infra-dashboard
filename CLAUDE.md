@@ -76,7 +76,7 @@ Puis fournir les `curl` ciblés sur les routes `/api/...` concernées par la mod
   Seuls ajouts, décidés par l'utilisateur le 2026-11-23 (phase D) : `docker restart` d'un conteneur connu, et sur le homelab
   `apt-get update` / `apt-get -y --with-new-pkgs upgrade` mot pour mot. Tout autre ajout demande son accord explicite.
 - **Retour arrière** (`remedy.undo_steps`) : étapes construites par le code à partir de valeurs relevées et revalidées, jamais à
-  partir d'un texte ; jamais pour un projet avec base de données. `remedy.undo_approved` ne doit être reliée à aucune route HTTP.
+  partir d'un texte ; pour un projet avec base de données, seulement une image maison reconstruite (`build --pull` seul), jamais une nouvelle version téléchargée. `remedy.undo_approved` ne doit être reliée à aucune route HTTP.
 - **Exécution planifiée** (`agenda.py`) : seul un créneau validé par l'utilisateur avec la phrase secrète s'exécute, par `remedy.py` et
   sa grammaire inchangée. `remedy.execute_approved` ne doit être reliée à aucune route HTTP. Une instance de test n'exécute rien.
 - **Telegram** (`tgbot.py`) : ne valide que les actions `remote_ok`, pour le seul `chat_id` configuré. Aucun message ne doit contenir
