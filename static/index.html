@@ -104,6 +104,7 @@
             <div class="td-flux-btns"><a class="btn small ghost" href="#flows">Agrandir</a><a class="btn small ghost" href="#flows/nas">Galaxie NAS</a><a class="btn small ghost" href="#flows/homelab">Galaxie homelab</a><a class="btn small ghost" href="#containers">Port Docker</a><a class="btn small ghost" href="#egress">Carte du monde</a></div></div>
           <div class="card"><h2>Depuis hier <span class="r hint" id="td-digest-sub"></span></h2><div id="td-digest"></div></div>
           <div class="card"><h2>Cette nuit <span class="r hint">tâches lourdes des 14 prochaines heures</span></h2><div id="td-night"></div></div>
+          <div class="card"><h2>Créneaux proposés <span class="r hint" id="td-maint-sub"></span></h2><div id="td-maint"></div></div>
           <div class="card"><h2>Tendances <span class="r hint">prévisions, sans IA</span></h2><div id="td-trends"></div></div>
         </div>
       </div>
@@ -231,6 +232,14 @@
     <!-- ================= PLANNING ================= -->
     <section class="view" id="v-planning">
       <div class="kpis" id="pl-kpis"></div>
+      <div class="grid g-main mt">
+        <div class="card"><h2>Créneaux de maintenance proposés <span class="r hint" id="mt-sub"></span></h2><div id="mt-items"></div></div>
+        <div class="card"><h2>Plan de charge <span class="r hint" id="mt-grid-sub"></span></h2>
+          <div class="seg" id="mt-host"><button data-h="nas" class="on">NAS</button><button data-h="homelab">Homelab</button></div>
+          <div id="mt-grid"></div>
+          <div class="mt-legend"><span><i class="mt-c0"></i>calme</span><span><i class="mt-c1"></i>parfois occupé</span><span><i class="mt-c2"></i>souvent occupé</span><span><i class="mt-cs"></i>créneau proposé</span></div>
+        </div>
+      </div>
       <div class="grid g-main mt">
         <div class="card"><h2>Horloge des tâches <span class="r hint">24 h glissantes</span></h2><div class="clock-wrap" id="pl-clock"></div></div>
         <div class="card"><h2>Prochaines exécutions</h2><div class="next-list" id="pl-next"></div></div>

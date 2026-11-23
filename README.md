@@ -511,3 +511,140 @@ curl -s -m 5 http://192.168.2.3:11434/api/ps; ssh root@192.168.2.3 nvidia-smi --
 ### Ce que l'opérateur ne fait pas
 
 Il ne détecte rien (les règles s'en chargent), n'exécute rien (les commandes sont proposées à la copie), n'écrit sur aucune machine, n'envoie rien hors du réseau local (Ollama est sur le NAS) et ne remplace pas la file « À faire » : il raconte la nuit.
+
+## Créneaux de maintenance — phase A : propositions (2026-11-23)
+
+Première brique de l'agent de maintenance : InfraDash **propose** des fenêtres pour appliquer le plan de correction. Dans cette phase il
+ne valide rien, ne planifie rien et n'exécute rien ; il n'y a ni bouton ni route d'écriture. Aucune IA n'intervient : un créneau est choisi
+par des règles fixes, et chaque proposition cite les mesures qui la justifient.
+
+### D'où viennent les créneaux (`infradash/maint.py`, boucle `maint`)
+
+| Source | Ce qu'on en tire |
+|---|---|
+| VictoriaMetrics, 4 semaines | un **plan de charge** : pour chaque demi-heure de la semaine, combien de fois elle a été occupée |
+| Tâches planifiées (crontab du NAS et du homelab, timers systemd) | les fenêtres interdites, avec 15 min de marge avant et après |
+| Plan de correction (`vulns.py`) et `remedy.py` | ce qu'il y a à faire, sa durée estimée, et si InfraDash sait l'exécuter |
+
+Une demi-heure est « occupée » dès qu'un signal dépasse son seuil (constantes `SIGNALS`) :
+
+| Machine | Signal | Seuil | Ce qu'il révèle |
+|---|---|---|---|
+| NAS | trafic entre les appareils de la maison et le NAS | 0,8 Mo/s | un visionnage (au repos : ~0,25 Mo/s) |
+| NAS | CPU du conteneur Jellyfin | 60 % | un transcodage ou un scan de bibliothèque |
+| NAS | GPU | 30 % | Jellyfin, Immich ou Ollama |
+| NAS | attente disque (iowait) | 10 % | mover, sauvegarde, contrôle de parité |
+| NAS, homelab | CPU | 40 % / 20 % | charge générale |
+| Homelab | requêtes DNS venant de la maison | 1 000 octets/s | des gens devant un écran : une coupure d'AdGuard se verrait |
+
+Le débit total du NAS n'est volontairement pas un signal : il compte les échanges de fond avec Internet, jour et nuit. clawhost n'a pas
+d'historique d'activité : ses créneaux sont marqués « confiance faible ».
+
+### Règles de choix
+
+- **Note** = 100 × (1 − occupation de la pire demi-heure couverte). L'occupation mélange 60 % « ce jour de la semaine » et 40 % « cette heure,
+  tous jours confondus », parce que 4 semaines ne donnent que 4 mardis.
+- **À partir de 80, un créneau est « calme »** : on ne départage plus sur la note mais sur la plage horaire, puis sur la date la plus proche.
+  Sous 50, il n'est pas proposé.
+- **Action qu'InfraDash sait exécuter** (toutes ses commandes passent la grammaire de `remedy.py`) : la nuit d'abord (00:00–06:00).
+  **Action manuelle** (redémarrage de machine, `apt`, clawhost) : uniquement entre 08:00 et 23:00, puisque c'est toi qui tapes les commandes.
+- Jamais avant 2 h, jamais sur une tâche planifiée ; le contrôle de parité bloque pendant sa durée médiane réelle ; le rapport du matin de
+  06:45 est réservé.
+- 3 propositions sur 3 jours différents. Deux actions de la même machine n'ont pas le même premier choix.
+- Les mises à jour de priorité basse sont regroupées en **lots** par machine : applications, images maison à reconstruire, bases de données.
+  Un lot ne dépasse jamais 5 commandes, pour rester sous la limite de 6 exécutions par heure de `remedy.py`.
+- Une action sans commande (constat d'exposition, « attendre une image », « surveiller ») n'a pas de créneau : il n'y a rien à lancer.
+- **Jamais de créneau à l'aveugle** : si les tâches planifiées d'une machine n'ont pas pu être lues, rien n'est proposé pour elle, et le
+  calcul est refait 2 min plus tard.
+
+### Où le voir
+
+- **Machines & conteneurs → Planning & crons** : la liste des actions avec leur premier choix ; un clic déplie les 3 créneaux, leur
+  justification, la coupure attendue et le contenu d'un lot. À côté, le plan de charge 7 jours × 24 heures (NAS ou homelab), avec les
+  créneaux proposés entourés en bleu.
+- **Aujourd'hui → Créneaux proposés** : les 4 actions les plus proches.
+- `GET /api/maint` : le JSON complet (lecture seule).
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/maint | python3 -m json.tool | head -60
+```
+
+Recalcul toutes les 30 min, et dès qu'un créneau est validé, annulé ou refusé. Tests sans réseau : `python3 -I tools/test-maint.py`.
+
+### Limites connues
+
+- Les durées sont des estimations prudentes (`KINDS`), pas des mesures.
+- Avec 4 semaines de recul, chaque case de la semaine n'a que 4 observations.
+- Le visionnage est déduit du trafic réseau, pas des sessions Jellyfin : un téléchargement depuis un PC de la maison compte aussi.
+- Un lot peut contenir un projet retiré (NEXUS) : il est signalé, et devra être exclu avant toute exécution (phase B).
+
+## Créneaux de maintenance — phase B : validation et exécution planifiée (2026-11-23)
+
+InfraDash ne se contente plus de proposer : un créneau **validé** est exécuté à l'heure dite. C'est un changement de règle assumé
+(jusqu'ici, rien ne s'exécutait sans un clic au moment même). Le principe qui le rend acceptable : **la décision reste humaine et
+porte sur des commandes précises** ; l'ordonnanceur ne fait que tenir l'heure et vérifier que rien n'a changé entre-temps.
+
+### Ce que tu peux faire (Machines & conteneurs → Planning & crons, en dépliant une action)
+
+| Geste | Effet | Phrase secrète |
+|---|---|---|
+| **Valider** un des 3 créneaux proposés | exécution à cette heure | oui |
+| **Planifier à cette heure** (date et heure libres, 14 jours max) | exécution à l'heure choisie ; tu es prévenu si elle croise une tâche planifiée | oui |
+| **Maintenant** | exécution au prochain passage de la boucle (30 s) | oui |
+| **Annuler ce créneau** | le créneau validé est retiré, l'action redevient une proposition | non |
+| **Refuser 7 jours** | la proposition disparaît 7 jours (bouton « Reproposer » pour revenir dessus) | non |
+| **Poser un rappel** (action manuelle) | à l'heure dite, une alerte « c'est l'heure » ; rien n'est exécuté | non |
+
+Une action manuelle (redémarrage du homelab ou du NAS, `apt`, clawhost) ne s'exécute **jamais** : son créneau n'est qu'un rappel.
+
+### Garde-fous (`infradash/agenda.py`, boucle `agenda` toutes les 30 s)
+
+1. **Le navigateur n'envoie aucune commande** : l'identifiant d'une proposition, une heure, la phrase secrète. Le serveur relit les
+   commandes dans son propre plan de correction et les passe par la grammaire de `remedy.py`, qui n'a pas été modifiée.
+2. **Validation scellée** : à la validation, chaque commande et l'empreinte de ses étapes sont scellées (HMAC) avec une clé dérivée de
+   la phrase secrète. Changer la phrase secrète invalide tous les créneaux déjà validés.
+3. **Contrôles juste avant** : exécution toujours activée, sceau intact, plan inchangé, NAS joignable, sauvegarde Appdata de moins
+   de 26 h, pas de contrôle de parité, pas de visionnage (trafic maison → NAS sous 0,8 Mo/s), GPU sous 30 %, aucune autre exécution.
+4. **Jamais de passage en force** : activité en cours → nouvel essai toutes les 5 min pendant 45 min, puis créneau « reporté ».
+   Sauvegarde absente ou parité en cours → « reporté » tout de suite. Plan changé → « périmé ». Dans les trois cas, rien n'a été lancé
+   et l'action te revient. « Maintenant » et « heure choisie » ignorent seulement le contrôle d'activité, pas les autres.
+5. **Exécution par le moteur existant** : `remedy.plan` (vérifications SSH) puis `remedy.execute_approved`, une commande à la fois,
+   arrêt à la première erreur, 6 commandes par heure, journal `data/remedy-audit.jsonl`. `execute_approved` n'est reliée à aucune
+   route HTTP.
+6. **Vérification après** : deux relevés à 90 s d'écart. Les conteneurs concernés doivent tourner, sans être `unhealthy` ni redémarrer
+   entre les deux. Machine illisible → « à confirmer », jamais « fait ». Le plan de correction est ensuite recalculé : l'action n'en
+   disparaît que si la nouvelle version est réellement installée.
+7. **Projets retirés** : les commandes touchant `appdata/nexus` ou `appdata/n8n` sont exclues à la validation.
+8. **Instance de test** (`INFRADASH_STAGING=1`) : un créneau arrivé à l'heure passe à « simulé », rien n'est exécuté.
+9. **Redémarrage du dashboard** : un créneau « en cours » à ce moment-là devient « à confirmer » ; un créneau dépassé de plus de
+   45 min est « reporté », jamais rattrapé.
+
+### États d'un créneau
+
+`planifié` → `en cours` → `fait` | `échec` | `à confirmer` ; ou `reporté`, `périmé`, `annulé`, `rappel envoyé`, `simulé`.
+Chaque changement d'état écrit une ligne au journal (type `maint`). L'agenda est dans `data/agenda.json` (droits 600, non versionné).
+
+### Ce que la phase B ne fait pas
+
+- **Pas de retour arrière automatique.** Il demanderait des commandes hors grammaire (`docker tag`). En cas d'échec, l'agenda s'arrête,
+  alerte, et rappelle les images d'avant, relevées juste avant l'exécution.
+- **Pas de Telegram** : c'est la phase C.
+- **Pas de nouvelles commandes** : ni `docker restart`, ni `apt`, ni redémarrage de machine (phase D, à décider type par type).
+
+### Vérifier après mise en service
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/maint | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["agenda"]["caps"], [(e["status"], e["title"]) for e in d["agenda"]["entries"]])'
+```
+
+```bash
+grep -E 'Maintenance|Créneau' ~/infra-dashboard/logs/infradash.log | tail -20
+```
+
+Tests sans réseau : `python3 -I tools/test-agenda.py` (79 tests ; le moteur d'exécution y est remplacé par un témoin).
+
+### Sauvegarde Appdata : faux retard corrigé
+
+Le collecteur ne lisait que les 50 premiers fichiers de `backups/appdata`, toujours ceux du dossier le plus ancien : la sauvegarde
+paraissait vieille de 276 h alors qu'elle tourne chaque nuit. Il lit maintenant un dossier `ab_…` par nuit. Le seuil passe de 7 jours
+à 26 h, puisque le contrôle « sauvegarde fraîche » de l'agenda s'appuie dessus.

@@ -485,12 +485,27 @@ def plan(aid, idx, ip=""):
         rollback.append("images actuelles (pour revenir en arrière en les épinglant dans le compose) : " + " ; ".join(b["line"] for b in before[:6]))
     p = {"plan_id": pid, "fingerprint": fp, "action": a["id"], "index": idx, "host": host, "title": a.get("title"), "command": cmd,
          "steps": [{"kind": s["kind"], "text": s["text"]} for s in steps], "checks": checks, "preflight_ok": ok, "warnings": warns,
-         "impact": _impact(host, steps), "rollback": rollback, "expires": now + PLAN_TTL, "t": now}
+         "impact": _impact(host, steps), "rollback": rollback, "before": before, "expires": now + PLAN_TTL, "t": now}
     with _mx:
         for k in [k for k, v in _PLANS.items() if v["expires"] < now]:
             del _PLANS[k]
         _PLANS[pid] = dict(p, _steps=steps)
     return dict(p, ok=True, caps=caps())
+
+
+def verify_pin(pin, ip=""):
+    """Contrôle de la phrase secrète pour un autre module (agenda.py : validation d'un créneau). Mêmes verrous que l'exécution."""
+    ok, msg = _check_pin(pin)
+    if not ok:
+        STATE.event("warn", "dashboard", "Validation refusée", f"{msg} (depuis {ip})", "remedy")
+    return ok, msg
+
+
+def approval_key():
+    """Clé de scellement des créneaux validés (agenda.py), dérivée de la phrase secrète hachée : sans configuration d'exécution, pas
+    de clé ; si la phrase secrète change, tous les créneaux déjà validés deviennent invalides."""
+    cfg, _ = config()
+    return hashlib.sha256(b"infradash-agenda:" + bytes.fromhex(cfg["hash"])).digest() if cfg else None
 
 
 def execute(plan_id, fingerprint, pin, ip=""):
@@ -499,6 +514,21 @@ def execute(plan_id, fingerprint, pin, ip=""):
     if not ok:
         STATE.event("warn", "dashboard", "Tentative d'exécution refusée", f"{msg} (depuis {ip})", "remedy")
         return {"ok": False, "error": msg}
+    return _launch(plan_id, fingerprint, ip, f"depuis {ip}")
+
+
+def execute_approved(plan_id, fingerprint, origin):
+    """Étape 2 pour un créneau validé à l'avance (agenda.py). Pas de phrase secrète ICI : elle a été exigée à la validation, et
+    l'agenda ne présente que des commandes dont l'empreinte est celle qui a été scellée ce jour-là. Tout le reste est identique à
+    `execute` : plan frais, vérifications préalables réussies, une exécution à la fois, limite horaire, audit. Cette fonction n'est
+    reliée à AUCUNE route HTTP : seul le fil de l'agenda l'appelle."""
+    cfg, err = config()
+    if not cfg:
+        return {"ok": False, "error": f"Exécution désactivée : {err}."}
+    return _launch(plan_id, fingerprint, "agenda", str(origin)[:120])
+
+
+def _launch(plan_id, fingerprint, ip, origin):
     now = time.time()
     with _mx:
         p = _PLANS.get(str(plan_id)[:20])
@@ -523,7 +553,7 @@ def execute(plan_id, fingerprint, pin, ip=""):
     _RUN.clear()
     _RUN.update(run)
     _publish()
-    STATE.event("warn", p["host"], f"Correction lancée depuis le dashboard : {p['title']}", f"{len(run['steps'])} étapes, depuis {ip}", "remedy")
+    STATE.event("warn", p["host"], f"Correction lancée depuis le dashboard : {p['title']}", f"{len(run['steps'])} étapes, {origin}", "remedy")
     threading.Thread(target=_worker, args=(p,), daemon=True, name="remedy").start()
     return {"ok": True, "run": _public()}
 

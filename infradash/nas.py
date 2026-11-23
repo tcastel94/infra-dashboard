@@ -393,7 +393,10 @@ def backups():
            "echo @@forgejo; find ./forgejo -maxdepth 1 -type f -printf '%f|%s|%T@\\n' 2>/dev/null; "
            f"echo @@clawhost; set -- {CLAW_GLOB}; [ $# -gt 40 ] && shift $(($# - 40)); for d in \"$@\"; do [ -d \"$d\" ] || continue; "
            "echo \"$(basename -- \"$d\")|$(find \"./$d\" -type f -printf '%s\\n' | awk '{s+=$1}END{print s+0}')|$(stat -c %Y -- \"$d\")|$(ls -- \"$d\" | tr '\\n|' '  ')\"; done; "
-           "echo @@appdata; find ./appdata -maxdepth 3 -type f -printf '%P|%s|%T@\\n' 2>/dev/null | head -50; "
+           # Appdata Backup crée un dossier ab_AAAAMMJJ_HHMMSS par nuit : une ligne par dossier (nom|taille de ses archives|date de fin),
+           # et non plus les 50 premiers fichiers trouvés, qui étaient toujours ceux du dossier le plus ancien.
+           "echo @@appdata; for d in ./appdata/ab_[0-9]*; do [ -d \"$d\" ] || continue; "
+           "echo \"$(basename -- \"$d\")|$(find \"$d\" -maxdepth 1 -type f -printf '%s\\n' | awk '{s+=$1}END{print s+0}')|$(stat -c %Y -- \"$d\")\"; done; "
            "echo @@root; find . -maxdepth 1 -type f -printf '%f|%s|%T@\\n' | awk -F'|' '{n++; s+=$2; if($3>m)m=$3} END{print n+0\"|\"s+0\"|\"m+0}'; "
            "echo @@invent; [ -n \"$L\" ] && cat -- \"./${L}inventaire-systeme.txt\" 2>/dev/null; "
            "echo @@clawdocker; [ -n \"$L\" ] && cat -- \"./${L}images-docker.txt\" 2>/dev/null")
