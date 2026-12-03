@@ -874,7 +874,8 @@ exemples écrits à la main.
 5. **Opposition ou report en cours** : attendre. Une opposition tient 24 h.
 6. **3 essais en 24 h sans lancement** : écarté, avec une alerte unique ; nouvel essai sur le même conteneur au plus toutes les heures.
 7. **Relevé de la machine de plus de 90 s** (ou machine injoignable) : attendre, état « à confirmer ».
-8. **Conteneur pas relevé « unhealthy » à l'instant** : le plan de maintenance est recalculé toutes les 2 min, il peut encore lister
+8. **Conteneur pas relevé « unhealthy » à l'instant** : le plan de maintenance est recalculé toutes les 30 min (plus tôt après un
+   changement de l'agenda), il peut encore lister
    un conteneur redevenu sain. Le pilote relit donc le relevé des conteneurs de la machine et exige, par le nom exact, un
    conteneur en marche et `unhealthy` ; redevenu sain, absent, arrêté, relevé illisible ou machine non relue depuis 90 s : attendre,
    jamais lancer. L'état de santé a sa propre date, posée par le relevé lent du NAS (toutes les 60 s environ) : s'il a plus de
@@ -1119,11 +1120,15 @@ valider à la main comme avant.
 6. **Services nommés** : chaque `pull` et `up` désigne ses services. Une commande qui recrée **tout** un projet compose
    (`docker compose up -d` sans nom de service) est hors classe : elle recréerait aussi la base du projet sans que rien ne le
    montre dans le titre.
-7. **Projet sans base de données**, contrôlé deux fois :
+7. **Projet sans base de données** — « projet » veut dire ici **le même projet compose** : une base qui tourne ailleurs n'est vue
+   par aucun des deux contrôles (voir la limite connue). Contrôlé deux fois, le second contrôle étant plus étroit que le premier :
    - *à la décision*, sans contacter la machine : dans le dernier relevé des conteneurs du NAS, aucun conteneur du même projet
      compose n'a un nom, une image ou un service reconnu par `maint._DB_RX`. Un service introuvable ou ambigu dans le relevé : hors classe ;
    - *à l'exécution*, filet réel : pour un créneau de cette classe, l'agenda ne lance une commande que si la préparation de `remedy.py`
-     (qui lit le fichier compose sur la machine) annonce un **retour arrière automatique possible**, commande par commande. Si la première commande n'en a pas, rien n'est lancé et le
+     (qui lit le fichier compose sur la machine) annonce un **retour arrière automatique possible**, commande par commande. Ce filet
+     ne reconnaît une base qu'aux images du fichier compose du projet, et seulement pour `remedy._DB_IMG` (postgres, mysql, mariadb,
+     mongo, timescale, pgvector, influx), une liste plus courte que `maint._DB_RX` (pas de redis, valkey, elasticsearch…) : il ne
+     rattrape donc pas tout ce que le premier contrôle aurait laissé passer. Si la première commande n'en a pas, rien n'est lancé et le
      créneau finit « reporté ». Si seule une commande **suivante** d'un lot n'en a pas, les précédentes sont déjà lancées : la boucle
      s'arrête, le créneau finit avec « n/total lancée(s) » (parfois `fait`, pour ce qui a tourné) et le reste du lot reste à traiter (il
      réapparaît au plan). Pas de filet, pas de commande.
@@ -1131,7 +1136,7 @@ valider à la main comme avant.
 9. **Au plus 5 commandes** à lancer en tout (limite des lots, `pilot.MAJ_MAX_CMDS`).
 
 **Exclus, et pourquoi.** Les applications livrées avec leur propre base (Immich, Nextcloud, Paperless et leurs semblables) ne sont
-mises à jour par le pilote tant que leur projet contient un conteneur reconnu comme base (condition 7) ou que leur `up` recrée tout le
+pas mises à jour par le pilote tant que leur projet contient un conteneur reconnu comme base (condition 7) ou que leur `up` recrée tout le
 projet (condition 6, cas habituel) : le code n'a aucune liste d'applications, l'exclusion ne tient qu'à ces deux conditions. Elles restent
 alors à valider à la main. Une application **sans** conteneur de base reconnu (base SQLite embarquée, voir la limite connue) n'est **pas**
 écartée par cette règle. Idem pour les images maison reconstruites
@@ -1153,7 +1158,9 @@ Le pilote ne s'occupe des mises à jour que **de 20 h à 23 h** (heure locale du
    Telegram du soir, puis dépôt **3 h après l'envoi réel** s'il n'y a pas eu d'opposition. **Autonome** : dépôt dès la décision.
 4. **Le dépôt porte l'heure annoncée**, pas « le premier créneau du moment » : le plan est recalculé toutes les 30 min (plus tôt après un changement de l'agenda) et peut changer
    entre 20 h et 23 h. Juste avant de déposer, le pilote relit l'élément ; si l'heure annoncée n'est plus proposée, il ne dépose rien et
-   la décision repart de zéro. L'agenda refuse lui-même un dépôt du pilote dont l'heure n'est pas un créneau proposé, et refuse tout
+   la décision repart de zéro. Il passe aussi à l'agenda les actions de l'élément décidé : l'agenda, qui relit l'élément sous le même
+   identifiant, refuse le dépôt si cet élément n'a plus **exactement le même ensemble d'actions** (un lot `lot:nas:app:1` recomposé par un
+   recalcul garde son numéro). Ce paramètre n'est passé par aucune route HTTP. L'agenda refuse lui-même un dépôt du pilote dont l'heure n'est pas un créneau proposé, et refuse tout
    dépôt de cette classe qui ne soit pas à une heure proposée (jamais « tout de suite »).
 5. **Au moins 30 min avant le début du créneau** : sinon le dépôt est abandonné et la décision repart de zéro : un autre créneau encore assez lointain peut être retenu le soir même, sinon le lendemain soir. En préavis,
    aucun préavis n'est créé si l'heure annoncée est à moins de 3 h 30 ; un préavis pas encore parti qui ne peut plus aboutir est retiré.
@@ -1231,11 +1238,19 @@ peut laisser une application qui ne redémarre pas correctement avec ses donnée
 la nuit**, exigée de moins de 26 h avant tout dépôt ; elle prouve qu'une sauvegarde a été écrite, pas qu'elle est restaurable ; **la
 restauration reste manuelle**. La carte « Pilote » le rappelle sous la ligne de la classe.
 
+**Base dans un autre projet.** « Projet sans base » veut dire : aucun conteneur **du même projet compose** n'est reconnu comme base. Une
+application dont la base tourne dans un **autre** projet compose (base partagée) ou dans un modèle Unraid sans étiquette compose entre
+donc dans la classe : elle est mise à jour seule, peut migrer le schéma de cette base au démarrage, et son retour arrière remet l'ancienne
+image sur une base déjà migrée. Ne laisse pas une telle application au pilote : la carte le rappelle aussi.
+
 ### Suites d'une mise à jour
 
 - **`fait`** : compté ; le compteur de nuits sans lancement de l'élément repart à zéro ; ce qui a été mis à jour disparaît du plan au
   prochain recalcul des failles. Si un lot s'est arrêté avant sa fin faute de retour arrière pour une commande suivante (voir la
-  condition 7), le créneau peut finir `fait` avec « n/total lancée(s) » : le reste du lot réapparaît au plan.
+  condition 7), le créneau peut finir `fait` avec « n/total lancée(s) » (carte : « fait · partiel n/total », en orange) : le reste du
+  lot réapparaît au plan, sous une autre clé (autre ensemble d'actions). **Conséquence** : si ce reste n'a toujours pas de retour arrière
+  possible, chaque nuit son créneau finit `reporté` sans rien lancer, **en occupant l'unique dépôt de la nuit** de la classe ; à la 3e nuit
+  l'alerte d'abandon part et le pilote le laisse (à traiter à la main). Pendant ces trois nuits, aucune autre mise à jour n'est déposée.
 - **Échec après lancement, ou « à confirmer »** (une commande a pu partir) : la classe `maj_images` **disjoncte** (retour en ombre, mandat
   effacé, créneaux déposés encore planifiés de la classe annulés, alerte critique et message Telegram), sans toucher à `redemarrage`.
   Les actions de l'élément sont **retenues 30 jours** : le pilote ne les reprend pas, même après réarmement du mandat, même si elles
@@ -1245,9 +1260,16 @@ restauration reste manuelle**. La carte « Pilote » le rappelle sous la ligne d
   relu** par l'agenda **et** qu'aucune commande précédente du lot n'était passée. Si le retour arrière est fait mais qu'une commande
   précédente du lot était déjà passée, le message dit « retour arrière fait pour la commande en échec seulement, le reste est à vérifier
   dans l'app » : les commandes déjà passées restent sur la nouvelle version, non relues. Dans tous les autres cas : « état à vérifier
-  dans l'app ». Jamais « corrigé ». Aucun message ne cite d'image, de version, de faille, d'adresse ni de commande.
+  dans l'app ». Jamais « corrigé ». Les comptes rendus Telegram des créneaux de cette classe suivent la même règle : titre coupé comme
+  celui du préavis, puis une **phrase fixe** selon l'état et le résultat (« mise à jour faite (n/total lancée(s)) », « partielle »,
+  « retour arrière fait : images remises », « retour arrière partiel », « état à confirmer », « interrompue après lancement ») ; le détail
+  écrit par l'agenda (étape en échec, sortie de commande, images à remettre) reste dans l'app. Un créneau du pilote dont la classe ne se
+  lit pas reçoit le même traitement. Aucun message Telegram du pilote ou de ses créneaux `maj_images` (préavis, alertes, comptes rendus,
+  `/agenda`, `/pilote`) ne cite d'image, de version, de faille, d'adresse ni de commande. Les propositions que tu valides toi-même
+  (message du soir de l'agenda) et les comptes rendus de tes propres créneaux sont inchangés : ils gardent le titre complet.
 - **Lot exécuté en partie** : l'étiquette « *fait*/*total* lancée(s) » (par exemple « 2/4 lancée(s) ») s'affiche dans les actions du pilote,
-  quand au moins une commande est partie. Le « mise à jour défaite » de la carte suit la même règle que le message ; sinon c'est
+  quand au moins une commande est partie. Un créneau `reporté` ou `périmé` alors qu'une commande était déjà partie est affiché
+  « interrompue après lancement, à confirmer » (carte et rapport du matin), jamais « non lancé ». Le « mise à jour défaite » de la carte suit la même règle que le message ; sinon c'est
   « retour arrière partiel » ou « échec après lancement · à confirmer ».
 - **Retenue** : le bloc « **Retenues** » de la carte liste les actions retenues et leur échéance, avec un bouton « Lever ». La levée passe
   par `POST /api/pilot/release` (en-tête `X-InfraDash: 1`, corps `{"action": "<identifiant d'action>"}`), **sans phrase secrète** : elle
@@ -1271,22 +1293,35 @@ refusé (retiré, soirée libérée, rien n'est déposé cette nuit, un événem
 > Mise à jour prévue cette nuit à 03:10. Sans opposition avant 23:05, elle sera planifiée.
 
 La première ligne est le titre de l'élément. Il passe par le nettoyage existant, puis **il est coupé avant toute version** (première
-parenthèse, flèche, ou mot qui commence par un chiffre, un « v » suivi d'un chiffre, ou qui contient « : » ou « @ ») ; un titre trop court
-devient « Mise à jour d'images ». Le **détail** (versions, failles, commandes) **reste dans l'app**. Aucune adresse, aucune commande,
-aucun nom de faille. Une opposition après le dépôt est trop tard (le créneau est alors annulable dans l'app). `/pilote` liste les deux
+parenthèse, flèche, ou mot qui contient un chiffre, « : », « @ », « CVE- » ou « GHSA- », en majuscules ou non : « redis7 »,
+« grafana-11.2.0 » ou « v4.0.1 » coupent le titre) ; le nombre d'un « Lot de N … » est retiré ; un titre trop court devient « Mise à jour
+d'images ». Le **détail** (versions, failles, commandes) **reste dans l'app**. Aucune adresse, aucune commande,
+aucun nom de faille. Une opposition après le dépôt est trop tard (le créneau est alors annulable dans l'app). Une opposition libère
+tout de suite la soirée, même après 23 h (jamais une soirée dont le créneau est déjà déposé) : la carte et `/pilote` cessent d'afficher
+« cette nuit ». L'arrêt d'urgence libère de même les soirées retenues mais pas encore déposées. `/pilote` liste les deux
 classes et, pour `maj_images`, l'élément retenu pour la nuit.
+
+**Préavis parti, puis abandonné.** Si un préavis a été envoyé mais qu'aucun créneau n'est déposé ensuite (marge de 30 min dépassée, heure
+annoncée plus proposée, contenu du lot changé, verdict changé à l'échéance, refus de l'agenda, classe repassée en ombre), un message fixe,
+une seule fois par préavis, le dit : « la mise à jour annoncée ce soir n'aura pas lieu cette nuit (…). Rien n'a été planifié. » Ni titre,
+ni version, ni commande, ni adresse. Rien n'est envoyé pour une opposition ou un arrêt d'urgence (c'est toi qui l'as demandé), ni pour un
+préavis jamais parti, ni en instance de test.
 
 ### Où le voir
 
-- **Carte « Pilote »** (Machines & conteneurs → Planning & crons) : une ligne par classe. Pour `maj_images` : « prochaine décision ce soir à
-  20 h », ou l'élément retenu pour la nuit avec son heure et « pas encore déposé » / « créneau déposé à l'agenda » ; le bloc « Retenues » ;
-  le rappel de la limite connue. Les décisions des deux classes sont dans la même liste, avec la classe.
+- **Carte « Pilote »** (Machines & conteneurs → Planning & crons) : une ligne par classe (pour `maj_images`, « lancements sur 24 h » au
+  lieu de « redémarrages »). Pour `maj_images` : « prochaine décision ce soir à 20 h » (pas affiché si la classe est disjonctée ou le
+  pilote arrêté), ou l'élément retenu pour la nuit avec son heure et « pas encore déposé » / « créneau déposé à l'agenda » (en mode
+  effectif ombre : « ombre : rien ne sera déposé ») ; le bloc « Retenues » ; le rappel de la limite connue, et de la base tenue dans un
+  autre projet. Les décisions des deux classes sont dans la même liste, avec la classe.
 - **Journal d'ombre** : chaque décision de `maj_images` porte les **faits** relevés pour la décision, affichés en étiquettes : créneau
   retenu, âge de la sauvegarde Appdata, état de la parité, conteneurs cibles relus (oui/non), machine occupée cette nuit, nuit déjà prise,
   projet avec base de données. C'est ce qui permet de juger pendant l'ombre si « aurait lancé » était justifié. Pas d'enquête Loki pour
   cette classe (il n'y a pas un conteneur unique à relever).
 - **Rapport du matin** et accueil : phrases fixes (« une mise à jour d'images »), jamais d'image ni de version ; une ligne « mise à jour
-  défaite, à voir » en cas de retour arrière.
+  défaite, à voir » en cas de retour arrière. Le rapport couvre la nuit depuis 22 h, mais **les décisions de `maj_images` y sont reprises
+  depuis 20 h la veille au soir** (elles se prennent de 20 h à 23 h) : pendant l'ombre, chaque « aurait lancé » du soir s'y lit le
+  lendemain matin. Rien ne change pour `redemarrage` ni pour le reste du rapport.
 
 ### Protection du fichier d'état
 
@@ -1296,8 +1331,9 @@ classes et, pour `maj_images`, l'élément retenu pour la nuit.
 - une copie **`data/pilot.json.bad`** est gardée quand le fichier se lit mais ne s'analyse pas (JSON invalide, forme inattendue, texte non décodable), une seule fois : une copie existante n'est jamais écrasée. Pour une erreur de droits ou d'entrée-sortie, aucune copie n'est faite ;
 - tout reste en ombre **en mémoire**, **le pilote n'écrit plus** `pilot.json` et **ne dépose plus rien** ; les mandats ne sont plus
   reconnus (un créneau déjà déposé devient « périmé » à son heure, rien n'est lancé) ;
-- signer, révoquer, lever une retenue et poser un « pas d'accord » sont refusés avec un message qui le dit ; **l'arrêt d'urgence reste
-  opérant** (bouton, `/stop`, fichier) ;
+- signer, révoquer, lever une retenue, poser un « pas d'accord » et **lever l'arrêt d'urgence** (« Relancer ») sont refusés avec un
+  message qui le dit : un pilote arrêté le reste tant que le fichier n'est pas relu ; **l'arrêt d'urgence reste opérant** (bouton,
+  `/stop`, fichier) ;
 - un événement le signale une fois, et le fichier est relu **à chaque passage** de la boucle (60 s) : dès qu'il redevient lisible, le
   pilote reprend et un second événement le dit.
 
@@ -1385,7 +1421,26 @@ Lever une retenue (après avoir lu `holds` ; ne lance rien, la classe reste disj
 curl -fsS -X POST -H 'X-InfraDash: 1' -H 'Content-Type: application/json' -d '{"action": "<identifiant d'"'"'action de holds>"}' http://127.0.0.1:7070/api/pilot/release
 ```
 
+Le rapport du matin (phrases du pilote, dont les décisions `maj_images` prises depuis 20 h la veille) :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/night | python3 -c 'import json,sys; r=json.load(sys.stdin)["report"] or {}; print(r.get("date")); [print(x) for x in r.get("pilot") or []]'
+```
+
 Tests sans réseau : `python3 -I tools/test-pilot.py` (aucune machine contactée).
+
+### Corrections après la relecture finale (2026-12-03)
+
+- Le dépôt d'une mise à jour exige que l'élément relu par l'agenda ait **le même ensemble d'actions** que l'élément décidé (lot recomposé :
+  rien déposé).
+- Les comptes rendus Telegram des créneaux `maj_images` du pilote ne reprennent plus le détail de l'agenda (versions, commandes, sortie,
+  images) : titre coupé et phrase fixe. La coupe du titre traite aussi les mots qui contiennent un chiffre et `CVE-` / `GHSA-`.
+- Le rapport du matin reprend les décisions `maj_images` depuis 20 h la veille.
+- Lot interrompu après une première commande : « interrompue après lancement, à confirmer », jamais « non lancé » ; lot fait en partie :
+  « fait · partiel ».
+- Une opposition hors plage et l'arrêt d'urgence libèrent la soirée ; un préavis parti puis abandonné est dit sur Telegram.
+- Carte : « lancements sur 24 h », pas de « prochaine décision » pour une classe disjonctée ou un pilote arrêté, rappel de la base tenue
+  dans un autre projet.
 
 ### Retour arrière
 
