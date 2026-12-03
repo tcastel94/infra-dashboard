@@ -404,12 +404,14 @@ def stopped():
 # ------------------------------------------------------------------------------------------------------- décision (§ 5.2, § 5.5)
 def class_of(item):
     """Classe d'action d'un élément de maintenance, ou None s'il n'est pas du ressort du pilote. Pure.
-    Redémarrage : kind `restart`, machine de la classe, `auto`, une seule action, et aucune base de données dans le titre ni l'image
-    (l'élément ne porte pas toujours l'image : on teste ce qu'il porte)."""
+    Redémarrage : kind `restart`, machine de la classe, `auto`, une seule action, `remote_ok` strictement vrai, et aucune base de
+    données dans le titre. L'élément publié par maint.build_items ne porte PAS l'image : la base de données reconnue à son image n'est
+    visible qu'à travers `remote_ok`, que maint calcule avec le titre, l'image et les commandes (§ 5.2 « même test que remote_ok »).
+    `remote_ok` absent ou autre que True : hors de la classe."""
     from . import maint   # import tardif, comme le reste du code
     spec = CLASSES["redemarrage"]
-    if (item.get("kind") not in spec["kinds"] or item.get("host") not in spec["hosts"] or not item.get("auto")
-            or len(item.get("actions") or []) != 1):
+    if (not isinstance(item, dict) or item.get("kind") not in spec["kinds"] or item.get("host") not in spec["hosts"] or not item.get("auto")
+            or item.get("remote_ok") is not True or len(item.get("actions") or []) != 1):
         return None
     if maint._DB_RX.search(f"{item.get('title') or ''} {item.get('image') or ''}"):
         return None
@@ -485,6 +487,8 @@ def decide(item, ctx):
         return "écarter", "disjoncteur déclenché : le pilote est suspendu"
     if not item.get("auto"):
         return "écarter", "action non exécutable automatiquement"
+    if class_of(item) is None:   # même porte que l'agenda : base de données (titre ou image, via remote_ok), lot, autre genre
+        return "écarter", "hors de la classe d'action (base de données ou action à valider dans l'app)"
     if ctx["retired"]:
         return "écarter", "conteneur déclaré retiré"
     if ctx["active_entry"]:

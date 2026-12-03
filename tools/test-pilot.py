@@ -268,14 +268,18 @@ check("réarmement : tripped_at conservé, mode_since remis à maintenant", s["t
 # ------------------------------------------------------------------------------------------------------- décision (tâche 2)
 def elt(**kw):
     it = {"id": "restart:nas:forgejo", "kind": "restart", "host": "nas", "title": "Redémarrer le conteneur forgejo (unhealthy)",
-          "auto": True, "actions": ["restart:nas:forgejo"]}
+          "auto": True, "remote_ok": True, "actions": ["restart:nas:forgejo"]}
     it.update(kw)
     return it
 
 
 check("class_of : redémarrage NAS exécutable", pilot.class_of(elt()) == "redemarrage")
 check("class_of : redémarrage homelab exécutable", pilot.class_of(elt(host="homelab")) == "redemarrage")
-check("class_of : image postgres:16 écartée", pilot.class_of(elt(image="postgres:16")) is None)
+check("class_of : remote_ok faux (base de données vue par maint) écarté", pilot.class_of(elt(remote_ok=False)) is None)
+_sans = elt()
+del _sans["remote_ok"]
+check("class_of : remote_ok absent écarté", pilot.class_of(_sans) is None)
+check("class_of : remote_ok non booléen (1) écarté", pilot.class_of(elt(remote_ok=1)) is None)
 check("class_of : titre contenant redis écarté", pilot.class_of(elt(title="Redémarrer le conteneur redis-cache (unhealthy)")) is None)
 check("class_of : kind nas-compose écarté", pilot.class_of(elt(kind="nas-compose")) is None)
 check("class_of : auto faux écarté", pilot.class_of(elt(auto=False)) is None)
@@ -283,6 +287,18 @@ check("class_of : machine clawhost écartée", pilot.class_of(elt(host="clawhost
 check("class_of : deux actions écartées", pilot.class_of(elt(actions=["restart:nas:a", "restart:nas:b"])) is None)
 check("class_of : aucune action écartée", pilot.class_of(elt(actions=[])) is None)
 
+# C1 : de vrais éléments, construits par maint (restart_actions → build_items) : une base reconnue à sa seule image, sous un nom neutre,
+# n'est jamais du ressort du pilote (l'élément publié ne porte pas l'image, seulement remote_ok calculé avec elle).
+from infradash import maint  # noqa: E402
+_CTS = {"nas": [{"name": n, "state": "running", "health": "unhealthy", "image": img}
+                for n, img in (("nextcloud-cache", "redis:7"), ("paperless-broker", "mariadb:11"), ("forgejo", "codeberg.org/forgejo/forgejo:9"))]}
+_t = time.time()
+_acts = maint.restart_actions(_CTS, {("nas", c["name"]): _t - maint.UNHEALTHY_MIN_S - 60 for c in _CTS["nas"]}, _t)
+_vrais = {i["id"]: i for i in maint.build_items(_acts, {a["id"]: True for a in _acts})}
+check("C1 : trois éléments réels construits par maint", set(_vrais) == {"restart:nas:nextcloud-cache", "restart:nas:paperless-broker", "restart:nas:forgejo"})
+for _iid in ("restart:nas:nextcloud-cache", "restart:nas:paperless-broker"):
+    check(f"C1 : {_iid} (base par l'image, nom neutre) hors de la classe", pilot.class_of(_vrais[_iid]) is None)
+check("C1 : le conteneur ordinaire reste dans la classe", pilot.class_of(_vrais["restart:nas:forgejo"]) == "redemarrage")
 T0 = 1_000_000.0
 
 
@@ -364,6 +380,11 @@ check("decide : NAS, parité inconnue, attendre", verdict(parity="inconnu")[0] =
 check("decide : NAS, sauvegarde absente, attendre", verdict(backup_age_h=None)[0] == "attendre")
 check("decide : NAS, sauvegarde trop vieille, attendre", verdict(backup_age_h=pilot.BACKUP_MAX_H + 0.1)[0] == "attendre")
 check("decide : NAS, sauvegarde à la limite, lancer", verdict(backup_age_h=pilot.BACKUP_MAX_H)[0] == "lancer")
+for _iid in ("restart:nas:nextcloud-cache", "restart:nas:paperless-broker"):
+    _v = pilot.decide(_vrais[_iid], ctx(name=_iid.split(":")[2]))
+    check(f"C1 : decide n'est jamais « lancer » pour {_iid}", _v[0] == "écarter")
+check("C1 : decide lance le conteneur ordinaire réel", pilot.decide(_vrais["restart:nas:forgejo"], ctx())[0] == "lancer")
+check("decide : remote_ok faux, écarter", verdict(elt(remote_ok=False))[0] == "écarter")
 check("decide : homelab ignore parité et sauvegarde",
       verdict(elt(host="homelab"), parity="en_cours", backup_age_h=None)[0] == "lancer")
 
@@ -444,7 +465,7 @@ pilot._fetch_logs = lambda n: []   # jamais de Loki réel dans les tests
 
 def item(nom="forgejo", host="nas"):
     return {"id": f"restart:{host}:{nom}", "kind": "restart", "host": host, "title": f"Redémarrer le conteneur {nom} (unhealthy)",
-            "auto": True, "actions": [f"restart:{host}:{nom}"], "duration_min": 2, "notes": []}
+            "auto": True, "remote_ok": True, "actions": [f"restart:{host}:{nom}"], "duration_min": 2, "notes": []}
 
 
 def monde(items, jobs=None):
