@@ -228,15 +228,37 @@ def _hhmm(ts):
         return None
 
 
+MAJ_TITRE_FIXE = "Mise à jour d'images"
+
+
+def maj_title(title):
+    """Titre d'un élément maj_images → titre sans version, sans tag ni empreinte d'image. Fonction pure, appliquée après `clean` et avant
+    l'échappement HTML : coupé à la première parenthèse ouvrante, flèche (→ -> =>), ou mot commençant par un chiffre ou « v » + chiffre,
+    ou contenant « : » ou « @ ». Le nombre d'un « Lot de N … » (un nombre d'éléments) est simplement retiré. Trop court : libellé fixe."""
+    t = re.sub(r"^(Lot de) \d+ ", r"\1 ", clean(title))
+    m = re.search(r"\(|→|->|=>", t)
+    if m:
+        t = t[:m.start()]
+    mots = []
+    for w in t.split():
+        if re.match(r"\d|v\d", w) or ":" in w or "@" in w:
+            break
+        mots.append(w)
+    t = " ".join(mots).strip(" \t.,;:-–—/")
+    return t if len(t) >= 3 else MAJ_TITRE_FIXE
+
+
 def notice_text(n):
     """Préavis du pilote → (texte HTML, clavier). Fonction pure : le titre vient du plan de maintenance, il est nettoyé puis échappé.
     maj_images : `at` est l'échéance de l'opposition, `slot` l'heure du créneau de nuit. Classe absente ou inconnue : texte du redémarrage."""
-    titre = html.escape(clean(n["title"]))
     clavier = {"inline_keyboard": [[{"text": "✋ S'opposer", "callback_data": f"x:{n['tok']}:0"}]]}
-    if n.get("classe") == "maj_images" and _hhmm(n.get("slot")) and _hhmm(n.get("at")):
-        text = (f"🤖 <b>{titre}</b>\nMise à jour prévue cette nuit à {_hhmm(n['slot'])}. "
+    if n.get("classe") == "maj_images":
+        if not (_hhmm(n.get("slot")) and _hhmm(n.get("at"))):
+            return None, None   # heure illisible : rien ne part (le texte du redémarrage serait faux)
+        text = (f"🤖 <b>{html.escape(maj_title(n['title']))}</b>\nMise à jour prévue cette nuit à {_hhmm(n['slot'])}. "
                 f"Sans opposition avant {_hhmm(n['at'])}, elle sera planifiée.")
         return text, clavier
+    titre = html.escape(clean(n["title"]))
     hhmm = datetime.fromtimestamp(n["at"], TZ).strftime("%H:%M")
     return f"🤖 <b>{titre}</b>\nLe pilote lancera cette action à {hhmm}, sauf opposition.", clavier
 
@@ -252,7 +274,7 @@ def pilot_text(state):
             ligne += " · disjoncté"
         nuit = c.get("tonight")
         if isinstance(nuit, dict) and _hhmm(nuit.get("slot")):
-            ligne += f" · cette nuit : {html.escape(clean(nuit.get('title')))} à {_hhmm(nuit['slot'])}" + (" (planifiée)" if nuit.get("deposited") else "")
+            ligne += f" · cette nuit : {html.escape(maj_title(nuit.get('title')))} à {_hhmm(nuit['slot'])}" + (" (planifiée)" if nuit.get("deposited") else "")
         lines.append(ligne)
     lines.append("Pour armer ou relancer le pilote : dans l'app, avec la phrase secrète.")
     return "\n".join(lines)
@@ -484,6 +506,8 @@ def _notify_pilot():
     for n in pilot.pending_notices():
         try:
             text, kb = notice_text(n)
+            if text is None:
+                continue   # préavis du soir à l'heure illisible : ni envoi ni notice_sent
             _send(text, kb)
         except RuntimeError:
             continue

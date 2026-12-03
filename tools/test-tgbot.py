@@ -11,6 +11,7 @@ Sortie :  une ligne par test, code retour 1 au premier échec.
 """
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -398,8 +399,33 @@ check("préavis redemarrage : texte inchangé mot pour mot",
       t_old == f"🤖 <b>Redémarrer &lt;immich&gt; sur [adresse]</b>\nLe pilote lancera cette action à {HHMM}, sauf opposition.")
 check("préavis sans classe ou classe inconnue : texte du redémarrage",
       tgbot.notice_text(dict(PREV, classe="inconnue"))[0] == t_old and tgbot.notice_text(dict(SOIR, classe=None))[0].endswith("sauf opposition."))
-check("préavis du soir sans heure de créneau lisible : texte du redémarrage, rien d'inventé",
-      "cette nuit" not in tgbot.notice_text(dict(SOIR, slot=None))[0])
+check("préavis du soir sans heure lisible : aucun texte (jamais le texte du redémarrage)",
+      tgbot.notice_text(dict(SOIR, slot=None)) == (None, None) and tgbot.notice_text(dict(SOIR, at="x")) == (None, None))
+PI.notices, PI.appels = [dict(SOIR, slot=None)], []
+CALLS.clear()
+try:
+    tgbot.notify()
+    leve = False
+except Exception:  # noqa
+    leve = True
+check("préavis du soir sans heure lisible : pas d'envoi, notice_sent non appelé, aucune exception",
+      not leve and [m for m, p in CALLS if m == "sendMessage"] == [] and PI.appels == [])
+# titres de maj_images : sans version, sans tag, sans empreinte
+TM = tgbot.maj_title
+check("titre maj : version courante et cible retirées", TM("Mettre à jour immich 1.2.3 → 1.3.0") == "Mettre à jour immich")
+check("titre maj : parenthèse coupée", TM("Mettre à jour l'image X (PostgreSQL 14 → 16)") == "Mettre à jour l'image X")
+check("titre maj : v4.0.1 retiré", TM("Mettre à jour sonarr v4.0.1") == "Mettre à jour sonarr")
+check("titre maj : flèches -> et =>", TM("Mettre à jour a -> b") == "Mettre à jour a" and TM("Mettre à jour a => b") == "Mettre à jour a")
+check("titre maj : tag ou empreinte d'image coupés", not re.search(r"\d|:", TM("Mettre à jour ghcr.io/x/y:1.2")) and "@" not in TM("Mettre à jour x@sha256:abcdef0123456789"))
+check("titre maj : lot lisible sans le nombre", TM("Lot de 3 mises à jour d'applications (nas)") == "Lot de mises à jour d'applications")
+check("titre maj : « 1.2.3 » seul ou vide → libellé fixe", TM("1.2.3") == "Mise à jour d'images" and TM("") == "Mise à jour d'images" and TM(None) == "Mise à jour d'images")
+check("titre maj : trop court → libellé fixe", TM("ab 1.2") == "Mise à jour d'images")
+SV = dict(SOIR, title="Mettre à jour immich 1.2.3 → 1.3.0")
+check("préavis du soir : aucune version dans le message complet", "Mettre à jour immich</b>" in tgbot.notice_text(SV)[0] and not re.search(r"\d+\.\d+", tgbot.notice_text(SV)[0]))
+PI.etat = {"stopped": False, "staging": False, "classes": [{"id": "maj_images", "label": "Mise à jour d'images", "effective": "préavis", "mandate_expires": None, "tripped_at": None,
+    "tonight": {"title": "Mettre à jour immich 1.2.3 → 1.3.0", "slot": SLOT, "deposited": False}}]}
+say("/pilote")
+check("/pilote : « cette nuit » sans version", "cette nuit : Mettre à jour immich à" in last("sendMessage")["text"] and not re.search(r"\d+\.\d+", last("sendMessage")["text"]))
 PI.notices, PI.appels = [SOIR], []
 CALLS.clear()
 tgbot.notify()
