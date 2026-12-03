@@ -2824,11 +2824,17 @@ def depot(jour=3, it=None, projets=("outil",)):
     return AG.entries[-1]
 
 
-def fin(e, status, launched=None, undo=None, jour=3, items=None, projets=("outil",)):
-    """L'entrée passe dans un état final (avec un `result` si `launched` n'est pas None), puis un passage à 03 h 40."""
+_SANS = object()
+
+
+def fin(e, status, launched=None, undo=None, jour=3, items=None, projets=("outil",), done=_SANS):
+    """L'entrée passe dans un état final (avec un `result` si `launched` n'est pas None), puis un passage à 03 h 40. `done` : commandes
+    réussies (par défaut 0 : la seule commande est celle en échec) ; `None` : champ absent."""
     e["status"] = status
     if launched is not None:
-        e["result"] = {"launched": launched, "done": 1 if launched else 0, "total": 1, "finished": _num_start(e) + 20 * 60, "undo": undo}
+        e["result"] = {"launched": launched, "done": 0 if done is _SANS else done, "total": 1, "finished": _num_start(e) + 20 * 60, "undo": undo}
+        if done is None:
+            del e["result"]["done"]
     H[0] = _num_start(e) + 30 * 60
     tourne(items if items is not None else [item_nuit(jour)], projets)
 
@@ -3128,6 +3134,54 @@ del _c["maj_recent"]
 check("decide : maj_recent absent → écarter (contexte incomplet)", pilot.decide(elt(), _c) == ("écarter", "contexte incomplet : maj_recent"))
 check("decide : maj_recent non booléen → écarter", verdict(maj_recent="non")[0] == "écarter" and verdict(maj_recent=0)[0] == "écarter")
 check("constante : MAJ_COOL_S", pilot.MAJ_COOL_S == 1800)
+
+# correctif tour 1, constat 1 : « remise » seulement si undo == "fait" ET aucune commande réussie avant (done == 0, entier strict)
+for _done, _remise in ((0, True), (1, False), (None, False), (True, False), ("0", False), (0.0, False)):
+    mandat_maj("autonome")
+    E = depot()
+    fin(E, "échec", launched=True, undo="fait", done=_done)
+    _m = pilot.take_messages()
+    check(f"remise : undo fait, done={_done!r} → « remise » {'dite' if _remise else 'non dite'}", len(_m) == 1
+          and ("ancienne version a été remise" in _m[0]) is _remise and not NUIT_RX.search(_m[0]) and "corrig" not in _m[0])
+    if not _remise:
+        check(f"remise : done={_done!r} → retour arrière de la commande en échec seulement, le reste à vérifier dans l'app",
+              "commande en échec" in _m[0] and "vérifier dans l'app" in _m[0])
+    _ev = [e for e in evenements("disjoncté") if e["level"] == "crit"]
+    check(f"remise : done={_done!r}, événement cohérent", len(_ev) == 1 and ("ancienne version remise" in _ev[0]["detail"]) is _remise)
+
+# correctif tour 1, constat 3 : un start absurde (1e20) ne doit pas empêcher la disjonction
+mandat_maj("autonome")
+E = depot()
+E["start"] = 1e20
+E["status"] = "échec"
+E["result"] = {"launched": True, "done": 0, "total": 1, "finished": H[0], "undo": "fait"}
+H[0] += 60
+tourne([item_nuit(3)])
+check("start absurde : classe disjonctée quand même, actions de l'entrée retenues", pilot.class_state("maj_images")["mode"] == "ombre"
+      and pilot._tripped(pilot.class_state("maj_images")) and set(pilot._P["holds"]) == {"nas:outil"}
+      and not evenements("non traité"))
+mandat_maj("autonome")
+E = depot()
+E.update(status="fait", start=1e20, result={"launched": True, "done": 1, "total": 1, "finished": 1e20})
+H[0] += 60
+monde([item_nuit(3)] + RIT, cts={"nas": CTS, "homelab": []})
+pilot.run()
+check("start et fin absurdes : maj_recent sans lever (le pire : attendre)", red_lignes()["restart:nas:outil-app-1"]["verdict"] == "attendre")
+
+# correctif tour 1, constat 4 : retenues échues purgées par _prune et absentes de public()["holds"]
+mandat_maj("autonome")
+with pilot._mx:
+    pilot._P["holds"] = {"nas:vieille": {"t": H[0] - 30 * J - 1, "titre": "v"}, "nas:jeune": {"t": H[0] - 29 * J, "titre": "j"},
+                         "nas:recente": {"t": H[0] - J, "titre": "r"}}
+check("public : retenue échue filtrée, les autres les plus récentes d'abord",
+      [h["action"] for h in pilot.public()["holds"]] == ["nas:recente", "nas:jeune"]
+      and pilot.public()["holds"][1] == {"action": "nas:jeune", "titre": "j", "until": H[0] + J})
+pilot._prune(H[0])
+check("_prune : retenue échue oubliée, les autres gardées", set(pilot._P["holds"]) == {"nas:jeune", "nas:recente"})
+with pilot._mx:
+    pilot._P["sans_lancement"] = {"maj:a": {"n": 2, "t": H[0] - 31 * J}, "maj:b": {"n": 1, "t": H[0] - J}}
+pilot._prune(H[0])
+check("_prune : compteur de nuits de plus de 30 jours oublié", set(pilot._P["sans_lancement"]) == {"maj:b"})
 
 # instance de test : une disjonction ou une alerte de nuits n'envoie rien
 mandat_maj("autonome")

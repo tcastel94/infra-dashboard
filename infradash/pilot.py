@@ -1218,14 +1218,14 @@ def _item_state(item_id):
 
 
 # -------------------------------------------------------------------- règle 1 : créneaux du pilote finis
-def _trip(classe, host, name, status, now, undo=None):
+def _trip(classe, host, name, status, now, retour=None):
     """Disjonction : retour en ombre, mandat effacé, `tripped_at` posé, écrit sur disque. Si l'écriture échoue, la mémoire reste
     disjonctée (le côté prudent) et un événement le dit. Créneaux du pilote de cette classe encore planifiés (et ceux de classe
     illisible) : annulés ; l'arrêt d'urgence, lui, les annule tous.
     `à confirmer` : exécution interrompue, état réel inconnu (une commande a pu partir) ; le message ne dit pas que le redémarrage
     a échoué, il demande une vérification dans l'app. Textes selon la classe : maj_images (§ 5.7) ne nomme ni image, ni version, ni
-    commande, et ne dit « remise » que si `undo == "fait"` (retour arrière de l'agenda joué et relu en marche) ; textes de
-    redemarrage inchangés."""
+    commande, et ne dit « remise » que si `retour == "remise"` (voir `_retour_maj`) ; `retour == "partiel"` : seule la commande en
+    échec a été défaite et relue, le reste est à vérifier ; textes de redemarrage inchangés."""
     class_state(classe)
     with _mx:
         cur = _P["classes"][classe]
@@ -1238,8 +1238,13 @@ def _trip(classe, host, name, status, now, undo=None):
             quoi = f"Exécution d'{MAJ_QUOI} par le pilote interrompue, état réel inconnu (une commande a pu partir)"
         else:
             quoi = f"Créneau du pilote « {status} » pour {MAJ_QUOI} après lancement"
-        quoi += ((" ; ancienne version remise et relue en marche" if undo == "fait" and status != "à confirmer" else " ; état à vérifier dans l'app")
-                 + " ; actions retenues 30 jours")
+        if retour == "remise" and status != "à confirmer":
+            quoi += " ; ancienne version remise et relue en marche"
+        elif retour == "partiel" and status != "à confirmer":
+            quoi += " ; retour arrière fait pour la commande en échec seulement, le reste est à vérifier dans l'app"
+        else:
+            quoi += " ; état à vérifier dans l'app"
+        quoi += " ; actions retenues 30 jours"
     elif status == "à confirmer":
         quoi = f"Action du pilote sur {_label(name)} interrompue, état réel inconnu (une commande a pu partir)"
     else:
@@ -1259,8 +1264,12 @@ def _trip(classe, host, name, status, now, undo=None):
             debut = f"L'exécution d'{MAJ_QUOI} par le pilote a été interrompue : état réel inconnu"
         else:
             debut = f"{MAJ_QUOI[0].upper()}{MAJ_QUOI[1:]} lancée par le pilote a fini « {status} »"
-        etat = ("L'ancienne version a été remise et relue en marche." if undo == "fait" and status != "à confirmer"
-                else "État à vérifier dans l'app.")
+        if retour == "remise" and status != "à confirmer":
+            etat = "L'ancienne version a été remise et relue en marche."
+        elif retour == "partiel" and status != "à confirmer":
+            etat = "Retour arrière fait pour la commande en échec seulement : le reste est à vérifier dans l'app."
+        else:
+            etat = "État à vérifier dans l'app."
         _say(f"Pilote : disjonction. {debut}. {etat} Classe « {label} » remise en ombre, mandat effacé, actions concernées retenues "
              "30 jours. Réarmement dans l'app, pas avant 24 h.")
     elif status == "à confirmer":
@@ -1425,8 +1434,12 @@ def _nuit_de(e):
     start = _num(e.get("start"))
     if start is None:
         return None
+    try:   # heure absurde (1e20) : la soirée ne se calcule pas ; rien n'est retrouvé, la disjonction se fait quand même
+        soiree = _soiree(start)
+    except (OverflowError, OSError, ValueError):
+        return None
     with _mx:
-        night = _P["nights"].get(_soiree(start))
+        night = _P["nights"].get(soiree)
         if isinstance(night, dict) and _nombre(night.get("slot")) and abs(night["slot"] - start) <= 1:
             return dict(night)
     return None
@@ -1440,12 +1453,24 @@ def _cle_entree(e, night):
     return item_key({"kind": "lot", "actions": _actions_entree(e)}) if _actions_entree(e) else ""
 
 
+def _retour_maj(res):
+    """Ce que le message peut dire du retour arrière d'un créneau maj_images : "remise" seulement si l'agenda l'a fait et relu en
+    marche (`undo == "fait"`) ET qu'aucune commande n'avait réussi avant (`done == 0`, entier strict : l'agenda ne défait que la
+    commande en échec, les précédentes restent sur la nouvelle version, non relues) ; "partiel" si le retour arrière est fait mais
+    que `done` n'est pas 0 ou ne se lit pas ; None sinon (état à vérifier)."""
+    res = res if isinstance(res, dict) else {}
+    if res.get("undo") != "fait":
+        return None
+    done = res.get("done")
+    return "remise" if type(done) is int and done == 0 else "partiel"
+
+
 def _finished_maj(e, eid, status, host, launched, res, m, t, now):
     """Suites d'un créneau maj_images du pilote (§ 5.7) :
     - `fait` → compté (`acted`), nuits sans lancement remises à zéro ;
     - une commande a pu partir sans « fait » (`_possible_maj`) → disjonction de maj_images seule, et retenue MAJ_HOLD_DAYS jours de
       chaque action de l'entrée (à défaut, celles de l'écriture d'intention de la soirée ; si rien n'est lisible, la classe
-      disjoncte quand même) ; le message dit « remise » seulement si `result.undo == "fait"` ;
+      disjoncte quand même) ; le message dit « remise » seulement si `_retour_maj` le permet ;
     - `reporté`, `périmé`, `échec` sans lancement → un essai compté sous la clé de l'élément, et une nuit sans lancement de plus ;
       à la MAJ_MAX_NIGHTS-ième, une alerte unique « à traiter à la main » ;
     - `annulé`, `simulé` : rien.
@@ -1454,7 +1479,7 @@ def _finished_maj(e, eid, status, host, launched, res, m, t, now):
     classe = "maj_images"
     night = _nuit_de(e)
     key = _cle_entree(e, night)
-    undo = (res or {}).get("undo")
+    retour = _retour_maj(res)
     cur = class_state(classe).get("mandate") or {}
     courant = isinstance(cur, dict) and bool(m.get("id")) and m.get("id") == cur.get("id")
     echec = _possible_maj(status, launched)
@@ -1464,7 +1489,7 @@ def _finished_maj(e, eid, status, host, launched, res, m, t, now):
             if echec:
                 _hold(_actions_entree(e, night), e.get("title") or (night or {}).get("title"), t)
                 if class_state(classe).get("mode") != "ombre":
-                    _trip(classe, host, "", status, now, undo)
+                    _trip(classe, host, "", status, now, retour)
         return
     if status == "fait":
         _add_acted(eid, host, "", t, False, classe)
@@ -1475,7 +1500,7 @@ def _finished_maj(e, eid, status, host, launched, res, m, t, now):
     if echec:
         _add_acted(eid, host, "", t, True, classe)
         _hold(_actions_entree(e, night), e.get("title") or (night or {}).get("title"), t)   # avant la disjonction, qui écrit pilot.json
-        _trip(classe, host, "", status, now, undo)
+        _trip(classe, host, "", status, now, retour)
         return
     if status in _WHY and key:
         _try_failed(key, host, "", _WHY[status], now, quoi=MAJ_QUOI)
@@ -1565,8 +1590,12 @@ def _noms_nuit(e):
     start = _num(e.get("start"))
     if start is None:
         return None
+    try:
+        soiree = _soiree(start)
+    except (OverflowError, OSError, ValueError):   # heure absurde : conteneurs inconnus (le pire)
+        return None
     with _mx:
-        night = _P["nights"].get(_soiree(start))
+        night = _P["nights"].get(soiree)
         if not isinstance(night, dict) or not _nombre(night.get("slot")) or abs(night["slot"] - start) > 1:
             return None
         names = night.get("names")
