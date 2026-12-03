@@ -376,8 +376,8 @@ pilot.revoke("redemarrage")
 c = REAL_CTX(dict(EH, mandate={"id": SIGNE2["mandate"]["id"], "classe": "redemarrage"}), time.time())
 check("contexte réel : classe revenue en ombre → périmé", c["mandate_ok"] is False
       and agenda.precheck(EP, ctx(actions=ALL, mandate_ok=c["mandate_ok"], mandate_text=c["mandate_text"]))[0] == "périmé")
-r = agenda.approve("a2", start=T, via="pilote")
-check("via pilote, classe revenue en ombre : refusé", not agenda.approve("restart:nas:forgejo", start=T + 60, via="pilote")["ok"] and not r["ok"])
+r = agenda.approve("restart:nas:forgejo", start=T + 60, via="pilote")   # le mandat est relu avant tout autre motif de refus
+check("via pilote, classe revenue en ombre : refusé pour le mandat", not r["ok"] and r["error"].startswith("Mandat du pilote invalide"))
 
 # ordonnanceur : le créneau du pilote dont le mandat ne tient plus finit périmé, rien d'exécuté
 EP.update(start=time.time() - 60)
@@ -438,5 +438,62 @@ check("cancel_pilot n'annule que les créneaux du pilote", agenda.cancel_pilot("
 check("cancel_pilot : le créneau du pilote est annulé avec la raison", e_pilote["status"] == "annulé" and "arrêt d'urgence" in e_pilote["detail"])
 check("cancel_pilot : exécution en cours et créneau terminé intacts", e_pilote_cours["status"] == "en cours" and e_pilote_fait["status"] == "fait")
 check("cancel_pilot : rien à annuler → 0", agenda.cancel_pilot("arrêt d'urgence") == 0)
+
+# annulation ou arrêt d'urgence arrivés pendant les contrôles (fenêtre hors verrou de tick) : rien n'est lancé
+def tick_pendant(e, effet):
+    """Rend `e` dû, puis lance tick avec un _ctx témoin qui joue `effet` pendant les contrôles (tout va bien par ailleurs)."""
+    e.update(status="planifié", start=time.time() - 60)
+    e.pop("retry_at", None)
+    e["mac"] = agenda.seal(e, KEY)
+
+    def ctx_temoin(x, now):
+        effet()
+        return ctx(now=now, actions=ALL, mandate_ok=True, mandate_text="Mandat du pilote valide")
+    agenda._ctx = ctx_temoin
+    agenda._running["id"] = None
+    n = len(CALLS)
+    agenda.tick()
+    return len(CALLS) == n
+
+
+e_course = dict(EP, id="pilote000010", history=[])
+agenda._A["entries"].append(e_course)
+pas_lance = tick_pendant(e_course, lambda: agenda.cancel_pilot("arrêt d'urgence"))
+check("course : cancel_pilot pendant les contrôles → créneau du pilote annulé, rien d'exécuté", pas_lance and e_course["status"] == "annulé" and agenda._running["id"] is None)
+pas_lance = tick_pendant(e_manuel, lambda: agenda.cancel(e_manuel["id"]))
+check("course : annulation à la main pendant les contrôles → annulé, rien d'exécuté", pas_lance and e_manuel["status"] == "annulé" and agenda._running["id"] is None)
+e_course2 = dict(EP, id="pilote000011", history=[])
+agenda._A["entries"].append(e_course2)
+pas_lance = tick_pendant(e_course2, lambda: open(pilot.STOP_FILE, "w").close())
+check("course : arrêt d'urgence posé pendant les contrôles → créneau du pilote annulé, rien d'exécuté",
+      pas_lance and e_course2["status"] == "annulé" and "Arrêt d'urgence" in e_course2["detail"] and agenda._running["id"] is None)
+os.remove(pilot.STOP_FILE)
+e_course3 = dict(EP, id="pilote000012", history=[])
+agenda._A["entries"].append(e_course3)
+_stopped = pilot.stopped
+pilot.stopped = lambda: (_ for _ in ()).throw(OSError("illisible"))
+pas_lance = tick_pendant(e_course3, lambda: None)
+pilot.stopped = _stopped
+check("course : état du pilote illisible juste avant le lancement → périmé, rien d'exécuté", pas_lance and e_course3["status"] == "périmé")
+pas_lance = tick_pendant(e_course3, lambda: None)
+check("témoin : sans incident, le même créneau du pilote est bien lancé", not pas_lance and e_course3["status"] == "en cours")
+agenda._running["id"] = None
+
+# arrêt d'urgence traité pendant la validation : pas de créneau ajouté après coup
+SIGNE3 = pilot.sign("redemarrage", "préavis", "phrase de test")
+_class_state = pilot.class_state
+
+
+def class_state_puis_arret(classe):
+    open(pilot.STOP_FILE, "w").close()   # l'arrêt arrive après le premier contrôle, avant l'ajout du créneau
+    return _class_state(classe)
+
+
+pilot.class_state = class_state_puis_arret
+n_entrees = len(agenda._A["entries"])
+r = agenda.approve("restart:nas:forgejo", start=T + 120, via="pilote")
+pilot.class_state = _class_state
+os.remove(pilot.STOP_FILE)
+check("arrêt d'urgence pendant la validation : refusé, aucun créneau ajouté", SIGNE3["ok"] and not r["ok"] and len(agenda._A["entries"]) == n_entrees)
 
 print(f"{N[0]} tests passés.")

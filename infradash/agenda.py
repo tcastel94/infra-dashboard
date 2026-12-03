@@ -263,6 +263,14 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
     else:
         _set(e, "planifié", f"Rappel posé pour le {_when(when)} : action manuelle, rien ne sera exécuté.")
     with _mx:
+        if mandate:   # arrêt d'urgence traité pendant la validation : le créneau ne doit pas apparaître après coup
+            try:
+                from . import pilot
+                stop = pilot.stopped()
+            except Exception:  # noqa
+                stop = True
+            if stop:
+                return {"ok": False, "error": "Arrêt d'urgence du pilote actif : aucun dépôt."}
         _A["entries"].append(e)
         _A["refused"].pop(it["id"], None)
         _save()
@@ -645,6 +653,21 @@ def tick():
         verdict, checks = precheck(e, _ctx(e, now))
         ko = "; ".join(c["text"] for c in checks if not c["ok"])
         with _mx:
+            if e["status"] != "planifié":   # annulé pendant les contrôles (cancel, cancel_pilot) : on n'y touche plus
+                continue
+            if e.get("mandate"):   # arrêt d'urgence posé pendant les contrôles : relu sous le verrou, juste avant le lancement
+                try:
+                    from . import pilot   # import tardif : pilot importe agenda
+                    stop = pilot.stopped()
+                except Exception:  # noqa
+                    stop = None
+                if stop is not False:
+                    st = "annulé" if stop else "périmé"
+                    _set(e, st, "Arrêt d'urgence du pilote posé juste avant le lancement : rien n'a été exécuté." if stop
+                         else "État du pilote illisible juste avant le lancement : rien n'a été exécuté.")
+                    changed = True
+                    STATE.event("warn", e["host"], f"Maintenance {st} : {e['title']}", e["detail"], "maint")
+                    continue
             e["checks"] = checks
             if verdict == "attendre" and now - e["start"] < LATE_S:
                 e["retry_at"] = now + RETRY_S
