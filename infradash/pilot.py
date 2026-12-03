@@ -66,14 +66,15 @@ MAJ_MIN_LEAD_S = 1800                    # un dépôt de maj_images se fait au m
 MAJ_COOL_S = 1800                        # redemarrage attend 30 min après la fin d'un créneau maj_images sur les conteneurs concernés (§ 5.7)
 MAISON_DOCKER_MIN = 10 * 2**30           # maj_maison : octets libres exigés sur le disque Docker du NAS (10 Gio pile passe, § 5.5 du projet 3a)
 MAISON_DOCKER_AGE_S = 900                # maj_maison : âge maximal du relevé de cet espace (15 min pile passe)
-MAISON_WORST_CMD_S = 3000                # maj_maison : durée au pire d'une commande (40 min de build + 10 min d'up accordées par l'agenda)
+MAISON_WORST_CMD_S = 3000                # maj_maison : durée au pire d'une étape build et de son up (40 min + 10 min accordées par l'agenda)
 # preavis_s : délai entre l'envoi réel du préavis et le dépôt ; oppose_s : durée d'une opposition (§ 5.4)
 # Classes de MAJ_CLASSES, réglages d'appartenance (class_of, item_key) : step_kinds (étapes admises), action_kind (genre de l'élément
 # seul et de chaque action du plan), lot_what (lots `lot:<machine>:<lot_what>:N` de maint), key_prefix (préfixe de item_key),
 # remote_ok (True : `remote_ok` strictement vrai exigé ; False : non exigé). Réglage de décision (decide) : reconstruction (True : espace
 # Docker du NAS et durée au pire exigés en plus des règles de maj_images, clés `docker_free`, `docker_age_s` et `worst_end_ok`).
 # Réglages des suites (_trip, _try_failed, _nuit_sans_lancement, _preavis_abandonne) : quoi (désignation fixe dans les alertes, au
-# féminin), ancienne (ce que le retour arrière remet, au féminin), abandon_txt (préavis du soir parti puis abandonné). Phrases fixes :
+# féminin), ancienne (ce que le retour arrière remet, au féminin), abandon_txt (préavis du soir parti puis abandonné), objet (nom
+# commun au féminin, sans article : retenue de decide, dépôt abandonné, préavis trop tard, 3e nuit sans lancement). Phrases fixes :
 # ni titre, ni image, ni version, ni commande, ni adresse.
 MAJ_QUOI = "une mise à jour d'images du NAS"
 MAISON_QUOI = "une reconstruction d'image maison"
@@ -88,14 +89,15 @@ CLASSES = {"redemarrage": {"label": "Redémarrage d'un conteneur unhealthy", "ki
                           "audit_kinds": MAJ_STEP_KINDS, "preavis_s": 10800, "oppose_s": 604800,
                           "step_kinds": MAJ_STEP_KINDS, "action_kind": "nas-compose", "lot_what": "app", "key_prefix": "maj:",
                           "remote_ok": True, "reconstruction": False,
-                          "quoi": MAJ_QUOI, "ancienne": "ancienne version", "abandon_txt": MAJ_ABANDON_TXT},
+                          "quoi": MAJ_QUOI, "ancienne": "ancienne version", "abandon_txt": MAJ_ABANDON_TXT, "objet": "mise à jour"},
            # Projet 3a : reconstruction pure d'images maison du NAS (build --pull puis up des mêmes services, projet sans base).
            # remote_ok non exigé : maint ne le rend vrai, pour une image maison, que si la priorité est haute (§ 5.2 point 3).
            "maj_maison": {"label": "Reconstruction d'images maison", "kinds": ("nas-custom", "lot"), "hosts": ("nas",),
                           "audit_kinds": MAISON_STEP_KINDS, "preavis_s": 10800, "oppose_s": 604800,
                           "step_kinds": MAISON_STEP_KINDS, "action_kind": "nas-custom", "lot_what": "build", "key_prefix": "maison:",
                           "remote_ok": False, "reconstruction": True,
-                          "quoi": MAISON_QUOI, "ancienne": "ancienne image", "abandon_txt": MAISON_ABANDON_TXT}}
+                          "quoi": MAISON_QUOI, "ancienne": "ancienne image", "abandon_txt": MAISON_ABANDON_TXT,
+                          "objet": "reconstruction"}}
 FILE = os.path.join(DATA_DIR, "pilot.json")
 STOP_FILE = os.environ.get("INFRADASH_PILOT_STOP_FILE", os.path.expanduser("~/.config/infradash/pilot.stop"))
 MODES = ("ombre", "préavis", "autonome")
@@ -866,7 +868,8 @@ def maison_images(steps):
     commandes : [[(dossier, service), …], …]. Une commande ne se lit que comme une suite de paires `build --pull S` puis `up -d S`
     dans le même dossier, avec le même ensemble S de services nommés (ordre indifférent, sans doublon), `cd` admis entre elles ; aucun
     autre genre d'étape. None si une commande ne se lit pas ainsi (aucun `build`, `build` sans `up`, `up` sans `build` qui le
-    précède, services différents, dossiers différents), ou si `steps` est illisible. Dossier normalisé (`os.path.normpath`).
+    précède, services différents, dossiers différents), ou si `steps` est illisible. Dossier rendu comparable par `_dossier` (normalisé ;
+    /mnt/cache/appdata lu comme /mnt/user/appdata, même dossier sur le NAS) ; chemin non absolu → None.
     Pure ; ne lève jamais."""
     try:
         if not isinstance(steps, list) or not steps:
@@ -884,7 +887,9 @@ def maison_images(steps):
                 if (s["kind"] not in ("build", "up") or not isinstance(cwd, str) or not cwd or not isinstance(sv, list) or not sv
                         or not all(isinstance(x, str) and x for x in sv) or len(set(sv)) != len(sv)):
                     return None
-                cle = (os.path.normpath(cwd), frozenset(sv))
+                cle = (_dossier(cwd), frozenset(sv))
+                if cle[0] is None:
+                    return None
                 if s["kind"] == "build":
                     if attente is not None:   # deux `build` de suite : le premier n'est pas relancé tout de suite
                         return None
@@ -1131,7 +1136,7 @@ def _decide_maj(item, ctx):
     if not MAJ_FROM_H <= ctx["hour"] < MAJ_TO_H:
         return "attendre", f"hors de la plage de décision ({MAJ_FROM_H} h – {MAJ_TO_H} h)"
     if ctx["held"]:
-        return "écarter", "mise à jour déjà tentée et défaite : à traiter à la main"
+        return "écarter", f"{spec['objet']} déjà tentée et défaite : à traiter à la main"
     if ctx["nights_failed"] >= MAJ_MAX_NIGHTS:
         return "écarter", f"{MAJ_MAX_NIGHTS} nuits sans lancement : à traiter à la main"
     if ctx["slot"] is None or ctx["slot"] <= now:
@@ -1160,16 +1165,18 @@ def _decide_maj(item, ctx):
     return "lancer", "toutes les conditions sont réunies"
 
 
-def worst_end_ok(slot, n_cmd, now_local):
-    """Vrai si le créneau commençant à `slot` (epoch, comme le rend night_slot), allongé de `n_cmd` × MAISON_WORST_CMD_S secondes
+def worst_end_ok(slot, n_etapes, now_local):
+    """Vrai si le créneau commençant à `slot` (epoch, comme le rend night_slot), allongé de `n_etapes` × MAISON_WORST_CMD_S secondes
     réelles, finit strictement avant le prochain MAJ_MORNING_H h local qui suit `slot`, ce matin-là étant celui de la nuit visée depuis
     `now_local` (même convention que night_slot : datetime avec fuseau, ramenée au fuseau de maint ; avant MAJ_MORNING_H h, le matin
     même, sinon le lendemain). Un créneau qui n'est pas après `now_local` et avant ce matin-là donne faux. Durées en secondes réelles :
-    les nuits du changement d'heure sont comptées juste. `n_cmd` : entier ≥ 1. Pure ; ne lève jamais ; tout doute → faux."""
+    les nuits du changement d'heure sont comptées juste. `n_etapes` : nombre d'étapes `build` de l'élément (au moins une par
+    commande), entier ≥ 1. Le temps d'attente, de vérification et de retour arrière de l'agenda n'y est pas compté. Pure ; ne lève
+    jamais ; tout doute → faux."""
     from datetime import datetime, timedelta
     from . import maint
     try:
-        if not _nombre(slot) or not (_entier(n_cmd) and n_cmd >= 1):
+        if not _nombre(slot) or not (_entier(n_etapes) and n_etapes >= 1):
             return False
         if not isinstance(now_local, datetime) or now_local.utcoffset() is None:
             return False
@@ -1179,7 +1186,7 @@ def worst_end_ok(slot, n_cmd, now_local):
         start = float(slot)
         if not now_local.timestamp() < start < matin:
             return False
-        return start + n_cmd * MAISON_WORST_CMD_S < matin
+        return start + n_etapes * MAISON_WORST_CMD_S < matin
     except Exception:  # noqa — date hors limites, fuseau étrange : faux
         return False
 
@@ -1694,10 +1701,10 @@ def _finished_maj(e, eid, status, host, launched, res, m, t, now, classe="maj_im
         return
     if status in _WHY and key:
         _try_failed(key, host, "", _WHY[status], now, quoi=CLASSES[classe]["quoi"])
-        _nuit_sans_lancement(key, host, now, CLASSES[classe]["quoi"])
+        _nuit_sans_lancement(key, host, now, CLASSES[classe]["quoi"], CLASSES[classe]["objet"])
 
 
-def _nuit_sans_lancement(key, host, now, quoi=MAJ_QUOI):
+def _nuit_sans_lancement(key, host, now, quoi=MAJ_QUOI, objet="mise à jour"):
     """Une nuit sans lancement de plus pour l'élément `key` ; à la MAJ_MAX_NIGHTS-ième, une alerte unique « à traiter à la main »
     (decide l'écarte ensuite). Texte fixe : ni titre, ni image, ni version, ni commande."""
     with _mx:
@@ -1707,7 +1714,7 @@ def _nuit_sans_lancement(key, host, now, quoi=MAJ_QUOI):
     if n != MAJ_MAX_NIGHTS:
         return
     STATE.event("warn", host or "nas", f"Pilote : {MAJ_MAX_NIGHTS} nuits sans lancement pour {quoi}",
-                f"Créneau reporté, périmé ou en échec avant lancement {MAJ_MAX_NIGHTS} nuits de suite : le pilote laisse cette mise à jour, "
+                f"Créneau reporté, périmé ou en échec avant lancement {MAJ_MAX_NIGHTS} nuits de suite : le pilote laisse cette {objet}, "
                 "à traiter à la main.", "maint")
     _say(f"Pilote : {quoi} n'a pas pu être lancée {MAJ_MAX_NIGHTS} nuits de suite (créneau reporté, périmé ou en échec avant "
          "lancement). Le pilote la laisse : à traiter à la main dans l'app.")
@@ -2123,8 +2130,8 @@ def _ctx_maj(item, key, steps, mode, now, hour, lead, entries, events, soiree, c
     plus, son propre élément d'ombre d'une autre clé (un élément par soir) ; l'élément d'ombre d'une classe n'est jamais lu pour
     l'autre (une classe en ombre ne bloque rien).
     Classe de `reconstruction` (maj_maison) : `docker_free`, `docker_age_s` (None sans relevé) et `worst_end_ok` (booléen strict, nombre
-    de commandes de l'élément, créneau retenu pour la soirée s'il est à lui, sinon slots[0]) toujours posés. Tout doute penche vers
-    « pas lancer »."""
+    d'étapes `build` de l'élément, au moins une par commande, créneau retenu pour la soirée s'il est à lui, sinon slots[0]) toujours
+    posés. Tout doute penche vers « pas lancer »."""
     from . import actions as act_mod
     from . import maint
     from .config import is_retired
@@ -2201,9 +2208,11 @@ def _ctx_maj(item, key, steps, mode, now, hour, lead, entries, events, soiree, c
            "cibles": sorted({c["name"] for c in cibles if isinstance(c.get("name"), str) and c["name"]}) if cibles else None}
     if spec["reconstruction"]:   # les trois clés toujours posées : une clé absente ferait « écarter », None fait « attendre »
         ctx["docker_free"], ctx["docker_age_s"] = _docker_nas(now)
-        n_cmd = len({(s["aid"], s["idx"]) for s in steps}) if steps else 0
+        # durée au pire comptée par étape `build` (une commande peut en avoir plusieurs, chacune avec ses délais de l'agenda : 40 min
+        # de build et 10 min d'up), jamais moins d'une par commande
+        n_etapes = max(sum(1 for s in steps if s["kind"] == "build"), len({(s["aid"], s["idx"]) for s in steps})) if steps else 0
         vise = slot_retenu if slot_retenu is not None else slot
-        ctx["worst_end_ok"] = worst_end_ok(vise, n_cmd, _local(now)) is True if vise is not None else False
+        ctx["worst_end_ok"] = worst_end_ok(vise, n_etapes, _local(now)) is True if vise is not None else False
     return ctx
 
 
@@ -2240,7 +2249,7 @@ def _deposit_maj_(item, key, soiree, now, mode, classe):
             night["actions"] = list(item["actions"])
             sur_disque = _persist()
     if abandon:
-        STATE.event("info", item["host"], "Pilote : mise à jour non déposée",
+        STATE.event("info", item["host"], f"Pilote : {CLASSES[classe]['objet']} non déposée",
                     "Heure annoncée plus proposée, ou moins de 30 min avant le créneau : rien n'est déposé, la décision repart de zéro.", "maint")
         return False
     if not sur_disque:   # l'écriture d'intention doit précéder le dépôt
@@ -2594,9 +2603,10 @@ def notice_sent(item_id, now):
             n["sent_t"] = t
         _persist()
     if trop_tard:
-        STATE.event("warn", n["host"], "Pilote : préavis de mise à jour envoyé trop tard",
+        objet = CLASSES[n["classe"]]["objet"]   # classe de MAJ_CLASSES : seul cas où trop_tard est vrai
+        STATE.event("warn", n["host"], f"Pilote : préavis de {objet} envoyé trop tard",
                     f"Envoyé après {MAJ_TO_H} h : non compté, rien ne sera déposé cette nuit pour « {n['title']} ».", "maint")
-        _say("Pilote : le préavis de mise à jour de ce soir est parti trop tard. Rien ne sera planifié cette nuit ; "
+        _say(f"Pilote : le préavis de {objet} de ce soir est parti trop tard. Rien ne sera planifié cette nuit ; "
              "le pilote reprendra demain soir.")
         _persist()
 
