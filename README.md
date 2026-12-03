@@ -836,7 +836,7 @@ La seconde classe, `maj_images` (mises à jour d'images du NAS), est décrite da
 | `autonome` | dépose directement | au passage de la boucle (60 s) ; le créneau part au passage suivant de l'agenda (30 s) |
 
 Le mode **appliqué** (`effective`) peut être plus prudent que le mode signé, jamais moins : il retombe en `ombre` si le mandat est
-invalide ou expiré, sur une instance de test (`INFRADASH_STAGING=1`), et en `préavis` si le bot Telegram n'est pas configuré
+invalide ou expiré, sur une instance de test (`INFRADASH_STAGING=1`), et en `ombre` pour un mandat en préavis si le bot Telegram n'est pas configuré (un mandat autonome reste autonome)
 (sans bot, personne ne peut s'opposer). L'app affiche alors « effectif : ombre ».
 
 ### Conditions pour signer un mandat
@@ -1123,14 +1123,18 @@ valider à la main comme avant.
    - *à la décision*, sans contacter la machine : dans le dernier relevé des conteneurs du NAS, aucun conteneur du même projet
      compose n'a un nom, une image ou un service reconnu par `maint._DB_RX`. Un service introuvable ou ambigu dans le relevé : hors classe ;
    - *à l'exécution*, filet réel : pour un créneau de cette classe, l'agenda ne lance une commande que si la préparation de `remedy.py`
-     (qui lit le fichier compose sur la machine) annonce un **retour arrière automatique possible**. Sinon rien n'est lancé pour ce
-     créneau, qui finit « reporté ». Pas de filet, pas de pilote.
+     (qui lit le fichier compose sur la machine) annonce un **retour arrière automatique possible**, commande par commande. Si la première commande n'en a pas, rien n'est lancé et le
+     créneau finit « reporté ». Si seule une commande **suivante** d'un lot n'en a pas, les précédentes sont déjà lancées : la boucle
+     s'arrête, le créneau finit avec « n/total lancée(s) » (parfois `fait`, pour ce qui a tourné) et le reste du lot reste à traiter (il
+     réapparaît au plan). Pas de filet, pas de commande.
 8. **Pas de projet retiré** (NEXUS, n8n : mêmes motifs que le reste du dashboard).
 9. **Au plus 5 commandes** à lancer en tout (limite des lots, `pilot.MAJ_MAX_CMDS`).
 
 **Exclus, et pourquoi.** Les applications livrées avec leur propre base (Immich, Nextcloud, Paperless et leurs semblables) ne sont
-**jamais** mises à jour par le pilote, même pour leur seul conteneur applicatif : la condition 6 ou 7 les écarte (leur `up` recrée
-le projet entier, ou le projet contient une base). Elles restent à valider à la main. Idem pour les images maison reconstruites
+mises à jour par le pilote tant que leur projet contient un conteneur reconnu comme base (condition 7) ou que leur `up` recrée tout le
+projet (condition 6, cas habituel) : le code n'a aucune liste d'applications, l'exclusion ne tient qu'à ces deux conditions. Elles restent
+alors à valider à la main. Une application **sans** conteneur de base reconnu (base SQLite embarquée, voir la limite connue) n'est **pas**
+écartée par cette règle. Idem pour les images maison reconstruites
 (`nas-custom`, `build`), les bases de données, `apt`, Unraid, le noyau, clawhost et le homelab : le pilote ne fait ici aucune autre mise à jour que celles-là.
 Ce qu'il mémorise (choix de la soirée, préavis, opposition, retenue, nuits sans lancement) est rattaché à l'**ensemble trié des
 identifiants d'actions** de l'élément, pas au numéro du lot : `lot:nas:app:1` change de contenu à chaque recalcul du plan.
@@ -1140,22 +1144,22 @@ identifiants d'actions** de l'élément, pas au numéro du lot : `lot:nas:app:1`
 Le pilote ne s'occupe des mises à jour que **de 20 h à 23 h** (heure locale du dashboard), pour **la nuit qui vient**.
 
 1. **À partir de 20 h**, la boucle (60 s) examine les éléments de la classe dans l'ordre du plan (priorité haute d'abord). Le premier
-   dont le verdict est « lancer » est **retenu pour la nuit** ; les autres attendent (« un autre élément déjà retenu »). Le choix est
+   dont le verdict est « lancer » est **retenu pour la nuit** ; les autres attendent (« un dépôt ou un autre élément déjà retenu pour cette nuit »). Le choix est
    écrit sur disque : pas de changement d'avis à chaque passage. **Un seul dépôt par nuit** pour la classe.
 2. Le créneau visé est le **premier créneau proposé** par le plan pour cet élément : il doit commencer dans la plage de nuit de
    `maint.py` (de 0 h à 6 h), après maintenant et avant 8 h le lendemain, et ne pas être de confiance « faible ». Un élément sans
    créneau utilisable attend.
 3. Selon le mode : **ombre** : le journal note « aurait lancé » avec les faits (voir plus bas), rien d'autre. **Préavis** : message
    Telegram du soir, puis dépôt **3 h après l'envoi réel** s'il n'y a pas eu d'opposition. **Autonome** : dépôt dès la décision.
-4. **Le dépôt porte l'heure annoncée**, pas « le premier créneau du moment » : le plan est recalculé toutes les 2 min et peut changer
+4. **Le dépôt porte l'heure annoncée**, pas « le premier créneau du moment » : le plan est recalculé toutes les 30 min (plus tôt après un changement de l'agenda) et peut changer
    entre 20 h et 23 h. Juste avant de déposer, le pilote relit l'élément ; si l'heure annoncée n'est plus proposée, il ne dépose rien et
    la décision repart de zéro. L'agenda refuse lui-même un dépôt du pilote dont l'heure n'est pas un créneau proposé, et refuse tout
    dépôt de cette classe qui ne soit pas à une heure proposée (jamais « tout de suite »).
-5. **Au moins 30 min avant le début du créneau** : sinon le dépôt est abandonné pour la nuit (reprise le lendemain soir). En préavis,
+5. **Au moins 30 min avant le début du créneau** : sinon le dépôt est abandonné et la décision repart de zéro : un autre créneau encore assez lointain peut être retenu le soir même, sinon le lendemain soir. En préavis,
    aucun préavis n'est créé si l'heure annoncée est à moins de 3 h 30 ; un préavis pas encore parti qui ne peut plus aboutir est retiré.
 6. L'intention (l'élément et ses actions) est **écrite dans `data/pilot.json` avant l'appel à l'agenda** : si le serveur s'arrête entre
    les deux, le lien avec le créneau n'est pas perdu. Si cette écriture échoue, rien n'est déposé.
-7. **Vers 3 h du matin**, l'agenda refait ses propres contrôles (sauvegarde, parité, visionnage, GPU, une seule exécution à la fois, mandat,
+7. **À l'heure du créneau retenu** (entre 0 h et 6 h), l'agenda refait ses propres contrôles (sauvegarde, parité, visionnage, GPU, une seule exécution à la fois, mandat,
    arrêt d'urgence, commandes inchangées), exécute chaque commande par `remedy.py`, s'arrête à la première qui échoue, relit les
    conteneurs en plusieurs passes et remet l'ancienne image si ça ne tourne pas correctement après coup.
 8. Le pilote lit le résultat : `fait` (compté), échec ou « à confirmer » (disjoncteur et retenue), ou pas de lancement (nuit sans lancement).
@@ -1183,8 +1187,8 @@ Pour chaque élément, `decide` applique ces refus dans l'ordre ; le premier qui
 10. Parité du NAS en cours, en pause ou illisible : attendre.
 11. Panne de masse en cours sur le NAS (même règle que `redemarrage`) : attendre.
 12. Un conteneur concerné par l'élément n'est pas relevé « en marche et pas `unhealthy` » : attendre. On ne met pas à jour quelque chose de
-    déjà cassé, la vérification d'après ne voudrait plus rien dire. L'état de santé doit dater de moins de **150 s**. Un service introuvable
-    dans le relevé : attendre.
+    déjà cassé, la vérification d'après ne voudrait plus rien dire. L'état de santé doit dater de moins de **150 s**. (Un service
+    introuvable dans le relevé est déjà écarté au point 2.)
 13. Sinon : lancer.
 
 Comme au projet 1, la fonction ne lève jamais et un contexte absent ou mal formé donne « écarter », jamais « lancer ». Les contrôles de
@@ -1220,7 +1224,7 @@ secrète ; la carte rappelle à cet endroit la limite ci-dessous.
 
 C'est le risque que tu acceptes en signant le mandat de cette classe.
 
-Le retour arrière remet **l'image** (et le fichier compose d'avant), **pas les données**. Une application qui migre sa base interne au
+Le retour arrière remet **l'image**, **pas les données**. Une application qui migre sa base interne au
 démarrage (les SQLite de Sonarr, Radarr, Jellyfin…) ne revient pas forcément en arrière avec l'ancienne image, et le motif des bases
 de données ne voit pas ces bases embarquées : le pilote peut donc mettre à jour une telle application, et un retour arrière « réussi »
 peut laisser une application qui ne redémarre pas correctement avec ses données migrées. **Le seul recours est la sauvegarde Appdata de
@@ -1229,8 +1233,9 @@ restauration reste manuelle**. La carte « Pilote » le rappelle sous la ligne d
 
 ### Suites d'une mise à jour
 
-- **`fait`** : compté ; le compteur de nuits sans lancement de l'élément repart à zéro ; l'élément disparaît du plan au prochain
-  recalcul des failles.
+- **`fait`** : compté ; le compteur de nuits sans lancement de l'élément repart à zéro ; ce qui a été mis à jour disparaît du plan au
+  prochain recalcul des failles. Si un lot s'est arrêté avant sa fin faute de retour arrière pour une commande suivante (voir la
+  condition 7), le créneau peut finir `fait` avec « n/total lancée(s) » : le reste du lot réapparaît au plan.
 - **Échec après lancement, ou « à confirmer »** (une commande a pu partir) : la classe `maj_images` **disjoncte** (retour en ombre, mandat
   effacé, créneaux déposés encore planifiés de la classe annulés, alerte critique et message Telegram), sans toucher à `redemarrage`.
   Les actions de l'élément sont **retenues 30 jours** : le pilote ne les reprend pas, même après réarmement du mandat, même si elles
@@ -1253,7 +1258,7 @@ restauration reste manuelle**. La carte « Pilote » le rappelle sous la ligne d
   oubliée 30 jours après la dernière. À la **3e nuit**, une alerte unique (événement et Telegram, texte fixe) dit que la mise à jour
   n'a pas pu être lancée et que le pilote la laisse : à traiter à la main. Par ailleurs, 3 essais en 24 h sans lancement (dépôt refusé
   par l'agenda, créneau reporté ou périmé) font abandonner l'élément 24 h, avec une alerte unique.
-- **Cohabitation** : pendant les 30 min qui suivent la fin d'un créneau `maj_images` sur le NAS, `redemarrage` attend pour les
+- **Cohabitation** : tant qu'un créneau `maj_images` est en cours sur le NAS, puis pendant les 30 min qui suivent sa fin, `redemarrage` attend pour les
   conteneurs de cet élément (si ces conteneurs ne se retrouvent pas, pour tous ceux du NAS) : le retour arrière de l'agenda prime sur un
   redémarrage.
 
@@ -1288,7 +1293,7 @@ classes et, pour `maj_images`, l'élément retenu pour la nuit.
 `data/pilot.json` porte les mandats, les retenues, les compteurs et le choix de la soirée. S'il existe mais **ne peut pas être relu**
 (droits, erreur d'entrée-sortie, JSON invalide, forme inattendue), le pilote se protège au lieu de repartir d'un état vide :
 
-- une copie **`data/pilot.json.bad`** est gardée (une seule fois : une copie existante n'est jamais écrasée) ;
+- une copie **`data/pilot.json.bad`** est gardée quand le fichier se lit mais ne s'analyse pas (JSON invalide, forme inattendue, texte non décodable), une seule fois : une copie existante n'est jamais écrasée. Pour une erreur de droits ou d'entrée-sortie, aucune copie n'est faite ;
 - tout reste en ombre **en mémoire**, **le pilote n'écrit plus** `pilot.json` et **ne dépose plus rien** ; les mandats ne sont plus
   reconnus (un créneau déjà déposé devient « périmé » à son heure, rien n'est lancé) ;
 - signer, révoquer, lever une retenue et poser un « pas d'accord » sont refusés avec un message qui le dit ; **l'arrêt d'urgence reste
@@ -1368,7 +1373,7 @@ Les retenues en cours (liste vide tant qu'aucune mise à jour du pilote n'a éch
 curl -fsS http://127.0.0.1:7070/api/pilot | python3 -c 'import json,sys; print(json.load(sys.stdin)["holds"])'
 ```
 
-Les cinq dernières décisions de `maj_images`, avec leurs faits :
+Les décisions de `maj_images` parmi les 40 dernières décisions du journal (toutes classes confondues, donc parfois moins de cinq), avec leurs faits :
 
 ```bash
 curl -fsS http://127.0.0.1:7070/api/pilot | python3 -c 'import json,sys; d=[x for x in json.load(sys.stdin)["decisions"] if x.get("classe") == "maj_images"]; [print(x["verdict"], "|", x["raison"], "|", x.get("faits")) for x in d[:5]]'
