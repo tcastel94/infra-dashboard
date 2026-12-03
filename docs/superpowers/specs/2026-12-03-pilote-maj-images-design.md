@@ -97,8 +97,22 @@ Un élément du plan de maintenance appartient à la classe si **toutes** ces co
 5. **Commandes de téléchargement seulement** : chaque commande de chaque action de l'élément, passée par `remedy.parse`
    (lecture seule, aucune exécution), ne donne que des étapes de genre `cd`, `pull` ou `up`. Toute autre étape (`sed` qui
    change une étiquette de version, `build`, `tar`, `rm`, `dpull`…) ou une commande que `parse` refuse → hors classe.
-6. Pas de projet retiré (note « projet retiré » de `maint`, `_RETIRED_RX`, `config.is_retired`).
-7. Au plus 5 commandes à lancer au total (limite des lots existante).
+6. **Services nommés** : chaque étape `pull` et `up` porte une liste de services non vide. Une commande qui recrée
+   **tout** un projet compose (`docker compose up -d` sans nom de service, cas d'Immich par exemple) est hors classe :
+   elle recréerait aussi la base du projet sans que rien ne le montre dans le titre.
+7. **Projet sans base de données** : le dossier compose de chaque commande n'est pas un projet avec base (la liste que
+   `remedy` utilise déjà pour refuser un retour arrière, `db_dirs`). Dans un tel projet, l'agenda ne saurait pas défaire la
+   mise à jour : pas de filet, donc pas de pilote. Liste illisible → hors classe.
+8. Pas de projet retiré (note « projet retiré » de `maint`, `_RETIRED_RX`, `config.is_retired`).
+9. Au plus 5 commandes à lancer au total (limite des lots existante).
+
+Conséquence assumée des points 6 et 7 : les applications livrées avec leur propre base (Immich, Nextcloud, Paperless…)
+ne sont **jamais** mises à jour par le pilote dans ce projet, même pour leur seul conteneur applicatif. Elles relèvent du
+projet 3.
+
+**Identité d'un élément.** L'identifiant d'un lot (`lot:nas:app:1`) désigne un contenu qui change à chaque recalcul du
+plan. Pour cette classe, tout ce que le pilote mémorise (choix de la soirée, préavis, opposition, retenue, essais) est
+rattaché à l'**ensemble trié des identifiants d'actions** de l'élément, jamais à l'identifiant du lot seul.
 
 `pilot.class_of(item)` rend `"redemarrage"`, `"maj_images"` ou `None`. Il reste la **seule** porte, utilisée par le pilote
 et par `agenda.approve`. Les éléments nécessaires au point 5 (commandes des actions) se lisent comme le fait déjà l'agenda
@@ -112,8 +126,9 @@ d'audit `("cd", "pull", "up")` pour compter les réussites manuelles, et les ré
 Une mise à jour n'est pas urgente. Le pilote ne s'en occupe que **de 20 h à 23 h** (heure locale, celle de `maint`),
 pour un créneau de **la nuit qui vient** :
 
-- le créneau visé est le **premier créneau proposé** par le plan pour cet élément (`slots[0]`) ; il doit être marqué
-  `night`, commencer après l'instant présent et avant le lendemain 8 h. Sinon : « attendre » (pas cette nuit) ;
+- le créneau visé est le **premier créneau proposé** par le plan pour cet élément (`slots[0]`) ; son heure de début doit
+  tomber dans la plage de nuit de `maint` (`maint.NIGHT`, 0 h – 6 h : le créneau ne porte pas de marque « nuit », on la
+  recalcule), après l'instant présent et avant le lendemain 8 h. Sinon : « attendre » (pas cette nuit) ;
 - un élément sans créneau proposé, ou de confiance `faible`, n'est pas pris ;
 - **un seul élément par nuit** : les éléments de la classe sont examinés dans l'ordre du plan (priorité haute d'abord) ;
   le premier dont le verdict est « lancer » est retenu, les autres reçoivent « attendre : un élément déjà retenu pour
@@ -139,7 +154,14 @@ reçoit une ligne par élément et par soirée, plus les changements de verdict 
 - **Autonome** : dépôt à partir de 20 h, dans le créneau proposé. Le créneau est visible dans l'agenda toute la soirée ;
   l'utilisateur peut l'annuler dans l'app, et l'arrêt d'urgence l'annule (comportement existant).
 
-Le dépôt se fait par `agenda.approve(item_id, slot=0, via="pilote")` : c'est l'agenda qui fixe l'heure d'après le plan.
+**Le dépôt porte l'heure annoncée, pas « le premier créneau du moment ».** Le plan est recalculé toutes les 2 min : entre
+le message de 20 h et le dépôt de 23 h, `slots[0]` ou le contenu du lot peuvent avoir changé. Au moment de déposer, le
+pilote relit l'élément : même ensemble d'actions que celui annoncé, et l'heure annoncée figure toujours parmi les créneaux
+proposés. Sinon il ne dépose pas : la décision repart de zéro (nouveau préavis s'il reste le temps, sinon le lendemain).
+Le dépôt se fait par `agenda.approve(item_id, start=<heure annoncée>, via="pilote", proposed=True)`. **Seul changement
+demandé à l'agenda**, dans le sens strict : pour `via="pilote"` avec une heure, il refuse si cette heure n'est pas le début
+d'un créneau actuellement proposé pour cet élément (aujourd'hui ce contrôle n'existe que pour Telegram). Le dépôt immédiat
+de la classe `redemarrage` (`start` = maintenant) n'est pas concerné et ne change pas.
 
 ### 5.5 Décision (fonction pure, par classe)
 
@@ -154,13 +176,17 @@ celles d'aujourd'hui, mot pour mot. Règles de `maj_images`, dans l'ordre, le pr
 4. Un dépôt de la classe a déjà eu lieu cette nuit, ou un autre élément est retenu pour cette nuit → attendre.
 5. Un créneau du pilote ou de l'utilisateur est déjà planifié ou en cours **sur le NAS** dans la nuit → attendre (on
    n'empile pas deux interventions la même nuit).
-6. **Sauvegarde Appdata** absente ou de plus de 26 h → attendre. La date relue est celle de la dernière sauvegarde
-   **réussie** (même source que la classe `redemarrage`).
+6. **Sauvegarde Appdata** absente ou de plus de 26 h au moment de décider → attendre. La date relue est celle du dernier
+   fichier de sauvegarde présent (même source que la classe `redemarrage` et que l'agenda) : elle prouve qu'une
+   sauvegarde a été écrite, pas qu'elle est restaurable. L'agenda refait ce contrôle à l'heure du créneau : si la
+   sauvegarde de la nuit n'a pas tourné, le créneau est reporté, et c'est le bon résultat.
 7. Parité du NAS en cours, en pause ou illisible → attendre.
 8. Panne de masse en cours sur le NAS (règle existante) → attendre.
 9. Un conteneur concerné par l'élément n'est pas relevé « en marche et non `unhealthy` » dans un relevé de santé frais
    (moins de 150 s, règle du projet 1) → attendre : on ne met pas à jour quelque chose de déjà cassé, la vérification
-   d'après ne voudrait plus rien dire. Si la liste des conteneurs concernés n'est pas déterminable → attendre.
+   d'après ne voudrait plus rien dire. Les conteneurs concernés sont ceux des services nommés dans les commandes
+   (§ 5.2 point 6), retrouvés dans le relevé par leur projet et leur service compose ; un service introuvable dans le
+   relevé → attendre.
 10. Sinon → lancer.
 
 Comme au projet 1 : la fonction ne lève jamais, ne lit ni fichier ni horloge (l'heure locale est passée dans le
@@ -182,7 +208,10 @@ défait, relit les conteneurs en plusieurs passes, et défait ce qui ne tourne p
 - **`échec` après lancement, ou `à confirmer`** : la classe `maj_images` **disjoncte** (ombre, mandat effacé, alerte
   unique), comme au projet 1. La classe `redemarrage` n'est pas touchée. Le message dit seulement si l'ancienne version a
   été remise et relue en marche, ou si l'état est à vérifier ; jamais « corrigé ».
-- **Retenue** : les actions de l'élément qui a échoué (par identifiant d'action) sont retenues **30 jours** : le pilote ne
+- **Retenue** : les actions de l'élément qui a échoué (par identifiant d'action) sont retenues **30 jours**. Le pilote
+  enregistre l'ensemble des actions dans son état **avant** d'appeler l'agenda (une écriture d'intention : si le serveur
+  meurt entre les deux, le lien n'est pas perdu), et l'entrée d'agenda d'un créneau du pilote expose la liste de ses
+  actions. Effet : le pilote ne
   les reprend pas, même après réarmement du mandat, même si elles reviennent dans un autre lot (un lot qui contient une
   action retenue est hors jeu en entier). L'utilisateur peut lever une retenue dans la carte, sans phrase secrète (cela
   ne lance rien : il faut encore un mandat valide). Les retenues survivent à un redémarrage du serveur.
@@ -253,8 +282,9 @@ mandat de cette classe, et le texte de signature dans la carte le rappelle.
 ## 9. Laissé à qui construit
 
 - Le découpage interne de `decide` (tronc commun + règles par classe) et la forme des réglages par classe dans `CLASSES`.
-- La façon de relire les commandes d'un élément pour le § 5.2 point 5 et les conteneurs concernés pour le § 5.5 point 9,
-  tant que rien n'est exécuté et qu'un doute donne « hors classe » ou « attendre ».
+- La façon de relire les commandes d'un élément pour le § 5.2 (points 5 à 7) et de rapprocher un service compose d'un
+  conteneur du relevé pour le § 5.5 point 9, tant que rien n'est exécuté et qu'un doute donne « hors classe » ou
+  « attendre ».
 - Le stockage des retenues et du choix de la soirée dans l'état du pilote (`data/pilot.json`), et sa migration : un
   fichier d'état du projet 1 doit se charger sans perdre le mandat ni le compteur d'ombre de `redemarrage`.
 - La présentation exacte de la deuxième classe dans la carte.
@@ -271,3 +301,8 @@ mandat de cette classe, et le texte de signature dans la carte le rappelle.
 7. Pas plus d'une intervention par nuit sur le NAS, toutes origines confondues.
 8. La classe `redemarrage` attend 30 min après une mise à jour du pilote sur les mêmes conteneurs.
 9. Les « pas d'accord » deviennent propres à chaque classe.
+10. Une commande qui recrée tout un projet compose, ou qui vise un projet contenant une base, est hors classe : Immich,
+    Nextcloud, Paperless et leurs semblables restent à valider à la main jusqu'au projet 3.
+11. Le dépôt porte l'heure annoncée dans le préavis ; si le plan a changé entre-temps, rien n'est déposé.
+12. La sauvegarde est contrôlée à l'heure de la décision (pas projetée à l'heure du créneau) : l'agenda la recontrôle à
+    l'exécution. Son contenu n'est pas vérifié.
