@@ -1806,7 +1806,7 @@ with pilot._mx:
     pilot._save()
 _maj_el = un(maj("nas:outil"))
 check("boucle maj_images : élément de la classe, mandat autonome valide (le test n'est pas vide)",
-      pilot.class_of(_maj_el) == "maj_images" and pilot.mandate_ok("maj_images", "mmaj")[0])
+      pilot.class_of(_maj_el) == "maj_images" and pilot.mandate_ok("maj_images", "mmaj", H[0])[0])
 monde([_maj_el])
 pilot.run()
 check("boucle maj_images : aucun appel à l'agenda", AG.appels == [])
