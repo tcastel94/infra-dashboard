@@ -543,13 +543,13 @@ def _execute(e):
     """Fil d'exécution d'un créneau : chaque commande passe par remedy.plan (vérifications SSH) puis remedy.execute_approved."""
     names, rollback, done, launched = set(), [], 0, False   # launched : au moins une commande acceptée par le moteur (disjoncteur du pilote)
     runs, unit_names, whole, before_run = {}, [set() for _ in e["units"]], False, set()
-    origin = f"pilote, mandat {e['mandate']['id']}" if e.get("mandate") else f"créneau validé le {_when(e['created'])}"
 
     def fail(k, detail):
         """Une commande a échoué en cours de route : retour arrière de celle-ci, les précédentes restent en place."""
         st, txt = _rollback(e, [k], runs, unit_names)
         return _finish(e, "échec", detail + (" " + txt if txt else ""), done, [] if st == "fait" else rollback, undo=st, launched=launched)
     try:
+        origin = f"pilote, mandat {e['mandate']['id']}" if e.get("mandate") else f"créneau validé le {_when(e['created'])}"
         for k, u in enumerate(e["units"]):
             n, t_unit = len(e["units"]), time.time()
             _phase(e, f"Commande {k + 1}/{n} : vérifications préalables sur la machine — {u['title']}", k, "préparation")
