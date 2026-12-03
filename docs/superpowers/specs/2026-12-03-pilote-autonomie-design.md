@@ -1,6 +1,6 @@
 # Pilote — actions autonomes sous mandat (projet 1 : socle, enquête, réactif)
 
-Date : 2026-12-03. Contexte : homelab perso (InfraDash). Statut : design à valider, aucun code écrit.
+Date : 2026-12-03. Contexte : homelab perso (InfraDash). Statut : design relu, à valider par l'utilisateur ; aucun code écrit.
 
 ## 1. Intention
 
@@ -69,8 +69,10 @@ watch / collecteurs ──► maint.py (propositions, inchangé) ──► pilot
                                                          journal data/pilot.jsonl     precheck → remedy → verify_after
 ```
 
-Le pilote **ne crée aucune action** : il ne regarde que les éléments déjà proposés par `maint.py` (`STATE slow.maint.items`).
+Le pilote **ne crée aucune action** : il n'**agit** que sur les éléments déjà proposés par `maint.py` (`STATE slow.maint.items`).
 Conséquence voulue : tout ce que le pilote peut faire seul, l'utilisateur peut déjà le faire à la main dans l'app.
+Il a une seconde source, en lecture seule et sans action possible : les constats de boucle de redémarrage de `watch.py`,
+qui ne servent qu'à déclencher une enquête (5.6).
 
 Nouvelle boucle `pilot` dans `server.py`, toutes les 60 s, démarrée après `maint`.
 
@@ -82,8 +84,9 @@ Table fixe dans le code. Une seule classe dans ce projet :
 |---|---|---|
 | `redemarrage` | élément `maint` de `kind == "restart"`, machine `nas` ou `homelab` | hors base de données (même test que `remote_ok`) ; une seule commande ; conteneur `unhealthy` depuis 10 min au moins (déjà garanti par `maint.restart_actions`) |
 
-Un conteneur en **boucle de redémarrage** ou **arrêté** n'entre pas dans cette classe : relancer ne répare pas une boucle, et
-un conteneur arrêté l'est peut-être volontairement. Pour ces cas, le pilote se limite à l'enquête (5.6).
+Un conteneur en **boucle de redémarrage** n'entre pas dans cette classe : relancer ne répare pas une boucle. Le pilote se
+limite pour lui à l'enquête (5.6). Un conteneur **arrêté** est hors projet 1, enquête comprise : sur Unraid, beaucoup sont
+arrêtés exprès, et rien ne permet aujourd'hui de les distinguer d'une panne sans remplir le rapport de bruit.
 
 ### 5.3 Modes d'une classe
 
@@ -107,11 +110,21 @@ un conteneur arrêté l'est peut-être volontairement. Pour ces cas, le pilote s
   préfixe distinct. Changer la phrase secrète invalide tous les mandats.
 - Fichier `data/pilot.json` (droits 600, non versionné).
 - Révocation (retour en `ombre`) : sans phrase secrète, puisqu'elle ne peut rien casser.
-- **Conditions pour signer** (vérifiées côté serveur, affichées dans l'app) :
-  - la classe est en `ombre` depuis 14 jours au moins (`SHADOW_MIN_DAYS`) ;
-  - au moins 2 exécutions manuelles réussies de cette nature de commande dans `data/remedy-audit.jsonl` sur 90 jours
-    (`MIN_MANUAL_OK`) ;
-  - aucune décision d'ombre marquée « pas d'accord » par l'utilisateur sur la période.
+- **Conditions pour signer**, vérifiées côté serveur et affichées dans l'app. Elles dépendent du passage demandé ; la phrase
+  secrète est exigée dans tous les cas :
+
+| Passage | Conditions |
+|---|---|
+| `ombre` → `préavis`, première fois | 14 jours d'ombre (`SHADOW_MIN_DAYS`) ; 2 exécutions manuelles réussies de cette nature de commande dans `data/remedy-audit.jsonl` sur 90 jours (`MIN_MANUAL_OK`) ; aucun « pas d'accord » en cours |
+| `ombre` → `autonome` | interdit : on passe toujours par `préavis` |
+| `préavis` → `autonome` | 7 jours en `préavis` sans disjonction (`PREAVIS_MIN_DAYS`) |
+| Renouvellement à l'échéance (même mode) | aucune disjonction dans les 30 derniers jours ; les réussites du pilote suffisent, plus besoin d'exécutions manuelles |
+| Réarmement après disjonction | pas avant 24 h (le temps de lire l'enquête) ; retour en `préavis` au mieux, puis de nouveau 7 jours avant `autonome` |
+
+- **« Pas d'accord »** : posé sur une décision d'ombre, il bloque la première signature tant qu'il a moins de 14 jours. Il se
+  retire d'un clic (erreur de manipulation, ou règle corrigée depuis).
+- État gardé par classe dans `data/pilot.json` : mode, date d'entrée en ombre, date d'entrée dans le mode courant, date de la
+  dernière disjonction, mandat.
 - Limite assumée : la clé dérive d'un fichier lisible par l'utilisateur `jeff` sur le homelab. Quelqu'un qui a déjà un shell
   `jeff` peut forger un mandat ; c'est le même niveau de confiance que les créneaux scellés actuels.
 
@@ -131,12 +144,33 @@ Pour chaque élément d'une classe connue, dans l'ordre ; le premier refus arrê
    `unhealthy`, le pilote n'agit plus : il alerte (« redémarré cette nuit, de nouveau en panne ») et l'enquête est jointe ;
 9. **budget** : au plus 2 actions autonomes par machine sur 24 h glissantes (`BUDGET_24H`).
 
-Verdict : `lancer`, `attendre` (réévalué au passage suivant) ou `écarter` (avec raison).
+10. **conditions bloquantes de l'agenda, vérifiées avant de déposer** : sur le NAS, pas de contrôle de parité en cours ni
+    d'état de parité illisible, sauvegarde Appdata de moins de 26 h. Sinon `attendre`, sans créneau ni message : inutile
+    de déposer un créneau que l'agenda reportera aussitôt. Le visionnage et le GPU restent jugés par l'agenda, qui sait
+    déjà réessayer pendant 45 min.
+
+Verdict : `lancer`, `attendre` (réévalué au passage suivant, en silence) ou `écarter` (avec raison).
+
+**Quand un créneau du pilote finit sans que rien n'ait été lancé** (`reporté`, `périmé`, ou `échec` avant la première
+commande, par exemple « préparation refusée ») :
+
+- ni le budget ni l'anti-acharnement ne sont consommés, et la classe ne disjoncte pas ;
+- le pilote ne reprend pas cet élément avant 1 h (`RETRY_S`), 3 tentatives au plus sur 24 h (`MAX_TRIES`) ;
+- à la troisième, il abandonne pour 24 h et alerte **une fois** (« n'a pas pu être traité : raison ») ;
+- Telegram reste muet sur les reports intermédiaires d'un créneau du pilote : seul l'abandon est envoyé.
+
+Pour trancher, l'agenda inscrit dans le résultat du créneau si une commande a réellement été lancée (`result.launched`).
 
 ### 5.6 Enquête automatique (lecture seule)
 
-À chaque décision portant sur un conteneur — y compris en `ombre`, y compris pour une boucle de redémarrage ou un conteneur
-resté arrêté — le pilote joint un relevé :
+Deux déclencheurs :
+
+- toute décision portant sur un élément de classe connue, y compris en `ombre` : l'enquête est jointe à la décision ;
+- un constat de boucle de redémarrage de `watch.py` (NAS seulement, comme aujourd'hui) : enquête seule, sans décision ni
+  action, une au plus par conteneur et par 6 h. Elle apparaît dans une liste « Enquêtes » de la carte Pilote et dans le
+  rapport du matin, pas parmi les décisions.
+
+Contenu du relevé :
 
 - état, santé, nombre de redémarrages, image, depuis quand ;
 - erreurs distinctes récentes de ce conteneur par la requête fixe `erreurs` du catalogue de `logs_ai.py` (Loki), 8 lignes
@@ -158,9 +192,9 @@ n'est **jamais** envoyée sur Telegram (un log peut contenir une adresse IP).
 
 ### 5.8 Disjoncteur
 
-Un créneau `origin = "pilote"` qui finit en `échec` ou `à confirmer` **disjoncte sa classe** : retour en `ombre`, alerte,
-message Telegram. `reporté` et `périmé` ne disjonctent pas (rien n'a été lancé). Réarmer = re-signer le mandat avec la
-phrase secrète.
+Un créneau `origin = "pilote"` qui finit en `échec` ou `à confirmer` **alors qu'au moins une commande a été lancée**
+disjoncte sa classe : retour en `ombre`, alerte, message Telegram. Sans commande lancée (`reporté`, `périmé`, échec de
+préparation), pas de disjonction : voir 5.5. Réarmer = re-signer le mandat, aux conditions du tableau de 5.4.
 
 ### 5.9 Arrêt d'urgence
 
@@ -211,9 +245,14 @@ phrase secrète ; jamais par Telegram.
 
 Ces valeurs ne viennent pas de l'utilisateur ; ce sont des propositions :
 
+- conditions de signature différentes selon le passage (tableau de 5.4), dont : jamais d'`ombre` à `autonome` directement,
+  7 jours de `préavis` avant `autonome`, 24 h d'attente après une disjonction ;
+- après un créneau sans exécution : 1 h d'attente, 3 tentatives par 24 h, puis abandon et une seule alerte ;
+- le disjoncteur ne saute que si une commande a réellement été lancée ;
+- enquête sur les boucles de redémarrage (NAS), mais **rien sur les conteneurs arrêtés** dans ce projet ;
 - une seule classe dans ce projet (`redemarrage`) ; **le vidage du cache par le mover est repoussé** : il demande un ajout à
   la grammaire et une vérification d'un autre type (taux du cache, pas état d'un conteneur) ;
-- boucle de redémarrage et conteneur arrêté : enquête seulement, pas d'action ;
+- boucle de redémarrage : enquête seulement, pas d'action ;
 - préavis de 15 min ; mandat de 90 jours ; 14 jours d'ombre ; 2 réussites manuelles ; budget de 2 actions par machine et par
   24 h ; un seul redémarrage autonome par conteneur et par 24 h ;
 - les contrôles d'activité (visionnage, GPU) s'appliquent aussi aux actions du pilote ;
