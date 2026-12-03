@@ -459,7 +459,7 @@ def mass_episode(events, host, now):
     return False
 
 
-_BOOLS = ("stopped", "tripped", "retired", "active_entry", "host_fresh", "mass")
+_BOOLS = ("stopped", "tripped", "retired", "active_entry", "host_fresh", "mass", "unhealthy_now")
 _PARITE_LIBRE = ("aucun",)   # seul état de `actions._parity_state` qui laisse passer : ni contrôle en cours, ni en pause
 
 
@@ -512,6 +512,8 @@ def decide(item, ctx):
         return "écarter", f"{MAX_TRIES} essais déjà faits en 24 h : à traiter à la main"
     if not ctx["host_fresh"]:
         return "attendre", "relevé de la machine trop ancien : état à confirmer"
+    if not ctx["unhealthy_now"]:   # le plan de maintenance a jusqu'à 2 min de retard : seul le relevé frais prouve la panne
+        return "attendre", "conteneur pas relevé en marche et « unhealthy » à l'instant : état à confirmer"
     if ctx["mass"]:
         return "attendre", "panne de masse en cours : pas de redémarrage isolé"
     if ctx.get("job_now"):
@@ -750,6 +752,11 @@ def _ctx(item, classe, name, mode, now, entries, events, jobs, deposited=()):
             parity = act_mod._parity_state(live.get("array"))[0]
         except Exception:  # noqa
             parity = "inconnu"
+    cts = STATE.get("live", f"{host}_containers")
+    # I3 : la panne doit se voir dans le relevé frais des conteneurs de cette machine, par nom exact (pas seulement dans le plan,
+    # recalculé toutes les 2 min) ; relevé périmé, absent ou illisible → faux, donc « attendre ».
+    unhealthy_now = fresh and bool(name) and isinstance(cts, list) and any(
+        isinstance(c, dict) and c.get("name") == name and c.get("state") == "running" and c.get("health") == "unhealthy" for c in cts)
     st = _P["items"].get(item_id) or {}
     with _mx:
         acted = [dict(a) for a in _P["acted"]] + [dict(a) for a in deposited]
@@ -763,7 +770,7 @@ def _ctx(item, classe, name, mode, now, entries, events, jobs, deposited=()):
             "active_entry": any(isinstance(e, dict) and e.get("item_id") == item_id and e.get("status") in ("planifié", "en cours") for e in entries),
             "host_fresh": fresh, "mass": mass_episode(events, host, now), "job_now": _job_now(jobs, host, now), "acted": acted, "name": name,
             "skip_until": st.get("skip_until", 0.0), "tries_24h": len([t for t in st.get("tries") or [] if now - t < DAY]),
-            "parity": parity, "backup_age_h": (now - last) / 3600 if last is not None else None}
+            "parity": parity, "backup_age_h": (now - last) / 3600 if last is not None else None, "unhealthy_now": unhealthy_now}
 
 
 def _fetch(name):

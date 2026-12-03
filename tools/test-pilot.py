@@ -343,7 +343,7 @@ for forme, modele in FORMES.items():
 def ctx(**kw):
     c = {"now": T0, "stopped": False, "mode": "autonome", "tripped": False, "retired": False, "active_entry": False, "host_fresh": True,
          "mass": False, "job_now": None, "acted": [], "name": "forgejo", "skip_until": 0, "tries_24h": 0, "parity": "aucun",
-         "backup_age_h": 3.0}
+         "backup_age_h": 3.0, "unhealthy_now": True}
     c.update(kw)
     return c
 
@@ -366,6 +366,7 @@ check("decide : tries_24h au maximum, écarter", verdict(tries_24h=pilot.MAX_TRI
 check("decide : tries_24h sous le maximum, lancer", verdict(tries_24h=pilot.MAX_TRIES - 1)[0] == "lancer")
 check("decide : relevé périmé, attendre", verdict(host_fresh=False)[0] == "attendre")
 check("decide : panne de masse, attendre", verdict(mass=True)[0] == "attendre")
+check("decide : conteneur plus relevé unhealthy, attendre (I3)", verdict(unhealthy_now=False)[0] == "attendre")
 check("decide : tâche planifiée en cours, attendre", verdict(job_now="Sauvegarde nocturne")[0] == "attendre")
 v, why = verdict(acted=[{"t": T0 - 3600, "host": "nas", "name": "forgejo"}])
 check("decide : déjà redémarré il y a moins de 24 h, écarter", v == "écarter" and "moins de 24 h" in why)
@@ -401,13 +402,13 @@ check("ordre : attendre (skip_until) l'emporte sur écarter (tries)", verdict(sk
 check("ordre : mass l'emporte sur job_now", verdict(mass=True, job_now="x")[1] == verdict(mass=True)[1])
 
 # entrées douteuses : jamais « lancer »
-for cle in ("now", "stopped", "tripped", "retired", "active_entry", "host_fresh", "mass", "acted", "name", "skip_until", "tries_24h"):
+for cle in ("now", "stopped", "tripped", "retired", "active_entry", "host_fresh", "mass", "acted", "name", "skip_until", "tries_24h", "unhealthy_now"):
     c = ctx()
     del c[cle]
     v, why = pilot.decide(elt(), c)
     check(f"decide : clé {cle} absente, écarter sans exception", v == "écarter" and cle in why)
 for cle, val in (("stopped", None), ("mass", 0), ("tripped", "non"), ("now", float("nan")), ("acted", None), ("name", ""), ("tries_24h", None),
-                 ("skip_until", "0")):
+                 ("skip_until", "0"), ("unhealthy_now", None), ("unhealthy_now", 1), ("unhealthy_now", "oui")):
     v, why = pilot.decide(elt(), ctx(**{cle: val}))
     check(f"decide : clé {cle} mal formée, écarter", v == "écarter" and "contexte incomplet" in why)
 check("decide : ctx non dict, écarter", pilot.decide(elt(), None)[0] == "écarter")
@@ -469,10 +470,15 @@ def item(nom="forgejo", host="nas"):
             "auto": True, "remote_ok": True, "actions": [f"restart:{host}:{nom}"], "duration_min": 2, "notes": []}
 
 
-def monde(items, jobs=None):
-    """Remplit STATE à la main : machines fraîches, sauvegarde Appdata de 3 h, pas de parité, éléments de maintenance."""
+def monde(items, jobs=None, cts=None):
+    """Remplit STATE à la main : machines fraîches, sauvegarde Appdata de 3 h, pas de parité, éléments de maintenance. `cts` : relevé
+    des conteneurs par machine ; par défaut, chaque conteneur des éléments est relevé en marche et « unhealthy »."""
     for h in ("nas", "homelab"):
         STATE.set("live", h, {"t": H[0], "array": {"mdResyncPos": 0, "mdResyncAction": ""}} if h == "nas" else {"t": H[0]})
+        liste = (cts or {}).get(h) if cts is not None else [
+            {"name": i["id"].split(":", 2)[2], "state": "running", "health": "unhealthy"}
+            for i in items if isinstance(i, dict) and isinstance(i.get("id"), str) and i["id"].startswith(f"restart:{h}:")]
+        STATE.set("live", f"{h}_containers", liste)
     STATE.set("derived", "backups", {"chains": [{"id": "appdata", "last_time": H[0] - 3 * 3600}]})
     STATE.set("slow", "maint", {"items": items, "jobs": jobs or {}, "t": H[0]})
 
@@ -854,6 +860,30 @@ check("touch : créneau du pilote annulé et préavis retiré au passage suivant
       and pilot.public()["notices"] == [] and pilot.pending_notices() == [])
 os.remove(pilot.STOP_FILE)
 
+# I3 : l'élément est encore dans le plan, mais le relevé frais ne montre plus le conteneur « unhealthy » → jamais de dépôt
+for cas, rel in (("redevenu sain", {"nas": [{"name": "forgejo", "state": "running", "health": "healthy"}]}),
+                 ("absent du relevé", {"nas": [{"name": "autre", "state": "running", "health": "unhealthy"}]}),
+                 ("arrêté", {"nas": [{"name": "forgejo", "state": "exited", "health": "unhealthy"}]}),
+                 ("nom approché seulement", {"nas": [{"name": "forgejo-2", "state": "running", "health": "unhealthy"}]}),
+                 ("relevé illisible", {"nas": "pas une liste"}),
+                 ("relevé absent", {"nas": None})):
+    a_neuf("autonome")
+    monde([item()], cts=rel)
+    pilot.run()
+    H[0] += 60   # relevé toujours frais (< 90 s), toujours sans conteneur « unhealthy »
+    pilot.run()
+    check(f"I3 : conteneur {cas} → aucun dépôt, attendre", AG.appels == [] and lignes()[-1]["verdict"] == "attendre")
+a_neuf("autonome")
+monde([item()])
+STATE.set("live", "nas", {"t": H[0] - 600, "array": {"mdResyncPos": 0}})   # relevé périmé, même si la liste dit unhealthy
+c3 = pilot._ctx(item(), "redemarrage", "forgejo", "autonome", H[0], [], [], {})
+check("I3 : relevé périmé → unhealthy_now faux", c3["unhealthy_now"] is False)
+monde([item()])
+c3 = pilot._ctx(item(), "redemarrage", "forgejo", "autonome", H[0], [], [], {})
+check("I3 : relevé frais, conteneur en marche et unhealthy → unhealthy_now vrai", c3["unhealthy_now"] is True)
+pilot.run()
+check("I3 : conteneur toujours unhealthy → déposé", len(AG.appels) == 1)
+
 # vigilance 4 : phrase secrète changée
 a_neuf("autonome")
 monde([item()])
@@ -1130,7 +1160,7 @@ passe(2)
 check("journal : pas de nouvelle ligne, pas de nouvel appel Loki", len(lignes()) == 1 and len(APPELS_LOGS) == 1)
 check("enquête : jamais dans les messages Telegram", pilot.take_messages() == [])
 pilot._fetch_logs = _boum
-monde([item("autre")], jobs={"nas": [{"start": H[0] - 60, "end": H[0] + 600, "title": "Mover Unraid"}]})
+monde([item("autre")], jobs={"nas": [{"start": H[0] - 60, "end": H[0] + 600, "title": "Mover Unraid"}]}, cts={})
 pilot.run()
 L = lignes()
 check("journal : Loki muet, ligne écrite quand même avec « Logs indisponibles »",
