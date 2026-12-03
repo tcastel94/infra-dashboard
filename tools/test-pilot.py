@@ -307,6 +307,17 @@ check("mass_episode : événements d'un autre genre ignorés", pilot.mass_episod
 check("mass_episode : liste vide", pilot.mass_episode([], "nas", T0) is False)
 
 
+# un test par forme de titre réellement émise avec kind « container » (homelab.py, nas.py)
+FORMES = {"recréé": "Conteneur recréé : {}", "arrêté": "Conteneur arrêté : {}", "supprimé": "Conteneur supprimé : {}",
+          "nouveau": "Nouveau conteneur : {}", "changement d'état": "{} : running → exited", "redémarré": "{} a redémarré"}
+for forme, modele in FORMES.items():
+    dist = [dict(e, title=modele.format(n)) for e, n in zip(evs("abcde", T0 - 600, 60), ["web-1", "db.x", "app_2", "n4", "z5"])]
+    meme = [dict(e, title=modele.format("web-1")) for e in evs("abcde", T0 - 600, 60)]
+    check(f"mass_episode : 5 conteneurs distincts, forme « {forme} »", pilot.mass_episode(dist, "nas", T0) is True)
+    # « Nouveau conteneur : x » n'est pas gérée par l'extracteur de forecast : par prudence, un événement = un conteneur (vrai attendu)
+    check(f"mass_episode : 5 événements du même conteneur, forme « {forme} »", pilot.mass_episode(meme, "nas", T0) is (forme == "nouveau"))
+
+
 def ctx(**kw):
     c = {"now": T0, "stopped": False, "mode": "autonome", "tripped": False, "retired": False, "active_entry": False, "host_fresh": True,
          "mass": False, "job_now": None, "acted": [], "name": "forgejo", "skip_until": 0, "tries_24h": 0, "parity": "aucun",

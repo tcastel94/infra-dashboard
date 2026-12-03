@@ -25,6 +25,7 @@ import hmac
 import json
 import math
 import os
+import re
 import threading
 import time
 import uuid
@@ -329,6 +330,9 @@ def class_of(item):
     return "redemarrage"
 
 
+_NOM_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
+
+
 def _nombre(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
@@ -337,8 +341,8 @@ def mass_episode(events, host, now):
     """Vrai si au moins MASS_COUNT conteneurs distincts de cette machine ont un événement `container` dans les MASS_LOOKBACK_S dernières
     secondes, en chaîne : des événements espacés d'au plus MASS_GAP_S (5 min) forment un seul épisode (reboot, mise à jour collective).
     Pure. Prudence : un événement sans date lisible est ignoré (il ne peut pas être situé), mais un événement dont le nom de conteneur
-    ne s'extrait pas compte comme un conteneur distinct à lui seul, pour ne jamais sous-compter une panne de masse."""
-    from . import watch
+    ne s'extrait pas (vide, ou qui n'a pas la forme d'un nom de conteneur) compte comme un conteneur distinct à lui seul, pour ne jamais sous-compter une panne de masse."""
+    from . import forecast   # son extracteur gère « Conteneur recréé/arrêté/supprimé : x » ; watch._ev_name les confond
     evs = sorted((e for e in events if isinstance(e, dict) and e.get("kind") == "container" and e.get("host") == host
                   and _nombre(e.get("t")) and now - MASS_LOOKBACK_S <= e["t"] <= now), key=lambda e: e["t"])
     groupe, dernier = set(), None
@@ -346,8 +350,8 @@ def mass_episode(events, host, now):
         if dernier is not None and e["t"] - dernier > MASS_GAP_S:
             groupe = set()
         titre = e.get("title")
-        nom = watch._ev_name(titre) if isinstance(titre, str) else ""
-        groupe.add(nom or ("?", i))   # nom illisible : un conteneur distinct par événement
+        nom = forecast._ev_name(titre) if isinstance(titre, str) else ""
+        groupe.add(nom if _NOM_RX.fullmatch(nom) else ("?", i))   # nom vide ou invraisemblable (ex. « Nouveau conteneur ») : un par événement
         dernier = e["t"]
         if len(groupe) >= MASS_COUNT:
             return True
