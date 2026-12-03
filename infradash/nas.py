@@ -164,6 +164,7 @@ def slow():
            "echo @@notif; for f in /tmp/notifications/unread/*.notify; do [ -f \"$f\" ] && echo \"$(basename $f)|$(grep -E '^(timestamp|event|subject|description|importance)=' $f | tr '\\n' '|')\"; done; "
            "echo @@smb; smbstatus -S 2>/dev/null | tail -n +4; echo @@smbu; smbstatus -b 2>/dev/null | tail -n +5; "
            "echo @@cpuinfo; grep -m1 'model name' /proc/cpuinfo")
+    t_releve = time.time()   # pris AVANT la commande : l'âge annoncé de l'état des conteneurs n'est jamais sous-estimé
     out = SSHC.run(cmd, timeout=40)
     if out is None:
         return
@@ -211,6 +212,9 @@ def slow():
                 ns_seen[p[1]] = nm
                 owner[p[0]] = nm
     CTX.update({"pids": pids, "ip2name": ip2name, "containers": cont, "netns_owner": owner})
+    # Date de l'état (et de la santé) des conteneurs : le relevé rapide republie cette liste toutes les 3 s sans la relire, et la
+    # garde telle quelle si ce relevé lent échoue. Le pilote exige cette date récente avant de croire un « unhealthy ».
+    STATE.set("live", "nas_containers_t", t_releve)
     # Événements conteneurs
     states = {n: (c["state"], c.get("started")) for n, c in cont.items()}
     if _prev["containers"] is not None:

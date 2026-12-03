@@ -875,10 +875,11 @@ exemples écrits à la main.
 8. **Conteneur pas relevé « unhealthy » à l'instant** : le plan de maintenance est recalculé toutes les 2 min, il peut encore lister
    un conteneur redevenu sain. Le pilote relit donc le relevé des conteneurs de la machine et exige, par le nom exact, un
    conteneur en marche et `unhealthy` ; redevenu sain, absent, arrêté, relevé illisible ou machine non relue depuis 90 s : attendre,
-   jamais lancer. **Limite connue** : seule la lecture de la machine est datée, pas l'état de santé lui-même. Sur le NAS il est
-   relevé toutes les 60 s environ, et reste figé si ce relevé lent échoue alors que le relevé rapide passe. Un conteneur redevenu
-   sain peut donc encore être redémarré dans la minute et demie qui suit (relevé + passage de l'agenda), ou plus longtemps si le
-   relevé lent est en panne. Sur le homelab, les relevés n'ont pas de champ de santé : le pilote n'y lance jamais rien.
+   jamais lancer. L'état de santé a sa propre date, posée par le relevé lent du NAS (toutes les 60 s environ) : s'il a plus de
+   150 s, pas de date ou une date illisible (relevé lent en panne alors que le relevé rapide passe), le pilote attend aussi.
+   **Limite restante** : un conteneur redevenu sain peut encore être redémarré s'il guérit dans la fenêtre entre le dernier relevé
+   lent et le passage de l'agenda (jusqu'à 3 min environ au pire, 1 min 30 en régime normal). Sur le homelab, le relevé n'a ni
+   champ de santé ni date : le pilote n'y lance jamais rien.
 9. **Panne de masse** : si 5 conteneurs distincts ou plus de la machine ont un événement dans les 30 dernières minutes (des événements
    espacés d'au plus 5 min forment un seul épisode : reboot, mise à jour collective), attendre. Le pilote ne redémarre pas
    isolément quelque chose qui tombe avec tout le reste. Un événement dont le nom est illisible compte pour un conteneur à lui seul.
@@ -1016,8 +1017,12 @@ et la phrase secrète : jamais une commande, un conteneur ou une heure.
 - **Pas de mover** (Unraid), pas de mises à jour (`apt`, images), pas de redémarrage de machine : seul `docker restart` est concerné.
 - **Aucune base de données** : un conteneur dont le titre, l'image ou la commande évoque une base (même test que `remote_ok` de
   `maint.py`) n'est jamais traité par le pilote (reste une action à valider à la main). La liste des noms reconnus est celle de
-  `maint._DB_RX` (postgres, mysql, mariadb, mongo, redis, timescale, influx) : une base sous un autre nom d'image (valkey, mssql,
-  pgvecto-rs…) n'est pas reconnue, à vérifier avant de signer un mandat autonome.
+  `maint._DB_RX`, volontairement large : postgres, pgvector/pgvecto-rs, mysql, mariadb, percona, mongo, redis, valkey, keydb,
+  dragonfly, mssql/sqlserver, timescale, influx, couchdb, cockroach, clickhouse, cassandra, scylla, neo4j, arango, elasticsearch,
+  opensearch, meilisearch, qdrant, etcd, victoria(metrics), prometheus, et tout nom portant le mot isolé `db` ou `database`
+  (`immich-db`, `nextcloud_db`). Un faux positif ne coûte qu'une validation à la main. Une base sous un nom qui n'évoque rien de
+  tout cela reste invisible : relire la liste des conteneurs du NAS avant de signer un mandat autonome. Ce même motif sert au
+  plan de maintenance : les projets ainsi reconnus ne sont plus validables à distance et passent dans le lot « bases ».
 - **Pas de conteneur arrêté** : seulement un conteneur en marche mais `unhealthy`. Un conteneur arrêté, `exited` ou supprimé n'est pas relancé.
 - **Pas de clawhost**, pas de projet retiré (NEXUS, n8n).
 - **Pas de boucle de redémarrages** : un conteneur qui redémarre en boucle est enquêté, jamais redémarré de plus.

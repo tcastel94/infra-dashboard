@@ -511,15 +511,20 @@ def item(nom="forgejo", host="nas"):
             "auto": True, "remote_ok": True, "actions": [f"restart:{host}:{nom}"], "duration_min": 2, "notes": []}
 
 
-def monde(items, jobs=None, cts=None):
+_DEFAUT = object()
+
+
+def monde(items, jobs=None, cts=None, cts_t=_DEFAUT):
     """Remplit STATE à la main : machines fraîches, sauvegarde Appdata de 3 h, pas de parité, éléments de maintenance. `cts` : relevé
-    des conteneurs par machine ; par défaut, chaque conteneur des éléments est relevé en marche et « unhealthy »."""
+    des conteneurs par machine ; par défaut, chaque conteneur des éléments est relevé en marche et « unhealthy ». `cts_t` : heure du
+    relevé de santé (par défaut : à l'instant)."""
     for h in ("nas", "homelab"):
         STATE.set("live", h, {"t": H[0], "array": {"mdResyncPos": 0, "mdResyncAction": ""}} if h == "nas" else {"t": H[0]})
         liste = (cts or {}).get(h) if cts is not None else [
             {"name": i["id"].split(":", 2)[2], "state": "running", "health": "unhealthy"}
             for i in items if isinstance(i, dict) and isinstance(i.get("id"), str) and i["id"].startswith(f"restart:{h}:")]
         STATE.set("live", f"{h}_containers", liste)
+        STATE.set("live", f"{h}_containers_t", H[0] if cts_t is _DEFAUT else cts_t)
     STATE.set("derived", "backups", {"chains": [{"id": "appdata", "last_time": H[0] - 3 * 3600}]})
     STATE.set("slow", "maint", {"items": items, "jobs": jobs or {}, "t": H[0]})
 
@@ -945,6 +950,20 @@ check("I3 : relevé périmé → unhealthy_now faux", c3["unhealthy_now"] is Fal
 monde([item()])
 c3 = pilot._ctx(item(), "redemarrage", "forgejo", "autonome", H[0], [], [], {})
 check("I3 : relevé frais, conteneur en marche et unhealthy → unhealthy_now vrai", c3["unhealthy_now"] is True)
+# Le relevé de santé a sa propre date : la machine peut être relue à l'instant alors que la santé des conteneurs est figée
+for cas, tt in (("de 10 min (relevé lent en panne)", lambda: H[0] - 600), ("sans date", lambda: None), ("à date illisible", lambda: "hier"),
+                ("à date booléenne", lambda: True), ("daté du futur", lambda: H[0] + 3600), ("à date infinie", lambda: float("inf")),
+                ("à date NaN", lambda: float("nan")), ("juste à la limite", lambda: H[0] - pilot.HEALTH_FRESH_S)):
+    a_neuf("autonome")
+    monde([item()], cts_t=tt())
+    c3 = pilot._ctx(item(), "redemarrage", "forgejo", "autonome", H[0], [], [], {})
+    check(f"santé : relevé {cas} → unhealthy_now faux, machine fraîche", c3["unhealthy_now"] is False and c3["host_fresh"] is True)
+    pilot.run()
+    check(f"santé : relevé {cas} → aucun dépôt, attendre", AG.appels == [] and lignes()[-1]["verdict"] == "attendre")
+a_neuf("autonome")
+monde([item()], cts_t=H[0] - pilot.HEALTH_FRESH_S + 1)
+c3 = pilot._ctx(item(), "redemarrage", "forgejo", "autonome", H[0], [], [], {})
+check("santé : relevé juste sous la limite → unhealthy_now vrai", c3["unhealthy_now"] is True)
 pilot.run()
 check("I3 : conteneur toujours unhealthy → déposé", len(AG.appels) == 1)
 

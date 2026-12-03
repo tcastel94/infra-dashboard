@@ -67,6 +67,8 @@ MASS_COUNT = 5                # conteneurs touchés en un même épisode = panne
 MASS_GAP_S = 300
 MASS_LOOKBACK_S = 1800
 FRESH_S = 90                  # un relevé plus vieux que ça ne prouve rien
+HEALTH_FRESH_S = 150          # âge maximal de l'état de santé des conteneurs (relevé lent, ~60 s + jusqu'à 40 s de commande) :
+                              # un cycle lent est toléré, un cycle manqué fait attendre
 BACKUP_MAX_H = 26             # la sauvegarde de la nuit doit dater de moins de 26 h
 ENQUETE_GAP_S = 21600         # enquête automatique : au plus une toutes les 6 h
 ENQUETE_LINES = 8             # lignes de journal gardées par l'enquête
@@ -792,8 +794,13 @@ def _ctx(item, classe, name, mode, now, entries, events, jobs, deposited=()):
     cts = STATE.get("live", f"{host}_containers")
     # I3 : la panne doit se voir dans le relevé des conteneurs de cette machine, par nom exact (pas seulement dans le plan,
     # recalculé toutes les 2 min) ; machine non relue, relevé absent ou illisible → faux, donc « attendre ».
-    # Limite connue : `fresh` date la lecture de la machine, pas le champ `health` (relevé lent du NAS, ~60 s, figé s'il échoue).
-    unhealthy_now = fresh and bool(name) and isinstance(cts, list) and any(
+    # `fresh` date la lecture de la machine, pas la santé des conteneurs : celle-ci a sa propre date (`<machine>_containers_t`,
+    # posée par le relevé lent). Absente, illisible, dans le futur ou trop vieille → faux. Une machine dont le collecteur ne
+    # pose pas cette date (le homelab, qui n'a pas non plus de champ de santé) n'est donc jamais éligible.
+    t_cts = STATE.get("live", f"{host}_containers_t")
+    t_cts = t_cts if isinstance(t_cts, (int, float)) and not isinstance(t_cts, bool) and math.isfinite(t_cts) else None
+    health_fresh = t_cts is not None and 0 <= now - t_cts < HEALTH_FRESH_S
+    unhealthy_now = fresh and health_fresh and bool(name) and isinstance(cts, list) and any(
         isinstance(c, dict) and c.get("name") == name and c.get("state") == "running" and c.get("health") == "unhealthy" for c in cts)
     st = _P["items"].get(item_id) or {}
     with _mx:
