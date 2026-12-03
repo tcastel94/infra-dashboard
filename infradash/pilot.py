@@ -16,12 +16,15 @@ Garde-fous :
    renouvellement seulement sans disjonction depuis 30 jours ; réarmement après disjonction pas avant 24 h, et en `préavis`.
 4. Le journal d'audit ne compte comme « réussite manuelle » que les exécutions réussies, sur 90 jours, dont toutes les étapes sont
    du genre de la classe et dont l'origine n'est pas le pilote. Une ligne illisible est ignorée.
-5. Révoquer un mandat ne demande pas la phrase secrète : ça ne peut rien casser. Un fichier d'arrêt d'urgence existant suspend le pilote.
+5. Révoquer un mandat ne demande pas la phrase secrète : ça ne peut rien casser. L'arrêt d'urgence suspend le pilote : posé par stop()
+   (en mémoire jusqu'au resume, même si le fichier n'a pas pu être écrit), ou fichier existant ou illisible.
 6. Boucle (`run`, 60 s) : le pilote ne dépose un créneau que par `agenda.approve(via="pilote")`, qui revérifie le mandat ; jamais en
    ombre, en instance de test, sous arrêt d'urgence, classe disjonctée ou mandat invalide. En préavis, le dépôt attend 15 min après
    l'envoi réel de l'annonce, et un préavis repris plus de 45 min après son échéance est abandonné. Un créneau du pilote qui finit en
-   échec ou « à confirmer » après lancement fait disjoncter la classe (ombre, mandat effacé). Chaque alerte part une seule fois,
-   y compris après un redémarrage du dashboard ; un message Telegram ne contient ni adresse IP, ni commande, ni ligne de log.
+   échec ou « à confirmer » après lancement fait disjoncter la classe (ombre, mandat effacé). Chaque alerte est décidée une seule
+   fois, y compris après un redémarrage du dashboard, et attend dans pilot.json que Telegram l'accepte ; un message Telegram ne
+   contient ni adresse IP, ni commande, ni ligne de log. Le pilote ne décide « lancer » que si le relevé frais montre encore le
+   conteneur en marche et « unhealthy ». Le journal dit des décisions ; ce qui a été lancé se lit dans l'agenda (public()["runs"]).
 7. Enquête (`pilot_enquete.py`, § 5.6) : chaque nouvelle ligne de journal d'une classe connue reçoit un relevé du conteneur, ses lignes d'erreur
    Loki expurgées et le contexte de la décision ; chaque boucle de redémarrages du NAS reçoit une enquête seule (une par conteneur et par 6 h,
    30 gardées), sans décision ni dépôt. Lecture seule, aucune commande sur une machine, jamais dans un message Telegram.

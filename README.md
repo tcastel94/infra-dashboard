@@ -821,7 +821,7 @@ au journal (« aurait lancé »), sans toucher à aucune machine.
 
 | Classe | Action | Machines | Exclus |
 |---|---|---|---|
-| `redemarrage` | `docker restart` d'un conteneur `unhealthy` | NAS, homelab | bases de données (titre ou image), projets retirés, clawhost |
+| `redemarrage` | `docker restart` d'un conteneur `unhealthy` | NAS, homelab | bases de données (titre, image ou commande : l'élément doit être marqué `remote_ok` par `maint.py`, même test), projets retirés, clawhost |
 
 Ajouter une classe à `pilot.CLASSES` demande l'accord explicite de l'utilisateur (règle de `CLAUDE.md`).
 
@@ -865,26 +865,33 @@ exemples écrits à la main.
 
 1. **Arrêt d'urgence actif** : écarté (voir plus bas).
 2. **Disjoncteur déclenché** : écarté (voir plus bas).
-3. **Action non automatique** ou **conteneur retiré** : écarté.
+3. **Action non automatique**, **hors de la classe** (base de données reconnue au titre, à l'image ou à la commande : élément non
+   `remote_ok`) ou **conteneur retiré** : écarté. L'élément publié par `maint.py` ne porte pas l'image : c'est `remote_ok`, calculé
+   avec elle, qui écarte une base sous un nom neutre (par exemple un conteneur `nextcloud-cache` d'image `redis:7`).
 4. **Un créneau est déjà planifié ou en cours** pour cet élément : écarté.
 5. **Opposition ou report en cours** : attendre. Une opposition tient 24 h.
 6. **3 essais en 24 h sans lancement** : écarté, avec une alerte unique ; nouvel essai sur le même conteneur au plus toutes les heures.
 7. **Relevé de la machine de plus de 90 s** (ou machine injoignable) : attendre, état « à confirmer ».
-8. **Panne de masse** : si 5 conteneurs distincts ou plus de la machine ont un événement dans les 30 dernières minutes (des événements
+8. **Conteneur pas relevé « unhealthy » à l'instant** : le plan de maintenance est recalculé toutes les 2 min, il peut encore lister
+   un conteneur redevenu sain. Le pilote relit donc le relevé frais des conteneurs de la machine et exige, par le nom exact, un
+   conteneur en marche et `unhealthy` ; redevenu sain, absent, arrêté, relevé illisible ou périmé : attendre, jamais lancer.
+9. **Panne de masse** : si 5 conteneurs distincts ou plus de la machine ont un événement dans les 30 dernières minutes (des événements
    espacés d'au plus 5 min forment un seul épisode : reboot, mise à jour collective), attendre. Le pilote ne redémarre pas
    isolément quelque chose qui tombe avec tout le reste. Un événement dont le nom est illisible compte pour un conteneur à lui seul.
-9. **Tâche planifiée en cours** sur la machine, marges comprises (sauvegarde, parité, mise à jour automatique) : attendre.
-10. **Déjà redémarré il y a moins de 24 h** et de nouveau en panne : écarté, une alerte, et le pilote n'y touche plus.
-11. **Budget : 2 redémarrages par 24 h et par machine** : écarté. Le budget compte aussi les créneaux du pilote encore actifs et les
+10. **Tâche planifiée en cours** sur la machine, marges comprises (sauvegarde, parité, mise à jour automatique) : attendre.
+11. **Déjà redémarré il y a moins de 24 h** et de nouveau en panne : écarté, une alerte, et le pilote n'y touche plus.
+12. **Budget : 2 redémarrages par 24 h et par machine** : écarté. Le budget compte aussi les créneaux du pilote encore actifs et les
     dépôts du même passage : trois pannes simultanées ne font pas trois dépôts.
-12. **Sur le NAS seulement** : parité absente (ni contrôle en cours, ni en pause, ni illisible) et sauvegarde Appdata de moins de
+13. **Sur le NAS seulement** : parité absente (ni contrôle en cours, ni en pause, ni illisible) et sauvegarde Appdata de moins de
     26 h, sinon attendre.
-13. **Dans le doute, rien** : contexte absent ou mal formé, machine inconnue, entrée illisible dans la mémoire des redémarrages
+14. **Dans le doute, rien** : contexte absent ou mal formé, machine inconnue, entrée illisible dans la mémoire des redémarrages
     (comptée comme récente) : jamais « lancer ». L'état de `data/pilot.json` absent, vide ou corrompu donne `ombre` partout.
 
 À l'heure dite, l'agenda refait **ses propres contrôles** (les mêmes que pour un créneau validé à la main : sauvegarde, parité,
 GPU, visionnage, une seule exécution à la fois) et relit le mandat et l'arrêt d'urgence juste avant de lancer. Mandat révoqué,
-expiré ou remplacé, arrêt posé entre-temps : créneau « périmé », rien n'est lancé. Le pilote n'est jamais « forcé » : le contrôle
+expiré ou remplacé : créneau « périmé » ; arrêt d'urgence posé entre-temps : créneau « annulé » (« périmé » seulement si l'arrêt
+n'a pas pu être relu). Dans les deux cas, rien n'est lancé. Le pilote relit l'heure au moment du dépôt (une enquête Loki lente ne
+fait pas refuser le créneau), et l'agenda refuse lui-même tout dépôt du pilote sur une instance de test. Le pilote n'est jamais « forcé » : le contrôle
 d'activité (visionnage, GPU) ne se contourne pas.
 
 ### Disjoncteur
@@ -898,7 +905,7 @@ phrase secrète, **pas avant 24 h**, uniquement en préavis. Déclenchent la dis
   pas que le redémarrage a échoué, il demande de vérifier dans l'app (le code est plus strict que la conception initiale sur ce point) ;
 - un créneau du pilote lancé **il y a moins de 24 h** sous un mandat qu'on ne sait pas rattacher au mandat courant (mandat absent,
   re-signé pendant l'exécution), dès que la classe n'est plus en `ombre` ;
-- une panne de masse n'est pas une disjonction : elle suspend seulement les décisions (garde-fou 8).
+- une panne de masse n'est pas une disjonction : elle suspend seulement les décisions (garde-fou 9).
 
 Un créneau « reporté », « périmé » ou en échec **sans lancement** ne fait pas disjoncter : il compte comme un essai (garde-fou 6).
 Un redémarrage lancé puis « fait » est mémorisé 24 h pour la règle anti-acharnement et le budget.
@@ -911,29 +918,45 @@ Trois façons, sans phrase secrète (arrêter ne peut rien casser) ; **lever l'a
 |---|---|
 | Bouton | Machines & conteneurs → Planning & crons → carte « Pilote » → « Arrêter le pilote » |
 | Telegram | `/stop` |
-| Fichier, en ligne de commande | `touch ~/.config/infradash/pilot.stop` |
+| Fichier, en ligne de commande | `touch ~/.config/infradash/pilot.stop` (pris en compte au passage suivant de la boucle, 60 s au plus) |
 
-L'arrêt crée le fichier `~/.config/infradash/pilot.stop` (chemin modifiable par `INFRADASH_PILOT_STOP_FILE`, droits 600), retire les
-préavis en cours et annule les créneaux du pilote encore « planifié ». Tant que le fichier existe, le pilote ne décide ni ne
-dépose plus, et l'agenda refuse tout créneau du pilote (même déjà déposé : « périmé »). Si le fichier ne peut pas être créé, les
-créneaux sont quand même annulés mais la réponse dit que **le pilote n'est pas suspendu** : à ne pas ignorer. Pour lever : bouton
-« Relancer » de la carte (avec la phrase secrète), ou supprimer le fichier à la main (`rm ~/.config/infradash/pilot.stop`) si l'app
-est inaccessible. Un arrêt déjà posé n'empêche pas de signer un mandat, mais le pilote reste suspendu.
+L'arrêt par le bouton ou `/stop` suspend le pilote **en mémoire, tout de suite**, crée le fichier `~/.config/infradash/pilot.stop`
+(chemin modifiable par `INFRADASH_PILOT_STOP_FILE`, droits 600), retire les préavis en cours et annule les créneaux du pilote encore
+« planifié ». L'arrêt posé par `touch` a les mêmes effets au passage suivant de la boucle. Tant que l'arrêt tient, le pilote ne
+décide ni ne dépose plus, et l'agenda refuse tout créneau du pilote (même déjà déposé : « annulé »). Un fichier d'arrêt qui ne
+peut pas être lu (dossier illisible) vaut arrêt : seule son absence vaut « pas d'arrêt ».
+
+Si le fichier ne peut pas être créé (disque plein, `~/.config` en lecture seule), le pilote est **quand même arrêté pour cette
+exécution du serveur** et les créneaux sont annulés, mais l'arrêt n'est pas enregistré : **un redémarrage du serveur le lèverait**.
+La réponse le dit (app et Telegram, texte fixe, sans chemin ni détail d'erreur) et demande de retirer aussi le mandat par
+« Repasser en ombre », qui, lui, est écrit dans `data/pilot.json`.
+
+Pour lever : bouton « Relancer » de la carte (avec la phrase secrète), qui supprime le fichier et l'arrêt en mémoire. Si l'app est
+inaccessible : supprimer le fichier à la main (`rm ~/.config/infradash/pilot.stop`) ; un arrêt posé par le bouton ou `/stop` tient
+alors en mémoire jusqu'au « Relancer » ou au prochain redémarrage du serveur. Un arrêt déjà posé n'empêche pas de signer un mandat,
+mais le pilote reste suspendu.
 
 ### Telegram
 
 - **Préavis** : « le pilote lancera cette action à HH:MM, sauf opposition », bouton « S'opposer ». Une opposition après le dépôt
   est trop tard (le créneau est alors annulable dans l'app). Un préavis dont l'échéance est dépassée de plus de 45 min (dashboard
-  arrêté) est abandonné et la décision repart de zéro. Un préavis dont l'élément a disparu (conteneur redevenu sain) est retiré.
-- **Alertes**, envoyées une seule fois, même après un redémarrage du dashboard : abandon après 3 essais, disjonction, mandat
-  devenu invalide, conteneur de nouveau en panne après une action du pilote.
+  arrêté) est abandonné et la décision repart de zéro. Un préavis dont l'élément a disparu (conteneur redevenu sain) est retiré ;
+  si l'élément revient, c'est un nouveau préavis, et le bouton de l'ancien message répond « introuvable ».
+- **Alertes** : abandon après 3 essais, disjonction, mandat devenu invalide, conteneur de nouveau en panne après une action du
+  pilote. Chacune est décidée une seule fois, même après un redémarrage du dashboard. Elle attend dans une file gardée dans
+  `data/pilot.json` et n'en sort qu'une fois acceptée par Telegram : une erreur d'envoi ou un redémarrage ne la perd pas, elle
+  repart au passage suivant (20 s). File bornée aux 20 plus récentes, une alerte jamais acceptée est oubliée après 7 jours
+  (l'événement reste dans l'app). Si `pilot.json` ne peut pas être écrit juste après un envoi, l'alerte peut repartir une fois
+  après un redémarrage.
 - **Commandes** : `/stop` (arrêt d'urgence), `/pilote` (état des classes). Aucune commande ne signe un mandat ni ne lève l'arrêt.
 - Aucun message ne contient d'adresse IP, de commande ni de ligne de log.
 
 ### Enquête automatique (`pilot_enquete.py`)
 
 Chaque nouvelle décision (un changement de verdict ou de raison, pas une ligne par minute) reçoit un relevé du conteneur (état,
-santé, nombre de redémarrages, image), ses 8 dernières lignes d'erreur Loki expurgées, et le contexte de la décision. En plus,
+santé, nombre de redémarrages, image), les 8 premiers messages d'erreur distincts relevés par Loki sur 24 h (requête fixe
+`erreurs` du catalogue des logs : messages regroupés avec leur fréquence, pas les dernières lignes brutes), expurgés, et le contexte
+de la décision. Quand Loki ne trouve rien, la ligne qu'il rend pour le dire est gardée telle quelle. En plus,
 **chaque boucle de redémarrages du NAS** reçoit une enquête seule (au plus une par conteneur et par 6 h, 30 gardées) : le pilote
 ne la traite jamais, il n'y a ni décision, ni dépôt, ni message. Lecture seule : aucune commande n'est lancée sur une machine.
 Les lignes de log ne vont jamais dans Telegram.
@@ -942,9 +965,16 @@ Les lignes de log ne vont jamais dans Telegram.
 
 - **Machines & conteneurs → Planning & crons → carte « Pilote »** : mode signé et mode effectif par classe, expiration du mandat,
   redémarrages sur 24 h par machine, réussites manuelles, boutons de signature (grisés avec la liste de ce qui manque), « Repasser
-  en ombre », dernières décisions (dépliables : relevé, contexte, lignes de log), enquêtes de boucle, « Arrêter le pilote ».
-- **Accueil** : une ligne du pilote quand il a agi ou aurait agi.
-- **Rapport du matin** : les actions lancées, les « aurait lancé » d'ombre et les enquêtes de la nuit.
+  en ombre », **actions du pilote** (ses créneaux relus dans l'agenda, avec leur état réel : planifié, en cours, fait, échec après
+  lancement, à confirmer, ou « non lancé » quand il a été annulé, reporté, périmé ou a échoué avant lancement), dernières décisions
+  (dépliables : relevé, contexte, lignes de log), enquêtes de boucle, « Arrêter le pilote ». Une décision du journal porte
+  « décidé » (ou « aurait lancé » en ombre), jamais « lancé » : ce qui a été exécuté se lit dans les actions. Si une lecture de
+  l'état échoue, la carte le dit au-dessus de la dernière lecture réussie ; une phrase secrète en cours de saisie n'empêche plus le
+  rafraîchissement.
+- **Accueil** : une ligne du pilote quand il est arrêté, ou quand au moins un de ses créneaux a réellement été lancé
+  (`result.launched`) ou est « à confirmer » dans les dernières 24 h ; rien pour les seules décisions ni pour l'ombre.
+- **Rapport du matin** : les décisions de lancer (« a décidé de lancer », « après préavis » en préavis), les « aurait lancé »
+  d'ombre, l'état réel de chaque créneau du pilote (fait, échec après lancement, à confirmer, non lancée) et les enquêtes de la nuit.
 - **Journal d'audit** (`data/remedy-audit.jsonl`) : l'origine d'une exécution du pilote est « pilote, mandat <identifiant> ».
 
 Fichiers, jamais versionnés : `data/pilot.json` (état par classe, mandats scellés, mémoire de la boucle ; droits 600, écriture
@@ -954,7 +984,7 @@ atomique) et `data/pilot.jsonl` (journal des décisions ; droits 600, tronqué �
 
 | Route | Effet | Phrase secrète |
 |---|---|---|
-| `GET /api/pilot` | état public : classes, conditions de signature, décisions, enquêtes, préavis | non |
+| `GET /api/pilot` | état public : classes, conditions de signature, décisions, créneaux du pilote (`runs`, `null` si l'agenda est illisible), enquêtes, préavis | non |
 | `POST /api/pilot/mandate` | signe un mandat (classe, mode) | oui |
 | `POST /api/pilot/revoke` | retour en ombre | non |
 | `POST /api/pilot/stop` | arrêt d'urgence | non |
@@ -980,8 +1010,10 @@ et la phrase secrète : jamais une commande, un conteneur ou une heure.
 ### Ce que le projet 1 ne fait pas
 
 - **Pas de mover** (Unraid), pas de mises à jour (`apt`, images), pas de redémarrage de machine : seul `docker restart` est concerné.
-- **Aucune base de données** : un conteneur dont le titre ou l'image évoque une base n'est jamais traité par le pilote (reste une
-  action à valider à la main).
+- **Aucune base de données** : un conteneur dont le titre, l'image ou la commande évoque une base (même test que `remote_ok` de
+  `maint.py`) n'est jamais traité par le pilote (reste une action à valider à la main). La liste des noms reconnus est celle de
+  `maint._DB_RX` (postgres, mysql, mariadb, mongo, redis, timescale, influx) : une base sous un autre nom d'image (valkey, mssql,
+  pgvecto-rs…) n'est pas reconnue, à vérifier avant de signer un mandat autonome.
 - **Pas de conteneur arrêté** : seulement un conteneur en marche mais `unhealthy`. Un conteneur arrêté, `exited` ou supprimé n'est pas relancé.
 - **Pas de clawhost**, pas de projet retiré (NEXUS, n8n).
 - **Pas de boucle de redémarrages** : un conteneur qui redémarre en boucle est enquêté, jamais redémarré de plus.
@@ -1018,9 +1050,25 @@ grep -i 'pilote' ~/infra-dashboard/logs/infradash.log | tail -20
 ```
 
 Test de l'arrêt d'urgence, sans risque en ombre : `touch ~/.config/infradash/pilot.stop`, vérifier `"stopped": true` dans `/api/pilot`,
-puis lever l'arrêt depuis l'app (phrase secrète) ou `rm ~/.config/infradash/pilot.stop`.
+puis lever l'arrêt depuis l'app (phrase secrète) ou `rm ~/.config/infradash/pilot.stop` (un arrêt posé par le bouton ou `/stop`
+tient en mémoire jusqu'au « Relancer » ou au redémarrage du serveur).
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/pilot | python3 -c 'import json,sys; p=json.load(sys.stdin); print(p["stopped"], p["runs"])'
+```
+
+Attendu : `runs` est une liste (vide tant que le pilote n'a rien déposé), jamais `null` quand l'agenda se lit.
 
 Tests sans réseau : `python3 -I tools/test-pilot.py` (aucune machine contactée ; l'agenda, Loki et Telegram y sont remplacés par des témoins).
+
+### Corrections après la relecture finale (2026-12-03)
+
+- Une base de données reconnue à sa seule image (nom de conteneur neutre) n'entre plus dans la classe : `remote_ok` est exigé.
+- Le pilote relit la panne dans le relevé frais des conteneurs avant de décider (garde-fou 8).
+- L'arrêt d'urgence ne s'ouvre plus tout seul si le fichier ne peut pas être écrit (arrêt en mémoire, réponse honnête).
+- « Décidé » et « lancé » ne se confondent plus : carte, accueil et rapport du matin lisent l'état réel dans l'agenda.
+- Les alertes Telegram du pilote ne se perdent plus sur une erreur d'envoi.
+- Les tests n'écrivent plus rien dans `data/`.
 
 ### Retour arrière
 
