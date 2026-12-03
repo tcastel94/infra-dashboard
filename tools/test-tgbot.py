@@ -242,9 +242,12 @@ class FauxPilote:
         self.appels.append(("oppose", tok))
         return {"ok": True, "title": "x"} if self.oppose_ok else {"ok": False, "error": "Préavis introuvable : déjà déposé, retiré ou expiré."}
 
-    def take_messages(self):
-        out, self.msgs = self.msgs, []
-        return out
+    def pending_messages(self):
+        return [{"id": f"{i:012x}", "text": t} for i, t in enumerate(self.msgs)]
+
+    def message_sent(self, mid):
+        self.appels.append(("message_sent", mid))
+        self.msgs = [t for i, t in enumerate(self.msgs) if f"{i:012x}" != mid]
 
     def stop(self, origin):
         self.appels.append(("stop", origin))
@@ -297,17 +300,34 @@ tgbot.notify()
 env = [p for m, p in CALLS if m == "sendMessage" and "Disjoncteur" in p["text"]]
 check("alerte du pilote : relayée, sans adresse IP ni secret, HTML échappé", len(env) == 1 and "192.168" not in env[0]["text"] and "abcdef12345" not in env[0]["text"]
       and "<vite>" not in env[0]["text"])
+check("alerte du pilote : retirée de la file seulement après l'envoi accepté", PI.msgs == [] and ("message_sent", "000000000000") in PI.appels)
 CALLS.clear()
 tgbot.notify()
 check("alerte du pilote : une seule fois (file vidée)", [m for m, p in CALLS] == [])
-PI.msgs = ["perdu"]
+# M5 : une alerte (disjonction…) n'est plus perdue sur une erreur Telegram : elle reste en file et part au passage suivant, une fois
+PI.msgs, PI.appels = ["Pilote : disjonction"], []
 tgbot._api = api_en_panne
 try:
     tgbot.notify()
 except RuntimeError:
     pass
 tgbot._api = fake_api
-check("alerte du pilote : envoi refusé → texte perdu, jamais remis en file", PI.msgs == [] and PI.take_messages() == [])
+check("alerte du pilote : envoi refusé → gardée en file, rien marqué envoyé", PI.msgs == ["Pilote : disjonction"] and PI.appels == [])
+CALLS.clear()
+tgbot.notify()
+tgbot.notify()
+check("alerte du pilote : renvoyée au passage suivant, une seule fois", PI.msgs == []
+      and len([p for m, p in CALLS if m == "sendMessage" and "disjonction" in p["text"]]) == 1)
+_pm = PI.pending_messages
+PI.pending_messages = lambda: (_ for _ in ()).throw(RuntimeError("pilote illisible"))
+CALLS.clear()
+try:
+    tgbot.notify()
+    leve = False
+except Exception:  # noqa
+    leve = True
+PI.pending_messages = _pm
+check("pilote illisible : notify ne lève pas, le reste des envois continue", not leve)
 
 PI.appels = []
 check("bouton x d'un inconnu : ignoré, pilote non appelé", press("x:0a1b2c3d:0", user=666) == ["answerCallbackQuery"] and PI.appels == [])

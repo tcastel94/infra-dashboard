@@ -1105,6 +1105,40 @@ pilot._load()
 check("pilot.json mal formé : tout le mal formé est écarté", pilot._P["items"] == {} and pilot._P["acted"] == [] and pilot._P["seen"] == {}
       and pilot._P["notices"] == {} and pilot._P["alerts"] == {} and pilot._P["last"] == {})
 
+# M5, M11 : file des alertes Telegram gardée dans pilot.json, retirée seulement une fois l'envoi accepté, bornée
+a_neuf("autonome")
+pilot._say("Pilote : alerte de test sur 10.0.0.7")
+pilot._persist()
+PM = pilot.pending_messages()
+check("file : une alerte en attente, adresse retirée", len(PM) == 1 and set(PM[0]) == {"id", "text"} and "10.0.0.7" not in PM[0]["text"])
+recharger()
+check("file : l'alerte survit à un redémarrage du dashboard", [m["text"] for m in pilot.pending_messages()] == [PM[0]["text"]])
+check("file : pilot.json toujours en mode 600", stat.S_IMODE(os.stat(pilot.FILE).st_mode) == 0o600)
+check("file : rien n'est retiré par la simple lecture", len(pilot.pending_messages()) == 1)
+pilot.message_sent("000000000000")
+check("file : identifiant inconnu, rien retiré", len(pilot.pending_messages()) == 1)
+pilot.message_sent(PM[0]["id"])
+check("file : retirée une fois l'envoi accepté", pilot.pending_messages() == [])
+recharger()
+check("file : le retrait est écrit dans pilot.json (pas de renvoi après redémarrage)", pilot.pending_messages() == [])
+for i in range(pilot.MSGS_MAX + 5):
+    pilot._say(f"alerte {i}")
+check("file : bornée (M11), les plus récentes gardées", len(pilot.pending_messages()) == pilot.MSGS_MAX
+      and pilot.pending_messages()[-1]["text"] == f"alerte {pilot.MSGS_MAX + 4}")
+os.environ["INFRADASH_STAGING"] = "1"
+check("file : instance de test, rien à envoyer", pilot.pending_messages() == [])
+os.environ.pop("INFRADASH_STAGING")
+pilot.take_messages()
+with open(pilot.FILE) as f:
+    d = json.load(f)
+d["msgs"] = [{"id": "zz", "text": "x", "t": 1.0}, "pas un dict", {"id": "0123456789ab", "text": 5, "t": 1.0},
+             {"id": "0123456789ab", "text": "bonne", "t": H[0]}]
+with open(pilot.FILE, "w") as f:
+    json.dump(d, f)
+recharger()
+check("file : entrées mal formées de pilot.json écartées", [m["text"] for m in pilot.pending_messages()] == ["bonne"])
+pilot.take_messages()
+
 # messages : ni adresse IP, ni commande, ni ligne de log
 a_neuf("autonome")
 monde([item()])

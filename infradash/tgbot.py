@@ -456,8 +456,8 @@ def _pilot_silent(e):
 
 
 def _notify_pilot():
-    """Préavis à envoyer et alertes du pilote. `notice_sent` seulement si Telegram a accepté le message (sinon renvoi au prochain
-    passage, et rien n'est déposé entre-temps). Une alerte prise dans la file est perdue si l'envoi échoue : pas de doublon."""
+    """Préavis à envoyer et alertes du pilote. `notice_sent` / `message_sent` seulement si Telegram a accepté le message : sinon renvoi
+    au prochain passage (rien n'est déposé entre-temps pour un préavis ; une alerte reste dans la file gardée par le pilote)."""
     for n in pilot.pending_notices():
         try:
             text, kb = notice_text(n)
@@ -465,11 +465,12 @@ def _notify_pilot():
         except RuntimeError:
             continue
         pilot.notice_sent(n["item_id"], time.time())
-    for m in pilot.take_messages():
+    for m in pilot.pending_messages():
         try:
-            _send(html.escape(clean(m)))
+            _send(html.escape(clean(m["text"])))
         except RuntimeError:
-            pass
+            continue
+        pilot.message_sent(m["id"])
 
 
 def notify():
@@ -479,7 +480,10 @@ def notify():
         return
     _load()
     now = time.time()
-    _notify_pilot()
+    try:
+        _notify_pilot()
+    except Exception:  # noqa — un pilote illisible n'empêche pas les comptes rendus des créneaux
+        pass
     entries = agenda.public()["entries"]
     with _mx:
         first = _S["seen"] is None

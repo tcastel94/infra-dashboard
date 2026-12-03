@@ -86,9 +86,11 @@ _mx = threading.RLock()
 #   alerts   {clé: t}                                       alertes déjà envoyées (récidive, abandon, mandat invalide)
 #   last     {item_id: [verdict, raison]}                   dernière décision journalisée par élément
 #   enquetes [{"t", "host", "name", "state", "health", "restarts", "image", "since", "logs", "contexte"}]   enquêtes de boucle, 30 dernières
-_LOOP = ("items", "acted", "seen", "notices", "alerts", "last", "enquetes")
-_P = {"loaded": False, "classes": {}, "disagree": {}, **{k: ([] if k in ("acted", "enquetes") else {}) for k in _LOOP}}
-_MSGS = []                    # textes pour Telegram, vidés par take_messages (jamais en instance de test)
+#   msgs     [{"id", "t", "text"}]                          alertes pour Telegram, retirées seulement une fois l'envoi accepté
+_LOOP = ("items", "acted", "seen", "notices", "alerts", "last", "enquetes", "msgs")
+_P = {"loaded": False, "classes": {}, "disagree": {}, **{k: ([] if k in ("acted", "enquetes", "msgs") else {}) for k in _LOOP}}
+MSGS_MAX = 20                 # alertes en attente gardées au plus (bot absent ou Telegram muet) : les plus récentes
+MSGS_KEEP_S = 7 * 86400       # une alerte jamais acceptée par Telegram est oubliée après 7 jours (l'événement de l'app reste)
 _FLAGS = {"save_warned": False, "item_error": set(), "loki_muet": False}
 _fetch_logs = None            # remplaçable par les tests ; None : requête Loki fixe de pilot_enquete
 ENQUETES_MAX = 30
@@ -153,7 +155,10 @@ def _load_loop(d):
     last = {str(k): [v[0], v[1]] for k, v in _dict(d.get("last")).items()
             if isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v)}
     enquetes = [e for e in (_enquete_lue(x) for x in (d.get("enquetes") if isinstance(d.get("enquetes"), list) else [])) if e][-ENQUETES_MAX:]
-    return {"items": items, "acted": acted, "notices": notices, "last": last, "enquetes": enquetes,
+    msgs = [{"id": m["id"], "t": _num(m["t"]), "text": m["text"][:400]} for m in (d.get("msgs") if isinstance(d.get("msgs"), list) else [])
+            if isinstance(m, dict) and isinstance(m.get("id"), str) and re.fullmatch(r"[0-9a-f]{12}", m["id"]) and isinstance(m.get("text"), str)
+            and _num(m.get("t")) is not None][-MSGS_MAX:]
+    return {"items": items, "acted": acted, "notices": notices, "last": last, "enquetes": enquetes, "msgs": msgs,
             "seen": {str(k): _num(v) for k, v in _dict(d.get("seen")).items() if _num(v) is not None},
             "alerts": {str(k): _num(v) for k, v in _dict(d.get("alerts")).items() if _num(v) is not None}}
 
@@ -549,18 +554,43 @@ def _staging():
 
 def _say(text):
     """Message pour Telegram : jamais en instance de test, jamais d'adresse IP. Les textes sont construits ici, à partir du nom du
-    conteneur relu dans l'identifiant de l'élément (jamais d'un détail d'agenda, d'une commande ou d'une ligne de log)."""
+    conteneur relu dans l'identifiant de l'élément (jamais d'un détail d'agenda, d'une commande ou d'une ligne de log).
+    La file est gardée dans pilot.json (écrite à la fin du passage) : un redémarrage du dashboard ne perd pas une alerte."""
     if _staging():
         return
     with _mx:
-        _MSGS.append(_IP_RX.sub("[adresse]", str(text))[:400])
+        _P["msgs"] = (_P["msgs"] + [{"id": uuid.uuid4().hex[:12], "t": _now(), "text": _IP_RX.sub("[adresse]", str(text))[:400]}])[-MSGS_MAX:]
+
+
+def pending_messages():
+    """Alertes à envoyer sur Telegram (abandon, disjonction, récidive, mandat invalide) : [{"id", "text"}], les plus anciennes d'abord.
+    La lecture ne retire rien : `message_sent` seulement une fois l'envoi accepté (comme `notice_sent` pour les préavis)."""
+    _load()
+    if _staging():
+        return []
+    with _mx:
+        return [{"id": m["id"], "text": m["text"]} for m in _P["msgs"]]
+
+
+def message_sent(mid):
+    """Telegram a accepté l'alerte `mid` : retirée de la file et de pilot.json. Si l'écriture échoue, elle est retirée en mémoire
+    (pas de doublon pendant cette exécution) ; elle pourrait repartir une fois après un redémarrage."""
+    _load()
+    with _mx:
+        n = len(_P["msgs"])
+        _P["msgs"] = [m for m in _P["msgs"] if m["id"] != mid]
+        if len(_P["msgs"]) != n:
+            _persist()
 
 
 def take_messages():
-    """Textes à envoyer sur Telegram (abandon, disjonction, récidive, mandat invalide), vidés à la lecture."""
+    """Vide la file des alertes et rend leurs textes (outil des tests et de diagnostic ; tgbot utilise pending_messages/message_sent)."""
+    _load()
     with _mx:
-        out = [] if _staging() else list(_MSGS)
-        _MSGS.clear()
+        out = [] if _staging() else [m["text"] for m in _P["msgs"]]
+        if _P["msgs"]:
+            _P["msgs"] = []
+            _persist()
     return out
 
 
@@ -979,6 +1009,7 @@ def _prune(now):
         _P["acted"] = [a for a in _P["acted"] if now - a["t"] < 2 * DAY]
         _P["seen"] = {k: t for k, t in _P["seen"].items() if now - t < KEEP_SEEN_S}
         _P["alerts"] = {k: t for k, t in _P["alerts"].items() if k.startswith("mandat:") or now - t < 2 * DAY}
+        _P["msgs"] = [m for m in _P["msgs"] if now - m["t"] < MSGS_KEEP_S][-MSGS_MAX:]
         for k in [k for k, v in _P["items"].items() if v["skip_until"] <= now and not any(now - t < DAY for t in v["tries"])]:
             del _P["items"][k]
 
