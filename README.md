@@ -873,8 +873,12 @@ exemples écrits à la main.
 6. **3 essais en 24 h sans lancement** : écarté, avec une alerte unique ; nouvel essai sur le même conteneur au plus toutes les heures.
 7. **Relevé de la machine de plus de 90 s** (ou machine injoignable) : attendre, état « à confirmer ».
 8. **Conteneur pas relevé « unhealthy » à l'instant** : le plan de maintenance est recalculé toutes les 2 min, il peut encore lister
-   un conteneur redevenu sain. Le pilote relit donc le relevé frais des conteneurs de la machine et exige, par le nom exact, un
-   conteneur en marche et `unhealthy` ; redevenu sain, absent, arrêté, relevé illisible ou périmé : attendre, jamais lancer.
+   un conteneur redevenu sain. Le pilote relit donc le relevé des conteneurs de la machine et exige, par le nom exact, un
+   conteneur en marche et `unhealthy` ; redevenu sain, absent, arrêté, relevé illisible ou machine non relue depuis 90 s : attendre,
+   jamais lancer. **Limite connue** : seule la lecture de la machine est datée, pas l'état de santé lui-même. Sur le NAS il est
+   relevé toutes les 60 s environ, et reste figé si ce relevé lent échoue alors que le relevé rapide passe. Un conteneur redevenu
+   sain peut donc encore être redémarré dans la minute et demie qui suit (relevé + passage de l'agenda), ou plus longtemps si le
+   relevé lent est en panne. Sur le homelab, les relevés n'ont pas de champ de santé : le pilote n'y lance jamais rien.
 9. **Panne de masse** : si 5 conteneurs distincts ou plus de la machine ont un événement dans les 30 dernières minutes (des événements
    espacés d'au plus 5 min forment un seul épisode : reboot, mise à jour collective), attendre. Le pilote ne redémarre pas
    isolément quelque chose qui tombe avec tout le reste. Un événement dont le nom est illisible compte pour un conteneur à lui seul.
@@ -1064,7 +1068,7 @@ Tests sans réseau : `python3 -I tools/test-pilot.py` (aucune machine contactée
 ### Corrections après la relecture finale (2026-12-03)
 
 - Une base de données reconnue à sa seule image (nom de conteneur neutre) n'entre plus dans la classe : `remote_ok` est exigé.
-- Le pilote relit la panne dans le relevé frais des conteneurs avant de décider (garde-fou 8).
+- Le pilote relit la panne dans le relevé des conteneurs avant de décider (garde-fou 8, avec sa limite connue).
 - L'arrêt d'urgence ne s'ouvre plus tout seul si le fichier ne peut pas être écrit (arrêt en mémoire, réponse honnête).
 - « Décidé » et « lancé » ne se confondent plus : carte, accueil et rapport du matin lisent l'état réel dans l'agenda.
 - Les alertes Telegram du pilote ne se perdent plus sur une erreur d'envoi.

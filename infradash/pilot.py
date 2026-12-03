@@ -790,8 +790,9 @@ def _ctx(item, classe, name, mode, now, entries, events, jobs, deposited=()):
         except Exception:  # noqa
             parity = "inconnu"
     cts = STATE.get("live", f"{host}_containers")
-    # I3 : la panne doit se voir dans le relevé frais des conteneurs de cette machine, par nom exact (pas seulement dans le plan,
-    # recalculé toutes les 2 min) ; relevé périmé, absent ou illisible → faux, donc « attendre ».
+    # I3 : la panne doit se voir dans le relevé des conteneurs de cette machine, par nom exact (pas seulement dans le plan,
+    # recalculé toutes les 2 min) ; machine non relue, relevé absent ou illisible → faux, donc « attendre ».
+    # Limite connue : `fresh` date la lecture de la machine, pas le champ `health` (relevé lent du NAS, ~60 s, figé s'il échoue).
     unhealthy_now = fresh and bool(name) and isinstance(cts, list) and any(
         isinstance(c, dict) and c.get("name") == name and c.get("state") == "running" and c.get("health") == "unhealthy" for c in cts)
     st = _P["items"].get(item_id) or {}
