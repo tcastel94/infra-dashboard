@@ -21,11 +21,13 @@ TMP = tempfile.mkdtemp(prefix="infradash-test-agenda-")
 os.environ["INFRADASH_EXEC_FILE"] = os.path.join(TMP, "exec.json")
 os.environ["INFRADASH_PILOT_STOP_FILE"] = os.path.join(TMP, "pilot.stop")
 os.environ.pop("INFRADASH_STAGING", None)
-from infradash import agenda, pilot, remedy  # noqa: E402
+from infradash import agenda, pilot, remedy, state  # noqa: E402
 from infradash.state import STATE  # noqa: E402
 
+state.EVENTS_FILE = os.path.join(TMP, "events.jsonl")   # les événements des tests ne vont pas dans data/
 agenda.FILE = os.path.join(TMP, "agenda.json")
 pilot.FILE = os.path.join(TMP, "pilot.json")
+pilot.JOURNAL = os.path.join(TMP, "pilot.jsonl")
 remedy.AUDIT_FILE = os.path.join(TMP, "remedy-audit.jsonl")
 SALT = "00" * 16
 with open(remedy.CFG_FILE, "w") as f:

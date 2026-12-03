@@ -60,7 +60,7 @@ BUDGET_24H = 2                # lancements du pilote par 24 h
 RETRY_S = 3600                # délai avant un nouvel essai sur le même conteneur
 MAX_TRIES = 3                 # essais par conteneur
 OPPOSE_S = 86400              # une opposition tient 24 h
-MASS_COUNT = 5                # conteneurs en panne qui font disjoncter (panne de masse)
+MASS_COUNT = 5                # conteneurs touchés en un même épisode = panne de masse : le pilote attend (ce n'est pas une disjonction)
 MASS_GAP_S = 300
 MASS_LOOKBACK_S = 1800
 FRESH_S = 90                  # un relevé plus vieux que ça ne prouve rien

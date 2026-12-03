@@ -21,10 +21,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TMP = tempfile.mkdtemp(prefix="infradash-test-tgbot-")
 os.environ["INFRADASH_EXEC_FILE"] = os.path.join(TMP, "exec.json")
 os.environ["INFRADASH_TELEGRAM_FILE"] = os.path.join(TMP, "telegram.json")
+os.environ["INFRADASH_PILOT_STOP_FILE"] = os.path.join(TMP, "pilot.stop")
 os.environ.pop("INFRADASH_STAGING", None)
-from infradash import agenda, remedy, tgbot  # noqa: E402
+from infradash import agenda, pilot, remedy, state, tgbot  # noqa: E402
 from infradash.state import STATE  # noqa: E402
 
+# Rien dans data/ : les premiers appels à notify() passent par le vrai module pilote (avant le témoin), les événements vont au dossier temporaire.
+state.EVENTS_FILE = os.path.join(TMP, "events.jsonl")
+pilot.FILE = os.path.join(TMP, "pilot.json")
+pilot.JOURNAL = os.path.join(TMP, "pilot.jsonl")
 agenda.FILE = os.path.join(TMP, "agenda.json")
 tgbot.STATE_FILE = os.path.join(TMP, "tgbot.json")
 SALT = "00" * 16
