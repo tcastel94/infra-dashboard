@@ -225,15 +225,19 @@ agenda.VERIFY_WAIT_S = 0
 LOG = []
 
 
-def engine(fp_ok=True, preflight=True, launch=True, fail_at=None):
+def engine(fp_ok=True, preflight=True, launch=True, fail_at=None, sans_undo=()):
+    """`sans_undo` : rangs (à partir de 1) des préparations qui n'annoncent aucun retour arrière automatique."""
     LOG.clear()
 
     def plan(aid, idx, ip=""):
         LOG.append(("plan", aid, idx))
         u = next(u for u in ENT["units"] if (u["aid"], u["idx"]) == (aid, idx))
+        rang = len([x for x in LOG if x[0] == "plan"])
         return {"ok": True, "plan_id": f"p{len(LOG)}", "fingerprint": u["fp"] if fp_ok else "autre", "preflight_ok": preflight,
                 "checks": [{"ok": preflight, "text": "Dossier présent"}], "before": [{"line": f"/svc-{aid}-{idx} image:1 sha256:abc"}],
-                "rollback": [f"images actuelles : /svc-{aid}-{idx} image:1"]}
+                "rollback": [f"images actuelles : /svc-{aid}-{idx} image:1"],
+                "undo": [] if rang in sans_undo else [f"remettre l'image d'avant de svc-{aid}-{idx}"],
+                "undo_why": "projet avec base de données" if rang in sans_undo else None}
 
     def execute_approved(plan_id, fingerprint, origin):
         LOG.append(("run", plan_id))
@@ -511,5 +515,166 @@ check("all_entries : tous les créneaux, sans la borne de 40", len(agenda.public
       and len(agenda.all_entries()) == len(agenda._A["entries"]) and agenda.all_entries()[0]["start"] >= agenda.all_entries()[-1]["start"])
 with agenda._mx:
     agenda._A["entries"] = _sauve
+
+# ----------------------------------------------- tâche 3 : dépôt d'une mise à jour d'images par le pilote, à l'heure proposée
+C_OUTIL = "cd /mnt/user/appdata/outil && docker compose pull app && docker compose up -d app"
+M_ACTION = {"id": "nas:outil", "host": "nas", "kind": "nas-compose", "title": "Mettre à jour outil", "priority": "moyenne",
+            "ssh": SSH, "commands": [SSH, C_OUTIL]}
+SLOT_M = time.time() + 3 * 3600
+M_ITEM = {"id": "nas:outil", "kind": "nas-compose", "title": "Mettre à jour outil", "titles": ["Mettre à jour outil"], "host": "nas",
+          "auto": True, "remote_ok": True, "duration_min": 10, "actions": ["nas:outil"], "notes": [],
+          "slots": [{"start": SLOT_M, "end": SLOT_M + 600}, {"start": SLOT_M + 86400, "end": SLOT_M + 87000}]}
+R_ITEM_P = dict(R_ITEM, slots=[{"start": SLOT_M + 7200, "end": SLOT_M + 7380}])
+STATE.set("slow", "vulns", {"actions": ACTIONS + [M_ACTION]})
+
+
+def plan_maint(*items):
+    STATE.set("slow", "maint", {"items": ITEMS + list(items), "jobs": {}})
+
+
+def pilotes_actifs():
+    return [x for x in agenda._A["entries"] if x.get("origin") == "pilote" and x["status"] in agenda.ACTIVE]
+
+
+for x in agenda._A["entries"]:   # repart d'un agenda sans créneau actif
+    if x["status"] in agenda.ACTIVE:
+        x["status"] = "annulé"
+plan_maint(M_ITEM, R_ITEM_P)
+check("préparation : élément de mise à jour d'images reconnu par le pilote", pilot.class_of(M_ITEM) == "maj_images")
+check("préparation : seule la classe redemarrage a un mandat", pilot.mandate_ok("redemarrage")[0] and not pilot.mandate_ok("maj_images")[0])
+r = agenda.approve("nas:outil", start=SLOT_M, via="pilote", proposed=True)
+check("dépôt maj_images avec le seul mandat de redemarrage : refusé, rien ajouté", not r["ok"] and "mandat" in r["error"].lower() and not pilotes_actifs())
+_mm = {"id": "mmaj0000001", "classe": "maj_images", "mode": "préavis", "signed": time.time(), "expires": time.time() + 90 * J}
+_mm["mac"] = pilot.mandate_seal(_mm, pilot.mandate_key())
+pilot.class_state("maj_images")
+with pilot._mx:
+    pilot._P["classes"]["maj_images"].update(mode="préavis", mandate=_mm, tripped_at=None, mode_since=time.time() - J, shadow_since=time.time() - 30 * J)
+    pilot._save()
+check("préparation : mandat maj_images valide", pilot.mandate_ok("maj_images", "mmaj0000001")[0])
+
+r = agenda.approve("nas:outil", start=SLOT_M, via="pilote", proposed=True)
+check("dépôt du pilote à l'heure de slots[0] : accepté, origine pilote, heure donnée",
+      r["ok"] and r["entry"]["origin"] == "pilote" and r["entry"]["start"] == SLOT_M and r["entry"]["mandate"] == {"id": "mmaj0000001", "classe": "maj_images"})
+EM = entree(r["entry"]["id"])
+check("dépôt du pilote : l'entrée porte ses actions, exposées, hors sceau", EM["actions"] == ["nas:outil"] and r["entry"]["actions"] == ["nas:outil"]
+      and agenda.seal_ok(EM, KEY) and agenda.seal_ok(dict(EM, actions=["autre"]), KEY))
+agenda.cancel(EM["id"])
+r = agenda.approve("nas:outil", start=SLOT_M + 86400, via="pilote", proposed=True)
+check("dépôt du pilote à l'heure de slots[1] : accepté", r["ok"] and r["entry"]["start"] == SLOT_M + 86400)
+agenda.cancel(r["entry"]["id"])
+r = agenda.approve("nas:outil", start=SLOT_M + 0.5, via="pilote", proposed=True)
+check("dépôt du pilote : à 1 s près, accepté", r["ok"])
+agenda.cancel(r["entry"]["id"])
+r = agenda.approve("nas:outil", start=SLOT_M + 600, via="pilote", proposed=True)
+check("dépôt du pilote à une heure décalée de 10 min : refusé, rien ajouté", not r["ok"] and "créneaux proposés" in r["error"] and not pilotes_actifs())
+r = agenda.approve("nas:outil", start=SLOT_M + 2, via="pilote", proposed=True)
+check("dépôt du pilote décalé de 2 s : refusé", not r["ok"] and not pilotes_actifs())
+r = agenda.approve("nas:outil", now=True, via="pilote", proposed=True)
+check("dépôt du pilote « maintenant » annoncé comme proposé : refusé", not r["ok"] and not pilotes_actifs())
+r = agenda.approve("nas:outil", slot=0, via="pilote", proposed=True)
+check("dépôt du pilote par rang de créneau au lieu d'une heure : refusé", not r["ok"] and not pilotes_actifs())
+for sl, quoi in (([], "vide"), (None, "absent"), ([{"start": "x"}], "illisible"), ([{"end": SLOT_M}], "sans début"), ("x", "pas une liste"),
+                 ([{"start": SLOT_M}, 3], "un créneau mal formé parmi d'autres"), ([{"start": float("nan")}], "début non fini"),
+                 ([{"start": True}], "début booléen")):
+    mi = {k: v for k, v in M_ITEM.items() if k != "slots"}
+    if sl is not None:
+        mi["slots"] = sl
+    plan_maint(mi, R_ITEM_P)
+    r = agenda.approve("nas:outil", start=SLOT_M, via="pilote", proposed=True)
+    check(f"dépôt du pilote, créneaux proposés {quoi} : refusé", not r["ok"] and not pilotes_actifs())
+plan_maint(M_ITEM, R_ITEM_P)
+r = agenda.approve("nas:outil", start=time.time(), via="pilote")
+check("dépôt maj_images à l'instant sans proposed : refusé, rien ajouté", not r["ok"] and not pilotes_actifs())
+r = agenda.approve("nas:outil", start=SLOT_M, via="pilote")
+check("dépôt maj_images à l'heure proposée mais sans proposed : refusé", not r["ok"] and not pilotes_actifs())
+r = agenda.approve("restart:nas:forgejo", start=SLOT_M + 600, via="pilote", proposed=True)
+check("redemarrage annoncé comme proposé hors des créneaux proposés : refusé", not r["ok"] and not pilotes_actifs())
+r = agenda.approve("restart:nas:forgejo", start=time.time(), via="pilote")
+check("redemarrage déposé à l'instant sans proposed : inchangé, accepté", r["ok"] and r["entry"]["origin"] == "pilote"
+      and r["entry"]["actions"] == ["restart:nas:forgejo"])
+agenda.cancel(r["entry"]["id"])
+r = agenda.approve("restart:nas:forgejo", start=SLOT_M + 600, via="telegram", proposed=True)
+check("Telegram, heure annoncée comme proposée : comportement inchangé (origine proposé, pas de contrôle des créneaux)",
+      r["ok"] and r["entry"]["origin"] == "proposé" and r["entry"]["start"] == SLOT_M + 600)
+agenda.cancel(r["entry"]["id"])
+r = agenda.approve("restart:nas:forgejo", start=SLOT_M + 600, via="telegram")
+check("Telegram sans proposed : inchangé (origine choisi)", r["ok"] and r["entry"]["origin"] == "choisi")
+agenda.cancel(r["entry"]["id"])
+
+# actions exposées : identifiants triés, aussi pour un créneau validé à la main
+L_ITEM = {"id": "lot:nas:app:9", "kind": "lot", "title": "Lot d'essai", "host": "nas", "auto": True, "duration_min": 20, "actions": ["a2", "a1"],
+          "slots": [{"start": SLOT_M, "end": SLOT_M + 1200}]}
+plan_maint(M_ITEM, R_ITEM_P, L_ITEM)
+r = agenda.approve("lot:nas:app:9", start=time.time() + 13 * J, pin="phrase de test")
+check("actions : all_entries()[0] porte les identifiants d'actions triés", r["ok"] and agenda.all_entries()[0]["id"] == r["entry"]["id"]
+      and agenda.all_entries()[0]["actions"] == ["a1", "a2"] and agenda.public()["entries"][0]["actions"] == ["a1", "a2"])
+EL = entree(r["entry"]["id"])
+check("actions : n'entrent pas dans le sceau", agenda.seal_ok(EL, KEY) and agenda.seal(EL, KEY) == agenda.seal({k: v for k, v in EL.items() if k != "actions"}, KEY))
+check("sceau figé toujours inchangé, actions comprises", agenda.seal(dict(E_ANCIEN, actions=["a1"]), KEY) == MAC_ATTENDU)
+check("actions d'un ancien créneau (sans champ) : relues dans ses commandes", agenda._pub({k: v for k, v in EL.items() if k != "actions"})["actions"] == ["a1", "a2"])
+agenda.cancel(EL["id"])
+r = agenda.approve("k1", slot=0)
+check("actions : rappel d'une action manuelle → liste vide", r["ok"] and r["entry"]["actions"] == [])
+agenda.cancel(r["entry"]["id"])
+
+# exécution : pas de mise à jour d'images sans retour arrière automatique annoncé par la préparation de remedy
+def entree_maj(classe="maj_images"):
+    e = fresh_entry()
+    if classe:
+        e.update(origin="pilote", mandate={"id": "mmaj0000001", "classe": classe})
+    return e
+
+
+ENT = entree_maj(); engine(sans_undo=(1,)); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_images, pas de retour arrière à la 1re commande : reporté, rien de lancé, launched faux",
+      ENT["status"] == "reporté" and not any(x[0] == "run" for x in LOG) and ENT["result"]["launched"] is False and ENT["result"]["done"] == 0)
+check("maj_images, 1re commande : la raison de remedy est dite", "projet avec base de données" in ENT["detail"] and "Forgejo" in ENT["detail"])
+check("maj_images, 1re commande : la commande est marquée non lancée", ENT["unit_status"][0]["status"] == "refusée" and ENT["unit_status"][1]["status"] == "attente")
+ENT = entree_maj(); engine(sans_undo=(2,)); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_images, pas de retour arrière à la 2e : 1re lancée, 2e jamais lancée", [x[0] for x in LOG] == ["plan", "run", "plan"])
+check("maj_images, 2e commande : la 1re est vérifiée, le détail dit ce qui n'a pas été lancé",
+      ENT["status"] == "fait" and ENT["result"]["done"] == 1 and ENT["result"]["launched"] is True and "1 conteneur(s)" in ENT["detail"]
+      and "svc-a1-1" not in ENT["detail"] and "« Immich » non lancée" in ENT["detail"] and "projet avec base de données" in ENT["detail"])
+ENT = entree_maj(); engine(sans_undo=(2,)); agenda._reading = reading("exited"); REAL_EXECUTE(ENT)
+check("maj_images, 2e non lancée et 1re en panne après : échec, retour arrière tenté pour la 1re seulement, 2e jamais lancée",
+      ENT["status"] == "échec" and [x[0] for x in LOG] == ["plan", "run", "plan"] and "« Forgejo »" in ENT["detail"]
+      and "« Immich » non lancée" in ENT["detail"] and ENT["result"]["launched"] is True)
+ENT = entree_maj(); engine(); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_images avec retour arrière annoncé partout : lancé comme avant", ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
+ENT = entree_maj(None); engine(sans_undo=(1, 2)); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("créneau validé par l'utilisateur sans retour arrière : lancé comme avant", ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
+ENT = entree_maj("redemarrage"); engine(sans_undo=(1, 2)); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("créneau redemarrage du pilote sans retour arrière : lancé comme avant", ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
+check("le verrou « en cours » est rendu après un refus faute de retour arrière", agenda._running["id"] is None)
+
+# cancel_pilot par classe (disjonction) ; sans classe, tous (arrêt d'urgence)
+def pose_pilotes():
+    base = dict(EP, status="planifié", start=T, history=[])
+    return {"red": dict(base, id="cp-red", mandate={"id": "m1", "classe": "redemarrage"}),
+            "maj": dict(base, id="cp-maj", mandate={"id": "m2", "classe": "maj_images"}),
+            "sans": dict(base, id="cp-sans", mandate={"id": "m3"}),
+            "inconnue": dict(base, id="cp-inc", mandate={"id": "m4", "classe": "zzz"}),
+            "illisible": dict(base, id="cp-ill", mandate="x")}
+
+
+r = agenda.approve("a2", start=T, pin="phrase de test")
+e_main = entree(r["entry"]["id"])
+P1 = pose_pilotes()
+agenda._A["entries"] += list(P1.values())
+n = agenda.cancel_pilot("disjonction du pilote", classe="maj_images")
+check("cancel_pilot(classe=maj_images) : annule maj_images et les classes illisibles, pas redemarrage ni l'utilisateur",
+      n == 4 and P1["red"]["status"] == "planifié" and e_main["status"] == "planifié"
+      and all(P1[k]["status"] == "annulé" for k in ("maj", "sans", "inconnue", "illisible")))
+agenda.cancel_pilot("ménage")
+P2 = pose_pilotes()
+agenda._A["entries"] += list(P2.values())
+n = agenda.cancel_pilot("disjonction du pilote", classe="redemarrage")
+check("cancel_pilot(classe=redemarrage) : annule redemarrage et les classes illisibles, pas maj_images",
+      n == 4 and P2["maj"]["status"] == "planifié" and e_main["status"] == "planifié"
+      and all(P2[k]["status"] == "annulé" for k in ("red", "sans", "inconnue", "illisible")))
+check("cancel_pilot sans classe : tous les créneaux du pilote, pas ceux de l'utilisateur",
+      agenda.cancel_pilot("arrêt d'urgence") == 1 and P2["maj"]["status"] == "annulé" and e_main["status"] == "planifié")
+agenda.cancel(e_main["id"])
+STATE.set("slow", "vulns", {"actions": ACTIONS})
 
 print(f"{N[0]} tests passés.")

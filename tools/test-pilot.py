@@ -657,7 +657,7 @@ class Temoin:
     """Agenda remplacé : `approve` note ses appels et pose un créneau actif, `public` rend des créneaux écrits à la main."""
 
     def __init__(self):
-        self.appels, self.entries, self.annul = [], [], []
+        self.appels, self.entries, self.annul, self.annul_classes = [], [], [], []
 
     def approve(self, item_id, slot=None, start=None, now=False, pin=None, ip="", via=None, proposed=False):
         self.appels.append({"item_id": item_id, "start": start, "via": via})
@@ -675,11 +675,15 @@ class Temoin:
             raise ValueError("agenda de forme inattendue")
         return got
 
-    def cancel_pilot(self, reason):
-        hit = [e for e in self.entries if e.get("origin") == "pilote" and e.get("status") == "planifié"]
+    def cancel_pilot(self, reason, classe=None):
+        def vise(e):   # même filtre que l'agenda : classe illisible → annulée aussi
+            c = (e.get("mandate") or {}).get("classe") if isinstance(e.get("mandate"), dict) else None
+            return classe is None or c not in pilot.CLASSES or c == classe
+        hit = [e for e in self.entries if e.get("origin") == "pilote" and e.get("status") == "planifié" and vise(e)]
         for e in hit:
             e["status"] = "annulé"
         self.annul.append(reason)
+        self.annul_classes.append(classe)
         return len(hit)
 
     def finir(self, status, launched=None):
@@ -1695,6 +1699,7 @@ _red_avant = pilot.class_state("redemarrage")
 AG.entries.append({"id": "mx1", "item_id": "lot:nas:app:1", "host": "nas", "title": "lot", "origin": "pilote", "status": "échec",
                    "mandate": {"id": "mmaj2", "classe": "maj_images"}, "result": {"launched": True, "finished": H[0] - 60}})
 pilot._finished(AG.all_entries(), H[0])
+_annul_maj = list(AG.annul_classes)
 _sm = pilot.class_state("maj_images")
 check("disjonction maj_images : maj_images en ombre, mandat effacé, tripped_at posé",
       _sm["mode"] == "ombre" and _sm["mandate"] is None and _sm["tripped_at"] == H[0])
@@ -1716,6 +1721,8 @@ with pilot._mx:
     pilot._save()
 _maj_avant = pilot.class_state("maj_images")
 pilot._trip("redemarrage", "nas", "forgejo", "échec", H[0])
+check("disjonction : l'agenda n'annule que les créneaux de la classe disjonctée (maj_images, puis redemarrage)",
+      _annul_maj == ["maj_images"] and AG.annul_classes == ["redemarrage"])
 check("disjonction redemarrage : maj_images inchangée", pilot.class_state("maj_images") == _maj_avant
       and pilot.mandate_ok("maj_images", "mmaj2")[0])
 pilot.take_messages()

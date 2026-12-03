@@ -878,7 +878,8 @@ def _item_state(item_id):
 # -------------------------------------------------------------------- règle 1 : créneaux du pilote finis
 def _trip(classe, host, name, status, now):
     """Disjonction : retour en ombre, mandat effacé, `tripped_at` posé, écrit sur disque. Si l'écriture échoue, la mémoire reste
-    disjonctée (le côté prudent) et un événement le dit. Créneaux du pilote encore planifiés : annulés.
+    disjonctée (le côté prudent) et un événement le dit. Créneaux du pilote de cette classe encore planifiés (et ceux de classe
+    illisible) : annulés ; l'arrêt d'urgence, lui, les annule tous.
     `à confirmer` : exécution interrompue, état réel inconnu (une commande a pu partir) ; le message ne dit pas que le redémarrage
     a échoué, il demande une vérification dans l'app."""
     class_state(classe)
@@ -899,7 +900,7 @@ def _trip(classe, host, name, status, now):
                     "La classe est en ombre en mémoire, mais l'ancien mandat reviendrait au redémarrage : crée le fichier d'arrêt "
                     "d'urgence et libère de la place.", "maint")
     try:
-        _agenda().cancel_pilot("disjonction du pilote")
+        _agenda().cancel_pilot("disjonction du pilote", classe=classe)   # seulement les créneaux de la classe disjonctée
     except Exception:  # noqa — l'agenda revérifie de toute façon le mandat, désormais effacé
         pass
     if status == "à confirmer":

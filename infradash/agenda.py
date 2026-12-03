@@ -35,6 +35,7 @@ Fichier : data/agenda.json (droits 600). Boucle `agenda` toutes les 30 s. Routes
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import threading
@@ -146,6 +147,11 @@ def _unit_title(a, cmd):
     return f"{title} — {os.path.basename(m.group(1).rstrip('/'))}" if m and len(remedy._commands(a)) > 1 else title
 
 
+def _unit_actions(units):
+    """Identifiants d'actions des unités d'un créneau, triés, sans doublon (un ancien créneau sans champ `actions` se relit ainsi)."""
+    return sorted({u["aid"] for u in units or [] if isinstance(u, dict) and isinstance(u.get("aid"), str)})
+
+
 def units_for(item, actions, retired_rx=None):
     """Commandes à exécuter pour un élément (action ou lot) → (unités, exclues, erreur). Pure hormis `remedy.parse`, qui ne
     contacte aucune machine. Une unité = une commande du plan avec l'empreinte de ses étapes."""
@@ -177,6 +183,25 @@ def _item(item_id):
     return next((i for i in m.get("items") or [] if i.get("id") == item_id), None), m
 
 
+def _start_propose(it, start):
+    """Vrai si `start` est le début (à 1 s près) d'un des créneaux proposés MAINTENANT pour l'élément. Échec fermé : `slots` absent,
+    vide ou dont un créneau est mal formé (pas un dictionnaire, début absent, non numérique, booléen ou non fini) → faux."""
+    slots = it.get("slots")
+    if not isinstance(slots, list) or not slots:
+        return False
+    debuts = []
+    for s in slots:
+        d = s.get("start") if isinstance(s, dict) else None
+        if isinstance(d, bool) or not isinstance(d, (int, float)) or not math.isfinite(d):
+            return False
+        debuts.append(float(d))
+    try:
+        t = float(start)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(t) and any(abs(t - d) <= 1 for d in debuts)
+
+
 def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None, proposed=False):
     """Valide un créneau : un des 3 proposés (`slot` = 0, 1 ou 2), une heure choisie (`start`, horodatage), ou tout de suite.
 
@@ -184,7 +209,10 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
     `remote_ok` par maint.py ; l'authentification est alors celle du bot (jeton + identifiant de discussion autorisé).
     `via="pilote"` : dépôt par le pilote (pilot.py), sans phrase secrète, au titre d'un mandat que l'agenda revérifie ici : classe
     d'action connue, pas d'arrêt d'urgence, mandat scellé et en vigueur. Le créneau porte `origin = "pilote"` et le mandat, scellé avec lui.
-    Les routes HTTP ne passent jamais `via`. `proposed=True` : l'heure donnée dans `start` est un créneau proposé par maint.py."""
+    Les routes HTTP ne passent jamais `via`. `proposed=True` : l'heure donnée dans `start` est un créneau proposé par maint.py.
+    Pour le pilote, c'est vérifié : avec `proposed`, `start` doit être le début (à 1 s près) d'un créneau proposé pour l'élément au
+    moment de l'appel (ni `now`, ni `slot`) ; la classe `maj_images` ne se dépose qu'ainsi. Le dépôt immédiat de `redemarrage`
+    (`start` = maintenant, sans `proposed`) ne change pas."""
     from . import maint
     _load()
     it, m = _item(str(item_id)[:200])
@@ -204,6 +232,10 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
         ok, why = pilot.mandate_ok(classe, mid) if mid else (False, "aucun mandat")
         if not ok:
             return {"ok": False, "error": f"Mandat du pilote invalide : {why}."}
+        if classe == "maj_images" and proposed is not True:   # une mise à jour d'images ne part qu'à l'heure annoncée, jamais « tout de suite »
+            return {"ok": False, "error": "Mise à jour d'images : le pilote ne dépose qu'à l'heure d'un créneau proposé."}
+        if proposed and (now or slot is not None or not _start_propose(it, start)):
+            return {"ok": False, "error": "Heure annoncée du pilote absente des créneaux proposés pour cette action : rien déposé."}
         mandate = {"id": mid, "classe": classe}
     t = time.time()
     with _mx:
@@ -259,10 +291,12 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
             return {"ok": False, "error": "Exécution désactivée : validation impossible."}
         e.update(units=units, skipped=skipped)
         e["mac"] = seal(e, key)
+        e["actions"] = _unit_actions(units)   # après le sceau, qui ne le couvre pas : les sceaux existants restent valides
         _set(e, "planifié", f"Validé depuis {ip or 'le dashboard'} : exécution le {_when(when)} ({len(units)} commande(s)).")
     elif mandate:   # class_of exige `auto` : jamais atteint, mais un dépôt du pilote n'est jamais un simple rappel
         return {"ok": False, "error": "Cette action n'est pas du ressort du pilote."}
     else:
+        e["actions"] = []
         _set(e, "planifié", f"Rappel posé pour le {_when(when)} : action manuelle, rien ne sera exécuté.")
     with _mx:
         if mandate:   # arrêt d'urgence traité pendant la validation : le créneau ne doit pas apparaître après coup
@@ -297,12 +331,27 @@ def cancel(entry_id, ip=""):
     return {"ok": True}
 
 
-def cancel_pilot(reason):
-    """Annule tous les créneaux déposés par le pilote encore « planifié » (arrêt d'urgence, disjonction) → leur nombre.
+def _classe_visee(e, classe):
+    """Créneau du pilote concerné par une annulation de la classe `classe` : la sienne, ou une classe illisible (dans le doute, annulé)."""
+    if classe is None:
+        return True
+    m = e.get("mandate")
+    c = m.get("classe") if isinstance(m, dict) else None
+    try:
+        from . import pilot   # import tardif : pilot importe agenda
+        connues = pilot.CLASSES
+    except Exception:  # noqa
+        return True
+    return not isinstance(c, str) or c not in connues or c == classe
+
+
+def cancel_pilot(reason, classe=None):
+    """Annule les créneaux déposés par le pilote encore « planifié » → leur nombre. `classe=None` (arrêt d'urgence) : tous ;
+    sinon (disjonction d'une classe) : ceux de cette classe, et ceux dont la classe est illisible.
     Une exécution déjà en cours n'est pas interrompue ; les créneaux validés à la main ne sont pas touchés."""
     _load()
     with _mx:
-        hit = [e for e in _A["entries"] if e.get("origin") == "pilote" and e.get("status") == "planifié"]
+        hit = [e for e in _A["entries"] if e.get("origin") == "pilote" and e.get("status") == "planifié" and _classe_visee(e, classe)]
         for e in hit:
             _set(e, "annulé", f"Annulé par le pilote : {str(reason)[:200]}.")
         if hit:
@@ -341,6 +390,8 @@ def _pub(e):
     d["phase"], d["phase_t"], d["checks"] = e.get("phase"), e.get("phase_t"), e.get("checks") or []
     d["unit_status"] = e.get("unit_status") or [{"title": u["title"], "status": "attente"} for u in e.get("units") or []]
     d["history"] = (e.get("history") or [])[-8:]
+    acts = e.get("actions")
+    d["actions"] = list(acts) if isinstance(acts, list) and all(isinstance(a, str) for a in acts) else _unit_actions(e.get("units"))
     return d
 
 
@@ -561,6 +612,9 @@ def _execute(e):
     """Fil d'exécution d'un créneau : chaque commande passe par remedy.plan (vérifications SSH) puis remedy.execute_approved."""
     names, rollback, done, launched = set(), [], 0, False   # launched : au moins une commande acceptée par le moteur (disjoncteur du pilote)
     runs, unit_names, whole, before_run = {}, [set() for _ in e["units"]], False, set()
+    m = e.get("mandate")
+    maj = isinstance(m, dict) and m.get("classe") == "maj_images"   # mise à jour d'images du pilote : pas de filet, pas de lancement
+    not_run = ""
 
     def fail(k, detail):
         """Une commande a échoué en cours de route : retour arrière de celle-ci, les précédentes restent en place."""
@@ -586,6 +640,14 @@ def _execute(e):
             if not p["preflight_ok"]:
                 ko = "; ".join(c["text"] for c in p["checks"] if not c["ok"])[:300]
                 return _finish(e, "échec" if done else "reporté", f"Vérifications préalables en échec pour « {u['title']} » : {ko}", done, rollback, launched=launched)
+            if maj and not (isinstance(p.get("undo"), list) and p["undo"]):   # § 5.2 point 7 : décidé sur la préparation, avant tout lancement
+                _phase(e, "Pas de retour arrière automatique : non lancée", k, "refusée")
+                why = str(p.get("undo_why") or "retour arrière automatique non annoncé par la préparation")[:300]
+                not_run = (f"« {u['title']} » non lancée : pas de retour arrière automatique possible ({why})."
+                           + (" Les commandes suivantes non plus." if k + 1 < n else ""))
+                if not launched:
+                    return _finish(e, "reporté", not_run + " Rien n'a été lancé.", done, rollback, launched=launched)
+                break
             unit_names[k] = set(p.get("names") or [b["line"].split()[0].lstrip("/") for b in p.get("before") or [] if b.get("line")])
             if p.get("whole_host"):   # apt : tout ce qui tournait avant doit tourner après
                 whole = True
@@ -607,6 +669,8 @@ def _execute(e):
             done += 1
         rounds = _rounds(e, "Vérification")
         status, detail = verify_after(sorted(names | before_run), rounds)
+        if not_run:
+            detail += f" {done}/{len(e['units'])} commande(s) lancée(s). " + not_run
         if whole and os.path.exists("/var/run/reboot-required"):
             detail += " Un redémarrage du homelab est nécessaire pour finir (noyau ou bibliothèque) : à faire toi-même, quand tu veux."
         if status == "échec":
