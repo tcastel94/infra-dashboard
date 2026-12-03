@@ -1912,7 +1912,8 @@ def _ctx_maj(item, key, steps, mode, now, hour, lead, entries, events, soiree):
 def _deposit_maj(item, key, soiree, now, mode):
     """Dépôt à l'heure annoncée de la soirée, par `agenda.approve(via="pilote", proposed=True)` seulement. Vérifié juste avant :
     mandat (`_may_deposit`), élément retenu = cette clé et pas encore déposé, heure annoncée toujours proposée, au moins
-    MAJ_MIN_LEAD_S avant son début ; sinon préavis retiré et soirée libérée. Écriture d'intention (`nights`, avec les actions) sur
+    MAJ_MIN_LEAD_S avant son début ; sinon préavis retiré et soirée libérée. L'agenda reçoit les actions de l'élément décidé et refuse
+    si l'élément relu ne les a plus toutes, exactement. Écriture d'intention (`nights`, avec les actions) sur
     disque AVANT l'appel : si elle échoue, rien n'est déposé. Refus ou exception de l'agenda : un essai compté sous la clé."""
     classe = "maj_images"
     if not _may_deposit(classe, mode, now):
@@ -1937,7 +1938,8 @@ def _deposit_maj(item, key, soiree, now, mode):
     if not sur_disque:   # l'écriture d'intention doit précéder le dépôt
         return
     try:
-        r = _agenda().approve(item["id"], start=t_slot, via="pilote", proposed=True)
+        # actions de l'élément décidé : l'agenda refuse si l'élément relu sous ce même identifiant n'a plus le même contenu
+        r = _agenda().approve(item["id"], start=t_slot, via="pilote", proposed=True, actions=list(item["actions"]))
     except Exception:  # noqa
         r = {"ok": False}
     if isinstance(r, dict) and r.get("ok"):

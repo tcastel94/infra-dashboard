@@ -183,6 +183,16 @@ def _item(item_id):
     return next((i for i in m.get("items") or [] if i.get("id") == item_id), None), m
 
 
+_ACTIONS_CHANGEES = "Le contenu de cette proposition a changé depuis son annonce (plan recalculé) : rien déposé."
+
+
+def _memes_actions(annoncees, relues):
+    """Vrai si `annoncees` (liste ou tuple de textes) forme exactement l'ensemble trié `relues`. Échec fermé sur toute autre forme."""
+    if not isinstance(annoncees, (list, tuple)) or not all(isinstance(a, str) for a in annoncees):
+        return False
+    return sorted(set(annoncees)) == relues
+
+
 def _start_propose(it, start):
     """Vrai si `start` est le début (à 1 s près) d'un des créneaux proposés MAINTENANT pour l'élément. Échec fermé : `slots` absent,
     vide ou dont un créneau est mal formé (pas un dictionnaire, début absent, non numérique, booléen ou non fini) → faux."""
@@ -202,7 +212,7 @@ def _start_propose(it, start):
     return math.isfinite(t) and any(abs(t - d) <= 1 for d in debuts)
 
 
-def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None, proposed=False):
+def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None, proposed=False, actions=None):
     """Valide un créneau : un des 3 proposés (`slot` = 0, 1 ou 2), une heure choisie (`start`, horodatage), ou tout de suite.
 
     `via="telegram"` : validation à distance par le bot (tgbot.py), sans phrase secrète, réservée aux actions marquées
@@ -212,7 +222,10 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
     Les routes HTTP ne passent jamais `via`. `proposed=True` : l'heure donnée dans `start` est un créneau proposé par maint.py.
     Pour le pilote, c'est vérifié : avec `proposed`, `start` doit être le début (à 1 s près) d'un créneau proposé pour l'élément au
     moment de l'appel (ni `now`, ni `slot`) ; la classe `maj_images` ne se dépose qu'ainsi. Le dépôt immédiat de `redemarrage`
-    (`start` = maintenant, sans `proposed`) ne change pas."""
+    (`start` = maintenant, sans `proposed`) ne change pas.
+    `actions` (jamais passé par une route HTTP) : identifiants d'actions de l'élément tel que l'appelant l'a vu ; l'élément relu ici
+    doit avoir exactement le même ensemble, sinon refus avant le sceau (le plan a pu être recalculé entre-temps : un lot de même
+    identifiant peut avoir changé de contenu). Absent : comportement inchangé (utilisateur, Telegram, `redemarrage`)."""
     from . import maint
     _load()
     it, m = _item(str(item_id)[:200])
@@ -286,6 +299,8 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
         units, skipped, err = units_for(it, remedy.all_actions(), maint._RETIRED_RX)
         if err:
             return {"ok": False, "error": err}
+        if actions is not None and not _memes_actions(actions, _unit_actions(units)):
+            return {"ok": False, "error": _ACTIONS_CHANGEES}
         key = remedy.approval_key()
         if not key:
             return {"ok": False, "error": "Exécution désactivée : validation impossible."}
@@ -296,6 +311,8 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
     elif mandate:   # class_of exige `auto` : jamais atteint, mais un dépôt du pilote n'est jamais un simple rappel
         return {"ok": False, "error": "Cette action n'est pas du ressort du pilote."}
     else:
+        if actions is not None and not _memes_actions(actions, sorted({a for a in it.get("actions") or [] if isinstance(a, str)})):
+            return {"ok": False, "error": _ACTIONS_CHANGEES}
         e["actions"] = []
         _set(e, "planifié", f"Rappel posé pour le {_when(when)} : action manuelle, rien ne sera exécuté.")
     with _mx:

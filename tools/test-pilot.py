@@ -1815,9 +1815,11 @@ class TemoinMaj(Temoin):
         super().__init__()
         self.refus = self.leve = False
         self.pendant = None
+        self.actions_vues = []
 
-    def approve(self, item_id, slot=None, start=None, now=False, pin=None, ip="", via=None, proposed=False):
+    def approve(self, item_id, slot=None, start=None, now=False, pin=None, ip="", via=None, proposed=False, actions=None):
         self.appels.append({"item_id": item_id, "start": start, "via": via, "proposed": proposed, "slot": slot, "now": now})
+        self.actions_vues.append(actions)
         if self.pendant:
             self.pendant()
         if self.leve:
@@ -1825,6 +1827,8 @@ class TemoinMaj(Temoin):
         if self.refus:
             return {"ok": False, "error": "refusé"}
         it = next(i for i in STATE.get("slow", "maint")["items"] if i["id"] == item_id)
+        if actions is not None and sorted(set(actions)) != sorted(set(it["actions"])):   # comme l'agenda (I1) : élément relu changé
+            return {"ok": False, "error": "contenu changé"}
         e = {"id": f"e{len(self.appels)}", "item_id": item_id, "host": "nas", "title": it["title"], "origin": "pilote", "status": "planifié",
              "start": start, "created": H[0], "actions": list(it["actions"]),
              "mandate": {"id": (pilot.class_state("maj_images")["mandate"] or {}).get("id"), "classe": "maj_images"}}
@@ -1945,6 +1949,7 @@ tourne([E1])
 check("autonome : un appel à approve, à l'heure du créneau, proposed, via pilote",
       len(AG.appels) == 1 and AG.appels[0] == {"item_id": E1["id"], "start": T310, "via": "pilote", "proposed": True, "slot": None, "now": False})
 check("autonome : soirée marquée déposée", nuit()["deposited"] is True and nuit()["key"] == K1)
+check("I1 : le pilote passe à l'agenda les actions de l'élément décidé", AG.actions_vues == [list(E1["actions"])])
 check("autonome : journal « lancer » avec le créneau", lmaj()[-1]["verdict"] == "lancer" and "03 h 10" in lmaj()[-1]["raison"])
 for _i in range(3):
     H[0] += 60
@@ -1969,6 +1974,17 @@ soir(20, 5, jour=4)
 tourne([avec(E1, creneau(2026, 12, 5, 3, 10))])
 check("autonome : le lendemain soir, nouveau dépôt possible", len(AG.appels) == 2 and AG.appels[1]["start"] == ts(2026, 12, 5, 3, 10)
       and nuit("2026-12-04")["deposited"] is True)
+
+# I1 : même identifiant, contenu recalculé entre la décision (instantané du pilote) et le dépôt (relecture de l'agenda)
+mandat_maj("autonome")
+soir(20, 5)
+monde_maj([dict(E1, actions=["nas:autre"], titles=["Mettre à jour autre"])])
+with pilot._mx:
+    pilot._P["nights"] = {"2026-12-03": {"key": K1, "actions": list(E1["actions"]), "slot": T310, "deposited": False, "title": E1["title"]}}
+    pilot._save()
+pilot._deposit_maj(E1, K1, "2026-12-03", H[0], "autonome")
+check("I1 : plan changé entre la décision et le dépôt : pas de dépôt, soirée non marquée déposée",
+      AG.actions_vues == [list(E1["actions"])] and AG.entries == [] and nuit()["deposited"] is False)
 
 # écriture d'intention : nights sur disque avant approve
 soir(20, 5)

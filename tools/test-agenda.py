@@ -601,6 +601,71 @@ r = agenda.approve("restart:nas:forgejo", start=SLOT_M + 600, via="telegram")
 check("Telegram sans proposed : inchangé (origine choisi)", r["ok"] and r["entry"]["origin"] == "choisi")
 agenda.cancel(r["entry"]["id"])
 
+# I1 : `actions` (jamais passé par une route HTTP) — refus si l'élément relu n'a plus le même ensemble d'actions
+r = agenda.approve("nas:outil", start=SLOT_M, via="pilote", proposed=True, actions=["nas:autre"])
+check("I1 : dépôt du pilote, actions annoncées différentes de l'élément relu : refusé, rien ajouté",
+      not r["ok"] and "contenu" in r["error"] and not pilotes_actifs())
+for _quoi, _acts in (("vide", []), ("en trop", ["nas:outil", "nas:autre"]), ("pas une liste", "nas:outil"), ("non textuelle", [3])):
+    r = agenda.approve("nas:outil", start=SLOT_M, via="pilote", proposed=True, actions=_acts)
+    check(f"I1 : actions annoncées {_quoi} : refusé, rien ajouté", not r["ok"] and not pilotes_actifs())
+r = agenda.approve("nas:outil", start=SLOT_M, via="pilote", proposed=True, actions=["nas:outil"])
+check("I1 : dépôt du pilote, mêmes actions : accepté", r["ok"] and r["entry"]["actions"] == ["nas:outil"])
+agenda.cancel(r["entry"]["id"])
+r = agenda.approve("restart:nas:forgejo", start=time.time(), via="pilote")
+check("I1 : redemarrage sans `actions` : comportement inchangé, accepté", r["ok"])
+agenda.cancel(r["entry"]["id"])
+r = agenda.approve("restart:nas:forgejo", start=time.time() + 600, pin="phrase de test")
+check("I1 : créneau de l'utilisateur sans `actions` : comportement inchangé, accepté", r["ok"] and r["entry"]["origin"] == "choisi")
+agenda.cancel(r["entry"]["id"])
+r = agenda.approve("k1", slot=0, actions=["autre"])
+check("I1 : rappel d'une action manuelle, actions différentes : refusé", not r["ok"])
+_SRV = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "server.py")).read()
+_appel = _SRV[_SRV.index("agenda.approve("):]
+_appel = _appel[:_appel.index("ensure_ascii")]
+check("I1 : la route HTTP de validation ne passe ni `actions` ni `via` à agenda.approve",
+      "actions=" not in _appel and "via=" not in _appel and _SRV.count("agenda.approve(") == 1)
+
+
+def _act_lot(n):
+    return {"id": f"nas:{n}", "host": "nas", "kind": "nas-compose", "title": f"Mettre à jour {n}", "priority": "basse", "ssh": SSH,
+            "commands": [SSH, f"cd /mnt/user/appdata/{n} && docker compose pull app && docker compose up -d app"]}
+
+
+def _lot(ids):
+    return {"id": "lot:nas:app:1", "kind": "lot", "title": "Lot de 2 mises à jour", "titles": [f"Mettre à jour {i}" for i in ids], "host": "nas",
+            "auto": True, "remote_ok": True, "duration_min": 10, "actions": [f"nas:{i}" for i in ids], "notes": [], "confidence": "bonne",
+            "slots": [{"start": SLOT_M, "end": SLOT_M + 600}]}
+
+
+# I1, de bout en bout : le lot change de contenu entre l'instantané du pilote et la relecture de l'agenda (même identifiant, même heure)
+STATE.set("slow", "vulns", {"actions": ACTIONS + [M_ACTION] + [_act_lot(n) for n in "abcd"]})
+_vu, _reel = _lot("ab"), _lot("cd")
+_ksoir = pilot._soiree(time.time())
+_mav = {"id": "mmajauto001", "classe": "maj_images", "mode": "autonome", "signed": time.time(), "expires": time.time() + 90 * J}
+_mav["mac"] = pilot.mandate_seal(_mav, pilot.mandate_key())
+with pilot._mx:
+    pilot._P["classes"]["maj_images"].update(mode="autonome", mandate=_mav, tripped_at=None, mode_since=time.time() - J, shadow_since=time.time() - 30 * J)
+    pilot._P["nights"] = {_ksoir: {"key": pilot.item_key(_vu), "actions": list(_vu["actions"]), "slot": SLOT_M, "deposited": False, "title": _vu["title"]}}
+    pilot._save()
+plan_maint(_reel)   # le plan a été recalculé pendant le passage
+pilot._deposit_maj(_vu, pilot.item_key(_vu), _ksoir, time.time(), "autonome")
+check("I1 : lot recomposé entre décision et dépôt : aucun créneau déposé, soirée non marquée déposée",
+      not pilotes_actifs() and pilot._P["nights"][_ksoir].get("deposited") is not True)
+with pilot._mx:
+    pilot._P["nights"] = {_ksoir: {"key": pilot.item_key(_reel), "actions": list(_reel["actions"]), "slot": SLOT_M, "deposited": False, "title": _reel["title"]}}
+    pilot._save()
+pilot._deposit_maj(_reel, pilot.item_key(_reel), _ksoir, time.time(), "autonome")
+_dep = pilotes_actifs()
+check("I1 : lot inchangé : déposé avec ses actions", len(_dep) == 1 and _dep[0]["actions"] == ["nas:c", "nas:d"]
+      and pilot._P["nights"][_ksoir].get("deposited") is True)
+agenda.cancel(_dep[0]["id"])
+with pilot._mx:
+    pilot._P["nights"], pilot._P["items"], pilot._P["sans_lancement"] = {}, {}, {}
+    pilot._P["classes"]["maj_images"].update(mode="préavis", mandate=_mm)
+    pilot._save()
+STATE.set("slow", "vulns", {"actions": ACTIONS + [M_ACTION]})
+plan_maint(M_ITEM, R_ITEM_P)
+
 # actions exposées : identifiants triés, aussi pour un créneau validé à la main
 L_ITEM = {"id": "lot:nas:app:9", "kind": "lot", "title": "Lot d'essai", "host": "nas", "auto": True, "duration_min": 20, "actions": ["a2", "a1"],
           "slots": [{"start": SLOT_M, "end": SLOT_M + 1200}]}
