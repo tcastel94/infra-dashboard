@@ -469,7 +469,7 @@ AI_RETRY_UNTIL = "09:00"           # …jusqu'à 09:00 ; ensuite le rapport brut
 RUN_GAP_S = 300                    # 5 min entre deux générations à la demande
 SNAPSHOT_WAIT_S = 600              # on attend au plus 10 min l'instantané du jour avant de s'en passer
 LIVE_STALE_S = 120
-KIOSK_INCIDENTS, KIOSK_CHANGES = 5, 2   # avec l'état, le résumé et la ligne « à faire » : 10 lignes au plus sur l'iPad
+KIOSK_INCIDENTS, KIOSK_CHANGES = 5, 2   # avec l'état, le résumé et la ligne « à faire » : 10 lignes au plus sur l'iPad ; la ligne du pilote prend une des places des changements
 # Sans IA en instance de test (même règle que ai.py), sauf demande explicite.
 AI_ENABLED = os.environ.get("INFRADASH_NIGHT_AI", "0" if os.environ.get("INFRADASH_STAGING") else "1") != "0"
 
@@ -519,10 +519,42 @@ def window(now):
 def kiosk_lines(rep):
     """Les lignes de la vue iPad, sous l'état et le résumé : incidents (les plus graves d'abord), changements, « à faire »."""
     lines = [{"kind": i["gravite"], "txt": i["titre"]} for i in rep["incidents"] if i["gravite"] != "info"][:KIOSK_INCIDENTS]
-    lines += [{"kind": "change", "txt": c} for c in rep["changes"][:KIOSK_CHANGES]]
+    pil = (rep.get("pilot") or [])[:1]
+    lines += [{"kind": "change", "txt": c} for c in rep["changes"][:KIOSK_CHANGES - len(pil)]]
+    lines += [{"kind": "change", "txt": c} for c in pil]
     if rep.get("todo_now"):
         lines.append({"kind": "todo", "txt": f"{rep['todo_now']} chose(s) à faire maintenant dans le dashboard"})
     return lines
+
+
+def pilot_lines(decisions, enquetes, t0, t1):
+    """Phrases du pilote pour la fenêtre [t0, t1] : une par action lancée, par « aurait lancé » d'ombre et par enquête. Fonction pure :
+    reçoit des listes (journal des décisions, enquêtes de boucle), ne contacte rien. Les phrases viennent des titres et du mode seulement :
+    jamais d'adresse IP, de ligne de log ni de commande. Une entrée de forme inattendue est ignorée."""
+    ip = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
+
+    def clean(v, n=80):
+        return ip.sub("…", " ".join(str(v or "").split()))[:n]
+
+    def at(t):
+        return datetime.fromtimestamp(t, TZ).strftime("%H:%M")
+
+    def dans(e):
+        return isinstance(e, dict) and isinstance(e.get("t"), (int, float)) and not isinstance(e.get("t"), bool) and t0 <= e["t"] <= t1
+
+    rows = []
+    for d in decisions or []:
+        if not dans(d) or d.get("verdict") != "lancer":
+            continue
+        titre = clean(d.get("title") or d.get("name") or "une action")
+        if d.get("mode") == "ombre":
+            rows.append((d["t"], f"À {at(d['t'])}, le pilote aurait lancé « {titre} » (mode ombre : rien n'a été fait)"))
+        else:
+            rows.append((d["t"], f"À {at(d['t'])}, le pilote a lancé « {titre} »"))
+    for e in enquetes or []:
+        if dans(e):
+            rows.append((e["t"], f"À {at(e['t'])}, enquête du pilote : {clean(e.get('name') or 'un conteneur', 60)} redémarre en boucle"))
+    return [txt for _, txt in sorted(rows, key=lambda r: r[0])]
 
 
 def build_report(now=None, use_ai=True):
@@ -546,6 +578,11 @@ def build_report(now=None, use_ai=True):
                 "changes_since": (diff or {}).get("from"),
                 "changes_label": "Depuis hier" if diff and now - diff["from"] < 36 * 3600 else f"Depuis le {_dhm(diff['from'])}" if diff else "", "todo_now": ((STATE.get("derived", "todo") or {}).get("counts") or {}).get("now", 0)})
     arr = (STATE.get("live", "nas") or {}).get("array") or {}
+    try:   # le pilote ne doit jamais empêcher le rapport
+        from . import pilot
+        rep["pilot"] = pilot_lines(pilot.decisions(200), pilot.public()["enquetes"], t0, t1)
+    except Exception:  # noqa
+        rep["pilot"] = []
     rep["proposals"] = proposals(rep["incidents"], facts, _known_containers(), parity=int(arr.get("mdResyncPos") or 0) > 0)
     rep["context"] = context_lines()               # mesures figées au moment du rapport, pour le dossier d'escalade
     rep["lines"] = kiosk_lines(rep)

@@ -389,8 +389,112 @@ setInterval(async () => {
   } catch (e) { /* le prochain passage réessaiera */ }
 }, 2000);
 
+/* Pilote (GET /api/pilot, infradash/pilot.py) : mandats par classe, arrêt d'urgence, décisions et enquêtes. Le navigateur n'envoie que la classe,
+   le mode, l'identifiant d'une décision et la phrase secrète ; tout texte venu du serveur (dont les lignes de log) passe par esc(). */
+const PI_MODE = { "ombre": "mute", "préavis": "info", "autonome": "ok" };
+const PI = { data: null, err: "", t: 0, busy: false, dis: new Set(), msg: {} };
+function piWhen(t) { return t ? new Date(t * 1000).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "–"; }
+async function piLoad(force) {
+  if (PI.busy || (!force && Date.now() - PI.t < 15000)) return;
+  PI.busy = true;
+  try { const p = await (await fetch("/api/pilot", { cache: "no-store" })).json(); if (p && Array.isArray(p.classes)) { PI.data = p; PI.err = ""; } else PI.err = "Réponse inattendue du serveur."; }
+  catch (e) { PI.err = "Le serveur n'a pas répondu : état du pilote à confirmer."; }
+  PI.t = Date.now(); PI.busy = false;
+  renderPilot();
+}
+function piEnquete(e) {
+  if (!e) return '<p class="mt-p">Pas d\'enquête enregistrée pour cette décision.</p>';
+  const rows = [["État", e.state], ["Santé", e.health], ["Redémarrages", e.restarts], ["Image", e.image]].filter((r) => r[1] != null && r[1] !== "")
+    .map((r) => `<span class="tag mute">${esc(r[0])} : ${esc(r[1])}</span>`).join(" ");
+  return `<p class="mt-p">${esc(MT_HOST[e.host] || e.host)} · ${esc(e.name)} · relevé à ${esc(piWhen(e.t))}</p><div class="tags">${rows}</div>`
+    + ((e.contexte || []).length ? `<ul class="pi-ctx">${e.contexte.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : "")
+    + ((e.logs || []).length ? `<pre class="mt-out">${esc(e.logs.join("\n"))}</pre>` : '<p class="mt-p">Aucune ligne de log relevée.</p>');
+}
+function piClass(c, now) {
+  const mode = c.mode, tripped = c.tripped_at && c.tripped_at >= (c.mode_since || 0);
+  const exp = c.mandate_expires, expired = exp && exp < now;
+  const eff = c.effective !== mode ? `<span class="tag warn" title="Le mandat signé est ${esc(mode)}, mais le pilote agit en ${esc(c.effective)} (instance de test, mandat invalide ou bot Telegram absent)">effectif : ${esc(c.effective)}</span>` : "";
+  const budget = Object.entries(c.budget || {}).map(([h, n]) => `${esc(MT_HOST[h] || h)} ${+n || 0}`).join(" · ");
+  const askBtn = (target, label) => {
+    const [okc, why] = (c.can || {})[target] || [false, ["Conditions inconnues : état à confirmer."]];
+    return `<div class="pi-btn"><button class="btn small${target === "autonome" ? "" : " ghost"}" data-pi="mandate" data-mode="${esc(target)}"${okc ? "" : " disabled"}>${label}</button>`
+      + (okc ? "" : `<ul class="pi-why">${(why || []).map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`) + "</div>";
+  };
+  let btns = "";
+  if (mode === "ombre") btns += askBtn("préavis", "Passer en préavis");
+  else {
+    if (mode === "préavis") btns += askBtn("autonome", "Passer en autonome");
+    if (tripped && mode !== "préavis") btns += askBtn("préavis", "Passer en préavis");
+    btns += askBtn(mode, "Renouveler");
+    btns += `<button class="btn small ghost" data-pi="revoke">Repasser en ombre</button>`;
+  }
+  return `<div class="pi-box" data-classe="${esc(c.id)}"><div class="pi-head"><b>${esc(c.label)}</b><span class="tag ${PI_MODE[mode] || "mute"}">${esc(mode)}</span>${eff}`
+    + (tripped ? `<span class="tag crit">disjoncté le ${esc(piWhen(c.tripped_at))}</span>` : "") + (expired ? '<span class="tag warn">mandat expiré</span>' : "") + `</div>`
+    + `<p class="mt-p">${exp ? `Mandat ${expired ? "expiré le" : "jusqu'au"} ${esc(piWhen(exp))}` : "Aucun mandat en vigueur"} · redémarrages sur 24 h : ${budget || "–"} · réussites manuelles : ${+c.manual_ok || 0}</p>`
+    + `<div class="mt-act"><input class="mt-pin" type="password" autocomplete="off" placeholder="Phrase secrète"><div class="pi-btns">${btns}</div><span class="mt-err pi-err">${esc(PI.msg[c.id] || "")}</span></div></div>`;
+}
+function renderPilot() {
+  const el = $("#pi-body");
+  if (!el) return;
+  if (!el.dataset.init) {
+    el.dataset.init = 1;
+    el.addEventListener("click", (e) => { const b = e.target.closest("button[data-pi]"); if (b && !b.disabled) { e.preventDefault(); piAct(b); } });
+  }
+  piLoad(false);
+  const typing = el.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
+  if (typing || [...el.querySelectorAll("input")].some((i) => i.value)) return;
+  const P = PI.data, now = Date.now() / 1000;
+  if (!P) { setHTML(el, `<div class="empty">${esc(PI.err || "Lecture de l'état du pilote…")}</div>`); return; }
+  const open = new Set([...el.querySelectorAll("details[open]")].map((d) => d.dataset.id));
+  const banner = P.stopped
+    ? `<div class="pi-stop"><b>Pilote arrêté</b><span>Aucune action autonome tant que l'arrêt d'urgence n'est pas levé.</span>`
+      + `<div class="mt-act"><input class="mt-pin" type="password" autocomplete="off" placeholder="Phrase secrète"><button class="btn small" data-pi="resume">Relancer</button><span class="mt-err pi-err">${esc(PI.msg.stop || "")}</span></div></div>`
+    : `<div class="mt-act"><button class="btn small danger" data-pi="stop">Arrêter le pilote</button><span class="mt-err pi-err">${esc(PI.msg.stop || "")}</span></div>`;
+  const dec = (P.decisions || []).map((d) => {
+    const shadow = d.mode === "ombre" && d.verdict === "lancer";
+    const tag = d.verdict === "lancer" ? (shadow ? ["aurait lancé", "info"] : ["lancé", "ok"]) : d.verdict === "attendre" ? ["attend", "warn"] : ["écarté", "mute"];
+    const dis = PI.dis.has(d.id);
+    return `<details class="mt-item pi-dec" data-id="${esc(d.id)}"${open.has(d.id) ? " open" : ""}><summary><span class="mt-when">${esc(piWhen(d.t))}</span>`
+      + `<span class="mt-title">${esc(d.title)}</span><span class="mt-tags"><span class="tag ${tag[1]}">${esc(tag[0])}</span>`
+      + (shadow ? `<button class="btn small ghost" data-pi="disagree" data-decision="${esc(d.id)}"${dis ? ' data-undo="1"' : ""}>${dis ? "Retirer" : "Pas d'accord"}</button>` : "")
+      + `</span></summary><p class="mt-p">${esc(d.raison)}</p>${piEnquete(d.enquete)}<span class="mt-err pi-err">${esc(PI.msg[d.id] || "")}</span></details>`;
+  }).join("") || '<div class="empty">Aucune décision enregistrée</div>';
+  const enq = (P.enquetes || []).map((e, i) => `<details class="mt-item" data-id="enq${i}"${open.has("enq" + i) ? " open" : ""}><summary><span class="mt-when">${esc(piWhen(e.t))}</span>`
+    + `<span class="mt-title">${esc(e.name)} · ${esc(MT_HOST[e.host] || e.host)}</span><span class="mt-tags"><span class="tag warn">boucle de redémarrages</span></span></summary>${piEnquete(e)}</details>`).join("");
+  setHTML(el, (P.staging ? '<p class="mt-p">Instance de test : le pilote reste en ombre et n\'exécute rien.</p>' : "") + banner
+    + (P.classes || []).map((c) => piClass(c, now)).join("")
+    + `<h3 class="pi-h">Dernières décisions</h3>${dec}<h3 class="pi-h">Enquêtes</h3>${enq || '<div class="empty">Aucune boucle de redémarrages relevée</div>'}`);
+  $("#pi-sub").textContent = P.stopped ? "arrêté" : `${(P.classes || []).length} classe${(P.classes || []).length > 1 ? "s" : ""}`;
+}
+async function piAct(btn) {
+  const kind = btn.dataset.pi, box = btn.closest(".pi-box, .pi-stop, details, .mt-act"), cls = btn.closest(".pi-box");
+  const key = kind === "disagree" ? btn.dataset.decision : kind === "stop" || kind === "resume" ? "stop" : cls.dataset.classe;
+  const pinEl = box ? box.querySelector(".mt-pin") : null;
+  const say = (t) => { PI.msg[key] = t; const e = (cls || box || document).querySelector(".pi-err"); if (e) e.textContent = t; };
+  let path, body = {};
+  if (kind === "mandate" || kind === "resume") {
+    if (!pinEl || !pinEl.value) { if (pinEl) pinEl.focus(); return say("Phrase secrète requise."); }
+    body.pin = pinEl.value;
+  }
+  if (kind === "mandate") { path = "/api/pilot/mandate"; body.classe = cls.dataset.classe; body.mode = btn.dataset.mode; }
+  else if (kind === "revoke") { path = "/api/pilot/revoke"; body.classe = cls.dataset.classe; }
+  else if (kind === "stop") path = "/api/pilot/stop";
+  else if (kind === "resume") path = "/api/pilot/resume";
+  else if (kind === "disagree") { path = "/api/pilot/disagree"; body.decision = btn.dataset.decision; body.undo = btn.dataset.undo === "1"; }
+  else return;
+  say(""); btn.disabled = true;
+  let r;
+  try { r = await postJSON(path, body); } catch (e) { btn.disabled = false; return say("Le serveur n'a pas répondu : résultat à confirmer."); }
+  btn.disabled = false;
+  if (pinEl) pinEl.value = "";
+  if (r && r.ok) { if (kind === "disagree") { if (body.undo) PI.dis.delete(body.decision); else PI.dis.add(body.decision); } delete PI.msg[key]; }
+  else PI.msg[key] = ((r && r.error) || "Refusé") + ((r && r.reasons && r.reasons.length) ? " " + r.reasons.join(" ") : "");   // jamais de faux succès : le texte du serveur
+  await piLoad(true);   // même en cas d'échec : l'état peut avoir changé (révocation en mémoire, créneaux annulés)
+}
+
 function renderPlanning(first) {
   renderMaint();
+  renderPilot();
   const jobs = jobsList(), J = D().jobs || {};
   if (!$("#pl-host").dataset.init) {
     $("#pl-host").dataset.init = 1;

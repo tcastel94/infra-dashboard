@@ -172,3 +172,20 @@ a.pill:hover { color: var(--text); border-color: var(--border-hi); }
 .mt-ago { color: var(--muted); font: 11.5px var(--mono); }
 .mt-out { margin: 6px 0 0; padding: 8px 10px; background: #000; border-radius: var(--radius-sm); font: 11.5px/1.45 var(--mono); color: var(--text2); white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow: auto; }
 .td-live { color: var(--text) !important; }
+
+/* Pilote : carte de Planning & crons (infradash/pilot.py) */
+.pi-stop { background: rgba(255, 69, 58, .14); border: 1px solid rgba(255, 69, 58, .45); border-radius: var(--radius-sm); padding: 10px 12px; margin-bottom: 10px; color: var(--text); display: flex; flex-direction: column; gap: 4px; }
+.pi-stop b { color: var(--crit); font-size: 14px; }
+.pi-stop span { color: var(--text2); font-size: 12.5px; }
+.pi-box { border-top: 1px solid var(--hair); padding: 10px 2px; }
+.pi-box:first-of-type { margin-top: 10px; }
+.pi-head { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.pi-head b { font-size: 13.5px; margin-right: 4px; }
+.pi-why { flex-basis: 100%; margin: 0 0 2px; padding-left: 18px; color: var(--warn); font-size: 12.5px; line-height: 1.45; }
+.pi-h { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 18px 0 6px; font-weight: 600; }
+.pi-ctx { margin: 6px 0 0; padding-left: 18px; color: var(--text2); font-size: 12.5px; line-height: 1.5; }
+.pi-dec .mt-tags { align-items: center; }
+.pi-box .mt-pin { flex: 0 1 240px; }
+.pi-btns { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; flex: 1 1 auto; }
+.pi-btn { display: flex; flex-direction: column; gap: 4px; max-width: 340px; }
+.pi-why { margin: 0; }

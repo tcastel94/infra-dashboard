@@ -185,6 +185,12 @@
       for (i = 0; i < rep.changes.length; i++) ul.appendChild(el("li", "", rep.changes[i]));
       c.appendChild(ul);
     }
+    if (rep.pilot && rep.pilot.length) {
+      c.appendChild(el("h2", "", "Pilote"));
+      var ulp = el("ul");
+      for (i = 0; i < rep.pilot.length; i++) ulp.appendChild(el("li", "", rep.pilot[i]));
+      c.appendChild(ulp);
+    }
     var a = el("a", "", "Dossier d'escalade (Markdown) →"); a.href = "/api/night/dossier?date=" + encodeURIComponent(rep.date); a.target = "_blank";
     p = el("h2"); p.appendChild(a); c.appendChild(p);
     $("detail").style.display = "block";
