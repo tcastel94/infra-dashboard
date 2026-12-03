@@ -55,6 +55,7 @@ def recharger():
     """Oublie la mémoire du module : la prochaine lecture repart du fichier."""
     with pilot._mx:
         pilot._P.update(loaded=False, classes={}, disagree={})
+    pilot._STOP["mem"] = False   # un redémarrage perd l'arrêt tenu en mémoire (le fichier, lui, reste)
 
 
 def poser(**champs):
@@ -819,7 +820,39 @@ open(os.path.join(TMP, "pas-un-dossier"), "w").close()   # un fichier à la plac
 AG.annul = []
 r = pilot.stop("test")
 check("stop : création impossible → ok False, créneaux annulés quand même", r["ok"] is False and AG.annul and r.get("error"))
+check("stop : création impossible → le pilote reste arrêté en mémoire (I2)", pilot.stopped() is True)
+check("stop : création impossible → la réponse ne prétend pas que rien n'est suspendu", "n'est pas suspendu" not in r["error"]
+      and "Repasser en ombre" in r["error"])
+AG.appels = []
+monde([item("omega")])
+passe(3)
+check("stop non écrit : aucun dépôt aux passages suivants", AG.appels == [] and "arrêt d'urgence" in lignes()[-1]["raison"])
+r = pilot.resume("phrase de test")
+check("stop non écrit : resume impossible (chemin cassé) → toujours arrêté", r["ok"] is False and pilot.stopped() is True)
 pilot.STOP_FILE = STOP0
+check("resume : mauvaise phrase, l'arrêt en mémoire tient", pilot.resume("mauvaise phrase")["ok"] is False and pilot.stopped() is True)
+check("resume : phrase correcte, l'arrêt en mémoire est levé", pilot.resume("phrase de test")["ok"] is True and pilot.stopped() is False)
+# l'arrêt posé par l'app tient en mémoire même si le fichier disparaît, jusqu'au « Relancer »
+check("stop : ok", pilot.stop("test")["ok"] is True)
+os.remove(pilot.STOP_FILE)
+check("stop : fichier supprimé à la main, toujours arrêté jusqu'au resume", pilot.stopped() is True)
+check("resume : fichier déjà absent, arrêt levé", pilot.resume("phrase de test")["ok"] is True and pilot.stopped() is False)
+# M3 : fichier d'arrêt illisible (un composant du chemin n'est pas un dossier) → arrêté, jamais « pas d'arrêt »
+pilot.STOP_FILE = os.path.join(TMP, "pas-un-dossier", "pilot.stop")
+check("stopped : chemin illisible → arrêté", pilot.stopped() is True)
+pilot.STOP_FILE = STOP0
+check("stopped : chemin lisible, fichier absent → pas d'arrêt", pilot.stopped() is False)
+# M4 : arrêt posé en ligne de commande (touch) → les créneaux du pilote planifiés sont annulés au passage suivant
+a_neuf("préavis")
+monde([item()])
+pilot.run()
+check("touch : un préavis en cours avant l'arrêt", len(pilot.pending_notices()) == 1)
+AG.entries.append({"id": "x2", "item_id": "restart:nas:zeta", "host": "nas", "title": "z", "origin": "pilote", "status": "planifié"})
+open(pilot.STOP_FILE, "w").close()
+pilot.run()
+check("touch : créneau du pilote annulé et préavis retiré au passage suivant", AG.entries[-1]["status"] == "annulé"
+      and pilot.public()["notices"] == [] and pilot.pending_notices() == [])
+os.remove(pilot.STOP_FILE)
 
 # vigilance 4 : phrase secrète changée
 a_neuf("autonome")

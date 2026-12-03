@@ -403,8 +403,8 @@ def on_message(msg, cfg, now):
         r = pilot.stop("telegram")
         if r.get("ok"):
             return _send("⛔ Pilote arrêté. Pour le relancer : dans l'app, avec la phrase secrète.")
-        return _send("⚠️ Les créneaux du pilote sont annulés, mais l'arrêt n'a pas pu être enregistré : le pilote n'est pas suspendu. "
-                     "Arrête-le depuis l'app.")
+        return _send("⚠️ Pilote arrêté et créneaux du pilote annulés pour cette exécution du serveur, mais l'arrêt n'a pas pu être "
+                     "enregistré : un redémarrage du serveur le lèverait. Retire aussi le mandat dans l'app : « Repasser en ombre ».")
     if cmd == "/pilote":
         return _send(pilot_text(pilot.public()))
     return _send(HELP)

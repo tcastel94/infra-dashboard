@@ -396,9 +396,22 @@ def revoke(classe, ip=""):
     return {"ok": True}
 
 
+_STOP = {"mem": False}        # arrêt d'urgence tenu en mémoire : posé par stop() à chaque appel, levé seulement par un resume() réussi
+
+
 def stopped():
-    """Arrêt d'urgence : la présence du fichier suspend le pilote."""
-    return os.path.exists(STOP_FILE)
+    """Arrêt d'urgence : vrai si stop() a été appelé depuis le démarrage sans resume() réussi (même si le fichier n'a pas pu être
+    écrit, ou a été supprimé à la main), si le fichier existe, ou s'il ne peut pas être lu (dans le doute, arrêté). Le fichier est
+    la partie qui survit à un redémarrage du serveur."""
+    if _STOP["mem"]:
+        return True
+    try:
+        os.stat(STOP_FILE)
+        return True
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):   # dossier illisible, composant qui n'est pas un dossier, chemin invalide : arrêté
+        return True
 
 
 # ------------------------------------------------------------------------------------------------------- décision (§ 5.2, § 5.5)
@@ -970,6 +983,13 @@ def run():
     _FLAGS["loki_muet"] = False
     try:
         before = json.dumps({k: _P[k] for k in _LOOP}, sort_keys=True, ensure_ascii=False)
+        if stopped():   # arrêt posé en ligne de commande (touch) : mêmes effets que le bouton, au passage suivant
+            with _mx:
+                _P["notices"] = {}
+            try:
+                _agenda().cancel_pilot("arrêt d'urgence")
+            except Exception:  # noqa — l'agenda relit de toute façon l'arrêt avant de lancer
+                pass
         entries = None
         try:
             got = _agenda().public().get("entries")
@@ -1057,8 +1077,10 @@ def disagree(decision_id, undo=False):
 
 
 def stop(origin):
-    """Arrêt d'urgence, sans phrase secrète : crée STOP_FILE (droits 600) et annule les créneaux du pilote encore planifiés.
-    Les créneaux sont annulés même si le fichier ne peut pas être créé (ok False dans ce cas)."""
+    """Arrêt d'urgence, sans phrase secrète : arrêt en mémoire (immédiat, jusqu'au resume), crée STOP_FILE (droits 600) et annule les
+    créneaux du pilote encore planifiés. Si le fichier ne peut pas être créé : arrêté quand même pour cette exécution du serveur,
+    créneaux annulés, ok False (un redémarrage du serveur lèverait l'arrêt)."""
+    _STOP["mem"] = True   # d'abord : quoi qu'il arrive ensuite, le pilote ne décide ni ne dépose plus
     _load()
     origin = re.sub(r"[^\w .:-]", "", str(origin or ""))[:40] or "inconnu"
     err = None
@@ -1069,7 +1091,8 @@ def stop(origin):
             f.write(f"arrêt d'urgence ({origin}) le {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
         os.chmod(STOP_FILE, 0o600)
     except OSError as ex:
-        err = f"Fichier d'arrêt d'urgence impossible à créer ({type(ex).__name__}) : créneaux annulés, mais le pilote n'est pas suspendu."
+        err = (f"Fichier d'arrêt d'urgence impossible à créer ({type(ex).__name__}) : pilote arrêté et créneaux annulés pour cette exécution "
+               "du serveur seulement, un redémarrage du serveur lèverait l'arrêt. Retire aussi le mandat : « Repasser en ombre ».")
     with _mx:
         _P["notices"] = {}
         _persist()
@@ -1091,7 +1114,9 @@ def resume(pin, ip=""):
     except FileNotFoundError:
         pass
     except OSError as ex:
-        return {"ok": False, "error": f"Fichier d'arrêt d'urgence impossible à supprimer ({type(ex).__name__}).", "pin": False}
+        return {"ok": False, "error": f"Fichier d'arrêt d'urgence impossible à supprimer ({type(ex).__name__}) : le pilote reste arrêté.",
+                "pin": False}
+    _STOP["mem"] = False
     STATE.event("info", "dashboard", "Pilote : arrêt d'urgence levé", f"Depuis {ip or 'le dashboard'}.", "maint")
     return {"ok": True}
 

@@ -328,6 +328,9 @@ check("/stop : pilote arrêté, sans phrase secrète, relance renvoyée à l'app
 PI.stop_ok = False
 say("/stop")
 check("/stop impossible à écrire : dit la vérité, sans chemin", "n'a pas pu" in last("sendMessage")["text"] and "/home" not in last("sendMessage")["text"] and "app" in last("sendMessage")["text"])
+check("/stop impossible à écrire : arrêté pour cette exécution, un redémarrage le lèverait, « Repasser en ombre »",
+      "n'est pas suspendu" not in last("sendMessage")["text"] and "redémarrage" in last("sendMessage")["text"]
+      and "Repasser en ombre" in last("sendMessage")["text"] and "secret" not in last("sendMessage")["text"])
 PI.stop_ok = True
 check("aucune commande ne signe ni ne relance", all("signer" not in tgbot.HELP and "/reprendre" not in tgbot.HELP for _ in [0]) and "/stop" in tgbot.HELP and "/pilote" in tgbot.HELP)
 PI.appels = []
