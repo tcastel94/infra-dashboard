@@ -90,20 +90,29 @@ FINALS = ("fait", "échec", "à confirmer", "reporté", "périmé", "annulé", "
 _mx = threading.RLock()
 # État de la boucle (tâche 4), gardé dans pilot.json pour qu'un redémarrage ne relance, ne réalerte ni n'oublie rien :
 #   items    {item_id: {"tries": [t…], "skip_until": t}}    essais sans lancement sur 24 h, report ou opposition
-#   acted    [{"t", "host", "name", "entry"}]               redémarrages réellement lancés (budget, anti-acharnement)
+#   acted    [{"t", "host", "name", "entry", "uncertain", "classe"}]   actions réellement lancées (budget, anti-acharnement), par classe ;
+#            une entrée sans classe (pilot.json du projet 1) vaut « redemarrage », une classe illisible compte pour toutes (« ? »)
 #   seen     {entry_id: t}                                  créneaux du pilote finis, déjà traités
 #   notices  {item_id: {"tok", "created", "sent_t", "classe", "host", "name", "title"}}   préavis en cours
 #   alerts   {clé: t}                                       alertes déjà envoyées (récidive, abandon, mandat invalide)
 #   last     {item_id: [verdict, raison]}                   dernière décision journalisée par élément
 #   enquetes [{"t", "host", "name", "state", "health", "restarts", "image", "since", "logs", "contexte"}]   enquêtes de boucle, 30 dernières
 #   msgs     [{"id", "t", "text"}]                          alertes pour Telegram, retirées seulement une fois l'envoi accepté
-_LOOP = ("items", "acted", "seen", "notices", "alerts", "last", "enquetes", "msgs")
+#   holds    {action_id: {"t", "titre"}}                    actions retenues après un échec de mise à jour (projet 2, § 5.7), HOLDS_MAX au plus
+#   nights   {clé: {…}}                                     choix de la soirée pour maj_images (projet 2, § 5.3), NIGHTS_MAX au plus
+# Hors boucle : classes {classe: {mode, shadow_since, mode_since, tripped_at, mandate}} et disagree {decision_id: {"t", "classe"}}
+# (une valeur numérique, format du projet 1, vaut {"t": valeur, "classe": "redemarrage"}).
+_LOOP = ("items", "acted", "seen", "notices", "alerts", "last", "enquetes", "msgs", "holds", "nights")
 _P = {"loaded": False, "classes": {}, "disagree": {}, **{k: ([] if k in ("acted", "enquetes", "msgs") else {}) for k in _LOOP}}
 MSGS_MAX = 20                 # alertes en attente gardées au plus (bot absent ou Telegram muet) : les plus récentes
 MSGS_KEEP_S = 7 * 86400       # une alerte jamais acceptée par Telegram est oubliée après 7 jours (l'événement de l'app reste)
 _FLAGS = {"save_warned": False, "item_error": set(), "loki_muet": False}
 _fetch_logs = None            # remplaçable par les tests ; None : requête Loki fixe de pilot_enquete
 ENQUETES_MAX = 30
+HOLDS_MAX = 200               # retenues gardées au plus (les plus récentes) : un pilot.json abîmé ne fait pas grossir la mémoire
+NIGHTS_MAX = 30               # choix de soirée gardés au plus
+TITRE_MAX = 200
+CLASSE_ILLISIBLE = "?"        # classe d'une entrée qu'on ne sait pas rattacher : comptée pour toutes les classes (le pire)
 
 
 def _now():
@@ -146,6 +155,48 @@ def _enquete_lue(e):
     return {k: e.get(k) for k in ("t", "host", "name", "state", "health", "restarts", "image", "since", "logs", "contexte")}
 
 
+def _classe_lue(c):
+    """Classe d'une entrée relue (acted, pas d'accord) : absente → « redemarrage » (format du projet 1) ; connue → elle-même ;
+    toute autre valeur → CLASSE_ILLISIBLE, comptée pour toutes les classes."""
+    if c is None:
+        return "redemarrage"
+    return c if isinstance(c, str) and c in CLASSES else CLASSE_ILLISIBLE
+
+
+def _compte_pour(entree, classe):
+    """Vrai si l'entrée (acted, pas d'accord) compte pour `classe` : la sienne, une classe absente (projet 1 : redemarrage) ou
+    illisible (toutes). Ne lève jamais (classe non hachable comprise)."""
+    c = entree.get("classe", "redemarrage") if isinstance(entree, dict) else None
+    return not (isinstance(c, str) and c in CLASSES) or c == classe
+
+
+def _load_holds(v):
+    """Retenues relues : {action_id: {"t", "titre"}} de forme stricte, les HOLDS_MAX plus récentes ; tout le reste écarté."""
+    out = {str(k)[:TITRE_MAX]: {"t": _num(h["t"]), "titre": h["titre"][:TITRE_MAX]} for k, h in _dict(v).items()
+           if isinstance(h, dict) and _num(h.get("t")) is not None and isinstance(h.get("titre"), str)}
+    return dict(sorted(out.items(), key=lambda kv: kv[1]["t"], reverse=True)[:HOLDS_MAX])
+
+
+def _load_nights(v):
+    """Choix de soirée relus (forme définie par la tâche 5) : valeurs dictionnaires seulement, les NIGHTS_MAX dernières clés."""
+    out = {str(k): n for k, n in _dict(v).items() if isinstance(n, dict)}
+    return {k: out[k] for k in sorted(out)[-NIGHTS_MAX:]}
+
+
+def _load_disagree(v):
+    """« Pas d'accord » relus : {decision_id: {"t", "classe"}} ; nombre seul (projet 1) → classe redemarrage ; classe absente ou
+    illisible dans la forme nouvelle → CLASSE_ILLISIBLE (comptée partout) ; t illisible → écarté."""
+    out = {}
+    for k, x in _dict(v).items():
+        if isinstance(x, dict):
+            t, c = _num(x.get("t")), _classe_lue(x.get("classe") or ())   # forme nouvelle sans classe : écrite à la main, comptée partout
+        else:
+            t, c = _num(x), "redemarrage"
+        if t is not None:
+            out[str(k)[:40]] = {"t": t, "classe": c}
+    return out
+
+
 def _load_loop(d):
     """État de la boucle relu de pilot.json : tout ce qui est mal formé est écarté, jamais cru."""
     items = {}
@@ -153,7 +204,8 @@ def _load_loop(d):
         if isinstance(v, dict) and _num(v.get("skip_until")) is not None and isinstance(v.get("tries"), list):
             tries = [_num(t) for t in v["tries"] if _num(t) is not None]
             items[str(k)] = {"tries": tries, "skip_until": _num(v["skip_until"])}
-    acted = [{"t": _num(a["t"]), "host": a["host"], "name": a["name"], "entry": str(a.get("entry") or ""), "uncertain": a.get("uncertain") is True}
+    acted = [{"t": _num(a["t"]), "host": a["host"], "name": a["name"], "entry": str(a.get("entry") or ""), "uncertain": a.get("uncertain") is True,
+              "classe": _classe_lue(a.get("classe"))}
              for a in (d.get("acted") if isinstance(d.get("acted"), list) else [])
              if isinstance(a, dict) and _num(a.get("t")) is not None and isinstance(a.get("host"), str) and isinstance(a.get("name"), str)]
     notices = {}
@@ -170,7 +222,8 @@ def _load_loop(d):
             and _num(m.get("t")) is not None][-MSGS_MAX:]
     return {"items": items, "acted": acted, "notices": notices, "last": last, "enquetes": enquetes, "msgs": msgs,
             "seen": {str(k): _num(v) for k, v in _dict(d.get("seen")).items() if _num(v) is not None},
-            "alerts": {str(k): _num(v) for k, v in _dict(d.get("alerts")).items() if _num(v) is not None}}
+            "alerts": {str(k): _num(v) for k, v in _dict(d.get("alerts")).items() if _num(v) is not None},
+            "holds": _load_holds(d.get("holds")), "nights": _load_nights(d.get("nights"))}
 
 
 def _load():
@@ -185,7 +238,7 @@ def _load():
                 d = json.load(f)
             if not isinstance(d, dict):
                 raise ValueError("forme inattendue")
-            for c, s in (d.get("classes") or {}).items():
+            for c, s in _dict(d.get("classes")).items():
                 if c in CLASSES and isinstance(s, dict):
                     base = _new()
                     for k in ("shadow_since", "mode_since"):
@@ -195,7 +248,7 @@ def _load():
                     base["mode"] = s["mode"] if s.get("mode") in MODES else "ombre"
                     base["mandate"] = s["mandate"] if isinstance(s.get("mandate"), dict) else None
                     _P["classes"][c] = base
-            _P["disagree"] = {str(k): v for k, v in (d.get("disagree") or {}).items() if _num(v) is not None}
+            _P["disagree"] = _load_disagree(d.get("disagree"))
             _P.update(_load_loop(d))
         except (OSError, ValueError, AttributeError, TypeError):
             _P["classes"], _P["disagree"] = {}, {}   # fichier absent ou corrompu : tout repart en ombre
@@ -361,8 +414,9 @@ def manual_ok_count(classe, now=None):
     return n
 
 
-def _disagreements(now):
-    return sum(1 for t in _P["disagree"].values() if now - t < DISAGREE_DAYS * DAY)
+def _disagreements(now, classe):
+    """« Pas d'accord » de moins de DISAGREE_DAYS jours qui comptent pour cette classe (la sienne, ou une classe illisible)."""
+    return sum(1 for d in _P["disagree"].values() if _compte_pour(d, classe) and now - d["t"] < DISAGREE_DAYS * DAY)
 
 
 # ------------------------------------------------------------------------------------------------------- signature
@@ -384,7 +438,7 @@ def sign(classe, mode, pin, ip=""):
     m = {"id": uuid.uuid4().hex[:12], "classe": classe, "mode": mode, "signed": now, "expires": now + MANDATE_DAYS * DAY}
     m["mac"] = mandate_seal(m, key)
     with _mx:   # conditions relues sous le verrou : une disjonction tombée entre-temps n'est jamais écrasée par le nouveau mandat
-        permis, why = can_sign(json.loads(json.dumps(_P["classes"][classe])), mode, now, mok, _disagreements(now))
+        permis, why = can_sign(json.loads(json.dumps(_P["classes"][classe])), mode, now, mok, _disagreements(now, classe))
         if not permis:
             return {"ok": False, "error": "Conditions de signature non remplies.", "reasons": why, "pin": False}
         cur = _P["classes"][classe]
@@ -571,6 +625,8 @@ def _maj_images(item, actions):
     if not isinstance(titles, list) or not titles:
         return False
     textes = [item["id"]] + _textes(item.get("title")) + _textes(titles) + _textes(item.get("image"))
+    if any(a.get("kind") != "nas-compose" for a in acts):   # genre de chaque action du plan : nas-custom (build) ou absent → hors classe
+        return False
     for a in acts:
         textes += [a["id"]] + _textes(a.get("commands"))
         for k in ("title", "image", "container", "containers", "component"):
@@ -677,7 +733,8 @@ def decide(item, ctx):
     Ne lève jamais et ne rend jamais "lancer" sur une entrée douteuse : contexte absent ou mal formé, machine inconnue, parité non
     lisible, entrée de `acted` illisible (comptée comme un redémarrage récent). Le mandat (§ 5.5, point 3) n'est pas un refus :
     `ctx["mode"]` le porte, la boucle en fait un dépôt, un préavis ou une ombre. Le premier refus qui échoue donne le verdict,
-    dans l'ordre du § 5.5."""
+    dans l'ordre du § 5.5. Budget et anti-acharnement : seules comptent les entrées de `acted` de la classe `redemarrage`, sans
+    classe (projet 1) ou de classe illisible (le pire)."""
     manque = _contexte_incomplet(ctx)
     if manque:
         return "écarter", f"contexte incomplet : {manque}"
@@ -714,8 +771,10 @@ def decide(item, ctx):
     recents, deja = 0, False
     for a in ctx["acted"]:
         lisible = isinstance(a, dict) and _nombre(a.get("t")) and isinstance(a.get("host"), str) and isinstance(a.get("name"), str)
-        if not lisible:   # entrée illisible : on suppose le pire (récente, sur cette machine, même conteneur)
+        if not lisible:   # entrée illisible : on suppose le pire (récente, sur cette machine, même conteneur), quelle que soit sa classe
             recents, deja = recents + 1, True
+        elif not _compte_pour(a, "redemarrage"):   # action d'une autre classe (mise à jour) : ni budget ni anti-acharnement
+            continue
         elif a["host"] == host and now - a["t"] < DAY:
             recents += 1
             deja = deja or a["name"] == name
@@ -875,10 +934,10 @@ _WHY = {"reporté": "créneau reporté par l'agenda (activité ou machine injoig
         "échec": "échec avant tout lancement"}
 
 
-def _add_acted(eid, host, name, t, uncertain):
+def _add_acted(eid, host, name, t, uncertain, classe):
     with _mx:
         if not any(a.get("entry") == eid for a in _P["acted"]):
-            _P["acted"].append({"t": t, "host": host, "name": name or "?", "entry": eid, "uncertain": bool(uncertain)})
+            _P["acted"].append({"t": t, "host": host, "name": name or "?", "entry": eid, "uncertain": bool(uncertain), "classe": classe})
 
 
 def _finished(entries, now):
@@ -909,7 +968,7 @@ def _finished(entries, now):
             res = e.get("result") if isinstance(e.get("result"), dict) else None
             launched = bool(res) and res.get("launched") is True
             m = e.get("mandate") if isinstance(e.get("mandate"), dict) else {}
-            classe = m.get("classe") if m.get("classe") in CLASSES else "redemarrage"
+            classe = m["classe"] if isinstance(m.get("classe"), str) and m["classe"] in CLASSES else "redemarrage"
             cur = (class_state(classe).get("mandate") or {})
             courant = isinstance(cur, dict) and bool(m.get("id")) and m.get("id") == cur.get("id")
             possible = status == "fait" or status == "à confirmer" or (status == "échec" and launched)   # une commande a pu partir
@@ -918,7 +977,7 @@ def _finished(entries, now):
             t = fin if fin is not None and fin <= now else now
             if not courant:   # créneau d'un autre mandat (ou sans mandat lisible) : sans effet, sauf la mémoire d'un redémarrage récent
                 if possible and now - t < DAY:
-                    _add_acted(eid, host, name, t, status != "fait")
+                    _add_acted(eid, host, name, t, status != "fait", classe)
                     # Durcissement : une commande a pu partir il y a moins de 24 h sous un mandat qu'on ne sait pas rattacher au mandat
                     # courant (mandat absent, sans identifiant, ou re-signé pendant l'exécution) : tant que la classe n'est pas en ombre,
                     # elle disjoncte. Déjà en ombre : rien à couper, pas de second message.
@@ -926,7 +985,7 @@ def _finished(entries, now):
                         _trip(classe, host, name, status, now)
                 continue
             if possible:
-                _add_acted(eid, host, name, t, status != "fait")
+                _add_acted(eid, host, name, t, status != "fait", classe)
                 if status != "fait":
                     _trip(classe, host, name, status, now)
             elif status in _WHY and item_id:
@@ -987,7 +1046,9 @@ def _ctx(item, classe, name, mode, now, entries, events, jobs, deposited=()):
     for e in entries:
         if isinstance(e, dict) and e.get("origin") == "pilote" and e.get("status") in ("planifié", "en cours") and e.get("item_id") != item_id:
             h = e.get("host") if isinstance(e.get("host"), str) else None
-            acted.append({"t": now, "host": h, "name": _name_of(e.get("item_id"), h) or "?"} if h else {"illisible": True})
+            m = e.get("mandate") if isinstance(e.get("mandate"), dict) else {}
+            acted.append({"t": now, "host": h, "name": _name_of(e.get("item_id"), h) or "?", "classe": _classe_lue(m.get("classe") or ())}
+                         if h else {"illisible": True})
     text = f"{item.get('title') or ''} {item.get('image') or ''}"
     return {"now": now, "mode": mode, "stopped": stopped(), "tripped": _tripped(class_state(classe)),
             "retired": bool(is_retired(name) or maint._RETIRED_RX.search(text) or any("retiré" in str(n) for n in item.get("notes") or [])),
@@ -1063,7 +1124,7 @@ def _may_deposit(classe, mode, now):
 def _deposit(item, name, classe, mode, now, deposited):
     if not _may_deposit(classe, mode, now):
         return
-    deposited.append({"t": now, "host": item["host"], "name": name or "?"})   # compté dans le budget dès l'appel, même refusé
+    deposited.append({"t": now, "host": item["host"], "name": name or "?", "classe": classe})   # compté dans le budget dès l'appel, même refusé
     try:
         r = _agenda().approve(item["id"], start=_now(), via="pilote")   # heure relue : l'enquête (Loki) a pu prendre du temps
     except Exception:  # noqa
@@ -1142,7 +1203,8 @@ def _recidive(host, name, now, maint_t):
     """Règle 6 : « de nouveau en panne », une fois par conteneur et par 24 h, et seulement sur un plan calculé après le redémarrage."""
     key = f"recidive:{host}:{name}"
     with _mx:
-        dernier = max((a for a in _P["acted"] if a["host"] == host and a["name"] == name), key=lambda a: a["t"], default=None)
+        dernier = max((a for a in _P["acted"] if a["host"] == host and a["name"] == name and _compte_pour(a, "redemarrage")),
+                      key=lambda a: a["t"], default=None)
         if _num(maint_t) is None or dernier is None or maint_t <= dernier["t"] or now - (_P["alerts"].get(key) or -1e18) < DAY:
             return
         _P["alerts"][key] = now
@@ -1296,17 +1358,20 @@ def oppose(tok):
 
 
 def disagree(decision_id, undo=False):
-    """« Pas d'accord » sur une décision d'ombre « lancer » du journal (bloque la première signature 14 jours), ou retrait avec undo."""
+    """« Pas d'accord » sur une décision d'ombre « lancer » du journal (bloque 14 jours la première signature de la classe de cette
+    décision, relue dans sa ligne de journal), ou retrait avec undo."""
     _load()
     did = str(decision_id or "")[:40]
     with _mx:
         if undo:
             _P["disagree"].pop(did, None)
             return {"ok": True} if _save() else {"ok": False, "error": "Écriture de pilot.json impossible."}
-    if not any(d.get("id") == did and d.get("mode") == "ombre" and d.get("verdict") == "lancer" for d in _read_journal()):
+    ligne = next((d for d in _read_journal() if d.get("id") == did and d.get("mode") == "ombre" and d.get("verdict") == "lancer"), None)
+    if ligne is None:
         return {"ok": False, "error": "Décision introuvable, ou ce n'est pas une décision d'ombre « aurait lancé »."}
+    classe = _classe_lue(ligne.get("classe") or ())   # classe absente ou illisible : comptée pour toutes (comme avant, globale)
     with _mx:
-        _P["disagree"][did] = _now()
+        _P["disagree"][did] = {"t": _now(), "classe": classe}
         if not _save():
             return {"ok": False, "error": "Écriture de pilot.json impossible."}
     return {"ok": True}
@@ -1410,8 +1475,8 @@ def public():
         st = class_state(classe)
         mok = manual_ok_count(classe, now)
         with _mx:
-            dis = _disagreements(now)
-            budget = {h: len([a for a in _P["acted"] if a["host"] == h and now - a["t"] < DAY]) for h in spec["hosts"]}
+            dis = _disagreements(now, classe)
+            budget = {h: len([a for a in _P["acted"] if a["host"] == h and now - a["t"] < DAY and _compte_pour(a, classe)]) for h in spec["hosts"]}
         classes.append({"id": classe, "label": spec["label"], "mode": st["mode"], "effective": effective_mode(classe, now),
                         "mandate_expires": (st.get("mandate") or {}).get("expires") if isinstance(st.get("mandate"), dict) else None,
                         "tripped_at": st["tripped_at"], "shadow_since": st["shadow_since"], "mode_since": st["mode_since"],

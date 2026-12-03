@@ -413,6 +413,17 @@ check("maj : remote_ok absent → None", pilot.class_of(_sans) is None)
 check("maj : remote_ok False → None", pilot.class_of(dict(simple, remote_ok=False)) is None)
 check("maj : remote_ok 1 → None", pilot.class_of(dict(simple, remote_ok=1)) is None)
 check("maj : genre inconnu → None", pilot.class_of(dict(simple, kind="nas-custom")) is None)
+# Genre de chaque action du plan : un lot fabriqué à la main qui contient une action nas-custom (commandes pull/up seulement) est hors classe
+construire(maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse"))
+check("maj : lot d'applications intact → maj_images (le contrôle suivant n'est pas vide)", pilot.class_of(lot_app) == "maj_images")
+ACTS[1] = dict(ACTS[1], kind="nas-custom")
+check("maj : lot contenant une action nas-custom aux seules commandes pull/up → None", pilot.class_of(lot_app) is None)
+ACTS[1] = {k: v for k, v in ACTS[1].items() if k != "kind"}
+check("maj : lot contenant une action sans genre → None", pilot.class_of(lot_app) is None)
+construire(maj("nas:outil"))
+ACTS[0] = dict(ACTS[0], kind="nas-custom")
+check("maj : nas-compose dont l'action du plan est nas-custom → None", pilot.class_of(simple) is None)
+construire(maj("nas:outil"))
 
 # base de données : par le titre, les titres des membres, l'image, les commandes
 _pg = un(maj("nas:stock", title="Mettre à jour stock", priority="haute", image="postgres:16"))
@@ -1572,6 +1583,220 @@ pilot.run()
 check("boucle maj_images : le redémarrage du même passage reste déposé, la mise à jour jamais",
       [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"] and [x["item_id"] for x in lignes()] == ["restart:nas:forgejo"])
 remedy.all_actions = _ALL_ACTIONS
+STATE.events.clear()
+
+# ------------------------------------------------------------------------------------------------ état par classe (projet 2, tâche 2)
+# pilot.json au format du projet 1 : seule la classe redemarrage, mandat scellé en préavis, acted sans classe, « pas d'accord » numérique,
+# ni holds ni nights. Il doit se relire sans rien perdre ni réécrire de redemarrage.
+a_neuf("ombre")
+for f in (pilot.FILE, pilot.JOURNAL):
+    if os.path.exists(f):
+        os.remove(f)
+_t = time.time()
+_mp1 = {"id": "mp1", "classe": "redemarrage", "mode": "préavis", "signed": _t - 5 * J, "expires": _t + 85 * J}
+_mp1["mac"] = pilot.mandate_seal(_mp1, pilot.mandate_key())
+_red1 = {"mode": "préavis", "shadow_since": _t - 40 * J, "mode_since": _t - 5 * J, "tripped_at": _t - 60 * J, "mandate": _mp1}
+_p1 = {"classes": {"redemarrage": _red1}, "disagree": {"dp1": _t - 2 * J},
+       "items": {}, "acted": [{"t": H[0] - 3600, "host": "nas", "name": "forgejo", "entry": "e-old", "uncertain": False}],
+       "seen": {"e-old": H[0] - 3600}, "notices": {}, "alerts": {}, "last": {}, "enquetes": [], "msgs": []}
+with open(pilot.FILE, "w") as f:
+    json.dump(_p1, f)
+recharger()
+_s = pilot.class_state("redemarrage")
+check("migration : mode, shadow_since, mode_since, tripped_at et mandat de redemarrage inchangés",
+      _s == _red1 and _s["mandate"] == _mp1)
+check("migration : mandat redemarrage valide après chargement", pilot.mandate_ok("redemarrage", "mp1")[0])
+check("migration : acted sans classe → redemarrage", [(a["name"], a["classe"]) for a in pilot._P["acted"]] == [("forgejo", "redemarrage")])
+check("migration : « pas d'accord » numérique → {t, classe: redemarrage}",
+      pilot._P["disagree"] == {"dp1": {"t": _t - 2 * J, "classe": "redemarrage"}})
+check("migration : holds et nights absents → vides", pilot._P["holds"] == {} and pilot._P["nights"] == {})
+_sm = pilot.class_state("maj_images")
+check("migration : maj_images créée en ombre, shadow_since récent, sans mandat ni disjonction",
+      _sm["mode"] == "ombre" and abs(time.time() - _sm["shadow_since"]) < 60 and _sm["mandate"] is None and _sm["tripped_at"] is None)
+with open(pilot.FILE) as f:
+    _d2 = json.load(f)
+check("migration : redemarrage écrit à l'identique dans pilot.json après sauvegarde", _d2["classes"]["redemarrage"] == _red1)
+check("migration : maj_images écrite dans pilot.json", _d2["classes"]["maj_images"]["mode"] == "ombre")
+check("migration : pilot.json réécrit au nouveau format (classe des acted, pas d'accord, holds, nights)",
+      _d2["acted"][0]["classe"] == "redemarrage" and _d2["disagree"]["dp1"] == {"t": _t - 2 * J, "classe": "redemarrage"}
+      and _d2["holds"] == {} and _d2["nights"] == {})
+recharger()
+check("migration : après relecture du fichier réécrit, mandat redemarrage toujours valide (sceau intact)",
+      pilot.mandate_ok("redemarrage", "mp1")[0] and pilot.class_state("redemarrage") == _red1)
+check("migration : après relecture, shadow_since de maj_images conservé", pilot.class_state("maj_images")["shadow_since"] == _sm["shadow_since"])
+check("migration : _disagreements par classe", pilot._disagreements(time.time(), "redemarrage") == 1
+      and pilot._disagreements(time.time(), "maj_images") == 0)
+
+# « pas d'accord » : bloque la signature de redemarrage, pas celle de maj_images
+pilot.revoke("redemarrage")
+poser(mode="ombre", mandate=None, shadow_since=_t - 20 * J, mode_since=_t - 20 * J, tripped_at=None)
+with pilot._mx:
+    pilot._P["classes"]["maj_images"].update(shadow_since=_t - 20 * J, mode_since=_t - 20 * J)
+    pilot._save()
+with open(remedy.AUDIT_FILE, "w") as f:
+    f.write("\n".join([ligne(), ligne(), ligne(steps=[{"kind": "cd"}, {"kind": "pull"}, {"kind": "up"}]),
+                       ligne(steps=[{"kind": "cd"}, {"kind": "pull"}, {"kind": "up"}])]) + "\n")
+_P2 = {c["id"]: c for c in pilot.public()["classes"]}
+check("public : redemarrage ne peut pas signer (son « pas d'accord »)", _P2["redemarrage"]["can"]["préavis"][0] is False
+      and any("pas d'accord" in x for x in _P2["redemarrage"]["can"]["préavis"][1]))
+check("public : maj_images peut signer (« pas d'accord » d'une autre classe ignoré)", _P2["maj_images"]["can"]["préavis"] == [True, []])
+r = pilot.sign("redemarrage", "préavis", "phrase de test")
+check("pas d'accord de redemarrage : signature de redemarrage refusée", r["ok"] is False and any("pas d'accord" in x for x in r["reasons"]))
+r = pilot.sign("maj_images", "préavis", "phrase de test")
+check("pas d'accord de redemarrage : signature de maj_images acceptée", r["ok"] is True and r["mandate"]["classe"] == "maj_images")
+check("signature de maj_images : redemarrage reste en ombre sans mandat", pilot.class_state("redemarrage")["mandate"] is None)
+pilot.revoke("maj_images")
+
+# disagree() relève la classe de la décision dans le journal
+with open(pilot.JOURNAL, "w") as f:
+    for _l in ({"id": "dmaj", "classe": "maj_images", "mode": "ombre", "verdict": "lancer"},
+               {"id": "dsans", "mode": "ombre", "verdict": "lancer"},
+               {"id": "dred", "classe": "redemarrage", "mode": "ombre", "verdict": "lancer"}):
+        f.write(json.dumps(_l) + "\n")
+with pilot._mx:
+    pilot._P["disagree"] = {}
+check("disagree : décision maj_images notée avec sa classe",
+      pilot.disagree("dmaj")["ok"] is True and pilot._P["disagree"]["dmaj"]["classe"] == "maj_images")
+check("disagree : compte pour maj_images, pas pour redemarrage", pilot._disagreements(time.time(), "maj_images") == 1
+      and pilot._disagreements(time.time(), "redemarrage") == 0)
+check("disagree : décision redemarrage notée avec sa classe",
+      pilot.disagree("dred")["ok"] is True and pilot._P["disagree"]["dred"]["classe"] == "redemarrage")
+check("disagree : décision inconnue toujours refusée", pilot.disagree("absente")["ok"] is False and "absente" not in pilot._P["disagree"])
+pilot.disagree("dmaj", undo=True)
+pilot.disagree("dred", undo=True)
+check("disagree : décision sans classe lisible → compte pour toutes les classes (comme avant : globale)",
+      pilot.disagree("dsans")["ok"] is True and pilot._disagreements(time.time(), "maj_images") == 1
+      and pilot._disagreements(time.time(), "redemarrage") == 1)
+recharger()
+pilot._load()
+check("disagree : classe inconnue conservée au rechargement", pilot._disagreements(time.time(), "redemarrage") == 1
+      and pilot._disagreements(time.time(), "maj_images") == 1)
+with pilot._mx:
+    pilot._P["disagree"] = {"x1": {"t": "pas un nombre", "classe": "redemarrage"}, "x2": [1], "x3": {"t": time.time() - J, "classe": ["l"]},
+                            "x4": {"t": time.time() - 20 * J, "classe": "redemarrage"}, "x5": {"t": time.time() - J}}
+    pilot._save()
+recharger()
+pilot._load()
+check("disagree : forme illisible écartée au chargement, classe illisible ou absente (forme nouvelle) comptée partout",
+      set(pilot._P["disagree"]) == {"x3", "x4", "x5"} and pilot._disagreements(time.time(), "maj_images") == 2
+      and pilot._disagreements(time.time(), "redemarrage") == 2)
+
+# disjonction de maj_images : redemarrage garde son préavis et son mandat
+a_neuf("préavis")
+_mm2 = {"id": "mmaj2", "classe": "maj_images", "mode": "préavis", "signed": H[0], "expires": H[0] + 90 * J}
+_mm2["mac"] = pilot.mandate_seal(_mm2, pilot.mandate_key())
+pilot.class_state("maj_images")
+with pilot._mx:
+    pilot._P["classes"]["maj_images"].update(mode="préavis", mandate=_mm2, tripped_at=None, mode_since=H[0] - J, shadow_since=H[0] - 30 * J)
+    pilot._P["notices"]["restart:nas:forgejo"] = {"tok": "0123abcd", "created": H[0], "sent_t": None, "classe": "redemarrage", "host": "nas",
+                                                  "name": "forgejo", "title": "t"}
+    pilot._save()
+_red_avant = pilot.class_state("redemarrage")
+AG.entries.append({"id": "mx1", "item_id": "lot:nas:app:1", "host": "nas", "title": "lot", "origin": "pilote", "status": "échec",
+                   "mandate": {"id": "mmaj2", "classe": "maj_images"}, "result": {"launched": True, "finished": H[0] - 60}})
+pilot._finished(AG.all_entries(), H[0])
+_sm = pilot.class_state("maj_images")
+check("disjonction maj_images : maj_images en ombre, mandat effacé, tripped_at posé",
+      _sm["mode"] == "ombre" and _sm["mandate"] is None and _sm["tripped_at"] == H[0])
+check("disjonction maj_images : redemarrage en préavis avec son mandat, rien changé",
+      pilot.class_state("redemarrage") == _red_avant and pilot.mandate_ok("redemarrage", "mpré")[0])
+check("disjonction maj_images : le préavis de redemarrage reste", "restart:nas:forgejo" in pilot._P["notices"])
+check("disjonction maj_images : l'entrée acted porte la classe maj_images", [a["classe"] for a in pilot._P["acted"]] == ["maj_images"])
+recharger()
+check("disjonction maj_images : relue de pilot.json, redemarrage toujours en préavis valide",
+      pilot.class_state("redemarrage")["mode"] == "préavis" and pilot.mandate_ok("redemarrage", "mpré")[0]
+      and pilot.class_state("maj_images")["tripped_at"] == H[0])
+pilot.take_messages()
+
+# disjonction de redemarrage : maj_images garde son mandat
+a_neuf("préavis")
+pilot.class_state("maj_images")
+with pilot._mx:
+    pilot._P["classes"]["maj_images"].update(mode="préavis", mandate=_mm2, tripped_at=None, mode_since=H[0] - J, shadow_since=H[0] - 30 * J)
+    pilot._save()
+_maj_avant = pilot.class_state("maj_images")
+pilot._trip("redemarrage", "nas", "forgejo", "échec", H[0])
+check("disjonction redemarrage : maj_images inchangée", pilot.class_state("maj_images") == _maj_avant
+      and pilot.mandate_ok("maj_images", "mmaj2")[0])
+pilot.take_messages()
+
+# budget : une entrée acted de maj_images ne consomme pas celui de redemarrage
+_deux_maj = [{"t": T0 - 60, "host": "nas", "name": "forgejo", "classe": "maj_images"}, {"t": T0 - 120, "host": "nas", "name": "b", "classe": "maj_images"}]
+check("decide : deux entrées maj_images récentes (même conteneur) → lancer", verdict(acted=_deux_maj)[0] == "lancer")
+check("decide : les mêmes sans classe (ancien format) → écarter", verdict(acted=[{k: v for k, v in a.items() if k != "classe"} for a in _deux_maj])[0] == "écarter")
+check("decide : les mêmes de classe redemarrage → écarter", verdict(acted=[dict(a, classe="redemarrage") for a in _deux_maj])[0] == "écarter")
+check("decide : classe inconnue → comptée (le pire)", verdict(acted=[dict(_deux_maj[0], classe="zzz")])[0] == "écarter")
+check("decide : classe non hachable → comptée, sans lever", verdict(acted=[dict(_deux_maj[0], classe=["x"])])[0] == "écarter")
+check("decide : entrée maj_images illisible (sans host) → le pire", verdict(acted=[{"t": T0 - 60, "name": "b", "classe": "maj_images"}])[0] == "écarter")
+a_neuf("autonome")
+with pilot._mx:
+    pilot._P["acted"] = [{"t": H[0] - 60, "host": "nas", "name": "forgejo", "entry": "m1", "uncertain": False, "classe": "maj_images"},
+                         {"t": H[0] - 90, "host": "nas", "name": "?", "entry": "m2", "uncertain": False, "classe": "maj_images"}]
+monde([item()])
+pilot.run()
+check("boucle : deux mises à jour récentes sur le NAS, le redémarrage est quand même déposé", [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"])
+_P2 = {c["id"]: c for c in pilot.public()["classes"]}
+check("public : deux classes, dans l'ordre de CLASSES", [c["id"] for c in pilot.public()["classes"]] == ["redemarrage", "maj_images"])
+check("public : budget propre à chaque classe (les mises à jour ne comptent pas pour redemarrage)",
+      _P2["redemarrage"]["budget"] == {"nas": 0, "homelab": 0} and _P2["maj_images"]["budget"] == {"nas": 2})
+check("public : forme des classes inchangée", all({"id", "label", "mode", "effective", "mandate_expires", "tripped_at", "shadow_since",
+                                                   "mode_since", "can", "manual_ok", "budget"} <= set(c) for c in _P2.values()))
+AG.finir("fait", launched=True)
+H[0] += 60
+pilot.run()
+check("fait : l'entrée acted du redémarrage porte la classe redemarrage",
+      [a["classe"] for a in pilot._P["acted"] if a["entry"] == "e1"] == ["redemarrage"])
+_P2 = {c["id"]: c for c in pilot.public()["classes"]}
+check("public : après le redémarrage, budget redemarrage du NAS = 1, maj_images toujours 2",
+      _P2["redemarrage"]["budget"] == {"nas": 1, "homelab": 0} and _P2["maj_images"]["budget"] == {"nas": 2})
+
+# fichier tronqué, holds et nights mal formés ou trop grands
+a_neuf("préavis")
+with open(pilot.FILE) as f:
+    _bon = f.read()
+with open(pilot.FILE, "w") as f:
+    f.write(_bon[: len(_bon) // 2])
+recharger()
+try:
+    _s = pilot.class_state("redemarrage")
+    _ok = True
+except Exception:  # noqa
+    _ok = False
+check("pilot.json tronqué : chargé sans lever, ombre, retenues vides", _ok and _s["mode"] == "ombre" and pilot._P["holds"] == {}
+      and pilot._P["nights"] == {})
+_d = json.loads(_bon)
+_d["holds"] = [1, 2]
+_d["nights"] = "x"
+with open(pilot.FILE, "w") as f:
+    json.dump(_d, f)
+recharger()
+check("holds non-dictionnaire : retenues vides, mandat redemarrage gardé", pilot._P["holds"] == {} and pilot._P["nights"] == {}
+      and pilot.class_state("redemarrage")["mode"] == "préavis" and pilot.mandate_ok("redemarrage", "mpré")[0])
+_d["disagree"] = [1]
+_d["acted"] = "x"
+with open(pilot.FILE, "w") as f:
+    json.dump(_d, f)
+recharger()
+check("disagree et acted de forme inattendue : vides, mandat redemarrage gardé", pilot._P["disagree"] == {} and pilot._P["acted"] == []
+      and pilot.mandate_ok("redemarrage", "mpré")[0])
+_d["holds"] = {f"nas:a{i}": {"t": H[0] - i, "titre": "x" * 500} for i in range(500)}
+_d["holds"].update({"mauvais1": 3, "mauvais2": {"t": "x", "titre": "y"}, "mauvais3": {"t": 1.0, "titre": 5}})
+_d["nights"] = {f"2026-11-{i:03d}": {"choix": i} for i in range(100)}
+_d["nights"]["mauvaise"] = [1]
+with open(pilot.FILE, "w") as f:
+    json.dump(_d, f)
+recharger()
+pilot._load()
+check("holds bornées : 200 au plus, les plus récentes", len(pilot._P["holds"]) == pilot.HOLDS_MAX == 200
+      and "nas:a0" in pilot._P["holds"] and "nas:a199" in pilot._P["holds"] and "nas:a200" not in pilot._P["holds"])
+check("holds : entrées mal formées écartées, titre borné", not any(k.startswith("mauvais") for k in pilot._P["holds"])
+      and pilot._P["holds"]["nas:a0"] == {"t": H[0], "titre": "x" * 200})
+check("nights bornées : 30 au plus, valeurs non dictionnaires écartées", len(pilot._P["nights"]) == pilot.NIGHTS_MAX == 30
+      and "mauvaise" not in pilot._P["nights"] and all(isinstance(v, dict) for v in pilot._P["nights"].values()))
+pilot._save()
+recharger()
+pilot._load()
+check("holds et nights : relus après sauvegarde", len(pilot._P["holds"]) == 200 and len(pilot._P["nights"]) == 30)
 STATE.events.clear()
 
 print(f"\n{N[0]} contrôles réussis")
