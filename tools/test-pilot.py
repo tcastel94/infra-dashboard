@@ -4244,6 +4244,350 @@ with open(remedy.AUDIT_FILE, "a") as f:
 check("manual_ok_count(maj_maison) : cd + build + up compté", pilot.manual_ok_count("maj_maison") == 1)
 check("manual_ok_count(maj_images) : une reconstruction n'est pas une mise à jour d'images", pilot.manual_ok_count("maj_images") == 3)
 os.remove(remedy.AUDIT_FILE)
+
+# ------------------------------------------------------------------------------------------------ suites d'une reconstruction (tâche 5)
+# Projet 3a, tâche 5 : disjoncteur par classe, retenue commune, nuits sans lancement, cohabitation avec redemarrage. Mêmes témoins que la
+# boucle du soir ; aucune machine contactée, aucune commande lancée.
+MAI_RX = re.compile(r"\d+\.\d+|\bm1\b|outil|ghcr|docker|compose|build|ssh|/mnt|Reconstruire|Mettre à jour|:1\b")
+MAI_TRIP = ("Pilote : disjonction. Une reconstruction d'image maison lancée par le pilote a fini « échec ». {etat} Classe « Reconstruction "
+            "d'images maison » remise en ombre, mandat effacé, actions concernées retenues 30 jours. Réarmement dans l'app, pas avant 24 h.")
+IMG_TRIP = ("Pilote : disjonction. Une mise à jour d'images du NAS lancée par le pilote a fini « échec ». L'ancienne version a été remise et "
+            "relue en marche. Classe « Mise à jour d'images hors base de données » remise en ombre, mandat effacé, actions concernées "
+            "retenues 30 jours. Réarmement dans l'app, pas avant 24 h.")
+
+
+def emj(jour=3):
+    """Reconstruction EM avec son créneau de 02 h 10 la nuit du `jour` au lendemain."""
+    return avec(EM, creneau(2026, 12, jour + 1, 2, 10))
+
+
+def depot_mai(jour=3):
+    """Passage de 20 h 05 du jour `jour` (maj_maison autonome) : dépôt de la reconstruction pour 02 h 10 ; rend la dernière entrée."""
+    soir(20, 5, jour=jour)
+    tourne2([emj(jour)])
+    return AG.entries[-1]
+
+
+def fin_mai(e, status, launched=None, undo=None, jour=3, done=_SANS):
+    fin(e, status, launched=launched, undo=undo, jour=jour, items=[emj(jour)], projets=PROJ, done=done)
+
+
+def compteurs():
+    """Compteurs témoins des deux autres classes (nuits sans lancement, essais), posés à la main avant un résultat."""
+    with pilot._mx:
+        pilot._P["sans_lancement"].update({KI: {"n": 2, "t": H[0]}, KM: {"n": 1, "t": H[0]}})
+        pilot._P["items"].update({KI: {"tries": [H[0]], "skip_until": H[0] + 3 * J}, KM: {"tries": [H[0]], "skip_until": H[0] + 3 * J},
+                                  "restart:nas:forgejo": {"tries": [H[0]], "skip_until": H[0] + 3 * J}})
+        return json.dumps([pilot._P["sans_lancement"], pilot._P["items"]], sort_keys=True)
+
+
+def rearmer_c(classe, mode="autonome"):
+    """Réarmement simulé de `classe` (nouveau mandat scellé, mode_since postérieur à la disjonction), sans rien d'autre."""
+    pilot.class_state(classe)
+    m = {"id": "mr" + uuid_court(), "classe": classe, "mode": mode, "signed": H[0], "expires": H[0] + 90 * J}
+    m["mac"] = pilot.mandate_seal(m, pilot.mandate_key())
+    with pilot._mx:
+        pilot._P["classes"][classe].update(mode=mode, mandate=m, mode_since=H[0])
+        pilot._save()
+
+
+remedy.all_actions = lambda: list(ACTS)
+construire(maj("nas:outil"), mai("nas:m1"))
+check("suites maj_maison : constante MAISON_QUOI fixe, sans version ni nom", pilot.MAISON_QUOI == "une reconstruction d'image maison"
+      and pilot.CLASSES["maj_maison"]["quoi"] == pilot.MAISON_QUOI and pilot.CLASSES["maj_images"]["quoi"] == pilot.MAJ_QUOI
+      and pilot.MAJ_QUOI == "une mise à jour d'images du NAS")
+
+# échec lancé d'une reconstruction : maj_maison seule disjonctée ; maj_images et redemarrage gardent mandat, mode et compteurs
+soir(20, 5)
+mandats("autonome", "autonome")
+MRED = red_preavis()
+_mi = dict(pilot.class_state("maj_images")["mandate"])
+E = depot_mai()
+check("suites maj_maison : dépôt de départ", appels() == [EM["id"]] and E["mandate"]["classe"] == "maj_maison" and E["actions"] == ["nas:m1"])
+_cpt = compteurs()
+fin_mai(E, "échec", launched=True, undo="fait", done=0)
+_sk, _si, _sr = (pilot.class_state(c) for c in ("maj_maison", "maj_images", "redemarrage"))
+check("suites maj_maison : échec lancé → maj_maison en ombre, mandat effacé, tripped_at posé",
+      _sk["mode"] == "ombre" and _sk["mandate"] is None and _sk["tripped_at"] == H[0] and pilot._tripped(_sk))
+check("suites maj_maison : maj_images intacte (mode, mandat valide, pas de disjonction)", _si["mode"] == "autonome" and _si["mandate"] == _mi
+      and _si["tripped_at"] is None and pilot.mandate_ok("maj_images", _mi["id"])[0])
+check("suites maj_maison : redemarrage intacte (mode, mandat valide, pas de disjonction)", _sr["mode"] == "préavis" and _sr["mandate"] == MRED
+      and _sr["tripped_at"] is None and pilot.mandate_ok("redemarrage", "mred")[0])
+_sl = dict(pilot._P["sans_lancement"])
+check("suites maj_maison : compteurs de maj_images et de redemarrage intacts",
+      _sl.get(KI) == {"n": 2, "t": json.loads(_cpt)[0][KI]["t"]} and pilot._P["items"].get(KI) == json.loads(_cpt)[1][KI]
+      and pilot._P["items"].get("restart:nas:forgejo") == json.loads(_cpt)[1]["restart:nas:forgejo"])
+check("suites maj_maison : actions de la reconstruction retenues", set(pilot._P["holds"]) == {"nas:m1"})
+check("suites maj_maison : seuls les créneaux de maj_maison sont annulés", AG.annul_classes == ["maj_maison"])
+check("suites maj_maison : acted rangé sous maj_maison, marqué incertain", [(a["classe"], a["uncertain"]) for a in pilot._P["acted"]
+                                                                            if a["entry"] == E["id"]] == [("maj_maison", True)])
+_m = pilot.take_messages()
+check("suites maj_maison : message de disjonction fixe, « ancienne image remise » (undo fait, done 0)",
+      _m == [MAI_TRIP.format(etat="L'ancienne image a été remise et relue en marche.")])
+check("suites maj_maison : message sans adresse, nom d'image, projet, version ni commande ; jamais « corrigé »",
+      not MAI_RX.search(_m[0]) and "corrig" not in _m[0] and "mise à jour d'images" not in _m[0])
+_ev = [e for e in evenements("disjoncté") if e["level"] == "crit"]
+check("suites maj_maison : un événement crit, fixe, sans nom", len(_ev) == 1 and _ev[0]["title"] == "Pilote disjoncté : Reconstruction d'images maison"
+      and _ev[0]["detail"].startswith("Créneau du pilote « échec » pour une reconstruction d'image maison après lancement ; ancienne image "
+                                      "remise et relue en marche ; actions retenues 30 jours : retour en ombre")
+      and not MAI_RX.search(_ev[0]["title"] + _ev[0]["detail"]))
+H[0] += 60
+tourne2([emj(3)])
+check("suites maj_maison : créneau traité une seule fois", pilot.take_messages() == [] and AG.annul_classes == ["maj_maison"])
+
+# retenue commune : la reconstruction retenue est écartée la nuit suivante (classe réarmée), maj_images dépose son élément
+soir(20, 5, jour=4)
+rearmer_c("maj_maison")
+with pilot._mx:   # essais témoins posés à la main par compteurs() : retirés, ils feraient « attendre » (report en cours)
+    pilot._P["items"].pop(KI, None)
+    pilot._P["items"].pop(KM, None)
+tourne2([emj(4), item_nuit(4)])
+_l = lmai()[-1]
+check("retenue commune : reconstruction retenue → écarter (déjà tentée), jamais déposée", _l["verdict"] == "écarter" and "déjà tentée" in _l["raison"]
+      and EM["id"] not in appels()[1:])
+check("retenue commune : maj_images, qui ne contient pas l'action retenue, dépose", appels()[1:] == [E1["id"]])
+with pilot._mx:
+    pilot._P["holds"]["nas:outil"] = {"t": H[0], "titre": "posée par une reconstruction"}
+for _e in AG.entries:   # créneaux témoins de la veille : passés, sans suite
+    if _e["status"] == "planifié":
+        _e["status"] = "simulé"
+soir(20, 5, jour=5)
+tourne2([emj(5), item_nuit(5)])
+check("retenue commune : une retenue écarte l'élément qui la contient, quelle que soit la classe qui l'a posée",
+      lmaj()[-1]["verdict"] == "écarter" and "déjà tentée" in lmaj()[-1]["raison"] and len(AG.appels) == 2)
+check("retenue commune : levée dans l'app comme pour maj_images", pilot.release_hold("nas:m1")["ok"] is True and "nas:m1" not in pilot._P["holds"])
+
+# échec lancé de maj_images : maj_maison garde mandat, mode et compteurs
+soir(20, 5)
+mandats("autonome", "autonome")
+_mk = dict(pilot.class_state("maj_maison")["mandate"])
+E = depot()
+_cpt = compteurs()
+fin(E, "échec", launched=True, undo="fait")
+_sk, _si = pilot.class_state("maj_maison"), pilot.class_state("maj_images")
+check("suites maj_images : maj_images disjonctée", _si["mode"] == "ombre" and _si["mandate"] is None and pilot._tripped(_si))
+check("suites maj_images : maj_maison intacte (mode, mandat valide, pas de disjonction)", _sk["mode"] == "autonome" and _sk["mandate"] == _mk
+      and _sk["tripped_at"] is None and pilot.mandate_ok("maj_maison", _mk["id"])[0])
+check("suites maj_images : compteurs de maj_maison intacts", pilot._P["sans_lancement"].get(KM) == json.loads(_cpt)[0][KM]
+      and pilot._P["items"].get(KM) == json.loads(_cpt)[1][KM])
+check("suites maj_images : seules ses actions retenues, seuls ses créneaux annulés", set(pilot._P["holds"]) == {"nas:outil"}
+      and AG.annul_classes == ["maj_images"])
+check("suites maj_images : message de disjonction inchangé mot pour mot", pilot.take_messages() == [IMG_TRIP])
+
+# « à confirmer » d'une reconstruction : disjonction, retenue, « état à vérifier », jamais « remise »
+soir(20, 5)
+mandats("autonome", "autonome")
+E = depot_mai()
+fin_mai(E, "à confirmer")
+_sk = pilot.class_state("maj_maison")
+_m = pilot.take_messages()
+check("à confirmer maj_maison : disjonction et retenue", _sk["mode"] == "ombre" and _sk["mandate"] is None and pilot._tripped(_sk)
+      and set(pilot._P["holds"]) == {"nas:m1"} and pilot.class_state("maj_images")["mode"] == "autonome")
+check("à confirmer maj_maison : message fixe « à vérifier dans l'app »", _m == [
+    "Pilote : disjonction. L'exécution d'une reconstruction d'image maison par le pilote a été interrompue : état réel inconnu. État à "
+    "vérifier dans l'app. Classe « Reconstruction d'images maison » remise en ombre, mandat effacé, actions concernées retenues 30 jours. "
+    "Réarmement dans l'app, pas avant 24 h."])
+check("à confirmer maj_maison : ni « remise », ni nom, ni commande", "remise et relue" not in _m[0] and not MAI_RX.search(_m[0]))
+soir(20, 5)
+mandats("autonome", "autonome")
+E = depot_mai()
+fin_mai(E, "à confirmer", launched=True, undo="fait", done=0)
+_m = pilot.take_messages()
+check("à confirmer maj_maison, undo fait et done 0 : jamais « remise »", len(_m) == 1 and "ancienne image" not in _m[0]
+      and "vérifier dans l'app" in _m[0] and pilot.class_state("maj_maison")["mode"] == "ombre")
+
+# « remise » seulement si undo == "fait" ET done est exactement l'entier 0
+for _undo, _done, _attendu in (("fait", 0, "remise"), ("fait", 1, "partiel"), ("fait", None, "partiel"), ("fait", True, "partiel"),
+                               ("fait", False, "partiel"), ("fait", "0", "partiel"), ("fait", 0.0, "partiel"), ("échec", 0, "vérifier"),
+                               ("non", 0, "vérifier"), (None, 0, "vérifier"), ("à confirmer", 0, "vérifier")):
+    soir(20, 5)
+    mandats("autonome", "autonome")
+    E = depot_mai()
+    fin_mai(E, "échec", launched=True, undo=_undo, done=_done)
+    _m = pilot.take_messages()
+    _etat = {"remise": "L'ancienne image a été remise et relue en marche.",
+             "partiel": "Retour arrière fait pour la commande en échec seulement : le reste est à vérifier dans l'app.",
+             "vérifier": "État à vérifier dans l'app."}[_attendu]
+    check(f"remise maj_maison : undo={_undo!r}, done={_done!r} → {_attendu}", _m == [MAI_TRIP.format(etat=_etat)]
+          and pilot.class_state("maj_maison")["mode"] == "ombre" and set(pilot._P["holds"]) == {"nas:m1"})
+    _ev = [e for e in evenements("disjoncté") if e["level"] == "crit"]
+    check(f"remise maj_maison : undo={_undo!r}, done={_done!r}, événement cohérent", len(_ev) == 1
+          and ("ancienne image remise" in _ev[0]["detail"]) is (_attendu == "remise") and not MAI_RX.search(_ev[0]["detail"]))
+
+# échec dès le build (launched vrai, done 0, undo absent) : disjonction, jamais « rien n'a changé »
+soir(20, 5)
+mandats("autonome", "autonome")
+E = depot_mai()
+fin_mai(E, "échec", launched=True, undo=None, done=0)
+_m = pilot.take_messages()
+check("échec au build : disjonction de maj_maison et retenue, état à vérifier", pilot.class_state("maj_maison")["mode"] == "ombre"
+      and set(pilot._P["holds"]) == {"nas:m1"} and len(_m) == 1 and "État à vérifier dans l'app." in _m[0] and "rien" not in _m[0])
+
+# créneau d'un autre mandat de maj_maison (re-signé, ou pilot.json perdu) : retenue ; disjonction seulement hors ombre
+soir(20, 5)
+mandats("autonome", "ombre")
+_mi = dict(pilot.class_state("maj_images")["mandate"])
+AG.entries.append({"id": "anc1", "item_id": EM["id"], "host": "nas", "title": "x", "origin": "pilote", "status": "échec", "start": T210,
+                   "actions": ["nas:m1"], "mandate": {"id": "ancien", "classe": "maj_maison"},
+                   "result": {"launched": True, "done": 0, "total": 1, "finished": T210 + 600, "undo": "fait"}})
+H[0] = T210 + 1800
+tourne2([emj(3)])
+check("autre mandat, maj_maison en ombre : retenue, pas de disjonction ni de message, maj_images intacte",
+      set(pilot._P["holds"]) == {"nas:m1"} and pilot.class_state("maj_maison")["tripped_at"] is None and pilot.take_messages() == []
+      and pilot.class_state("maj_images")["mandate"] == _mi)
+soir(20, 5)
+mandats("autonome", "autonome")
+AG.entries.append({"id": "anc2", "item_id": EM["id"], "host": "nas", "title": "x", "origin": "pilote", "status": "échec", "start": T210,
+                   "actions": ["nas:m1"], "mandate": {"id": "ancien", "classe": "maj_maison"},
+                   "result": {"launched": True, "done": 0, "total": 1, "finished": T210 + 600, "undo": "fait"}})
+H[0] = T210 + 1800
+tourne2([emj(3)])
+check("autre mandat, maj_maison hors ombre : disjonction de maj_maison seule", pilot.class_state("maj_maison")["mode"] == "ombre"
+      and pilot.class_state("maj_images")["mode"] == "autonome" and set(pilot._P["holds"]) == {"nas:m1"} and AG.annul_classes == ["maj_maison"])
+
+# annulé, simulé : rien
+for _st in ("annulé", "simulé"):
+    soir(20, 5)
+    mandats("autonome", "autonome")
+    E = depot_mai()
+    fin_mai(E, _st)
+    check(f"suites maj_maison : {_st} → ni disjonction, ni retenue, ni nuit sans lancement, ni essai",
+          pilot.class_state("maj_maison")["mode"] == "autonome" and pilot._P["holds"] == {} and pilot._P["sans_lancement"] == {}
+          and KM not in pilot._P["items"] and pilot.take_messages() == [])
+
+# trois nuits de suite sans lancement : une seule alerte, puis « écarter »
+soir(20, 5)
+mandats("autonome", "autonome")
+for _j in (3, 4, 5):
+    E = depot_mai(jour=_j)
+    check(f"nuits maj_maison : dépôt du {_j}", E["status"] == "planifié" and len(AG.appels) == _j - 2 and E["item_id"] == EM["id"])
+    fin_mai(E, "reporté", jour=_j)
+    check(f"nuits maj_maison : reporté du {_j} → {_j - 2} nuit(s), compté sous la clé « maison: », pas de disjonction",
+          (pilot._P["sans_lancement"].get(KM) or {}).get("n") == _j - 2 and KI not in pilot._P["sans_lancement"]
+          and KM in pilot._P["items"] and pilot.class_state("maj_maison")["mode"] == "autonome" and pilot._P["holds"] == {})
+    if _j < 5:
+        check(f"nuits maj_maison : pas d'alerte après {_j - 2} nuit(s)", pilot.take_messages() == [])
+_m = pilot.take_messages()
+check("nuits maj_maison : une seule alerte fixe à la 3e nuit, « à traiter à la main »", _m == [
+    "Pilote : une reconstruction d'image maison n'a pas pu être lancée 3 nuits de suite (créneau reporté, périmé ou en échec avant "
+    "lancement). Le pilote la laisse : à traiter à la main dans l'app."])
+check("nuits maj_maison : un événement de l'app, fixe", [e["title"] for e in evenements("nuits sans lancement")]
+      == ["Pilote : 3 nuits sans lancement pour une reconstruction d'image maison"])
+E = depot_mai(jour=6)
+_l = lmai()[-1]
+check("nuits maj_maison : la 4e soirée, écarter, rien déposé", len(AG.appels) == 3 and _l["verdict"] == "écarter" and "3 nuits" in _l["raison"])
+soir(20, 5)
+mandats("autonome", "autonome")
+E = depot_mai(jour=3)
+fin_mai(E, "périmé", jour=3)
+E = depot_mai(jour=4)
+fin_mai(E, "échec", launched=False, jour=4)
+check("nuits maj_maison : périmé puis échec sans lancement → 2 nuits", (pilot._P["sans_lancement"].get(KM) or {}).get("n") == 2
+      and pilot.class_state("maj_maison")["mode"] == "autonome")
+E = depot_mai(jour=5)
+fin_mai(E, "fait", launched=True, jour=5, done=1)
+check("nuits maj_maison : un « fait » remet le compteur à zéro, compté sous maj_maison", KM not in pilot._P["sans_lancement"]
+      and pilot.take_messages() == [] and [a["classe"] for a in pilot._P["acted"] if a["entry"] == E["id"]] == ["maj_maison"])
+
+# essai manqué : trois dépôts refusés par l'agenda en 24 h → un message fixe, accordé au féminin
+soir(20, 5)
+mandats("ombre", "autonome")
+AG.refus = True
+for _i in range(3):
+    tourne2([EM])
+    H[0] += 3601
+_ab = [m for m in pilot.take_messages() if "pas pu être" in m]
+check("essai manqué maj_maison : message fixe", _ab == ["Pilote : une reconstruction d'image maison n'a pas pu être traitée : dépôt refusé "
+                                                        "par l'agenda. Abandon pour 24 h, à traiter à la main dans l'app."])
+check("essai manqué maj_maison : événement accordé aussi", [e["title"] for e in evenements("pas pu être")]
+      == ["Pilote : une reconstruction d'image maison n'a pas pu être traitée"])
+AG.refus = False
+
+# préavis du soir parti puis abandonné : phrase fixe de la classe ; celle de maj_images inchangée
+pilot.take_messages()
+pilot._preavis_abandonne({"classe": "maj_maison", "sent_t": H[0]})
+pilot._preavis_abandonne({"classe": "maj_images", "sent_t": H[0]})
+check("préavis abandonné : phrases fixes par classe", pilot.take_messages() == [
+    "Pilote : la reconstruction annoncée ce soir n'aura pas lieu cette nuit (conditions plus réunies au moment de la planifier). Rien n'a "
+    "été planifié.",
+    "Pilote : la mise à jour annoncée ce soir n'aura pas lieu cette nuit (conditions plus réunies au moment de la planifier). Rien n'a été "
+    "planifié."] and pilot.MAJ_ABANDON_TXT == pilot.CLASSES["maj_images"]["abandon_txt"])
+
+# cohabitation : redemarrage attend 30 min après une reconstruction sur ses conteneurs, et pendant qu'elle tourne
+soir(20, 5)
+mandats("ombre", "autonome")
+E = depot_mai()
+check("cohabitation maj_maison : conteneurs concernés notés dans l'écriture d'intention", nuit()["names"] == ["m1-app-1"]
+      and nuit()["classe"] == "maj_maison")
+CTS_M = [ct("m1-app-1", "m1", "app", workdir="/mnt/user/appdata/m1", health="unhealthy"),
+         ct("autre-app-1", "autre", "app", workdir="/mnt/user/appdata/autre", health="unhealthy")]
+RIT_M = [item("m1-app-1"), item("autre-app-1")]
+
+
+def cohab_mai(apres_min, status="fait", mandat=_SANS):
+    E["status"] = status
+    E["result"] = {"launched": True, "done": 1, "total": 1, "finished": T210 + 20 * 60, "undo": None}
+    if status == "en cours":
+        del E["result"]
+    if mandat is not _SANS:
+        E["mandate"] = mandat
+    H[0] = T210 + 20 * 60 + apres_min * 60
+    with pilot._mx:
+        pilot._P["last"] = {}
+    monde([emj(3)] + RIT_M, cts={"nas": CTS_M, "homelab": []})
+    pilot.run()
+    return red_lignes()
+
+
+_r = cohab_mai(10)
+check("cohabitation maj_maison : reconstruit il y a 10 min → attendre (texte de redemarrage inchangé)",
+      _r["restart:nas:m1-app-1"]["verdict"] == "attendre" and _r["restart:nas:m1-app-1"]["raison"] ==
+      "mise à jour d'images en cours ou finie il y a moins de 30 min sur ce conteneur : le retour arrière éventuel passe d'abord")
+check("cohabitation maj_maison : autre conteneur du NAS → règles normales", _r["restart:nas:autre-app-1"]["verdict"] == "lancer")
+_r = cohab_mai(29)
+check("cohabitation maj_maison : 29 min → attendre", _r["restart:nas:m1-app-1"]["verdict"] == "attendre")
+_r = cohab_mai(40)
+check("cohabitation maj_maison : reconstruit il y a 40 min → règles normales", _r["restart:nas:m1-app-1"]["verdict"] == "lancer")
+_r = cohab_mai(0, status="en cours")
+check("cohabitation maj_maison : reconstruction en cours → attendre", _r["restart:nas:m1-app-1"]["verdict"] == "attendre"
+      and _r["restart:nas:autre-app-1"]["verdict"] == "lancer")
+_r = cohab_mai(0, status="en cours", mandat={"id": "x", "classe": "bizarre"})
+check("cohabitation, classe illisible : comportement existant inchangé (pas compté par maj_recent)",
+      "mise à jour d'images" not in _r["restart:nas:m1-app-1"]["raison"])
+_en = {"origin": "pilote", "host": "nas", "status": "en cours", "start": T210}
+check("_maj_recent : maj_maison et maj_images comptées, classe illisible ou absente non comptée (inchangé)",
+      [pilot._maj_recent("nas", "m1-app-1", [dict(_en, mandate=m)], T210 + 60) for m in
+       ({"classe": "maj_maison"}, {"classe": "maj_images"}, {"classe": "bizarre"}, {"classe": 5}, {}, "x")]
+      == [True, True, False, False, False, False])
+with pilot._mx:
+    pilot._P["nights"]["2026-12-03"].pop("names", None)
+_r = cohab_mai(10, mandat={"id": E["mandate"].get("id") if isinstance(E.get("mandate"), dict) else None, "classe": "maj_maison"})
+check("cohabitation maj_maison : conteneurs concernés inconnus → tous les conteneurs du NAS attendent (le pire)",
+      _r["restart:nas:m1-app-1"]["verdict"] == "attendre" and _r["restart:nas:autre-app-1"]["verdict"] == "attendre")
+
+# entrée de classe illisible : comportement existant (toutes les classes hors ombre disjonctent, maj_maison comprise)
+soir(20, 5)
+mandats("autonome", "autonome")
+AG.entries.append({"id": "ill5", "item_id": EM["id"], "host": "nas", "title": "x", "origin": "pilote", "status": "échec", "start": T210,
+                   "actions": ["nas:m1"], "mandate": {"id": "mi" + "aut", "classe": ["maj_maison"]},
+                   "result": {"launched": True, "done": 0, "total": 1, "finished": H[0] - 60, "undo": "fait"}})
+H[0] += 60
+tourne2([EM])
+check("classe illisible : traitée comme avant (rangée sous « ? », toutes classes hors ombre disjonctées, actions retenues)",
+      [a["classe"] for a in pilot._P["acted"] if a["entry"] == "ill5"] == ["?"] and pilot.class_state("maj_maison")["mode"] == "ombre"
+      and pilot.class_state("maj_images")["mode"] == "ombre" and set(pilot._P["holds"]) == {"nas:m1"}
+      and pilot._P["sans_lancement"] == {})
+
+# _runs() : un créneau maj_maison est rendu avec sa classe (rapport du matin, carte)
+soir(20, 5)
+mandats("ombre", "autonome")
+E = depot_mai()
+E.update(status="échec", result={"launched": True, "done": 0, "total": 1, "finished": T210 + 600, "undo": "fait"})
+_rr = [r for r in pilot._runs() if r["id"] == E["id"]]
+check("_runs() : créneau maj_maison rendu avec sa classe, done, total et undo", len(_rr) == 1 and _rr[0]["classe"] == "maj_maison"
+      and (_rr[0]["done"], _rr[0]["total"], _rr[0]["undo"], _rr[0]["launched"]) == (0, 1, "fait", True))
+STATE.events.clear()
+pilot.take_messages()
 H[0] = time.time()
 remedy.all_actions = _ALL_ACTIONS
 STATE.events.clear()

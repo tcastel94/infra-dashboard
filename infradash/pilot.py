@@ -72,19 +72,30 @@ MAISON_WORST_CMD_S = 3000                # maj_maison : durée au pire d'une com
 # seul et de chaque action du plan), lot_what (lots `lot:<machine>:<lot_what>:N` de maint), key_prefix (préfixe de item_key),
 # remote_ok (True : `remote_ok` strictement vrai exigé ; False : non exigé). Réglage de décision (decide) : reconstruction (True : espace
 # Docker du NAS et durée au pire exigés en plus des règles de maj_images, clés `docker_free`, `docker_age_s` et `worst_end_ok`).
+# Réglages des suites (_trip, _try_failed, _nuit_sans_lancement, _preavis_abandonne) : quoi (désignation fixe dans les alertes, au
+# féminin), ancienne (ce que le retour arrière remet, au féminin), abandon_txt (préavis du soir parti puis abandonné). Phrases fixes :
+# ni titre, ni image, ni version, ni commande, ni adresse.
+MAJ_QUOI = "une mise à jour d'images du NAS"
+MAISON_QUOI = "une reconstruction d'image maison"
+MAJ_ABANDON_TXT = ("Pilote : la mise à jour annoncée ce soir n'aura pas lieu cette nuit (conditions plus réunies au moment de la "
+                   "planifier). Rien n'a été planifié.")
+MAISON_ABANDON_TXT = ("Pilote : la reconstruction annoncée ce soir n'aura pas lieu cette nuit (conditions plus réunies au moment de la "
+                      "planifier). Rien n'a été planifié.")
 CLASSES = {"redemarrage": {"label": "Redémarrage d'un conteneur unhealthy", "kinds": ("restart",), "hosts": ("nas", "homelab"),
                            "audit_kinds": ("restart",), "preavis_s": 900, "oppose_s": 86400},
            # Projet 2 : décidée le soir (20 h – 23 h) pour la nuit qui vient, un seul dépôt par nuit, à l'heure annoncée (_decisions_maj).
            "maj_images": {"label": "Mise à jour d'images hors base de données", "kinds": ("nas-compose", "lot"), "hosts": ("nas",),
                           "audit_kinds": MAJ_STEP_KINDS, "preavis_s": 10800, "oppose_s": 604800,
                           "step_kinds": MAJ_STEP_KINDS, "action_kind": "nas-compose", "lot_what": "app", "key_prefix": "maj:",
-                          "remote_ok": True, "reconstruction": False},
+                          "remote_ok": True, "reconstruction": False,
+                          "quoi": MAJ_QUOI, "ancienne": "ancienne version", "abandon_txt": MAJ_ABANDON_TXT},
            # Projet 3a : reconstruction pure d'images maison du NAS (build --pull puis up des mêmes services, projet sans base).
            # remote_ok non exigé : maint ne le rend vrai, pour une image maison, que si la priorité est haute (§ 5.2 point 3).
            "maj_maison": {"label": "Reconstruction d'images maison", "kinds": ("nas-custom", "lot"), "hosts": ("nas",),
                           "audit_kinds": MAISON_STEP_KINDS, "preavis_s": 10800, "oppose_s": 604800,
                           "step_kinds": MAISON_STEP_KINDS, "action_kind": "nas-custom", "lot_what": "build", "key_prefix": "maison:",
-                          "remote_ok": False, "reconstruction": True}}
+                          "remote_ok": False, "reconstruction": True,
+                          "quoi": MAISON_QUOI, "ancienne": "ancienne image", "abandon_txt": MAISON_ABANDON_TXT}}
 FILE = os.path.join(DATA_DIR, "pilot.json")
 STOP_FILE = os.environ.get("INFRADASH_PILOT_STOP_FILE", os.path.expanduser("~/.config/infradash/pilot.stop"))
 MODES = ("ombre", "préavis", "autonome")
@@ -1389,9 +1400,10 @@ def _trip(classe, host, name, status, now, retour=None):
     disjonctée (le côté prudent) et un événement le dit. Créneaux du pilote de cette classe encore planifiés (et ceux de classe
     illisible) : annulés ; l'arrêt d'urgence, lui, les annule tous.
     `à confirmer` : exécution interrompue, état réel inconnu (une commande a pu partir) ; le message ne dit pas que le redémarrage
-    a échoué, il demande une vérification dans l'app. Textes selon la classe : maj_images (§ 5.7) ne nomme ni image, ni version, ni
-    commande, et ne dit « remise » que si `retour == "remise"` (voir `_retour_maj`) ; `retour == "partiel"` : seule la commande en
-    échec a été défaite et relue, le reste est à vérifier ; textes de redemarrage inchangés."""
+    a échoué, il demande une vérification dans l'app. Textes selon la classe : une classe de MAJ_CLASSES (§ 5.7) est désignée par sa
+    phrase fixe (`quoi` de CLASSES), ne nomme ni image, ni version, ni commande, et ne dit « remise » que si `retour == "remise"` (voir
+    `_retour_maj`) ; `retour == "partiel"` : seule la commande en échec a été défaite et relue, le reste est à vérifier ; textes de
+    redemarrage inchangés."""
     class_state(classe)
     with _mx:
         cur = _P["classes"][classe]
@@ -1399,13 +1411,15 @@ def _trip(classe, host, name, status, now, retour=None):
         _P["notices"] = {k: v for k, v in _P["notices"].items() if v.get("classe") != classe}
         ok = _save()
     label = CLASSES[classe]["label"]
-    if classe == "maj_images":
+    maj = classe in MAJ_CLASSES
+    if maj:
+        designe, ancienne = CLASSES[classe]["quoi"], CLASSES[classe]["ancienne"]
         if status == "à confirmer":
-            quoi = f"Exécution d'{MAJ_QUOI} par le pilote interrompue, état réel inconnu (une commande a pu partir)"
+            quoi = f"Exécution d'{designe} par le pilote interrompue, état réel inconnu (une commande a pu partir)"
         else:
-            quoi = f"Créneau du pilote « {status} » pour {MAJ_QUOI} après lancement"
+            quoi = f"Créneau du pilote « {status} » pour {designe} après lancement"
         if retour == "remise" and status != "à confirmer":
-            quoi += " ; ancienne version remise et relue en marche"
+            quoi += f" ; {ancienne} remise et relue en marche"
         elif retour == "partiel" and status != "à confirmer":
             quoi += " ; retour arrière fait pour la commande en échec seulement, le reste est à vérifier dans l'app"
         else:
@@ -1425,13 +1439,13 @@ def _trip(classe, host, name, status, now, retour=None):
         _agenda().cancel_pilot("disjonction du pilote", classe=classe)   # seulement les créneaux de la classe disjonctée
     except Exception:  # noqa — l'agenda revérifie de toute façon le mandat, désormais effacé
         pass
-    if classe == "maj_images":   # texte fixe : ni nom d'image, ni version, ni commande, ni adresse
+    if maj:   # texte fixe : ni nom d'image, ni version, ni commande, ni adresse
         if status == "à confirmer":
-            debut = f"L'exécution d'{MAJ_QUOI} par le pilote a été interrompue : état réel inconnu"
+            debut = f"L'exécution d'{designe} par le pilote a été interrompue : état réel inconnu"
         else:
-            debut = f"{MAJ_QUOI[0].upper()}{MAJ_QUOI[1:]} lancée par le pilote a fini « {status} »"
+            debut = f"{designe[0].upper()}{designe[1:]} lancée par le pilote a fini « {status} »"
         if retour == "remise" and status != "à confirmer":
-            etat = "L'ancienne version a été remise et relue en marche."
+            etat = f"L'{ancienne} a été remise et relue en marche."
         elif retour == "partiel" and status != "à confirmer":
             etat = "Retour arrière fait pour la commande en échec seulement : le reste est à vérifier dans l'app."
         else:
@@ -1461,7 +1475,8 @@ def _try_failed(item_id, host, name, why, now, quoi=None):
         if first:
             _P["alerts"][key] = now
     if first:
-        traite = "traitée" if quoi == MAJ_QUOI else "traité"   # « une mise à jour … traitée » ; texte du redémarrage inchangé
+        # « une mise à jour … traitée », « une reconstruction … traitée » ; texte du redémarrage inchangé
+        traite = "traitée" if quoi is not None and quoi in [CLASSES[c]["quoi"] for c in MAJ_CLASSES] else "traité"
         quoi = quoi or _label(name)
         STATE.event("warn", host, f"Pilote : {quoi} n'a pas pu être {traite}",
                     f"{MAX_TRIES} essais en 24 h sans lancement ({why}) : abandon pour 24 h, à traiter à la main.", "maint")
@@ -1491,7 +1506,8 @@ def _finished(entries, now):
     marqué traité sans effet, sauf qu'un `fait` ou un `à confirmer`/lancé de moins de 24 h entre encore dans `acted`, et que
     `à confirmer` ou `échec` lancé de moins de 24 h fait disjoncter la classe si elle n'est pas déjà en ombre (mandat absent compris).
 
-    maj_images : voir `_finished_maj` (disjonction de la classe seule, retenue des actions, nuits sans lancement)."""
+    Classes de MAJ_CLASSES (maj_images, maj_maison) : voir `_finished_maj`, pour la classe du mandat de l'entrée (disjonction de cette
+    classe seule, retenue des actions, commune à toutes les classes, nuits sans lancement)."""
     for e in entries:
         eid = None
         try:
@@ -1514,8 +1530,8 @@ def _finished(entries, now):
             fin = _num((res or {}).get("finished"))
             fin = fin if fin is not None else _num(e.get("start"))
             t = fin if fin is not None and fin <= now else now
-            if classe == "maj_images":
-                _finished_maj(e, eid, status, host, launched, res, m, t, now)
+            if classe in MAJ_CLASSES:
+                _finished_maj(e, eid, status, host, launched, res, m, t, now, classe)
                 continue
             if classe == CLASSE_ILLISIBLE:
                 _finished_illisible(e, eid, status, host, name, launched, t, now)
@@ -1547,8 +1563,8 @@ def _finished(entries, now):
 
 
 def _possible_maj(status, launched):
-    """Une commande d'un créneau maj_images a pu partir : `à confirmer` (quoi que dise `launched`), ou un état d'échec, de report
-    ou de péremption avec `launched` vrai (un lot peut être périmé à sa 2e commande, après la 1re). `fait` est à part."""
+    """Une commande d'un créneau d'une classe de MAJ_CLASSES a pu partir : `à confirmer` (quoi que dise `launched`), ou un état
+    d'échec, de report ou de péremption avec `launched` vrai (un lot peut être périmé à sa 2e commande, après la 1re). `fait` est à part."""
     return status == "à confirmer" or (launched and status in ("échec", "reporté", "périmé"))
 
 
@@ -1595,8 +1611,8 @@ def _hold(actions, titre, t):
 
 
 def _nuit_de(e):
-    """Écriture d'intention (`nights`) de la soirée d'un créneau maj_images, retrouvée par son heure de début (à 1 s près) ; None
-    sinon. Appelé hors `_mx`."""
+    """Écriture d'intention (`nights`) de la soirée d'un créneau d'une classe de MAJ_CLASSES, retrouvée par son heure de début (à 1 s
+    près) ; None sinon. Appelé hors `_mx`."""
     start = _num(e.get("start"))
     if start is None:
         return None
@@ -1627,9 +1643,9 @@ def _cle_entree(e, night):
 
 
 def _retour_maj(res):
-    """Ce que le message peut dire du retour arrière d'un créneau maj_images : "remise" seulement si l'agenda l'a fait et relu en
-    marche (`undo == "fait"`) ET qu'aucune commande n'avait réussi avant (`done == 0`, entier strict : l'agenda ne défait que la
-    commande en échec, les précédentes restent sur la nouvelle version, non relues) ; "partiel" si le retour arrière est fait mais
+    """Ce que le message peut dire du retour arrière d'un créneau d'une classe de MAJ_CLASSES : "remise" seulement si l'agenda l'a
+    fait et relu en marche (`undo == "fait"`) ET qu'aucune commande n'avait réussi avant (`done == 0`, entier strict : l'agenda ne
+    défait que la commande en échec, les précédentes restent sur la nouvelle version, non relues) ; "partiel" si le retour arrière est fait mais
     que `done` n'est pas 0 ou ne se lit pas ; None sinon (état à vérifier)."""
     res = res if isinstance(res, dict) else {}
     if res.get("undo") != "fait":
@@ -1638,18 +1654,18 @@ def _retour_maj(res):
     return "remise" if type(done) is int and done == 0 else "partiel"
 
 
-def _finished_maj(e, eid, status, host, launched, res, m, t, now):
-    """Suites d'un créneau maj_images du pilote (§ 5.7) :
-    - `fait` → compté (`acted`), nuits sans lancement remises à zéro ;
-    - une commande a pu partir sans « fait » (`_possible_maj`) → disjonction de maj_images seule, et retenue MAJ_HOLD_DAYS jours de
+def _finished_maj(e, eid, status, host, launched, res, m, t, now, classe="maj_images"):
+    """Suites d'un créneau du pilote de la classe `classe` de MAJ_CLASSES (§ 5.7 ; projet 3a, § 5.7 pour maj_maison) :
+    - `fait` → compté (`acted`, sous cette classe), nuits sans lancement de l'élément remises à zéro ;
+    - une commande a pu partir sans « fait » (`_possible_maj` ; pour maj_maison, un `build` en échec arrive `échec` avec `launched`
+      vrai) → disjonction de cette classe seule (mandat, mode et compteurs des autres classes intacts), et retenue MAJ_HOLD_DAYS jours de
       chaque action de l'entrée (à défaut, celles de l'écriture d'intention de la soirée ; si rien n'est lisible, la classe
       disjoncte quand même) ; le message dit « remise » seulement si `_retour_maj` le permet ;
     - `reporté`, `périmé`, `échec` sans lancement → un essai compté sous la clé de l'élément, et une nuit sans lancement de plus ;
-      à la MAJ_MAX_NIGHTS-ième, une alerte unique « à traiter à la main » ;
+      à la MAJ_MAX_NIGHTS-ième, une alerte unique « à traiter à la main » (phrases fixes : `quoi` de CLASSES[classe]) ;
     - `annulé`, `simulé` : rien.
     Mandat autre que le courant : comme redemarrage (sans effet, sauf une commande partie il y a moins de 24 h : `acted`, retenue,
     disjonction si la classe n'est pas en ombre)."""
-    classe = "maj_images"
     night = _nuit_de(e)
     key = _cle_entree(e, night)
     retour = _retour_maj(res)
@@ -1676,11 +1692,11 @@ def _finished_maj(e, eid, status, host, launched, res, m, t, now):
         _trip(classe, host, "", status, now, retour)
         return
     if status in _WHY and key:
-        _try_failed(key, host, "", _WHY[status], now, quoi=MAJ_QUOI)
-        _nuit_sans_lancement(key, host, now)
+        _try_failed(key, host, "", _WHY[status], now, quoi=CLASSES[classe]["quoi"])
+        _nuit_sans_lancement(key, host, now, CLASSES[classe]["quoi"])
 
 
-def _nuit_sans_lancement(key, host, now):
+def _nuit_sans_lancement(key, host, now, quoi=MAJ_QUOI):
     """Une nuit sans lancement de plus pour l'élément `key` ; à la MAJ_MAX_NIGHTS-ième, une alerte unique « à traiter à la main »
     (decide l'écarte ensuite). Texte fixe : ni titre, ni image, ni version, ni commande."""
     with _mx:
@@ -1689,10 +1705,10 @@ def _nuit_sans_lancement(key, host, now):
         _P["sans_lancement"][key] = {"n": n, "t": now}
     if n != MAJ_MAX_NIGHTS:
         return
-    STATE.event("warn", host or "nas", f"Pilote : {MAJ_MAX_NIGHTS} nuits sans lancement pour {MAJ_QUOI}",
+    STATE.event("warn", host or "nas", f"Pilote : {MAJ_MAX_NIGHTS} nuits sans lancement pour {quoi}",
                 f"Créneau reporté, périmé ou en échec avant lancement {MAJ_MAX_NIGHTS} nuits de suite : le pilote laisse cette mise à jour, "
                 "à traiter à la main.", "maint")
-    _say(f"Pilote : {MAJ_QUOI} n'a pas pu être lancée {MAJ_MAX_NIGHTS} nuits de suite (créneau reporté, périmé ou en échec avant "
+    _say(f"Pilote : {quoi} n'a pas pu être lancée {MAJ_MAX_NIGHTS} nuits de suite (créneau reporté, périmé ou en échec avant "
          "lancement). Le pilote la laisse : à traiter à la main dans l'app.")
 
 
@@ -1758,8 +1774,8 @@ def _ctx(item, classe, name, mode, now, entries, events, jobs, deposited=()):
 
 
 def _noms_nuit(e):
-    """Conteneurs concernés par un créneau maj_images, relus dans l'écriture d'intention de sa soirée (même heure de début) ; None si
-    on ne sait pas (soirée oubliée, autre heure, noms absents ou mal formés)."""
+    """Conteneurs concernés par un créneau d'une classe de MAJ_CLASSES, relus dans l'écriture d'intention de sa soirée (même heure de
+    début) ; None si on ne sait pas (soirée oubliée, autre heure, noms absents ou mal formés)."""
     start = _num(e.get("start"))
     if start is None:
         return None
@@ -1776,15 +1792,15 @@ def _noms_nuit(e):
 
 
 def _maj_recent(host, name, entries, now):
-    """Vrai si un créneau maj_images du pilote sur cette machine (ou de machine illisible) est en cours, ou fini depuis moins de
-    MAJ_COOL_S après qu'une commande a pu partir, et concerne ce conteneur. Conteneurs concernés inconnus ou fin illisible : vrai (le
-    pire, tous les conteneurs de la machine attendent). Ne lève jamais."""
+    """Vrai si un créneau du pilote d'une classe de MAJ_CLASSES (maj_images, maj_maison : projet 3a, § 5.4) sur cette machine (ou de
+    machine illisible) est en cours, ou fini depuis moins de MAJ_COOL_S après qu'une commande a pu partir, et concerne ce conteneur.
+    Conteneurs concernés inconnus ou fin illisible : vrai (le pire, tous les conteneurs de la machine attendent). Ne lève jamais."""
     try:
         for e in entries or []:
             if not isinstance(e, dict) or e.get("origin") != "pilote":   # comme _ctx : une entrée non dictionnaire n'est pas un créneau
                 continue
             m = e.get("mandate") if isinstance(e.get("mandate"), dict) else {}
-            if m.get("classe") != "maj_images":   # classe illisible non comptée ici : comportement de redemarrage inchangé (voir rapport)
+            if m.get("classe") not in MAJ_CLASSES:   # classe illisible non comptée ici : comportement de redemarrage inchangé (voir rapport)
                 continue
             if isinstance(e.get("host"), str) and e["host"] != host:
                 continue
@@ -1966,7 +1982,6 @@ def _decisions(items, jobs, entries, now, maint_t=None):
 
 
 # -------------------------------------------------------------------- boucle du soir de maj_images (§ 5.3, § 5.4)
-MAJ_QUOI = "une mise à jour d'images du NAS"   # désignation dans les alertes : ni titre, ni image, ni version, ni commande
 _ACTIFS = ("planifié", "en cours")
 _DATE_RX = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -2061,10 +2076,6 @@ def _oublier(soiree, classe, mode):
         del _P["nights"][soiree]
 
 
-MAJ_ABANDON_TXT = ("Pilote : la mise à jour annoncée ce soir n'aura pas lieu cette nuit (conditions plus réunies au moment de la "
-                   "planifier). Rien n'a été planifié.")
-
-
 def _preavis_abandonne(n):
     """Préavis du soir (classe de MAJ_CLASSES) retiré sans dépôt : s'il était parti (l'utilisateur a pu le lire), un message FIXE le
     dit — ni titre, ni version, ni commande, ni adresse —, une seule fois par préavis (marque `dit`). Rien pour un préavis jamais parti,
@@ -2073,7 +2084,7 @@ def _preavis_abandonne(n):
         if not isinstance(n, dict) or n.get("classe") not in MAJ_CLASSES or n.get("sent_t") is None or n.get("dit"):
             return
         n["dit"] = True
-    _say(MAJ_ABANDON_TXT)
+    _say(CLASSES[n["classe"]]["abandon_txt"])
 
 
 DOCKER_MOUNT = "/var/lib/docker"   # point de montage du disque Docker du NAS (docker.img), relevé par nas.py (`df`)
@@ -2245,7 +2256,7 @@ def _deposit_maj_(item, key, soiree, now, mode, classe):
                 n["deposited"] = True
             _persist()
         return True
-    _try_failed(key, item["host"], "", "dépôt refusé par l'agenda", now, quoi=MAJ_QUOI)
+    _try_failed(key, item["host"], "", "dépôt refusé par l'agenda", now, quoi=CLASSES[classe]["quoi"])
     return False
 
 
