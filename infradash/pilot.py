@@ -250,7 +250,9 @@ def mandate_ok(classe, mandate_id=None, now=None):
         if m.get("classe") != classe or m.get("mode") not in MODES or not hmac.compare_digest(str(m.get("mac") or ""), mandate_seal(m, key)):
             return False, "sceau du mandat invalide"
         expires = float(m["expires"])
-    except (KeyError, TypeError, ValueError):
+        if not math.isfinite(expires):
+            raise ValueError("échéance non finie")
+    except (KeyError, TypeError, ValueError, ArithmeticError):   # Infinity écrit à la main : round() lève OverflowError
         return False, "sceau du mandat invalide"
     if m["mode"] == "ombre" or st["mode"] != m["mode"]:
         return False, "mandat sans effet (mode ombre ou incohérent)"
@@ -326,7 +328,8 @@ def _renew(tripped, now):
 
 
 def manual_ok_count(classe, now=None):
-    """Exécutions manuelles réussies de cette classe sur 90 jours, d'après le journal d'audit. Absent ou ligne illisible : ce qui se lit."""
+    """Exécutions manuelles réussies de cette classe sur 90 jours, d'après le journal d'audit. Absent ou ligne illisible : ce qui se lit.
+    « Manuelle » = décidée par un humain : un créneau validé dans l'app ou par Telegram compte aussi (origine autre que le pilote)."""
     kinds = CLASSES.get(classe, {}).get("audit_kinds", ())
     limit = (now or time.time()) - AUDIT_DAYS * DAY
     n = 0
@@ -366,13 +369,14 @@ def sign(classe, mode, pin, ip=""):
         return {"ok": False, "error": "Exécution non configurée : pas de phrase secrète.", "reasons": [], "pin": False}
     _load()
     now = time.time()
-    st = class_state(classe)
-    permis, why = can_sign(st, mode, now, manual_ok_count(classe, now), _disagreements(now))
-    if not permis:
-        return {"ok": False, "error": "Conditions de signature non remplies.", "reasons": why, "pin": False}
+    class_state(classe)
+    mok = manual_ok_count(classe, now)   # lecture du journal d'audit, hors verrou
     m = {"id": uuid.uuid4().hex[:12], "classe": classe, "mode": mode, "signed": now, "expires": now + MANDATE_DAYS * DAY}
     m["mac"] = mandate_seal(m, key)
-    with _mx:
+    with _mx:   # conditions relues sous le verrou : une disjonction tombée entre-temps n'est jamais écrasée par le nouveau mandat
+        permis, why = can_sign(json.loads(json.dumps(_P["classes"][classe])), mode, now, mok, _disagreements(now))
+        if not permis:
+            return {"ok": False, "error": "Conditions de signature non remplies.", "reasons": why, "pin": False}
         cur = _P["classes"][classe]
         avant = dict(cur)
         if cur["mode"] != mode or (cur.get("tripped_at") and cur["tripped_at"] > cur["mode_since"]):   # renouvellement : l'horloge du mode continue
@@ -871,7 +875,7 @@ def _deposit(item, name, classe, mode, now, deposited):
         return
     deposited.append({"t": now, "host": item["host"], "name": name or "?"})   # compté dans le budget dès l'appel, même refusé
     try:
-        r = _agenda().approve(item["id"], start=now, via="pilote")
+        r = _agenda().approve(item["id"], start=_now(), via="pilote")   # heure relue : l'enquête (Loki) a pu prendre du temps
     except Exception:  # noqa
         r = {"ok": False}
     if not (isinstance(r, dict) and r.get("ok")):
@@ -1088,7 +1092,7 @@ def oppose(tok):
         ok_tok = isinstance(tok, str) and re.fullmatch(r"[0-9a-f]{8}", tok)
         k = next((k for k, n in _P["notices"].items() if ok_tok and hmac.compare_digest(n["tok"], tok)), None)
         if k is None:
-            return {"ok": False, "error": "Préavis introuvable : déjà déposé, retiré ou expiré."}
+            return {"ok": False, "error": "Préavis introuvable : déjà déposé, retiré, expiré ou remplacé par un nouveau préavis."}
         n = _P["notices"].pop(k)
         st = _item_state(k)
         st["skip_until"] = max(st["skip_until"], now + OPPOSE_S)

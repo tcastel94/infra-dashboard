@@ -193,6 +193,8 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
     mandate = None
     if via == "pilote":   # l'agenda ne croit pas le pilote sur parole : il relit lui-même classe, arrêt d'urgence et mandat
         from . import pilot   # import tardif : pilot importe agenda
+        if os.environ.get("INFRADASH_STAGING"):   # une instance de test ne reçoit aucun dépôt du pilote (et partage peut-être data/)
+            return {"ok": False, "error": "Instance de test : aucun dépôt du pilote."}
         classe = pilot.class_of(it)
         if not classe:
             return {"ok": False, "error": "Cette action n'est pas du ressort du pilote."}

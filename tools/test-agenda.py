@@ -332,6 +332,11 @@ open(pilot.STOP_FILE, "w").close()
 r = agenda.approve("restart:nas:forgejo", start=T, via="pilote")
 check("via pilote, arrêt d'urgence posé : refusé", not r["ok"] and "arrêt d'urgence" in r["error"].lower())
 os.remove(pilot.STOP_FILE)
+os.environ["INFRADASH_STAGING"] = "1"   # M8 : l'agenda refuse lui-même un dépôt du pilote sur une instance de test
+r = agenda.approve("restart:nas:forgejo", start=T, via="pilote")
+os.environ.pop("INFRADASH_STAGING")
+check("via pilote sur une instance de test : refusé par l'agenda, rien ajouté", not r["ok"] and "test" in r["error"]
+      and not any(x.get("origin") == "pilote" and x["status"] == "planifié" for x in agenda._A["entries"]))
 r = agenda.approve("restart:nas:forgejo", start=T, via="pilote")
 EP = entree(r["entry"]["id"])
 check("arrêt d'urgence levé : dépôt de nouveau possible", r["ok"])

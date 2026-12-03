@@ -206,6 +206,21 @@ with open(pilot.FILE, "w") as f:
     f.write(bon)
 recharger()
 check("fichier rétabli : mandat valide", pilot.mandate_ok("redemarrage")[0])
+# M2 : échéance non finie écrite à la main (Infinity) : refusée sans exception
+d = json.loads(bon)
+d["classes"]["redemarrage"]["mandate"]["expires"] = float("inf")
+with open(pilot.FILE, "w") as f:
+    json.dump(d, f)
+recharger()
+try:
+    _m2 = pilot.mandate_ok("redemarrage")
+except Exception as ex:  # noqa
+    _m2 = ex
+check("mandat avec échéance Infinity : refusé, sans exception", isinstance(_m2, tuple) and _m2[0] is False)
+check("mandat avec échéance Infinity : mode effectif ombre", pilot.effective_mode("redemarrage") == "ombre")
+with open(pilot.FILE, "w") as f:
+    f.write(bon)
+recharger()
 ecrire_phrase("autre phrase")
 check("phrase secrète changée : mandat invalide", not pilot.mandate_ok("redemarrage")[0])
 ecrire_phrase("phrase de test")
@@ -242,6 +257,26 @@ pilot.FILE = FILE0
 check("vraie écriture impossible : _save renvoie False sans .tmp" if os.geteuid() != 0 else "vraie écriture (root : ignorée)", os.geteuid() == 0 or (ok_ro is False))
 r = pilot.sign("redemarrage", "préavis", "phrase de test")
 check("signature rétablie après l'incident", r["ok"] is True)
+
+# M6 : une disjonction qui tombe pendant la signature (après la lecture de l'état) n'est pas écrasée par le nouveau mandat
+poser(mode="préavis", tripped_at=None, mode_since=T - 40 * J, shadow_since=T - 60 * J)
+_moc = pilot.manual_ok_count
+
+
+def _moc_puis_disjonction(classe, now=None):
+    with pilot._mx:
+        pilot._P["classes"][classe].update(mode="ombre", mandate=None, tripped_at=time.time())
+    return 9
+
+
+pilot.manual_ok_count = _moc_puis_disjonction
+r = pilot.sign("redemarrage", "préavis", "phrase de test")
+pilot.manual_ok_count = _moc
+s6 = pilot.class_state("redemarrage")
+check("signature pendant une disjonction : refusée, la disjonction tient", r["ok"] is False and s6["mode"] == "ombre" and s6["mandate"] is None)
+poser(tripped_at=None, mode="préavis", mode_since=T - 40 * J)
+r = pilot.sign("redemarrage", "préavis", "phrase de test")
+check("signature rétablie après le test de concurrence", r["ok"] is True)
 
 # retrait et arrêt d'urgence
 avant = pilot.class_state("redemarrage")["shadow_since"]
@@ -591,6 +626,16 @@ _pub0 = AG.public
 AG.public = lambda: (_ for _ in ()).throw(RuntimeError("agenda illisible"))
 check("public : agenda illisible → runs None (à confirmer), jamais une liste vide", pilot.public()["runs"] is None)
 AG.public = _pub0
+
+# M7 : une enquête lente (Loki) ne fait pas déposer à une heure déjà passée : l'heure est relue au moment du dépôt
+a_neuf("autonome")
+monde([item()])
+_fl = pilot._fetch_logs
+pilot._fetch_logs = lambda n: (H.__setitem__(0, H[0] + 100), [])[1]   # Loki répond en 100 s
+_h0 = H[0]
+pilot.run()
+pilot._fetch_logs = _fl
+check("M7 : dépôt à l'heure du dépôt, pas à celle du début du passage", len(AG.appels) == 1 and AG.appels[0]["start"] == H[0] and H[0] > _h0)
 
 # instance de test : jamais d'approve, même si effective_mode était changé
 a_neuf("autonome")
