@@ -1031,7 +1031,7 @@ check("autonome : créneau actif, pas de second dépôt", len(AG.appels) == 1)
 check("autonome : journal en écarter (créneau actif)", lignes()[-1]["verdict"] == "écarter")
 R = pilot.public()["runs"]
 check("public : le créneau déposé est exposé, planifié, non lancé (I1)", len(R) == 1 and R[0]["status"] == "planifié" and R[0]["launched"] is False
-      and set(R[0]) == {"id", "item_id", "title", "host", "start", "status", "launched", "finished"})
+      and set(R[0]) == {"id", "item_id", "title", "host", "start", "status", "launched", "finished", "classe", "done", "total", "undo"})
 AG.finir("fait", launched=True)
 R = pilot.public()["runs"]
 check("public : créneau fait, launched vrai", R[0]["status"] == "fait" and R[0]["launched"] is True and R[0]["finished"] == H[0])

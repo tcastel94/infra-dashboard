@@ -2426,7 +2426,9 @@ def _runs():
         res = e.get("result") if isinstance(e.get("result"), dict) else {}
         out.append({"id": str(e.get("id") or ""), "item_id": str(e.get("item_id") or ""), "title": str(e.get("title") or "")[:200],
                     "host": str(e.get("host") or ""), "start": _num(e.get("start")), "status": str(e.get("status") or ""),
-                    "launched": res.get("launched") is True, "finished": _num(res.get("finished"))})
+                    "launched": res.get("launched") is True, "finished": _num(res.get("finished")),
+                    "classe": _classe_lue((e.get("mandate") or {}).get("classe") or ()) if isinstance(e.get("mandate"), dict) else "",
+                    "done": res.get("done"), "total": res.get("total"), "undo": res.get("undo")})   # résultat relu tel quel : l'appelant le valide
     return out[:40]
 
 

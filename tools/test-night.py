@@ -217,4 +217,33 @@ check("Pilote : échec sans lancement ≠ échec après lancement", "non lancée
 check("Pilote : runs absent (None) = aucune phrase d'action", night.pilot_lines([], [], T0, T1, None) == [])
 check("Pilote : entrées de forme inattendue ignorées sans lever", night.pilot_lines([None, {"t": "x", "verdict": "lancer"}, {"t": True, "verdict": "lancer"}], [None, 3, {}], T0, T1) == [])
 
+# Tâche 8 : créneaux maj_images (mises à jour d'images du NAS) : phrases fixes, ni titre, ni version, ni adresse IP, ni commande
+def maj(status, **kw):
+    return dict({"id": "m", "title": "Mettre à jour plex:1.40.2.8395 sur 192.168.2.3", "classe": "maj_images", "status": status, "start": T0 + 2000,
+                 "finished": T0 + 2100, "launched": True}, **kw)
+def ml(r):
+    return night.pilot_lines([], [], T0, T1, [r])
+check("Pilote maj : créneau fait = « mise à jour faite »", len(ml(maj("fait", done=2, total=2))) == 1 and "mise à jour faite" in ml(maj("fait", done=2, total=2))[0])
+check("Pilote maj : échec, retour arrière fait et done == 0 = « défaite, à voir »",
+      "mise à jour défaite, à voir" in ml(maj("échec", undo="fait", done=0, total=1))[0])
+check("Pilote maj : retour arrière fait mais done = 1 = partiel, jamais « défaite »",
+      "défaite" not in ml(maj("échec", undo="fait", done=1, total=2))[0] and "partiel" in ml(maj("échec", undo="fait", done=1, total=2))[0]
+      and "à voir dans l'app" in ml(maj("échec", undo="fait", done=1, total=2))[0])
+check("Pilote maj : done illisible (None, False, 0.0, « 0 ») = partiel, jamais « défaite »",
+      all("défaite" not in ml(maj("échec", undo="fait", done=v, total=1))[0] and "partiel" in ml(maj("échec", undo="fait", done=v, total=1))[0]
+          for v in (None, False, 0.0, "0")))
+check("Pilote maj : échec sans retour arrière fait (non relu) = à confirmer, jamais « corrigé » ni « défaite »",
+      all("défaite" not in ml(maj("échec", undo=u, done=0, total=1))[0] and "à confirmer" in ml(maj("échec", undo=u, done=0, total=1))[0]
+          for u in (None, "échec", "à confirmer")) and "corrigé" not in ml(maj("échec", done=0))[0])
+check("Pilote maj : « à confirmer » dit tel quel", "à confirmer" in ml(maj("à confirmer"))[0] and "faite" not in ml(maj("à confirmer"))[0])
+check("Pilote maj : échec sans lancement = non lancée", "non lancée" in ml(maj("échec", launched=False))[0])
+check("Pilote maj : décompte fait/total dit quand un lot est lancé en partie", "1/2" in ml(maj("échec", undo="fait", done=1, total=2))[0])
+check("Pilote maj : aucune adresse IP, version ni titre dans les phrases",
+      not any(re.search(r"\d{1,3}(\.\d{1,3}){3}|1\.40|plex|docker", x, re.I) for st in ("fait", "échec", "à confirmer", "annulé")
+              for x in ml(maj(st, undo="fait", done=0, total=1))))
+MD = [{"t": T0 + 900, "id": "d1", "title": "Mettre à jour plex:1.40.2.8395 (NAS 192.168.2.3)", "classe": "maj_images", "mode": "ombre", "verdict": "lancer"}]
+check("Pilote maj : décision d'ombre sans titre ni version", "aurait lancé" in night.pilot_lines(MD, [], T0, T1)[0]
+      and "plex" not in night.pilot_lines(MD, [], T0, T1)[0] and "192" not in night.pilot_lines(MD, [], T0, T1)[0])
+check("Pilote : un créneau redémarrage garde son titre", "forgejo" in RL[0])
+
 print(f"\n{N[0]} tests passés.")

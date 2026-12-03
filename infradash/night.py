@@ -532,6 +532,29 @@ _RUN_TXT = {"fait": "fait", "en cours": "en cours d'exécution", "planifié": "p
             "simulé": "non lancée (instance de test)"}
 
 
+def _maj_etat(r):
+    """Phrase fixe d'un créneau maj_images (ni titre, ni version, ni adresse, ni commande). « défaite » seulement si le retour arrière est
+    `fait` ET que `done` vaut exactement l'entier 0 (même règle que pilot._retour_maj) ; un retour arrière fait avec `done` autre :
+    partiel, à voir dans l'app ; machine non relue : à confirmer, jamais « corrigé »."""
+    st, launched = r.get("status"), r.get("launched") is True
+    done, total = r.get("done"), r.get("total")
+    ok = lambda v: type(v) is int and v >= 0   # noqa: E731
+    compte = f" ({done}/{total} lancée(s))" if ok(done) and ok(total) and total > 0 else ""
+    if st == "fait":
+        return "mise à jour faite" + compte
+    if st == "échec":
+        if not launched:
+            return "non lancée (échec avant lancement)"
+        if r.get("undo") == "fait":
+            if type(done) is int and done == 0:
+                return "mise à jour défaite, à voir"
+            return "retour arrière partiel, à voir dans l'app" + compte
+        return "échec après lancement, état à confirmer" + compte
+    if st == "à confirmer":
+        return "à confirmer (une commande a pu partir)" + compte
+    return _RUN_TXT.get(st, "état à confirmer")
+
+
 def pilot_lines(decisions, enquetes, t0, t1, runs=None):
     """Phrases du pilote pour la fenêtre [t0, t1] : une par décision de lancer (journal : « a décidé de lancer », jamais « a lancé »),
     par « aurait lancé » d'ombre, par créneau du pilote de l'agenda (`runs` : seule source de « fait », « échec », « à confirmer »)
@@ -552,7 +575,7 @@ def pilot_lines(decisions, enquetes, t0, t1, runs=None):
     for d in decisions or []:
         if not dans(d) or d.get("verdict") != "lancer":
             continue
-        titre = clean(d.get("title") or d.get("name") or "une action")
+        titre = "une mise à jour d'images" if d.get("classe") == "maj_images" else clean(d.get("title") or d.get("name") or "une action")   # maj : ni image ni version
         if d.get("mode") == "ombre":
             rows.append((d["t"], f"À {at(d['t'])}, le pilote aurait lancé « {titre} » (mode ombre : rien n'a été fait)"))
         elif d.get("mode") == "préavis":
@@ -567,6 +590,9 @@ def pilot_lines(decisions, enquetes, t0, t1, runs=None):
         if not dans({"t": t}):
             continue
         st = r["status"]
+        if r.get("classe") == "maj_images":
+            rows.append((t, f"À {at(t)}, mise à jour d'images du NAS par le pilote : {_maj_etat(r)}"))
+            continue
         etat = (("échec après lancement" if r.get("launched") is True else "non lancée (échec avant lancement)") if st == "échec"
                 else _RUN_TXT.get(st, "état à confirmer"))
         rows.append((t, f"À {at(t)}, action du pilote « {clean(r.get('title') or 'une action')} » : {etat}"))
