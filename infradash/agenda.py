@@ -221,8 +221,8 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
     d'action connue, pas d'arrêt d'urgence, mandat scellé et en vigueur. Le créneau porte `origin = "pilote"` et le mandat, scellé avec lui.
     Les routes HTTP ne passent jamais `via`. `proposed=True` : l'heure donnée dans `start` est un créneau proposé par maint.py.
     Pour le pilote, c'est vérifié : avec `proposed`, `start` doit être le début (à 1 s près) d'un créneau proposé pour l'élément au
-    moment de l'appel (ni `now`, ni `slot`) ; la classe `maj_images` ne se dépose qu'ainsi. Le dépôt immédiat de `redemarrage`
-    (`start` = maintenant, sans `proposed`) ne change pas.
+    moment de l'appel (ni `now`, ni `slot`) ; les classes de `pilot.MAJ_CLASSES` (`maj_images`, `maj_maison`) ne se déposent
+    qu'ainsi. Le dépôt immédiat de `redemarrage` (`start` = maintenant, sans `proposed`) ne change pas.
     `actions` (jamais passé par une route HTTP) : identifiants d'actions de l'élément tel que l'appelant l'a vu ; l'élément relu ici
     doit avoir exactement le même ensemble, sinon refus avant le sceau (le plan a pu être recalculé entre-temps : un lot de même
     identifiant peut avoir changé de contenu). Absent : comportement inchangé (utilisateur, Telegram, `redemarrage`)."""
@@ -245,8 +245,9 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
         ok, why = pilot.mandate_ok(classe, mid) if mid else (False, "aucun mandat")
         if not ok:
             return {"ok": False, "error": f"Mandat du pilote invalide : {why}."}
-        if classe == "maj_images" and proposed is not True:   # une mise à jour d'images ne part qu'à l'heure annoncée, jamais « tout de suite »
-            return {"ok": False, "error": "Mise à jour d'images : le pilote ne dépose qu'à l'heure d'un créneau proposé."}
+        if classe in pilot.MAJ_CLASSES and proposed is not True:   # une mise à jour ne part qu'à l'heure annoncée, jamais « tout de suite »
+            quoi = "Mise à jour d'images" if classe == "maj_images" else pilot.CLASSES[classe]["label"]
+            return {"ok": False, "error": f"{quoi} : le pilote ne dépose qu'à l'heure d'un créneau proposé."}
         if proposed and (now or slot is not None or not _start_propose(it, start)):
             return {"ok": False, "error": "Heure annoncée du pilote absente des créneaux proposés pour cette action : rien déposé."}
         mandate = {"id": mid, "classe": classe}
@@ -636,12 +637,27 @@ def _rollback(e, ks, runs, unit_names):
     return status, "Retour arrière joué, mais " + ("l'ancienne version ne tourne pas correctement. " if status == "échec" else "non vérifié. ") + detail
 
 
+def _espace_docker(p):
+    """Créneau `maj_maison` : (bon, phrase) d'après le contrôle d'espace Docker de la préparation, reconnu à son identifiant
+    `remedy.CHECK_DOCKER_SPACE` (seuil et niveau de remedy inchangés : `ok` faux au niveau `warn` laisse `preflight_ok` vrai).
+    Échec fermé : liste des contrôles absente ou mal formée, contrôle absent (relevé illisible) ou en double, `ok` autre que
+    strictement True → (False, raison). Pure."""
+    checks = p.get("checks") if isinstance(p, dict) else None
+    if not isinstance(checks, list) or not all(isinstance(c, dict) for c in checks):
+        return False, "contrôles de la préparation illisibles"
+    esp = [c for c in checks if c.get("id") == remedy.CHECK_DOCKER_SPACE]
+    if len(esp) != 1:
+        return False, "espace libre pour Docker non relu par la préparation"
+    return esp[0].get("ok") is True, str(esp[0].get("text") or "espace libre pour Docker")[:200]
+
+
 def _execute(e):
     """Fil d'exécution d'un créneau : chaque commande passe par remedy.plan (vérifications SSH) puis remedy.execute_approved."""
     names, rollback, done, launched = set(), [], 0, False   # launched : au moins une commande acceptée par le moteur (disjoncteur du pilote)
     runs, unit_names, whole, before_run = {}, [set() for _ in e["units"]], False, set()
     m = e.get("mandate")
-    maj = isinstance(m, dict) and m.get("classe") == "maj_images"   # mise à jour d'images du pilote : pas de filet, pas de lancement
+    classe = m.get("classe") if isinstance(m, dict) else None
+    maison = classe == "maj_maison"   # reconstruction maison : pas de lancement non plus si l'espace Docker est jugé insuffisant
     not_run = ""
 
     def fail(k, detail):
@@ -649,6 +665,8 @@ def _execute(e):
         st, txt = _rollback(e, [k], runs, unit_names)
         return _finish(e, "échec", detail + (" " + txt if txt else ""), done, [] if st == "fait" else rollback, undo=st, launched=launched)
     try:
+        from . import pilot   # import tardif (pilot importe agenda), dans le try : le verrou « en cours » est toujours rendu
+        maj = classe in pilot.MAJ_CLASSES   # mise à jour du pilote (images ou reconstruction maison) : pas de filet, pas de lancement
         origin = f"pilote, mandat {e['mandate']['id']}" if e.get("mandate") else f"créneau validé le {_when(e['created'])}"
         for k, u in enumerate(e["units"]):
             n, t_unit = len(e["units"]), time.time()
@@ -668,10 +686,17 @@ def _execute(e):
             if not p["preflight_ok"]:
                 ko = "; ".join(c["text"] for c in p["checks"] if not c["ok"])[:300]
                 return _finish(e, "échec" if done else "reporté", f"Vérifications préalables en échec pour « {u['title']} » : {ko}", done, rollback, launched=launched)
-            if maj and not (isinstance(p.get("undo"), list) and p["undo"]):   # § 5.2 point 7 : décidé sur la préparation, avant tout lancement
-                _phase(e, "Pas de retour arrière automatique : non lancée", k, "refusée")
+            bloque = None   # (phase, raison) : commande non lancée, décidé sur la préparation, avant tout lancement
+            if maj and not (isinstance(p.get("undo"), list) and p["undo"]):   # § 5.2 point 7 (maj_images), point 9 (maj_maison)
                 why = str(p.get("undo_why") or "retour arrière automatique non annoncé par la préparation")[:300]
-                not_run = (f"« {u['title']} » non lancée : pas de retour arrière automatique possible ({why})."
+                bloque = ("Pas de retour arrière automatique : non lancée", f"pas de retour arrière automatique possible ({why})")
+            elif maison:   # projet 3a, § 5.5 : la préparation revérifie l'espace Docker ; insuffisant ou non relu → non lancée
+                ok_esp, why = _espace_docker(p)
+                if not ok_esp:
+                    bloque = ("Espace Docker insuffisant ou non relu : non lancée", f"espace libre pour Docker insuffisant ou non relu ({why})")
+            if bloque:
+                _phase(e, bloque[0], k, "refusée")
+                not_run = (f"« {u['title']} » non lancée : {bloque[1]}."
                            + (" Les commandes suivantes non plus." if k + 1 < n else ""))
                 if not launched:
                     return _finish(e, "reporté", not_run + " Rien n'a été lancé.", done, rollback, launched=launched)

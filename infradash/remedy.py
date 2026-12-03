@@ -54,6 +54,7 @@ _APT_SIM = "apt-get -s -o Debug::NoLocking=1 --with-new-pkgs upgrade"
 _APT_DOCKER = re.compile(r"^(docker-ce|docker-ce-cli|docker\.io|containerd\.io|containerd|runc)$")
 _IMG_ID = re.compile(r"^sha256:[0-9a-f]{64}$")
 UNDO_TTL = 3 * 3600
+CHECK_DOCKER_SPACE = "espace_docker"   # identifiant stable du contrôle d'espace Docker de preflight (lu par l'agenda pour maj_maison)
 _DB_IMG = re.compile(r"postgres|mysql|mariadb|mongo|timescale|pgvector|influx", re.I)
 
 SVC = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
@@ -409,8 +410,11 @@ def preflight(host, steps, meta=None):
     meta = meta if meta is not None else {}
     meta.setdefault("db_dirs", [])
 
-    def add(ok, text, level=None):
-        checks.append({"ok": ok, "text": text, "level": level or ("ok" if ok else "crit")})
+    def add(ok, text, level=None, cid=None):
+        c = {"ok": ok, "text": text, "level": level or ("ok" if ok else "crit")}
+        if cid:   # identifiant stable, pour qui doit reconnaître ce contrôle sans dépendre de son libellé
+            c["id"] = cid
+        checks.append(c)
     if host == "nas":
         rc, _ = _ro(host, "true", 10)
         add(rc == 0, "NAS joignable en SSH")
@@ -480,7 +484,8 @@ def preflight(host, steps, meta=None):
             rc, out = _ro(host, "df -Pk /var/lib/docker 2>/dev/null | tail -1 | awk '{print $4}'", 15)
             if rc == 0 and out.strip().isdigit():
                 free = int(out.strip())
-                add(free > 3 * 1048576, f"Espace libre pour Docker : {free // 1048576} Go", "ok" if free > 3 * 1048576 else "warn")
+                add(free > 3 * 1048576, f"Espace libre pour Docker : {free // 1048576} Go", "ok" if free > 3 * 1048576 else "warn",
+                    CHECK_DOCKER_SPACE)
     return checks, all(c["ok"] or c["level"] == "warn" for c in checks), warns, before
 
 
