@@ -68,11 +68,16 @@ Ajoute à la crontab de `jeff` un `@reboot` et un watchdog toutes les 2 min (ver
 
 ### Métriques complètes de clawhost (optionnel)
 
+Accès en **lecture seule** : clé dédiée `~/.ssh/infradash_clawhost`, acceptée seulement depuis le homelab, sans terminal ni
+tunnel, et limitée aux deux commandes de lecture de `~/.infradash/ro.sh` (`metrics`, `inventory`). Ne pas utiliser
+`ssh-copy-id` avec la clé générale du homelab : elle donnerait un terminal complet sur clawhost.
+
 ```bash
-ssh-copy-id -i ~/.ssh/id_ed25519.pub -p 2211 openclaw@192.168.2.5
+ssh -p 2211 openclaw@192.168.2.5 'bash -s' < ~/infra-dashboard/tools/clawhost-ro-setup.sh
 ```
 
-Le dashboard bascule automatiquement en collecte complète (CPU, RAM, réseau, conteneurs) dans les 10 minutes.
+Le mot de passe d'`openclaw` est demandé une fois. Relancer ensuite InfraDash (la clé dédiée n'est prise en compte qu'au
+démarrage) : la collecte complète (CPU, RAM, réseau, conteneurs) arrive dans les 10 minutes.
 
 ### Désinstallation
 
