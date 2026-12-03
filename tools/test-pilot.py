@@ -288,7 +288,15 @@ def evs(noms, debut, pas, host="nas"):
 
 check("mass_episode : 5 conteneurs en 4 min", pilot.mass_episode(evs("abcde", T0 - 600, 60), "nas", T0) is True)
 check("mass_episode : 4 conteneurs seulement", pilot.mass_episode(evs("abcd", T0 - 600, 60), "nas", T0) is False)
-check("mass_episode : 5 conteneurs étalés sur 30 min", pilot.mass_episode(evs("abcde", T0 - 1790, 450), "nas", T0) is False)
+check("mass_episode : 5 conteneurs espacés de plus de 5 min, tous dans la fenêtre", pilot.mass_episode(evs("abcde", T0 - 1700, 401), "nas", T0) is False)
+check("mass_episode : écart d'exactement MASS_GAP_S, un seul épisode", pilot.mass_episode(evs("abcde", T0 - 1500, pilot.MASS_GAP_S), "nas", T0) is True)
+check("mass_episode : écart de MASS_GAP_S + 1, deux épisodes", pilot.mass_episode(evs("abcde", T0 - 1500, pilot.MASS_GAP_S + 1), "nas", T0) is False)
+sans_nom = evs("abcde", T0 - 600, 60)
+for e in sans_nom:
+    e["title"] = ""
+check("mass_episode : noms illisibles comptés chacun à part", pilot.mass_episode(sans_nom, "nas", T0) is True)
+mal = evs("abcd", T0 - 600, 60) + [{"t": None, "host": "nas", "kind": "container", "title": "z : x"}, {"host": "nas", "kind": "container", "title": "y"}, "zz"]
+check("mass_episode : événement sans date ou mal formé, sans exception", pilot.mass_episode(mal, "nas", T0) is False)
 check("mass_episode : 5 événements du même conteneur", pilot.mass_episode(evs(["a"] * 5, T0 - 600, 60), "nas", T0) is False)
 check("mass_episode : épisode vieux de 31 min", pilot.mass_episode(evs("abcde", T0 - 1860 - 240, 60), "nas", T0) is False)
 check("mass_episode : épisode sur l'autre machine", pilot.mass_episode(evs("abcde", T0 - 600, 60, host="homelab"), "nas", T0) is False)
@@ -301,7 +309,7 @@ check("mass_episode : liste vide", pilot.mass_episode([], "nas", T0) is False)
 
 def ctx(**kw):
     c = {"now": T0, "stopped": False, "mode": "autonome", "tripped": False, "retired": False, "active_entry": False, "host_fresh": True,
-         "mass": False, "job_now": None, "acted": [], "name": "forgejo", "skip_until": 0, "tries_24h": 0, "parity": "ok",
+         "mass": False, "job_now": None, "acted": [], "name": "forgejo", "skip_until": 0, "tries_24h": 0, "parity": "aucun",
          "backup_age_h": 3.0}
     c.update(kw)
     return c
@@ -353,5 +361,30 @@ check("ordre : anti-acharnement l'emporte sur le budget", v == "écarter" and "m
 check("ordre : écarter (retired) l'emporte sur attendre (skip_until)", verdict(retired=True, skip_until=T0 + 60)[0] == "écarter")
 check("ordre : attendre (skip_until) l'emporte sur écarter (tries)", verdict(skip_until=T0 + 60, tries_24h=9)[0] == "attendre")
 check("ordre : mass l'emporte sur job_now", verdict(mass=True, job_now="x")[1] == verdict(mass=True)[1])
+
+# entrées douteuses : jamais « lancer »
+for cle in ("now", "stopped", "tripped", "retired", "active_entry", "host_fresh", "mass", "acted", "name", "skip_until", "tries_24h"):
+    c = ctx()
+    del c[cle]
+    v, why = pilot.decide(elt(), c)
+    check(f"decide : clé {cle} absente, écarter sans exception", v == "écarter" and cle in why)
+for cle, val in (("stopped", None), ("mass", 0), ("tripped", "non"), ("now", float("nan")), ("acted", None), ("name", ""), ("tries_24h", None),
+                 ("skip_until", "0")):
+    v, why = pilot.decide(elt(), ctx(**{cle: val}))
+    check(f"decide : clé {cle} mal formée, écarter", v == "écarter" and "contexte incomplet" in why)
+check("decide : ctx non dict, écarter", pilot.decide(elt(), None)[0] == "écarter")
+check("decide : machine inconnue, écarter", pilot.decide(elt(host="clawhost"), ctx())[0] == "écarter")
+check("decide : machine absente, écarter", pilot.decide({"auto": True}, ctx())[0] == "écarter")
+c = ctx()
+del c["parity"]
+check("decide : NAS, parity absente, attendre", pilot.decide(elt(), c)[0] == "attendre")
+check("decide : NAS, parity None, attendre", verdict(parity=None)[0] == "attendre")
+check("decide : NAS, parity en pause, attendre", verdict(parity="en_pause")[0] == "attendre")
+check("decide : NAS, parity inconnue (chaîne étrangère), attendre", verdict(parity="ok")[0] == "attendre")
+check("decide : NAS, backup_age_h non numérique, attendre", verdict(backup_age_h="3")[0] == "attendre")
+check("decide : acted sans t, anti-acharnement", verdict(acted=[{"host": "nas", "name": "autre"}])[0] == "écarter")
+check("decide : acted sans host, anti-acharnement", verdict(acted=[{"t": T0 - 60, "name": "autre"}])[0] == "écarter")
+check("decide : acted non dict, écarter", verdict(acted=["x"])[0] == "écarter")
+check("decide : acted illisible compte pour le budget", verdict(acted=[{"t": T0 - 60, "host": "nas", "name": "a"}, {"name": "?"}])[0] == "écarter")
 
 print(f"\n{N[0]} contrôles réussis")
