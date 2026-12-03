@@ -119,7 +119,7 @@ def _load_loop(d):
         if isinstance(v, dict) and _num(v.get("skip_until")) is not None and isinstance(v.get("tries"), list):
             tries = [_num(t) for t in v["tries"] if _num(t) is not None]
             items[str(k)] = {"tries": tries, "skip_until": _num(v["skip_until"])}
-    acted = [{"t": _num(a["t"]), "host": a["host"], "name": a["name"], "entry": str(a.get("entry") or "")}
+    acted = [{"t": _num(a["t"]), "host": a["host"], "name": a["name"], "entry": str(a.get("entry") or ""), "uncertain": a.get("uncertain") is True}
              for a in (d.get("acted") if isinstance(d.get("acted"), list) else [])
              if isinstance(a, dict) and _num(a.get("t")) is not None and isinstance(a.get("host"), str) and isinstance(a.get("name"), str)]
     notices = {}
@@ -559,7 +559,9 @@ def _item_state(item_id):
 # -------------------------------------------------------------------- règle 1 : créneaux du pilote finis
 def _trip(classe, host, name, status, now):
     """Disjonction : retour en ombre, mandat effacé, `tripped_at` posé, écrit sur disque. Si l'écriture échoue, la mémoire reste
-    disjonctée (le côté prudent) et un événement le dit. Créneaux du pilote encore planifiés : annulés."""
+    disjonctée (le côté prudent) et un événement le dit. Créneaux du pilote encore planifiés : annulés.
+    `à confirmer` : exécution interrompue, état réel inconnu (une commande a pu partir) ; le message ne dit pas que le redémarrage
+    a échoué, il demande une vérification dans l'app."""
     class_state(classe)
     with _mx:
         cur = _P["classes"][classe]
@@ -567,8 +569,12 @@ def _trip(classe, host, name, status, now):
         _P["notices"] = {k: v for k, v in _P["notices"].items() if v.get("classe") != classe}
         ok = _save()
     label = CLASSES[classe]["label"]
-    STATE.event("crit", host, f"Pilote disjoncté : {label}", f"Créneau du pilote « {status} » pour {_label(name)} après lancement : "
-                "retour en ombre, mandat effacé. Réarmement dans l'app, avec la phrase secrète, pas avant 24 h.", "maint")
+    if status == "à confirmer":
+        quoi = f"Action du pilote sur {_label(name)} interrompue, état réel inconnu (une commande a pu partir)"
+    else:
+        quoi = f"Créneau du pilote « {status} » pour {_label(name)} après lancement"
+    STATE.event("crit", host, f"Pilote disjoncté : {label}", f"{quoi} : retour en ombre, mandat effacé. "
+                "Réarmement dans l'app, avec la phrase secrète, pas avant 24 h.", "maint")
     if not ok:
         STATE.event("crit", "dashboard", "Pilote : disjonction non écrite dans pilot.json",
                     "La classe est en ombre en mémoire, mais l'ancien mandat reviendrait au redémarrage : crée le fichier d'arrêt "
@@ -577,8 +583,12 @@ def _trip(classe, host, name, status, now):
         _agenda().cancel_pilot("disjonction du pilote")
     except Exception:  # noqa — l'agenda revérifie de toute façon le mandat, désormais effacé
         pass
-    _say(f"Pilote : disjonction. Le redémarrage de {_label(name)} a fini « {status} » après lancement. Classe « {label} » "
-         "remise en ombre, mandat effacé. Réarmement dans l'app, pas avant 24 h.")
+    if status == "à confirmer":
+        _say(f"Pilote : disjonction. L'exécution d'une action du pilote sur {_label(name)} a été interrompue : état réel inconnu, "
+             f"à vérifier dans l'app. Classe « {label} » remise en ombre, mandat effacé. Réarmement dans l'app, pas avant 24 h.")
+    else:
+        _say(f"Pilote : disjonction. Le redémarrage de {_label(name)} a fini « {status} » après lancement. Classe « {label} » "
+             "remise en ombre, mandat effacé. Réarmement dans l'app, pas avant 24 h.")
 
 
 def _try_failed(item_id, host, name, why, now):
@@ -602,12 +612,26 @@ def _try_failed(item_id, host, name, why, now):
 
 
 _WHY = {"reporté": "créneau reporté par l'agenda (activité ou machine injoignable)", "périmé": "créneau périmé (plan ou mandat changé)",
-        "échec": "échec avant tout lancement", "à confirmer": "exécution interrompue, état à confirmer"}
+        "échec": "échec avant tout lancement"}
+
+
+def _add_acted(eid, host, name, t, uncertain):
+    with _mx:
+        if not any(a.get("entry") == eid for a in _P["acted"]):
+            _P["acted"].append({"t": t, "host": host, "name": name or "?", "entry": eid, "uncertain": bool(uncertain)})
 
 
 def _finished(entries, now):
-    """Règle 1 : chaque créneau `origin == "pilote"` arrivé dans un état final est traité une seule fois (`seen`, gardé sur disque)."""
+    """Règle 1 : chaque créneau `origin == "pilote"` arrivé dans un état final est traité une seule fois (`seen`, gardé sur disque).
+
+    - `fait` → `acted` ; `échec` avec `result.launched` vrai → `acted` et disjonction ;
+    - `à confirmer` (avec ou sans `result`, quoi que dise `launched`) : une commande a pu partir → `acted` (marqué incertain),
+      disjonction, aucun essai compté ;
+    - `reporté`, `périmé`, `échec` sans lancement → un essai de plus (report 1 h, abandon au 3e) ; `annulé`, `simulé` : rien.
+    Un créneau déposé sous un autre mandat que le mandat courant (pilot.json perdu, mandat re-signé ou révoqué entre-temps) est
+    marqué traité sans effet, sauf qu'un `fait` ou un `à confirmer`/lancé de moins de 24 h entre encore dans `acted`."""
     for e in entries:
+        eid = None
         try:
             if not isinstance(e, dict) or e.get("origin") != "pilote" or e.get("status") not in FINALS:
                 continue
@@ -623,26 +647,29 @@ def _finished(entries, now):
             name = _name_of(item_id, host)
             res = e.get("result") if isinstance(e.get("result"), dict) else None
             launched = bool(res) and res.get("launched") is True
-            classe = (e.get("mandate") or {}).get("classe") if isinstance(e.get("mandate"), dict) else None
-            classe = classe if classe in CLASSES else "redemarrage"
-            if status in ("fait", "échec", "à confirmer") and (launched or status == "fait"):
-                fin = _num((res or {}).get("finished"))
-                with _mx:
-                    if not any(a.get("entry") == eid for a in _P["acted"]):
-                        _P["acted"].append({"t": fin if fin is not None and fin <= now else now, "host": host, "name": name or "?", "entry": eid})
+            m = e.get("mandate") if isinstance(e.get("mandate"), dict) else {}
+            classe = m.get("classe") if m.get("classe") in CLASSES else "redemarrage"
+            cur = (class_state(classe).get("mandate") or {})
+            courant = isinstance(cur, dict) and bool(m.get("id")) and m.get("id") == cur.get("id")
+            possible = status == "fait" or status == "à confirmer" or (status == "échec" and launched)   # une commande a pu partir
+            fin = _num((res or {}).get("finished"))
+            fin = fin if fin is not None else _num(e.get("start"))
+            t = fin if fin is not None and fin <= now else now
+            if not courant:   # créneau d'un ancien mandat : sans effet, sauf la mémoire d'un redémarrage récent
+                if possible and now - t < DAY:
+                    _add_acted(eid, host, name, t, status != "fait")
+                continue
+            if possible:
+                _add_acted(eid, host, name, t, status != "fait")
                 if status != "fait":
                     _trip(classe, host, name, status, now)
-            elif status in ("reporté", "périmé", "échec", "à confirmer"):
-                if status == "à confirmer" and res is None:
-                    # sans résultat (dashboard redémarré pendant l'exécution) : on ne sait pas si une commande est partie ;
-                    # on compte le redémarrage comme fait (pas de relance pendant 24 h), sans disjoncter faute de preuve
-                    with _mx:
-                        _P["acted"].append({"t": now, "host": host, "name": name or "?", "entry": eid})
-                    STATE.event("warn", host or "dashboard", f"Pilote : {_label(name)} à confirmer",
-                                "Créneau du pilote interrompu sans résultat : état réel à vérifier, pas de relance pendant 24 h.", "maint")
-                if item_id:
-                    _try_failed(item_id, host, name, _WHY[status], now)
-        except Exception:  # noqa — un créneau illisible ne bloque pas les autres
+            elif status in _WHY and item_id:
+                _try_failed(item_id, host, name, _WHY[status], now)
+        except Exception as ex:  # noqa — un créneau illisible ne bloque pas les autres, mais ne disparaît pas en silence
+            if eid is not None:
+                STATE.event("warn", "dashboard", "Pilote : créneau du pilote terminé non traité",
+                            f"Créneau {str(eid)[:20]} : {type(ex).__name__}. État à vérifier dans l'app (disjonction éventuelle non faite).",
+                            "maint")
             continue
 
 
@@ -808,13 +835,17 @@ def _recidive(host, name, now, maint_t):
     """Règle 6 : « de nouveau en panne », une fois par conteneur et par 24 h, et seulement sur un plan calculé après le redémarrage."""
     key = f"recidive:{host}:{name}"
     with _mx:
-        fin = max((a["t"] for a in _P["acted"] if a["host"] == host and a["name"] == name), default=None)
-        if _num(maint_t) is None or fin is None or maint_t <= fin or now - (_P["alerts"].get(key) or -1e18) < DAY:
+        dernier = max((a for a in _P["acted"] if a["host"] == host and a["name"] == name), key=lambda a: a["t"], default=None)
+        if _num(maint_t) is None or dernier is None or maint_t <= dernier["t"] or now - (_P["alerts"].get(key) or -1e18) < DAY:
             return
         _P["alerts"][key] = now
-    STATE.event("warn", host, f"Pilote : {_label(name)} de nouveau en panne", "Redémarré par le pilote il y a moins de 24 h : "
+    if dernier.get("uncertain"):   # action interrompue ou non confirmée : on ne prétend pas qu'il a été redémarré
+        quoi = f"une action du pilote sur {_label(name)} s'est terminée sans confirmation il y a moins de 24 h, et il est en panne"
+    else:
+        quoi = f"{_label(name)} a été redémarré il y a moins de 24 h et il est de nouveau en panne"
+    STATE.event("warn", host, f"Pilote : {_label(name)} en panne après une action du pilote", f"{quoi[0].upper()}{quoi[1:]} : "
                 "le pilote n'agit plus sur lui, à examiner.", "maint")
-    _say(f"Pilote : {_label(name)} a été redémarré il y a moins de 24 h et il est de nouveau en panne. Le pilote n'y touche plus : à examiner.")
+    _say(f"Pilote : {quoi}. Le pilote n'y touche plus : à examiner dans l'app.")
 
 
 def _alerts(now):
@@ -887,13 +918,14 @@ def pending_notices():
 
 
 def notice_sent(item_id, now):
-    """Le préavis est parti : le délai de PREAVIS_S court à partir d'ici."""
+    """Le préavis est parti : le délai de PREAVIS_S court à partir d'ici. `now` est ignoré (gardé pour l'interface) : l'heure est
+    celle du pilote, pour qu'aucun appelant ne puisse raccourcir le délai."""
     _load()
     with _mx:
         n = _P["notices"].get(item_id)
-        if n is None or n.get("sent_t") is not None or _num(now) is None:
+        if n is None or n.get("sent_t") is not None:
             return
-        n["sent_t"] = float(now)
+        n["sent_t"] = _now()
         _persist()
 
 

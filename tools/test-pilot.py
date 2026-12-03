@@ -413,7 +413,7 @@ class Temoin:
     def approve(self, item_id, slot=None, start=None, now=False, pin=None, ip="", via=None, proposed=False):
         self.appels.append({"item_id": item_id, "start": start, "via": via})
         e = {"id": f"e{len(self.appels)}", "item_id": item_id, "host": item_id.split(":")[1], "title": item_id, "origin": "pilote",
-             "status": "planifié", "mandate": {"id": "m", "classe": "redemarrage"}}
+             "status": "planifié", "mandate": {"id": (pilot.class_state("redemarrage")["mandate"] or {}).get("id"), "classe": "redemarrage"}}
         self.entries.append(e)
         return {"ok": True, "entry": dict(e)}
 
@@ -825,14 +825,102 @@ except Exception:  # noqa
 check("malformé : run ne lève pas", not leve)
 check("malformé : l'élément valide est déposé", [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"])
 check("malformé : pas de disjonction sur un créneau sans launched", pilot.class_state("redemarrage")["mode"] == "autonome")
+
+# plan de maintenance absent, agenda illisible : aucune décision, aucun dépôt (alors que l'élément serait déposé)
+a_neuf("autonome")
+monde([item()])
 STATE.set("slow", "maint", None)
 pilot.run()
-check("maint absent : run ne lève pas", True)
+check("maint absent : aucun dépôt, aucune ligne de journal", AG.appels == [] and lignes() == [])
+monde([item()])
 _pub = AG.public
 AG.public = lambda: (_ for _ in ()).throw(RuntimeError("agenda illisible"))
 pilot.run()
+check("agenda illisible : aucun dépôt, aucune ligne de journal", AG.appels == [] and lignes() == [])
+AG.public = lambda: {"entries": "pas une liste"}
+pilot.run()
+check("agenda de forme inattendue : aucun dépôt, aucune ligne", AG.appels == [] and lignes() == [])
 AG.public = _pub
-check("agenda illisible : run ne lève pas", True)
+pilot.run()
+check("agenda relu : l'élément est déposé (le monde était bien prêt)", len(AG.appels) == 1 and len(lignes()) == 1)
+
+# à confirmer (avec ou sans result) : une commande a pu partir → acted, disjonction, aucun essai compté
+for avec in (False, True):
+    a_neuf("autonome")
+    monde([item()])
+    pilot.run()
+    AG.finir("à confirmer", launched=False if avec else None)
+    H[0] += 60
+    pilot.run()
+    s = pilot.class_state("redemarrage")
+    msgs = pilot.take_messages()
+    nom = "avec result.launched faux" if avec else "sans result"
+    check(f"à confirmer {nom} : ombre, mandat effacé, tripped_at posé", s["mode"] == "ombre" and s["mandate"] is None and s["tripped_at"] == H[0])
+    check(f"à confirmer {nom} : un message, sans « redémarré »", len(msgs) == 1 and "redémarr" not in msgs[0] and "interrompue" in msgs[0])
+    check(f"à confirmer {nom} : dans acted (marqué incertain), pas compté comme essai",
+          [(a["name"], a["uncertain"]) for a in pilot._P["acted"]] == [("forgejo", True)]
+          and not (pilot._P["items"].get("restart:nas:forgejo") or {}).get("tries"))
+recharger()
+check("acted incertain relu de pilot.json", pilot.class_state("redemarrage") and pilot._P["acted"][0]["uncertain"] is True)
+# récidive après un « à confirmer » (ici d'un ancien mandat, donc sans disjonction) : le message ne dit pas « redémarré »
+a_neuf("autonome")
+AG.entries.append({"id": "c1", "item_id": "restart:nas:forgejo", "host": "nas", "origin": "pilote", "status": "à confirmer",
+                   "mandate": {"id": "ancien", "classe": "redemarrage"}})
+monde([])
+pilot.run()
+H[0] += 3600
+monde([item()])
+pilot.run()
+msgs = pilot.take_messages()
+check("récidive après « à confirmer » : un message sans « redémarré »", len(msgs) == 1 and "redémarr" not in msgs[0]
+      and "sans confirmation" in msgs[0])
+check("récidive après « à confirmer » : écarté, aucun dépôt", AG.appels == [] and "de nouveau en panne" in lignes()[-1]["raison"])
+
+# pilot.json perdu : créneaux finis d'un ancien mandat sans effet (sauf mémoire d'un redémarrage de moins de 24 h)
+a_neuf("autonome")
+ancien = {"id": "ancien", "classe": "redemarrage"}
+AG.entries += [{"id": "v1", "item_id": "restart:nas:vieux", "host": "nas", "origin": "pilote", "status": "échec", "mandate": ancien,
+                "result": {"launched": True, "finished": H[0] - 3 * J}},
+               {"id": "v2", "item_id": "restart:nas:vieux2", "host": "nas", "origin": "pilote", "status": "reporté", "mandate": ancien},
+               {"id": "v3", "item_id": "restart:nas:recent", "host": "nas", "origin": "pilote", "status": "fait", "mandate": ancien,
+                "result": {"launched": True, "finished": H[0] - 3600}},
+               {"id": "v4", "item_id": "restart:nas:vieuxfait", "host": "nas", "origin": "pilote", "status": "fait", "mandate": ancien,
+                "result": {"launched": True, "finished": H[0] - 2 * J}}]
+monde([])
+pilot.run()
+s = pilot.class_state("redemarrage")
+check("ancien mandat : pas de disjonction", s["mode"] == "autonome" and s["tripped_at"] is None)
+check("ancien mandat : aucun message, aucun essai", pilot.take_messages() == [] and pilot._P["items"] == {})
+check("ancien mandat : seul le « fait » de moins de 24 h entre dans acted", [a["name"] for a in pilot._P["acted"]] == ["recent"])
+check("ancien mandat : tous marqués traités", {"v1", "v2", "v3", "v4"} <= set(pilot._P["seen"]))
+
+# notice_sent : l'heure de l'appelant est ignorée
+a_neuf("préavis")
+monde([item()])
+pilot.run()
+pilot.notice_sent("restart:nas:forgejo", H[0] - 10000)
+T_ENVOI = H[0]
+H[0] += 60
+monde([item()])
+pilot.run()
+check("notice_sent : une heure ancienne ne raccourcit pas le délai", AG.appels == [])
+H[0] = T_ENVOI + pilot.PREAVIS_S
+monde([item()])
+pilot.run()
+check("notice_sent : dépôt 900 s après l'appel réel", len(AG.appels) == 1)
+
+# créneau fini qui ne peut pas être traité : un événement, une seule fois
+a_neuf("autonome")
+monde([item()])
+pilot.run()
+AG.finir("reporté")
+_tf = pilot._try_failed
+pilot._try_failed = lambda *a: (_ for _ in ()).throw(RuntimeError("panne"))
+H[0] += 60
+pilot.run()
+pilot.run()
+pilot._try_failed = _tf
+check("créneau non traité : un seul événement warn", len([e for e in evenements("non traité") if e["level"] == "warn"]) == 1)
 
 # pilot.json : l'état de la boucle mal formé est ignoré, jamais cru
 with open(pilot.FILE) as f:
