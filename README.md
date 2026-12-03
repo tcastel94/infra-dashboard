@@ -100,7 +100,9 @@ infradash/forecast.py  prévisions                    infradash/ai.py      IA lo
 infradash/chat.py      assistant en langage naturel (corpus, recherche BM25, Ollama / Haiku)
 infradash/watch.py     veille : SMART, températures, boucles, Home Assistant, instantané quotidien
 infradash/night.py     opérateur de nuit : faits qualifiés, IA locale, rapport du matin, escalade, remédiation proposée
-tools/                 tests (test-watch.py, test-night.py), banc de l'IA (night-bench.py, bench/), démo (night-demo.py)
+infradash/pilot.py     pilote : mandats signés, conditions de signature, décision, boucle, disjoncteur, arrêt d'urgence
+infradash/pilot_enquete.py  enquête du pilote en lecture seule (relevé du conteneur, lignes d'erreur Loki expurgées)
+tools/                 tests (test-watch.py, test-night.py, test-pilot.py…), banc de l'IA (night-bench.py, bench/), démo (night-demo.py)
 static/                interface (HTML/CSS/JS, ECharts embarqué)
 data/                  journal d'événements persistant, verrou, socket SSH
 ```
@@ -797,3 +799,232 @@ curl -fsS http://127.0.0.1:7070/api/maint | python3 -c 'import json,sys; print([
 
 Retour arrière de la phase D : `cd ~/infra-dashboard && git revert -m 1 HEAD`, puis relancer le serveur. Un créneau apt ou
 redémarrage déjà validé deviendrait « périmé » à son heure (commande refusée par la grammaire), sans rien exécuter.
+
+## Pilote — actions autonomes sous mandat, projet 1 (2026-12-03)
+
+Jusqu'ici, rien ne s'exécutait sans une validation humaine portant sur un créneau précis. Le pilote ajoute une seule exception,
+décidée par l'utilisateur le 2026-12-03 : **redémarrer seul un conteneur `unhealthy`, hors base de données, dans le cadre d'un
+mandat que tu as signé avec la phrase secrète**. Le pilote ne sait rien faire d'autre, et il n'exécute rien lui-même : il dépose
+un créneau dans l'agenda, qui l'exécute par `remedy.py`, grammaire inchangée, comme pour un créneau validé à la main.
+
+**Rien ne change tant qu'aucun mandat n'est signé** : la classe démarre en `ombre`. Le pilote décide alors à blanc et l'écrit
+au journal (« aurait lancé »), sans toucher à aucune machine.
+
+### Principe
+
+- **Il n'agit que sur un élément déjà proposé par `maint.py`** (la file « Redémarrer le conteneur X » de la phase D) : il ne crée
+  aucune commande, ne lit aucun texte du navigateur et n'appelle jamais `remedy` pour exécuter.
+- **Il ne passe que par `agenda.approve(via="pilote")`**, qui revérifie de son côté la classe, l'arrêt d'urgence et le mandat.
+  `via` n'est passé par aucune route HTTP. Le créneau déposé porte l'origine « pilote » et le mandat, scellés avec lui.
+- **Le mandat ne se signe que dans l'app**, avec la phrase secrète (mêmes verrous que `remedy.py` : essais limités). Jamais par Telegram.
+- **Une classe d'action** = un genre d'action, des machines, un genre de commande. Une seule existe (`pilot.CLASSES`) :
+
+| Classe | Action | Machines | Exclus |
+|---|---|---|---|
+| `redemarrage` | `docker restart` d'un conteneur `unhealthy` | NAS, homelab | bases de données (titre ou image), projets retirés, clawhost |
+
+Ajouter une classe à `pilot.CLASSES` demande l'accord explicite de l'utilisateur (règle de `CLAUDE.md`).
+
+### Modes
+
+| Mode | Ce que fait le pilote | Dépôt d'un créneau |
+|---|---|---|
+| `ombre` | décide et journalise (« aurait lancé »), rien d'autre | jamais |
+| `préavis` | annonce par Telegram (« lancera cette action à HH:MM, sauf opposition ») avec un bouton « S'opposer » | 15 min après l'envoi réel de l'annonce |
+| `autonome` | dépose directement | au passage de la boucle (60 s) ; le créneau part au passage suivant de l'agenda (30 s) |
+
+Le mode **appliqué** (`effective`) peut être plus prudent que le mode signé, jamais moins : il retombe en `ombre` si le mandat est
+invalide ou expiré, sur une instance de test (`INFRADASH_STAGING=1`), et en `préavis` si le bot Telegram n'est pas configuré
+(sans bot, personne ne peut s'opposer). L'app affiche alors « effectif : ombre ».
+
+### Conditions pour signer un mandat
+
+Vérifiées côté serveur (`pilot.can_sign`), jamais par le navigateur. L'app grise le bouton et liste ce qui manque.
+
+| Passage | Conditions |
+|---|---|
+| ombre → préavis (première signature) | 14 jours d'ombre ; 2 exécutions manuelles réussies du même genre de commande (`docker restart`) sur 90 jours, d'après `data/remedy-audit.jsonl` ; aucun « pas d'accord » de moins de 14 jours |
+| ombre → autonome | **refusé**, jamais directement : il faut d'abord un mandat en préavis |
+| préavis → autonome | 7 jours de préavis sans disjonction |
+| renouveler (préavis ou autonome) | aucune disjonction depuis 30 jours |
+| après une disjonction | pas avant 24 h, et uniquement en préavis (jamais directement en autonome) |
+| autonome → préavis | non prévu : révoquer le mandat, puis signer de nouveau |
+
+Un mandat dure 90 jours, puis la classe retombe en `ombre`. Il est scellé (HMAC) avec une clé dérivée de la phrase secrète
+hachée, avec un préfixe distinct de celui de l'agenda : **changer la phrase secrète invalide tous les mandats**. Ne comptent comme
+« réussites manuelles » que les exécutions réussies dont toutes les étapes sont des `docker restart` et dont l'origine n'est pas
+le pilote ; une ligne illisible du journal est ignorée. « Pas d'accord » : bouton sur une décision d'ombre « aurait lancé » que
+tu juges mauvaise ; il bloque la première signature 14 jours (« Retirer » l'annule). Révoquer un mandat (retour en ombre) ne
+demande pas la phrase secrète : ça ne peut rien casser, et l'ancienneté d'ombre est conservée.
+
+### Garde-fous
+
+Pour chaque conteneur en panne, la boucle (60 s) applique ces refus dans cet ordre ; le premier qui échoue donne le verdict
+(`écarter` : à traiter à la main ; `attendre` : on reverra au passage suivant). La décision est une fonction pure, testée sur des
+exemples écrits à la main.
+
+1. **Arrêt d'urgence actif** : écarté (voir plus bas).
+2. **Disjoncteur déclenché** : écarté (voir plus bas).
+3. **Action non automatique** ou **conteneur retiré** : écarté.
+4. **Un créneau est déjà planifié ou en cours** pour cet élément : écarté.
+5. **Opposition ou report en cours** : attendre. Une opposition tient 24 h.
+6. **3 essais en 24 h sans lancement** : écarté, avec une alerte unique ; nouvel essai sur le même conteneur au plus toutes les heures.
+7. **Relevé de la machine de plus de 90 s** (ou machine injoignable) : attendre, état « à confirmer ».
+8. **Panne de masse** : si 5 conteneurs distincts ou plus de la machine ont un événement dans les 30 dernières minutes (des événements
+   espacés d'au plus 5 min forment un seul épisode : reboot, mise à jour collective), attendre. Le pilote ne redémarre pas
+   isolément quelque chose qui tombe avec tout le reste. Un événement dont le nom est illisible compte pour un conteneur à lui seul.
+9. **Tâche planifiée en cours** sur la machine, marges comprises (sauvegarde, parité, mise à jour automatique) : attendre.
+10. **Déjà redémarré il y a moins de 24 h** et de nouveau en panne : écarté, une alerte, et le pilote n'y touche plus.
+11. **Budget : 2 redémarrages par 24 h et par machine** : écarté. Le budget compte aussi les créneaux du pilote encore actifs et les
+    dépôts du même passage : trois pannes simultanées ne font pas trois dépôts.
+12. **Sur le NAS seulement** : parité absente (ni contrôle en cours, ni en pause, ni illisible) et sauvegarde Appdata de moins de
+    26 h, sinon attendre.
+13. **Dans le doute, rien** : contexte absent ou mal formé, machine inconnue, entrée illisible dans la mémoire des redémarrages
+    (comptée comme récente) : jamais « lancer ». L'état de `data/pilot.json` absent, vide ou corrompu donne `ombre` partout.
+
+À l'heure dite, l'agenda refait **ses propres contrôles** (les mêmes que pour un créneau validé à la main : sauvegarde, parité,
+GPU, visionnage, une seule exécution à la fois) et relit le mandat et l'arrêt d'urgence juste avant de lancer. Mandat révoqué,
+expiré ou remplacé, arrêt posé entre-temps : créneau « périmé », rien n'est lancé. Le pilote n'est jamais « forcé » : le contrôle
+d'activité (visionnage, GPU) ne se contourne pas.
+
+### Disjoncteur
+
+Un créneau du pilote qui se termine mal fait **disjoncter la classe** : retour en `ombre`, mandat effacé, créneaux du pilote encore
+planifiés annulés, alerte critique et message Telegram (sans adresse IP ni commande). Le réarmement se fait dans l'app, avec la
+phrase secrète, **pas avant 24 h**, uniquement en préavis. Déclenchent la disjonction :
+
+- un créneau « échec » **après lancement** (au moins une commande acceptée par le moteur) ;
+- un créneau **« à confirmer »**, quel que soit son détail : une commande a pu partir, l'état réel est inconnu. Le message ne dit
+  pas que le redémarrage a échoué, il demande de vérifier dans l'app (le code est plus strict que la conception initiale sur ce point) ;
+- un créneau du pilote lancé **il y a moins de 24 h** sous un mandat qu'on ne sait pas rattacher au mandat courant (mandat absent,
+  re-signé pendant l'exécution), dès que la classe n'est plus en `ombre` ;
+- une panne de masse n'est pas une disjonction : elle suspend seulement les décisions (garde-fou 8).
+
+Un créneau « reporté », « périmé » ou en échec **sans lancement** ne fait pas disjoncter : il compte comme un essai (garde-fou 6).
+Un redémarrage lancé puis « fait » est mémorisé 24 h pour la règle anti-acharnement et le budget.
+
+### Arrêt d'urgence
+
+Trois façons, sans phrase secrète (arrêter ne peut rien casser) ; **lever l'arrêt exige la phrase secrète et ne se fait que dans l'app** :
+
+| Façon | Geste |
+|---|---|
+| Bouton | Machines & conteneurs → Planning & crons → carte « Pilote » → « Arrêter le pilote » |
+| Telegram | `/stop` |
+| Fichier, en ligne de commande | `touch ~/.config/infradash/pilot.stop` |
+
+L'arrêt crée le fichier `~/.config/infradash/pilot.stop` (chemin modifiable par `INFRADASH_PILOT_STOP_FILE`, droits 600), retire les
+préavis en cours et annule les créneaux du pilote encore « planifié ». Tant que le fichier existe, le pilote ne décide ni ne
+dépose plus, et l'agenda refuse tout créneau du pilote (même déjà déposé : « périmé »). Si le fichier ne peut pas être créé, les
+créneaux sont quand même annulés mais la réponse dit que **le pilote n'est pas suspendu** : à ne pas ignorer. Pour lever : bouton
+« Relancer » de la carte (avec la phrase secrète), ou supprimer le fichier à la main (`rm ~/.config/infradash/pilot.stop`) si l'app
+est inaccessible. Un arrêt déjà posé n'empêche pas de signer un mandat, mais le pilote reste suspendu.
+
+### Telegram
+
+- **Préavis** : « le pilote lancera cette action à HH:MM, sauf opposition », bouton « S'opposer ». Une opposition après le dépôt
+  est trop tard (le créneau est alors annulable dans l'app). Un préavis dont l'échéance est dépassée de plus de 45 min (dashboard
+  arrêté) est abandonné et la décision repart de zéro. Un préavis dont l'élément a disparu (conteneur redevenu sain) est retiré.
+- **Alertes**, envoyées une seule fois, même après un redémarrage du dashboard : abandon après 3 essais, disjonction, mandat
+  devenu invalide, conteneur de nouveau en panne après une action du pilote.
+- **Commandes** : `/stop` (arrêt d'urgence), `/pilote` (état des classes). Aucune commande ne signe un mandat ni ne lève l'arrêt.
+- Aucun message ne contient d'adresse IP, de commande ni de ligne de log.
+
+### Enquête automatique (`pilot_enquete.py`)
+
+Chaque nouvelle décision (un changement de verdict ou de raison, pas une ligne par minute) reçoit un relevé du conteneur (état,
+santé, nombre de redémarrages, image), ses 8 dernières lignes d'erreur Loki expurgées, et le contexte de la décision. En plus,
+**chaque boucle de redémarrages du NAS** reçoit une enquête seule (au plus une par conteneur et par 6 h, 30 gardées) : le pilote
+ne la traite jamais, il n'y a ni décision, ni dépôt, ni message. Lecture seule : aucune commande n'est lancée sur une machine.
+Les lignes de log ne vont jamais dans Telegram.
+
+### Où le voir
+
+- **Machines & conteneurs → Planning & crons → carte « Pilote »** : mode signé et mode effectif par classe, expiration du mandat,
+  redémarrages sur 24 h par machine, réussites manuelles, boutons de signature (grisés avec la liste de ce qui manque), « Repasser
+  en ombre », dernières décisions (dépliables : relevé, contexte, lignes de log), enquêtes de boucle, « Arrêter le pilote ».
+- **Accueil** : une ligne du pilote quand il a agi ou aurait agi.
+- **Rapport du matin** : les actions lancées, les « aurait lancé » d'ombre et les enquêtes de la nuit.
+- **Journal d'audit** (`data/remedy-audit.jsonl`) : l'origine d'une exécution du pilote est « pilote, mandat <identifiant> ».
+
+Fichiers, jamais versionnés : `data/pilot.json` (état par classe, mandats scellés, mémoire de la boucle ; droits 600, écriture
+atomique) et `data/pilot.jsonl` (journal des décisions ; droits 600, tronqué à 2 000 lignes au-delà de 2 Mo).
+
+### Routes
+
+| Route | Effet | Phrase secrète |
+|---|---|---|
+| `GET /api/pilot` | état public : classes, conditions de signature, décisions, enquêtes, préavis | non |
+| `POST /api/pilot/mandate` | signe un mandat (classe, mode) | oui |
+| `POST /api/pilot/revoke` | retour en ombre | non |
+| `POST /api/pilot/stop` | arrêt d'urgence | non |
+| `POST /api/pilot/resume` | lève l'arrêt d'urgence | oui |
+| `POST /api/pilot/disagree` | « pas d'accord » sur une décision d'ombre (ou retrait) | non |
+
+Les routes d'écriture exigent l'en-tête `X-InfraDash: 1`. Le navigateur n'envoie que la classe, le mode, l'identifiant d'une décision
+et la phrase secrète : jamais une commande, un conteneur ou une heure.
+
+### Mise en service progressive
+
+1. **Mise à jour** : `git pull`, puis relancer le serveur (voir plus bas). La classe est en `ombre` ; aucun mandat n'existe.
+2. **Ombre, au moins 14 jours** : lire la carte « Pilote » et le rapport du matin. Chaque « aurait lancé » est une décision que le
+   pilote aurait prise. Si l'une te paraît mauvaise, « Pas d'accord » (et la raison dit pourquoi il l'a prise). En parallèle, faire
+   à la main au moins 2 redémarrages de conteneur par Planning & crons (ils comptent comme réussites manuelles).
+3. **Configurer Telegram** si ce n'est pas fait (voir phase C) : sans bot, un mandat en préavis reste en ombre.
+4. **Signer en préavis** (phrase secrète, dans l'app). Chaque action est annoncée 15 min avant ; tu peux t'opposer. Rester ainsi
+   au moins 7 jours.
+5. **Passer en autonome** seulement après 7 jours de préavis sans disjonction et si les annonces étaient justes. Le mandat est valable
+   90 jours, puis tout retombe en ombre jusqu'au renouvellement.
+6. À tout moment : `/stop`, ou `touch ~/.config/infradash/pilot.stop`.
+
+### Ce que le projet 1 ne fait pas
+
+- **Pas de mover** (Unraid), pas de mises à jour (`apt`, images), pas de redémarrage de machine : seul `docker restart` est concerné.
+- **Aucune base de données** : un conteneur dont le titre ou l'image évoque une base n'est jamais traité par le pilote (reste une
+  action à valider à la main).
+- **Pas de conteneur arrêté** : seulement un conteneur en marche mais `unhealthy`. Un conteneur arrêté, `exited` ou supprimé n'est pas relancé.
+- **Pas de clawhost**, pas de projet retiré (NEXUS, n8n).
+- **Pas de boucle de redémarrages** : un conteneur qui redémarre en boucle est enquêté, jamais redémarré de plus.
+- **Pas de nouvelle commande** : la grammaire de `remedy.py` et la liste des chemins autorisés sont inchangées. `remedy.py` n'a reçu
+  que l'enregistrement de l'origine dans le journal d'audit.
+- **Pas de retour arrière automatique** supplémentaire : un redémarrage ne se défait pas ; en cas d'échec, c'est le disjoncteur.
+- **Pas de signature ni de levée d'arrêt par Telegram**, et aucune route HTTP n'exécute quoi que ce soit.
+
+### Vérifier après mise en service
+
+Sur le homelab (validation fonctionnelle faite par toi, après le `git pull` de la branche) :
+
+```bash
+cd ~/infra-dashboard && git pull origin <branche>
+```
+
+```bash
+kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
+```
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/health
+```
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/pilot | python3 -m json.tool
+```
+
+Attendu après la première mise en service : `"stopped": false`, `"staging": false`, la classe `redemarrage` en `"mode": "ombre"` avec
+`"effective": "ombre"`, `"mandate_expires": null`, et dans `can` la liste des conditions manquantes pour `préavis` et `autonome`.
+
+```bash
+grep -i 'pilote' ~/infra-dashboard/logs/infradash.log | tail -20
+```
+
+Test de l'arrêt d'urgence, sans risque en ombre : `touch ~/.config/infradash/pilot.stop`, vérifier `"stopped": true` dans `/api/pilot`,
+puis lever l'arrêt depuis l'app (phrase secrète) ou `rm ~/.config/infradash/pilot.stop`.
+
+Tests sans réseau : `python3 -I tools/test-pilot.py` (aucune machine contactée ; l'agenda, Loki et Telegram y sont remplacés par des témoins).
+
+### Retour arrière
+
+Si le pilote ne convient pas : le **plus rapide** est de le suspendre (`touch ~/.config/infradash/pilot.stop`) ou de repasser la classe
+en ombre (« Repasser en ombre », sans phrase secrète). Pour retirer le code : `cd ~/infra-dashboard && git revert -m 1 <commit de fusion de la branche pilote>` (repérer le commit avec
+`git log --merges --oneline | head -3`), puis relancer le serveur. Un créneau déjà déposé par le pilote deviendrait « périmé » à son heure (le mandat n'est plus reconnu), sans
+rien exécuter. `data/pilot.json` et `data/pilot.jsonl` peuvent être supprimés sans effet sur le reste.
