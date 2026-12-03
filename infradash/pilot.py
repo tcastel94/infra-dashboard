@@ -312,3 +312,74 @@ def revoke(classe, ip=""):
 def stopped():
     """Arrêt d'urgence : la présence du fichier suspend le pilote."""
     return os.path.exists(STOP_FILE)
+
+
+# ------------------------------------------------------------------------------------------------------- décision (§ 5.2, § 5.5)
+def class_of(item):
+    """Classe d'action d'un élément de maintenance, ou None s'il n'est pas du ressort du pilote. Pure.
+    Redémarrage : kind `restart`, machine de la classe, `auto`, une seule action, et aucune base de données dans le titre ni l'image
+    (l'élément ne porte pas toujours l'image : on teste ce qu'il porte)."""
+    from . import maint   # import tardif, comme le reste du code
+    spec = CLASSES["redemarrage"]
+    if (item.get("kind") not in spec["kinds"] or item.get("host") not in spec["hosts"] or not item.get("auto")
+            or len(item.get("actions") or []) != 1):
+        return None
+    if maint._DB_RX.search(f"{item.get('title') or ''} {item.get('image') or ''}"):
+        return None
+    return "redemarrage"
+
+
+def mass_episode(events, host, now):
+    """Vrai si au moins MASS_COUNT conteneurs distincts de cette machine ont un événement `container` à moins de MASS_GAP_S d'écart
+    les uns des autres, dans les MASS_LOOKBACK_S dernières secondes (reboot, mise à jour collective). Pure."""
+    from . import watch
+    evs = sorted((e for e in events if e.get("kind") == "container" and e.get("host") == host
+                  and now - MASS_LOOKBACK_S <= e.get("t", 0) <= now), key=lambda e: e["t"])
+    groupe, dernier = set(), None
+    for e in evs:
+        if dernier is not None and e["t"] - dernier > MASS_GAP_S:
+            groupe = set()
+        groupe.add(watch._ev_name(e.get("title", "")))
+        dernier = e["t"]
+        if len(groupe) >= MASS_COUNT:
+            return True
+    return False
+
+
+def decide(item, ctx):
+    """(verdict, raison) : "lancer", "attendre" ou "écarter". Pure : ne lit que ses deux arguments (ni état, ni fichier, ni horloge).
+    Le mandat (§ 5.5, point 3) n'est pas un refus : `ctx["mode"]` le porte, la boucle en fait un dépôt, un préavis ou une ombre.
+    Le premier refus qui échoue donne le verdict, dans l'ordre du § 5.5."""
+    now, host, name = ctx["now"], item.get("host"), ctx.get("name")
+    if ctx.get("stopped"):
+        return "écarter", "arrêt d'urgence actif"
+    if ctx.get("tripped"):
+        return "écarter", "disjoncteur déclenché : le pilote est suspendu"
+    if not item.get("auto"):
+        return "écarter", "action non exécutable automatiquement"
+    if ctx.get("retired"):
+        return "écarter", "conteneur déclaré retiré"
+    if ctx.get("active_entry"):
+        return "écarter", "un créneau est déjà planifié ou en cours pour cet élément"
+    if (ctx.get("skip_until") or 0) > now:
+        return "attendre", "opposition ou report en cours : nouvel essai plus tard"
+    if ctx.get("tries_24h", 0) >= MAX_TRIES:
+        return "écarter", f"{MAX_TRIES} essais déjà faits en 24 h : à traiter à la main"
+    if not ctx.get("host_fresh"):
+        return "attendre", "relevé de la machine trop ancien : état à confirmer"
+    if ctx.get("mass"):
+        return "attendre", "panne de masse en cours : pas de redémarrage isolé"
+    if ctx.get("job_now"):
+        return "attendre", f"tâche planifiée en cours : {ctx['job_now']}"
+    acted = [a for a in ctx.get("acted") or [] if a.get("host") == host and now - a.get("t", 0) < DAY]
+    if any(a.get("name") == name for a in acted):
+        return "écarter", "redémarré il y a moins de 24 h, de nouveau en panne"
+    if len(acted) >= BUDGET_24H:
+        return "écarter", f"budget de {BUDGET_24H} redémarrages par 24 h atteint sur cette machine"
+    if host == "nas":
+        if ctx.get("parity") in ("en_cours", "inconnu"):
+            return "attendre", "parité du NAS en cours ou inconnue"
+        age = ctx.get("backup_age_h")
+        if age is None or age > BACKUP_MAX_H:
+            return "attendre", "sauvegarde du NAS absente ou trop ancienne"
+    return "lancer", "toutes les conditions sont réunies"

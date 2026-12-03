@@ -260,4 +260,98 @@ check("réarmement après 24 h : sign accepte", r["ok"] is True)
 s = pilot.class_state("redemarrage")
 check("réarmement : tripped_at conservé, mode_since remis à maintenant", s["tripped_at"] is not None and time.time() - s["mode_since"] < 60)
 
+# ------------------------------------------------------------------------------------------------------- décision (tâche 2)
+def elt(**kw):
+    it = {"id": "restart:nas:forgejo", "kind": "restart", "host": "nas", "title": "Redémarrer le conteneur forgejo (unhealthy)",
+          "auto": True, "actions": ["restart:nas:forgejo"]}
+    it.update(kw)
+    return it
+
+
+check("class_of : redémarrage NAS exécutable", pilot.class_of(elt()) == "redemarrage")
+check("class_of : redémarrage homelab exécutable", pilot.class_of(elt(host="homelab")) == "redemarrage")
+check("class_of : image postgres:16 écartée", pilot.class_of(elt(image="postgres:16")) is None)
+check("class_of : titre contenant redis écarté", pilot.class_of(elt(title="Redémarrer le conteneur redis-cache (unhealthy)")) is None)
+check("class_of : kind nas-compose écarté", pilot.class_of(elt(kind="nas-compose")) is None)
+check("class_of : auto faux écarté", pilot.class_of(elt(auto=False)) is None)
+check("class_of : machine clawhost écartée", pilot.class_of(elt(host="clawhost")) is None)
+check("class_of : deux actions écartées", pilot.class_of(elt(actions=["restart:nas:a", "restart:nas:b"])) is None)
+check("class_of : aucune action écartée", pilot.class_of(elt(actions=[])) is None)
+
+T0 = 1_000_000.0
+
+
+def evs(noms, debut, pas, host="nas"):
+    return [{"t": debut + i * pas, "level": "warn", "host": host, "title": f"{n} : unhealthy", "detail": "", "kind": "container"}
+            for i, n in enumerate(noms)]
+
+
+check("mass_episode : 5 conteneurs en 4 min", pilot.mass_episode(evs("abcde", T0 - 600, 60), "nas", T0) is True)
+check("mass_episode : 4 conteneurs seulement", pilot.mass_episode(evs("abcd", T0 - 600, 60), "nas", T0) is False)
+check("mass_episode : 5 conteneurs étalés sur 30 min", pilot.mass_episode(evs("abcde", T0 - 1790, 450), "nas", T0) is False)
+check("mass_episode : 5 événements du même conteneur", pilot.mass_episode(evs(["a"] * 5, T0 - 600, 60), "nas", T0) is False)
+check("mass_episode : épisode vieux de 31 min", pilot.mass_episode(evs("abcde", T0 - 1860 - 240, 60), "nas", T0) is False)
+check("mass_episode : épisode sur l'autre machine", pilot.mass_episode(evs("abcde", T0 - 600, 60, host="homelab"), "nas", T0) is False)
+autres = evs("abcde", T0 - 600, 60)
+for e in autres:
+    e["kind"] = "alert"
+check("mass_episode : événements d'un autre genre ignorés", pilot.mass_episode(autres, "nas", T0) is False)
+check("mass_episode : liste vide", pilot.mass_episode([], "nas", T0) is False)
+
+
+def ctx(**kw):
+    c = {"now": T0, "stopped": False, "mode": "autonome", "tripped": False, "retired": False, "active_entry": False, "host_fresh": True,
+         "mass": False, "job_now": None, "acted": [], "name": "forgejo", "skip_until": 0, "tries_24h": 0, "parity": "ok",
+         "backup_age_h": 3.0}
+    c.update(kw)
+    return c
+
+
+def verdict(item=None, **kw):
+    return pilot.decide(item or elt(), ctx(**kw))
+
+
+v, why = verdict()
+check("decide : contexte de base, lancer", v == "lancer" and bool(why))
+check("decide : lancer aussi en ombre (la boucle tranche)", verdict(mode="ombre")[0] == "lancer")
+check("decide : stopped, écarter", verdict(stopped=True)[0] == "écarter")
+check("decide : tripped, écarter", verdict(tripped=True)[0] == "écarter")
+check("decide : item non auto, écarter", verdict(elt(auto=False))[0] == "écarter")
+check("decide : retired, écarter", verdict(retired=True)[0] == "écarter")
+check("decide : créneau actif, écarter", verdict(active_entry=True)[0] == "écarter")
+check("decide : skip_until futur, attendre", verdict(skip_until=T0 + 60)[0] == "attendre")
+check("decide : skip_until échu, lancer", verdict(skip_until=T0 - 1)[0] == "lancer")
+check("decide : tries_24h au maximum, écarter", verdict(tries_24h=pilot.MAX_TRIES)[0] == "écarter")
+check("decide : tries_24h sous le maximum, lancer", verdict(tries_24h=pilot.MAX_TRIES - 1)[0] == "lancer")
+check("decide : relevé périmé, attendre", verdict(host_fresh=False)[0] == "attendre")
+check("decide : panne de masse, attendre", verdict(mass=True)[0] == "attendre")
+check("decide : tâche planifiée en cours, attendre", verdict(job_now="Sauvegarde nocturne")[0] == "attendre")
+v, why = verdict(acted=[{"t": T0 - 3600, "host": "nas", "name": "forgejo"}])
+check("decide : déjà redémarré il y a moins de 24 h, écarter", v == "écarter" and "moins de 24 h" in why)
+check("decide : même nom sur l'autre machine, lancer", verdict(acted=[{"t": T0 - 3600, "host": "homelab", "name": "forgejo"}])[0] == "lancer")
+check("decide : même nom il y a plus de 24 h, lancer", verdict(acted=[{"t": T0 - 90000, "host": "nas", "name": "forgejo"}])[0] == "lancer")
+deux = [{"t": T0 - 3600, "host": "nas", "name": "a"}, {"t": T0 - 7200, "host": "nas", "name": "b"}]
+check("decide : budget 24 h atteint, écarter", verdict(acted=deux)[0] == "écarter")
+check("decide : budget d'une autre machine ignoré",
+      verdict(acted=[dict(e, host="homelab") for e in deux])[0] == "lancer")
+check("decide : un seul lancement, sous le budget", verdict(acted=deux[:1])[0] == "lancer")
+check("decide : NAS, parité en cours, attendre", verdict(parity="en_cours")[0] == "attendre")
+check("decide : NAS, parité inconnue, attendre", verdict(parity="inconnu")[0] == "attendre")
+check("decide : NAS, sauvegarde absente, attendre", verdict(backup_age_h=None)[0] == "attendre")
+check("decide : NAS, sauvegarde trop vieille, attendre", verdict(backup_age_h=pilot.BACKUP_MAX_H + 0.1)[0] == "attendre")
+check("decide : NAS, sauvegarde à la limite, lancer", verdict(backup_age_h=pilot.BACKUP_MAX_H)[0] == "lancer")
+check("decide : homelab ignore parité et sauvegarde",
+      verdict(elt(host="homelab"), parity="en_cours", backup_age_h=None)[0] == "lancer")
+
+# ordre des refus (§ 5.5)
+v, why = verdict(stopped=True, tripped=True, retired=True, mass=True, host_fresh=False, job_now="x", tries_24h=9, skip_until=T0 + 9)
+check("ordre : stopped l'emporte sur tout", v == "écarter" and why == verdict(stopped=True)[1])
+v, why = verdict(tripped=True, mass=True)
+check("ordre : tripped l'emporte sur mass", v == "écarter" and why == verdict(tripped=True)[1])
+v, why = verdict(acted=[{"t": T0 - 3600, "host": "nas", "name": "forgejo"}, {"t": T0 - 7200, "host": "nas", "name": "b"}])
+check("ordre : anti-acharnement l'emporte sur le budget", v == "écarter" and "moins de 24 h" in why)
+check("ordre : écarter (retired) l'emporte sur attendre (skip_until)", verdict(retired=True, skip_until=T0 + 60)[0] == "écarter")
+check("ordre : attendre (skip_until) l'emporte sur écarter (tries)", verdict(skip_until=T0 + 60, tries_24h=9)[0] == "attendre")
+check("ordre : mass l'emporte sur job_now", verdict(mass=True, job_now="x")[1] == verdict(mass=True)[1])
+
 print(f"\n{N[0]} contrôles réussis")
