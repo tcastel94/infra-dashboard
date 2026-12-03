@@ -23,7 +23,7 @@ os.environ["INFRADASH_EXEC_FILE"] = os.path.join(TMP, "exec.json")
 os.environ["INFRADASH_PILOT_STOP_FILE"] = os.path.join(TMP, "pilot.stop")
 os.environ["INFRADASH_TELEGRAM_FILE"] = os.path.join(TMP, "telegram.json")
 os.environ.pop("INFRADASH_STAGING", None)
-from infradash import pilot, remedy, state, tgbot  # noqa: E402
+from infradash import pilot, pilot_enquete, remedy, state, tgbot  # noqa: E402
 from infradash.state import STATE  # noqa: E402
 
 state.EVENTS_FILE = os.path.join(TMP, "events.jsonl")   # les événements des tests ne vont pas dans data/
@@ -439,6 +439,7 @@ AG = Temoin()
 pilot._agenda = lambda: AG
 H = [time.time()]
 pilot._now = lambda: H[0]
+pilot._fetch_logs = lambda n: []   # jamais de Loki réel dans les tests
 
 
 def item(nom="forgejo", host="nas"):
@@ -506,7 +507,7 @@ check("boucle ombre : aucun appel à approve", AG.appels == [])
 check("boucle ombre : une ligne « aurait lancé »", len(L) == 1 and L[0]["verdict"] == "lancer" and "aurait lancé" in L[0]["raison"]
       and L[0]["mode"] == "ombre")
 check("journal : champs de la ligne", set(L[0]) == {"id", "t", "classe", "item_id", "host", "name", "title", "mode", "verdict", "raison", "enquete"}
-      and L[0]["enquete"] is None and L[0]["name"] == "forgejo" and L[0]["host"] == "nas")
+      and isinstance(L[0]["enquete"], dict) and L[0]["name"] == "forgejo" and L[0]["host"] == "nas")
 check("journal : fichier en mode 600", stat.S_IMODE(os.stat(pilot.JOURNAL).st_mode) == 0o600)
 passe(2)
 check("boucle ombre : passages identiques, pas de nouvelle ligne", len(lignes()) == 1)
@@ -946,5 +947,160 @@ pilot.run()
 msgs = pilot.take_messages()
 check("messages : un message de disjonction", len(msgs) == 1)
 check("messages : sans adresse IP ni commande", not any(re.search(r"\d+\.\d+\.\d+\.\d+|docker|ssh|sudo", m) for m in msgs))
+
+
+# ------------------------------------------------------------------------------------------------------- enquête (tâche 5)
+CTS = [{"name": "forgejo", "state": "running", "health": "unhealthy", "image": "codeberg.org/forgejo/forgejo:9", "restarts": 4,
+        "started": "2026-12-03T01:02:03Z"}, {"name": "sain", "state": "running", "health": "healthy", "image": "x"}]
+DOUZE = [f"ligne {i} error" for i in range(12)]
+r = pilot_enquete.enquete("nas", "forgejo", T0, CTS, {}, fetch_logs=lambda n: list(DOUZE))
+check("enquête : champs du relevé", set(r) == {"t", "host", "name", "state", "health", "restarts", "image", "since", "logs", "contexte"}
+      and r["state"] == "running" and r["health"] == "unhealthy" and r["restarts"] == 4 and r["since"] == "2026-12-03T01:02:03Z"
+      and r["image"].endswith("forgejo:9") and r["t"] == T0 and r["host"] == "nas" and r["name"] == "forgejo")
+check("enquête : 12 lignes, 8 gardées", r["logs"] == DOUZE[:pilot.ENQUETE_LINES] and len(r["logs"]) == 8)
+r = pilot_enquete.enquete("nas", "forgejo", T0, CTS, {}, fetch_logs=lambda n: ["login password=secret ok", "x" * 500])
+check("enquête : secret expurgé", "secret" not in r["logs"][0] and "password" in r["logs"][0])
+check("enquête : ligne coupée à 300 caractères", len(r["logs"][1]) == 300)
+r = pilot_enquete.enquete("nas", "forgejo", T0, CTS, {}, fetch_logs=lambda n: [3, None, "a"])
+check("enquête : ligne non texte gardée comme donnée (chaîne)", all(isinstance(x, str) for x in r["logs"]))
+
+
+def _boum(n):
+    raise OSError("Loki muet")
+
+
+r = pilot_enquete.enquete("nas", "forgejo", T0, CTS, {}, fetch_logs=_boum)
+check("enquête : Loki en erreur, logs vides et « Logs indisponibles »", r["logs"] == [] and "Logs indisponibles" in r["contexte"])
+r = pilot_enquete.enquete("nas", "forgejo", T0, CTS, {}, fetch_logs=lambda n: "pas une liste")
+check("enquête : retour de forme inattendue, logs vides et « Logs indisponibles »", r["logs"] == [] and "Logs indisponibles" in r["contexte"])
+r = pilot_enquete.enquete("nas", "fantome", T0, CTS, {}, fetch_logs=lambda n: [])
+check("enquête : conteneur absent, état « inconnu » et clés à None", r["state"] == "inconnu" and r["health"] is None and r["restarts"] is None
+      and r["image"] is None and r["since"] is None)
+r = pilot_enquete.enquete("nas", "forgejo", T0, None, None, fetch_logs=lambda n: [])
+check("enquête : relevé et contexte absents, sans exception", r["state"] == "inconnu")
+r = pilot_enquete.enquete("nas", "sain", T0, CTS, {}, fetch_logs=lambda n: [])
+check("enquête : clés manquantes (restarts, started) à None", r["restarts"] is None and r["since"] is None and r["health"] == "healthy")
+r = pilot_enquete.enquete("nas", "forgejo", T0, CTS, {"job_now": "Mover Unraid", "parity": "en cours", "mass": True}, fetch_logs=lambda n: ["a"])
+check("enquête : contexte repris (tâche, parité, épisode collectif)", any("Mover Unraid" in x for x in r["contexte"])
+      and any("parité" in x.lower() and "en cours" in x for x in r["contexte"]) and any("collectif" in x for x in r["contexte"]))
+r = pilot_enquete.enquete("homelab", "forgejo", T0, CTS, {"job_now": None, "parity": "inconnu", "mass": False}, fetch_logs=lambda n: ["a"])
+check("enquête : rien à dire, contexte vide", r["contexte"] == [])
+
+# journal : l'enquête est jointe à chaque nouvelle ligne, sans appel à Loki sous le verrou
+APPELS_LOGS = []
+
+
+def _logs_temoin(nom):
+    APPELS_LOGS.append((nom, pilot._mx._is_owned()))
+    return ["erreur A", "token=abcdef12345 refusé"]
+
+
+pilot._fetch_logs = _logs_temoin
+a_neuf("ombre")
+monde([item()])
+STATE.set("live", "nas_containers", CTS)
+pilot.run()
+L = lignes()
+check("journal : enquête jointe à la nouvelle ligne", len(L) == 1 and L[0]["enquete"]["name"] == "forgejo" and L[0]["enquete"]["state"] == "running"
+      and L[0]["enquete"]["logs"][0] == "erreur A")
+check("journal : enquête expurgée", "abcdef12345" not in json.dumps(L[0]["enquete"]))
+check("enquête : Loki appelé hors du verrou du pilote", len(APPELS_LOGS) == 1 and APPELS_LOGS[0][1] is False)
+passe(2)
+check("journal : pas de nouvelle ligne, pas de nouvel appel Loki", len(lignes()) == 1 and len(APPELS_LOGS) == 1)
+check("enquête : jamais dans les messages Telegram", pilot.take_messages() == [])
+pilot._fetch_logs = _boum
+monde([item("autre")], jobs={"nas": [{"start": H[0] - 60, "end": H[0] + 600, "title": "Mover Unraid"}]})
+pilot.run()
+L = lignes()
+check("journal : Loki muet, ligne écrite quand même avec « Logs indisponibles »",
+      L[-1]["name"] == "autre" and L[-1]["enquete"]["logs"] == [] and "Logs indisponibles" in L[-1]["enquete"]["contexte"]
+      and L[-1]["enquete"]["state"] == "inconnu" and any("Mover Unraid" in x for x in L[-1]["enquete"]["contexte"]))
+pilot._fetch_logs = _logs_temoin
+_enq0 = pilot_enquete.enquete
+pilot_enquete.enquete = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("bug"))
+a_neuf("ombre")
+monde([item()])
+pilot.run()
+pilot_enquete.enquete = _enq0
+check("journal : enquête qui lève, ligne écrite avec enquete à None", len(lignes()) == 1 and lignes()[0]["enquete"] is None)
+
+# Loki muet pendant un passage : un seul appel raté, les suivants sautés
+a_neuf("ombre")
+muet = []
+pilot._fetch_logs = lambda n: (muet.append(n), _boum(n))
+monde([item("a1"), item("a2"), item("a3")])
+pilot.run()
+check("Loki muet : une seule tentative par passage", muet == ["a1"] and len(lignes()) == 3
+      and all("Logs indisponibles" in x["enquete"]["contexte"] for x in lignes()))
+pilot._fetch_logs = _logs_temoin
+
+
+# boucles de redémarrage : une enquête seule, pas de décision, pas de dépôt
+def boucle(nom, fin, host="nas", n=4):
+    for i in range(n):
+        STATE.events.append({"t": fin - (n - 1 - i) * 120, "level": "warn", "host": host, "title": f"{nom} a redémarré", "detail": "", "kind": "container"})
+
+
+a_neuf("autonome")
+APPELS_LOGS.clear()
+monde([])
+STATE.set("live", "nas_containers", CTS)
+boucle("forgejo", H[0] - 60)
+pilot.run()
+EQ = pilot.public()["enquetes"]
+check("boucle : une enquête rangée et exposée", len(EQ) == 1 and EQ[0]["name"] == "forgejo" and EQ[0]["host"] == "nas" and EQ[0]["state"] == "running")
+check("boucle : la boucle est dite dans le contexte", any("redémarrages" in x for x in EQ[0]["contexte"]))
+check("boucle : aucun appel à approve, aucune ligne de journal, aucun message", AG.appels == [] and lignes() == [] and pilot.take_messages() == [])
+passe(1, pas=600)
+check("boucle : 10 minutes plus tard, pas de doublon", len(pilot.public()["enquetes"]) == 1 and len(APPELS_LOGS) == 1)
+H[0] += pilot.ENQUETE_GAP_S - 600 + 1
+monde([])
+boucle("forgejo", H[0] - 60)
+pilot.run()
+check("boucle : 6 h 01 plus tard, une nouvelle enquête", len(pilot.public()["enquetes"]) == 2 and len(APPELS_LOGS) == 2)
+check("boucle : toujours aucun dépôt", AG.appels == [] and pilot.take_messages() == [])
+recharger()
+pilot._load()
+check("boucle : enquêtes relues de pilot.json", len(pilot._P["enquetes"]) == 2 and pilot._P["enquetes"][0]["logs"][0] == "erreur A")
+check("boucle : STATE publié avec les enquêtes", len(STATE.get("derived", "pilot")["enquetes"]) == 2)
+
+# deux boucles distinctes, homelab ignoré, borne de 30
+a_neuf("ombre")
+STATE.events.clear()
+monde([])
+boucle("a", H[0] - 60)
+boucle("b", H[0] - 60)
+boucle("c", H[0] - 60, host="homelab")
+pilot.run()
+check("boucles : une enquête par conteneur du NAS, homelab ignoré", sorted(e["name"] for e in pilot.public()["enquetes"]) == ["a", "b"])
+with pilot._mx:
+    pilot._P["enquetes"] = [{"t": H[0] - 1e6 + i, "host": "nas", "name": f"n{i}", "state": "x", "health": None, "restarts": None, "image": None,
+                             "since": None, "logs": [], "contexte": []} for i in range(40)]
+STATE.events.clear()
+monde([])
+boucle("nouveau", H[0] - 60)
+pilot.run()
+check("enquêtes : bornées à 30, la plus récente gardée", len(pilot._P["enquetes"]) == 30 and pilot._P["enquetes"][-1]["name"] == "nouveau")
+
+# enquêtes mal formées dans pilot.json : écartées
+with open(pilot.FILE) as f:
+    d = json.load(f)
+d["enquetes"] = [{"t": "x"}, 3, {"t": 5.0, "host": "nas", "name": "ok", "logs": ["a", 2], "contexte": []},
+                 {"t": 6.0, "host": "nas", "name": "ok2", "state": "running", "health": None, "restarts": None, "image": None, "since": None,
+                  "logs": ["a"], "contexte": ["b"]}]
+with open(pilot.FILE, "w") as f:
+    json.dump(d, f)
+recharger()
+pilot._load()
+check("pilot.json : enquêtes mal formées écartées, bien formée gardée", [e["name"] for e in pilot._P["enquetes"]] == ["ok2"])
+with open(pilot.FILE) as f:
+    d = json.load(f)
+d["enquetes"] = "pas une liste"
+with open(pilot.FILE, "w") as f:
+    json.dump(d, f)
+recharger()
+pilot._load()
+check("pilot.json : enquetes de forme inattendue, liste vide", pilot._P["enquetes"] == [])
+STATE.events.clear()
 
 print(f"\n{N[0]} contrôles réussis")

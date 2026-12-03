@@ -22,6 +22,9 @@ Garde-fous :
    l'envoi réel de l'annonce, et un préavis repris plus de 45 min après son échéance est abandonné. Un créneau du pilote qui finit en
    échec ou « à confirmer » après lancement fait disjoncter la classe (ombre, mandat effacé). Chaque alerte part une seule fois,
    y compris après un redémarrage du dashboard ; un message Telegram ne contient ni adresse IP, ni commande, ni ligne de log.
+7. Enquête (`pilot_enquete.py`, § 5.6) : chaque nouvelle ligne de journal d'une classe connue reçoit un relevé du conteneur, ses lignes d'erreur
+   Loki expurgées et le contexte de la décision ; chaque boucle de redémarrages du NAS reçoit une enquête seule (une par conteneur et par 6 h,
+   30 gardées), sans décision ni dépôt. Lecture seule, aucune commande sur une machine, jamais dans un message Telegram.
 
 Fichiers : data/pilot.json (état, droits 600, écriture atomique) et data/pilot.jsonl (journal des décisions, droits 600), jamais versionnés.
 """
@@ -36,7 +39,7 @@ import threading
 import time
 import uuid
 
-from . import remedy
+from . import pilot_enquete, remedy
 from .config import DATA_DIR
 from .state import STATE
 
@@ -82,10 +85,13 @@ _mx = threading.RLock()
 #   notices  {item_id: {"tok", "created", "sent_t", "classe", "host", "name", "title"}}   préavis en cours
 #   alerts   {clé: t}                                       alertes déjà envoyées (récidive, abandon, mandat invalide)
 #   last     {item_id: [verdict, raison]}                   dernière décision journalisée par élément
-_LOOP = ("items", "acted", "seen", "notices", "alerts", "last")
-_P = {"loaded": False, "classes": {}, "disagree": {}, **{k: ([] if k == "acted" else {}) for k in _LOOP}}
+#   enquetes [{"t", "host", "name", "state", "health", "restarts", "image", "since", "logs", "contexte"}]   enquêtes de boucle, 30 dernières
+_LOOP = ("items", "acted", "seen", "notices", "alerts", "last", "enquetes")
+_P = {"loaded": False, "classes": {}, "disagree": {}, **{k: ([] if k in ("acted", "enquetes") else {}) for k in _LOOP}}
 _MSGS = []                    # textes pour Telegram, vidés par take_messages (jamais en instance de test)
-_FLAGS = {"save_warned": False, "item_error": set()}
+_FLAGS = {"save_warned": False, "item_error": set(), "loki_muet": False}
+_fetch_logs = None            # remplaçable par les tests ; None : requête Loki fixe de pilot_enquete
+ENQUETES_MAX = 30
 
 
 def _now():
@@ -112,6 +118,22 @@ def _dict(v):
     return v if isinstance(v, dict) else {}
 
 
+def _texte_ou_none(v):
+    return v if v is None or isinstance(v, str) else False
+
+
+def _enquete_lue(e):
+    """Une enquête relue de pilot.json : forme stricte, sinon écartée (None). Les lignes de log restent des chaînes."""
+    if not (isinstance(e, dict) and _num(e.get("t")) is not None and isinstance(e.get("host"), str) and isinstance(e.get("name"), str)
+            and isinstance(e.get("state"), str) and isinstance(e.get("logs"), list) and isinstance(e.get("contexte"), list)
+            and all(isinstance(x, str) for x in e["logs"] + e["contexte"])
+            and all(_texte_ou_none(e.get(k)) is not False for k in ("health", "image"))
+            and (e.get("restarts") is None or _num(e.get("restarts")) is not None)
+            and (e.get("since") is None or isinstance(e.get("since"), str) or _num(e.get("since")) is not None)):
+        return None
+    return {k: e.get(k) for k in ("t", "host", "name", "state", "health", "restarts", "image", "since", "logs", "contexte")}
+
+
 def _load_loop(d):
     """État de la boucle relu de pilot.json : tout ce qui est mal formé est écarté, jamais cru."""
     items = {}
@@ -130,7 +152,8 @@ def _load_loop(d):
             notices[str(k)] = {x: n[x] for x in ("tok", "created", "sent_t", "classe", "host", "name", "title")}
     last = {str(k): [v[0], v[1]] for k, v in _dict(d.get("last")).items()
             if isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v)}
-    return {"items": items, "acted": acted, "notices": notices, "last": last,
+    enquetes = [e for e in (_enquete_lue(x) for x in (d.get("enquetes") if isinstance(d.get("enquetes"), list) else [])) if e][-ENQUETES_MAX:]
+    return {"items": items, "acted": acted, "notices": notices, "last": last, "enquetes": enquetes,
             "seen": {str(k): _num(v) for k, v in _dict(d.get("seen")).items() if _num(v) is not None},
             "alerts": {str(k): _num(v) for k, v in _dict(d.get("alerts")).items() if _num(v) is not None}}
 
@@ -720,15 +743,40 @@ def _ctx(item, classe, name, mode, now, entries, events, jobs, deposited=()):
             "parity": parity, "backup_age_h": (now - last) / 3600 if last is not None else None}
 
 
-def _journal(item, classe, name, mode, verdict, raison, now):
-    """Règle 3 : une ligne seulement si le couple (verdict, raison) de l'élément a changé. Écriture ratée : réessayée au passage suivant."""
+def _fetch(name):
+    """Lignes de log pour l'enquête, hors verrou. Un nom qui n'a pas la forme d'un nom de conteneur n'est jamais envoyé à Loki. Après un
+    premier échec dans un passage, les suivants sont sautés : un Loki muet coûte un seul délai (45 s) par passage de 60 s, pas un par élément."""
+    if not _NOM_RX.fullmatch(name or ""):
+        raise ValueError("nom de conteneur invalide")
+    if _FLAGS["loki_muet"]:
+        raise OSError("Loki muet pendant ce passage")
+    try:
+        return (_fetch_logs or pilot_enquete.fetch_loki)(name)
+    except Exception:
+        _FLAGS["loki_muet"] = True
+        raise
+
+
+def _enquete(host, name, now, ctx):
+    """Enquête en lecture seule (aucune commande sur une machine) ; ne doit jamais être appelée en tenant `_mx`. None si elle échoue."""
+    try:
+        cts = STATE.get("live", f"{host}_containers")
+        return pilot_enquete.enquete(host, name, now, cts if isinstance(cts, list) else [], ctx, fetch_logs=_fetch)
+    except Exception:  # noqa — l'enquête ne bloque jamais le journal
+        return None
+
+
+def _journal(item, classe, name, mode, verdict, raison, now, ctx=None):
+    """Règle 3 : une ligne seulement si le couple (verdict, raison) de l'élément a changé, avec l'enquête du moment (§ 5.6).
+    Écriture ratée : réessayée au passage suivant."""
     if mode == "ombre" and verdict == "lancer":
         raison = f"aurait lancé (mode ombre) : {raison}"
     with _mx:
         if _P["last"].get(item["id"]) == [verdict, raison]:
             return
+    enq = _enquete(item["host"], name, now, ctx)   # hors verrou : Loki peut être lent
     line = {"id": uuid.uuid4().hex[:12], "t": now, "classe": classe, "item_id": item["id"], "host": item["host"], "name": name,
-            "title": str(item.get("title") or "")[:200], "mode": mode, "verdict": verdict, "raison": raison, "enquete": None}
+            "title": str(item.get("title") or "")[:200], "mode": mode, "verdict": verdict, "raison": raison, "enquete": enq}
     try:
         os.makedirs(os.path.dirname(JOURNAL), exist_ok=True)
         fd = os.open(JOURNAL, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -805,9 +853,10 @@ def _decisions(items, jobs, entries, now, maint_t=None):
             if classe not in modes:
                 modes[classe] = effective_mode(classe, now)
             mode, name = modes[classe], _name_of(item["id"], item["host"])
-            verdict, raison = decide(item, _ctx(item, classe, name, mode, now, entries, events, jobs, deposited))
+            ctx = _ctx(item, classe, name, mode, now, entries, events, jobs, deposited)
+            verdict, raison = decide(item, ctx)
             _FLAGS["item_error"].discard(item["id"])
-            _journal(item, classe, name, mode, verdict, raison, now)
+            _journal(item, classe, name, mode, verdict, raison, now, ctx)
             if raison == "redémarré il y a moins de 24 h, de nouveau en panne":
                 _recidive(item["host"], name, now, maint_t)
             if verdict != "lancer" or mode != "préavis":
@@ -848,6 +897,34 @@ def _recidive(host, name, now, maint_t):
     _say(f"Pilote : {quoi}. Le pilote n'y touche plus : à examiner dans l'app.")
 
 
+def _boucles(entries, jobs, now):
+    """Enquête seule sur chaque boucle de redémarrages du NAS (`watch.restart_loops`) : au plus une par conteneur et par ENQUETE_GAP_S,
+    rangée dans `_P["enquetes"]` (30 dernières). Aucune décision, aucun dépôt, aucun message : une boucle n'est jamais traitée par le pilote."""
+    from . import watch
+    events = [e for e in STATE.recent_events(3000) if isinstance(e, dict) and e.get("host") == "nas"]
+    for name, n, t0, t1 in watch.restart_loops(events, now):
+        try:
+            if not isinstance(name, str) or not _NOM_RX.fullmatch(name):
+                continue
+            with _mx:
+                if any(e["host"] == "nas" and e["name"] == name and now - e["t"] < ENQUETE_GAP_S for e in _P["enquetes"]):
+                    continue
+            item = {"id": f"restart:nas:{name}", "host": "nas", "title": f"Boucle de redémarrages de {name}", "image": "", "notes": []}
+            try:
+                ctx = _ctx(item, "redemarrage", name, effective_mode("redemarrage", now), now, entries, events, jobs)
+            except Exception:  # noqa — contexte illisible : l'enquête se fait sans
+                ctx = {}
+            enq = _enquete("nas", name, now, ctx)
+            if enq is None:
+                continue
+            hm = lambda t: time.strftime("%H:%M", time.localtime(t))   # noqa: E731
+            enq["contexte"].insert(0, f"{n} arrêts ou redémarrages entre {hm(t0)} et {hm(t1)}")
+            with _mx:
+                _P["enquetes"] = (_P["enquetes"] + [enq])[-ENQUETES_MAX:]
+        except Exception:  # noqa — une boucle illisible ne bloque pas les autres
+            continue
+
+
 def _alerts(now):
     """Règle 7 (vigilance 4) : mandat devenu invalide alors que le mode enregistré n'est pas l'ombre → une alerte tant que ça dure."""
     for classe, spec in CLASSES.items():
@@ -880,6 +957,7 @@ def run():
     """Boucle (60 s) : créneaux finis, décisions et journal, préavis, alertes, publication. Ne lève jamais ; dans le doute, ne fait rien."""
     _load()
     now = _now()
+    _FLAGS["loki_muet"] = False
     try:
         before = json.dumps({k: _P[k] for k in _LOOP}, sort_keys=True, ensure_ascii=False)
         entries = None
@@ -893,6 +971,11 @@ def run():
             maint = STATE.get("slow", "maint")
             if isinstance(maint, dict) and isinstance(maint.get("items"), list):   # plan pas encore calculé : on attend
                 _decisions(maint["items"], _dict(maint.get("jobs")), entries, now, maint.get("t"))
+        try:
+            m2 = STATE.get("slow", "maint")
+            _boucles(entries or [], _dict(m2.get("jobs")) if isinstance(m2, dict) else {}, now)
+        except Exception:  # noqa — l'enquête de boucle ne doit jamais empêcher la suite du passage
+            pass
         _alerts(now)
         _prune(now)
         if json.dumps({k: _P[k] for k in _LOOP}, sort_keys=True, ensure_ascii=False) != before:
@@ -1043,6 +1126,7 @@ def public():
                         "can": {m: list(can_sign(st, m, now, mok, dis)) for m in ("préavis", "autonome")},
                         "manual_ok": mok, "budget": budget})
     with _mx:
+        enquetes = [dict(e) for e in reversed(_P["enquetes"])]   # la plus récente d'abord
         notices = [{"item_id": k, "tok": n["tok"], "title": n["title"], "host": n["host"], "sent": n["sent_t"] is not None,
                     "at": (n["sent_t"] + PREAVIS_S) if n["sent_t"] is not None else None} for k, n in _P["notices"].items()]
-    return {"stopped": stopped(), "staging": _staging(), "classes": classes, "decisions": decisions(), "enquetes": [], "notices": notices}
+    return {"stopped": stopped(), "staging": _staging(), "classes": classes, "decisions": decisions(), "enquetes": enquetes, "notices": notices}
