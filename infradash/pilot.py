@@ -46,8 +46,13 @@ from . import pilot_enquete, remedy
 from .config import DATA_DIR
 from .state import STATE
 
+MAJ_STEP_KINDS = ("cd", "pull", "up")   # seuls genres d'étapes admis dans une mise à jour d'images confiée au pilote (§ 5.2 point 5)
+MAJ_MAX_CMDS = 5                         # commandes à lancer au plus pour un élément de la classe (limite des lots, § 5.2 point 9)
 CLASSES = {"redemarrage": {"label": "Redémarrage d'un conteneur unhealthy", "kinds": ("restart",), "hosts": ("nas", "homelab"),
-                           "audit_kinds": ("restart",)}}
+                           "audit_kinds": ("restart",)},
+           # Projet 2 : appartenance seulement (class_of). La boucle ignore encore cette classe (_decisions) : aucun dépôt.
+           "maj_images": {"label": "Mise à jour d'images hors base de données", "kinds": ("nas-compose", "lot"), "hosts": ("nas",),
+                          "audit_kinds": MAJ_STEP_KINDS}}
 FILE = os.path.join(DATA_DIR, "pilot.json")
 STOP_FILE = os.environ.get("INFRADASH_PILOT_STOP_FILE", os.path.expanduser("~/.config/infradash/pilot.stop"))
 MODES = ("ombre", "préavis", "autonome")
@@ -429,20 +434,191 @@ def stopped():
 
 
 # ------------------------------------------------------------------------------------------------------- décision (§ 5.2, § 5.5)
-def class_of(item):
-    """Classe d'action d'un élément de maintenance, ou None s'il n'est pas du ressort du pilote. Pure.
-    Redémarrage : kind `restart`, machine de la classe, `auto`, une seule action, `remote_ok` strictement vrai, et aucune base de
-    données dans le titre. L'élément publié par maint.build_items ne porte PAS l'image : la base de données reconnue à son image n'est
-    visible qu'à travers `remote_ok`, que maint calcule avec le titre, l'image et les commandes (§ 5.2 « même test que remote_ok »).
-    `remote_ok` absent ou autre que True : hors de la classe."""
+def class_of(item, actions=None):
+    """Classe d'action d'un élément de maintenance (`"redemarrage"`, `"maj_images"`), ou None s'il n'est pas du ressort du pilote.
+    Seule porte, utilisée par le pilote et par `agenda.approve`. Ne lève jamais : un doute donne None.
+
+    Redémarrage (pure, `actions` non lu) : kind `restart`, machine de la classe, `auto`, une seule action, `remote_ok` strictement
+    vrai, et aucune base de données dans le titre. L'élément publié par maint.build_items ne porte PAS l'image : la base de données
+    reconnue à son image n'est visible qu'à travers `remote_ok`, que maint calcule avec le titre, l'image et les commandes.
+    `remote_ok` absent ou autre que True : hors de la classe.
+
+    Mise à jour d'images : conditions 1 à 6, 8 et 9 du § 5.2 (`_maj_images`). `actions` : plan de correction où relire les commandes
+    de l'élément ; None → `remedy.all_actions()` (lecture de l'état, aucune machine contactée)."""
+    try:
+        if not isinstance(item, dict):
+            return None
+        if item.get("kind") in CLASSES["redemarrage"]["kinds"]:
+            return _redemarrage(item)
+        if item.get("kind") in CLASSES["maj_images"]["kinds"]:
+            return "maj_images" if _maj_images(item, actions) else None
+    except Exception:  # noqa — dans le doute, hors de toute classe
+        return None
+    return None
+
+
+def _redemarrage(item):
     from . import maint   # import tardif, comme le reste du code
     spec = CLASSES["redemarrage"]
-    if (not isinstance(item, dict) or item.get("kind") not in spec["kinds"] or item.get("host") not in spec["hosts"] or not item.get("auto")
-            or item.get("remote_ok") is not True or len(item.get("actions") or []) != 1):
+    if (item.get("host") not in spec["hosts"] or not item.get("auto") or item.get("remote_ok") is not True
+            or len(item.get("actions") or []) != 1):
         return None
     if maint._DB_RX.search(f"{item.get('title') or ''} {item.get('image') or ''}"):
         return None
     return "redemarrage"
+
+
+_LOT_APP_RX = re.compile(r"lot:nas:app:[1-9][0-9]{0,3}")   # lot « applications » du NAS (jamais :db: ni :build:)
+
+
+def _ids_actions(item):
+    """Identifiants d'actions de l'élément : liste non vide de chaînes non vides, sans doublon ; None sinon."""
+    ids = item.get("actions") if isinstance(item, dict) else None
+    if not isinstance(ids, list) or not ids or not all(isinstance(x, str) and x for x in ids) or len(set(ids)) != len(ids):
+        return None
+    return ids
+
+
+def _actions_de(item, actions):
+    """Actions du plan pour cet élément, dans son ordre ; None si une manque, est en double dans le plan, mal formée ou sur une autre
+    machine que l'élément."""
+    ids = _ids_actions(item)
+    if ids is None:
+        return None
+    if actions is None:
+        actions = remedy.all_actions()
+    if not isinstance(actions, (list, tuple)):
+        return None
+    out = []
+    for aid in ids:
+        trouvees = [a for a in actions if isinstance(a, dict) and a.get("id") == aid]
+        if len(trouvees) != 1:   # absente, ou deux actions de même identifiant : laquelle lancerait l'agenda ? doute
+            return None
+        a = trouvees[0]
+        if a.get("host") != item.get("host") or not isinstance(a.get("commands"), list):
+            return None
+        out.append(a)
+    return out
+
+
+def item_steps(item, actions=None):
+    """Toutes les étapes de toutes les commandes de toutes les actions de l'élément, lues comme `agenda.units_for` (commandes de
+    `remedy._commands`, analysées par `remedy.parse`, en lecture seule) : [{"aid", "idx", "kind", "cwd", "services"}], `services`
+    toujours une liste (vide pour `cd`). None si une action manque, si une action n'a aucune commande, si `parse` refuse ou lève.
+    Les commandes d'un projet retiré ne sont PAS sautées ici (l'agenda les saute) : la classe les refuse à part. Ne lève jamais."""
+    try:
+        acts = _actions_de(item, actions)
+        if acts is None:
+            return None
+        steps = []
+        for a in acts:
+            cmds = remedy._commands(a)
+            if not cmds:
+                return None
+            for i, c in cmds:
+                if not isinstance(c, str):
+                    return None
+                for s in remedy.parse(a["host"], c):   # Refused ou autre exception : None ci-dessous
+                    sv = s.get("services", [])   # absent (cd, sed, tar…) : liste vide ; présent mais mal formé : doute
+                    if not isinstance(sv, list) or not all(isinstance(x, str) for x in sv):
+                        return None
+                    steps.append({"aid": a["id"], "idx": i, "kind": s.get("kind"), "cwd": s.get("cwd"), "services": list(sv)})
+        return steps
+    except Exception:  # noqa — remedy.Refused compris : commande non exécutable, hors classe
+        return None
+
+
+def _textes(v):
+    """Chaînes contenues dans `v` (chaîne, ou liste de chaînes) ; toute autre forme est rendue telle quelle en texte (jamais ignorée)."""
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, (list, tuple)):
+        return [x if isinstance(x, str) else json.dumps(x, ensure_ascii=False, default=str) for x in v]
+    return [json.dumps(v, ensure_ascii=False, default=str)]
+
+
+def _maj_images(item, actions):
+    """Conditions 1 à 6, 8 et 9 du § 5.2 ; la condition 7 (projet sans base, d'après le relevé) se contrôle à la décision et à
+    l'exécution. Toute condition illisible → False."""
+    from . import maint
+    from .config import is_retired
+    spec = CLASSES["maj_images"]
+    # 1. machine ; 2. genre et identifiant
+    if item.get("host") not in spec["hosts"] or not isinstance(item.get("id"), str):
+        return False
+    ids = _ids_actions(item)
+    if ids is None:
+        return False
+    if item.get("kind") == "nas-compose":
+        if len(ids) != 1 or item["id"] != ids[0] or item["id"].startswith("lot:"):
+            return False
+    elif item.get("kind") == "lot":
+        if not _LOT_APP_RX.fullmatch(item["id"]):
+            return False
+    else:
+        return False
+    # 3. exécutable et validable à distance (strictement True)
+    if item.get("auto") is not True or item.get("remote_ok") is not True:
+        return False
+    # 4. aucune trace de base de données : élément (titre, titres des membres, image) et chaque action du plan (titre, image,
+    #    conteneurs, composant, toutes ses commandes) ; remote_ok ne suffit pas (une priorité haute est remote_ok même pour une base)
+    acts = _actions_de(item, actions)
+    if acts is None:
+        return False
+    titles = item.get("titles")
+    if not isinstance(titles, list) or not titles:
+        return False
+    textes = [item["id"]] + _textes(item.get("title")) + _textes(titles) + _textes(item.get("image"))
+    for a in acts:
+        textes += [a["id"]] + _textes(a.get("commands"))
+        for k in ("title", "image", "container", "containers", "component"):
+            textes += _textes(a.get(k))
+    if any(maint._DB_RX.search(t) for t in textes):
+        return False
+    # 8. pas de projet retiré : note de maint, motif des chemins, nom de conteneur retiré (service ou dossier du projet)
+    notes = item.get("notes")
+    if notes is not None and not isinstance(notes, list):
+        return False
+    if any("retiré" in str(n) for n in notes or []) or any(maint._RETIRED_RX.search(t) for t in textes):
+        return False
+    # 5. étapes cd, pull, up seulement ; 6. services nommés pour pull et up
+    steps = item_steps(item, acts)
+    if not steps:
+        return False
+    for s in steps:
+        if s["kind"] not in MAJ_STEP_KINDS:
+            return False
+        if s["kind"] != "cd" and not s["services"]:
+            return False
+        if not isinstance(s["cwd"], str) or not s["cwd"]:
+            return False
+        if any(is_retired(n) for n in s["services"] + [os.path.basename(s["cwd"].rstrip("/"))]):
+            return False
+    # 9. au plus MAJ_MAX_CMDS commandes à lancer
+    if len({(s["aid"], s["idx"]) for s in steps}) > MAJ_MAX_CMDS:
+        return False
+    return True
+
+
+def item_key(item):
+    """Identité de l'élément pour tout ce que le pilote mémorise. `maj_images` (genres `nas-compose`, `lot`) : "maj:" + 16 hexadécimaux
+    du sha256 de la liste triée des identifiants d'actions (un lot renuméroté garde sa clé) ; `redemarrage` : l'identifiant de
+    l'élément. "" si illisible ou d'un autre genre. Ne lève jamais ; ne dit rien de l'appartenance à la classe (voir class_of)."""
+    try:
+        if not isinstance(item, dict):
+            return ""
+        if item.get("kind") in CLASSES["redemarrage"]["kinds"]:
+            return item["id"] if isinstance(item.get("id"), str) and item["id"] else ""
+        if item.get("kind") in CLASSES["maj_images"]["kinds"]:
+            ids = _ids_actions(item)
+            if ids is None:
+                return ""
+            return "maj:" + hashlib.sha256(json.dumps(sorted(ids), ensure_ascii=False).encode()).hexdigest()[:16]
+    except Exception:  # noqa
+        return ""
+    return ""
 
 
 _NOM_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
@@ -514,7 +690,10 @@ def decide(item, ctx):
         return "écarter", "disjoncteur déclenché : le pilote est suspendu"
     if not item.get("auto"):
         return "écarter", "action non exécutable automatiquement"
-    if class_of(item) is None:   # même porte que l'agenda : base de données (titre ou image, via remote_ok), lot, autre genre
+    # Même porte que l'agenda : base de données (titre ou image, via remote_ok), lot, autre genre. `decide` n'est écrit que pour
+    # `redemarrage` : toute autre classe est écartée ici. Plan vide passé à class_of : decide reste pure (aucune lecture de l'état),
+    # et un élément de mise à jour n'y est de toute façon jamais reconnu.
+    if class_of(item, ()) != "redemarrage":
         return "écarter", "hors de la classe d'action (base de données ou action à valider dans l'app)"
     if ctx["retired"]:
         return "écarter", "conteneur déclaré retiré"
@@ -917,12 +1096,16 @@ def _decisions(items, jobs, entries, now, maint_t=None):
     de maintenance (un élément d'avant la fin du redémarrage n'est pas une récidive, juste un plan pas encore recalculé)."""
     events = STATE.recent_events(3000)
     modes, present, deposited = {}, set(), []
+    try:
+        plan = remedy.all_actions()   # lu une fois par passage ; illisible → aucun élément de mise à jour reconnu
+    except Exception:  # noqa
+        plan = []
     for item in items:
         try:
             if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"] or not isinstance(item.get("host"), str):
                 continue
-            classe = class_of(item)
-            if not classe:
+            classe = class_of(item, plan)
+            if classe != "redemarrage":   # maj_images : ignorée jusqu'à ses règles de décision (rien au journal, aucun dépôt)
                 continue
             present.add(item["id"])
             if classe not in modes:

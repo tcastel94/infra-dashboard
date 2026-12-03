@@ -335,6 +335,182 @@ check("C1 : trois éléments réels construits par maint", set(_vrais) == {"rest
 for _iid in ("restart:nas:nextcloud-cache", "restart:nas:paperless-broker"):
     check(f"C1 : {_iid} (base par l'image, nom neutre) hors de la classe", pilot.class_of(_vrais[_iid]) is None)
 check("C1 : le conteneur ordinaire reste dans la classe", pilot.class_of(_vrais["restart:nas:forgejo"]) == "redemarrage")
+
+# ------------------------------------------------------------------------------------------------ classe maj_images : appartenance (§ 5.2)
+# Éléments construits par le vrai maint.build_items à partir d'actions écrites à la main ; remedy.all_actions remplacé par un témoin
+# qui rend ces mêmes actions. remedy.parse ne fait que lire : aucune commande lancée, aucune machine contactée.
+_ALL_ACTIONS = remedy.all_actions
+ACTS = []
+remedy.all_actions = lambda: list(ACTS)
+
+
+def maj(aid, title=None, cmds=None, priority="moyenne", kind="nas-compose", host="nas", image=None, projet=None):
+    """Action de mise à jour écrite à la main, au format du plan de correction (vulns.py)."""
+    p = projet or aid.split(":")[-1]
+    a = {"id": aid, "title": title or f"Mettre à jour {p}", "host": host, "priority": priority, "kind": kind, "rank": 1,
+         "ssh": "ssh root@192.168.2.3",
+         "commands": ["ssh root@192.168.2.3"] + (cmds if cmds is not None else
+                                                 [f"cd /mnt/user/appdata/{p} && docker compose pull app && docker compose up -d app"])}
+    if image is not None:
+        a["image"] = image
+    return a
+
+
+def construire(*acts):
+    """Éléments de maint pour ces actions (toutes exécutables), et le témoin de remedy.all_actions qui les rend."""
+    ACTS[:] = list(acts)
+    return {i["id"]: i for i in maint.build_items(list(acts), {a["id"]: True for a in acts})}
+
+
+def un(*acts):
+    got = list(construire(*acts).values())
+    return got[0] if len(got) == 1 else None
+
+
+simple = un(maj("nas:outil"))
+check("maj : nas-compose simple, construit par maint", simple is not None and simple["kind"] == "nas-compose" and simple["remote_ok"] is True)
+check("maj : nas-compose simple → maj_images", pilot.class_of(simple) == "maj_images")
+check("maj : actions passées en argument → maj_images", pilot.class_of(simple, ACTS) == "maj_images")
+_st = pilot.item_steps(simple)
+check("item_steps : étapes cd, pull, up avec aid, kind, cwd, services",
+      isinstance(_st, list) and [s["kind"] for s in _st] == ["cd", "pull", "up"]
+      and all({"aid", "kind", "cwd", "services"} <= set(s) and s["aid"] == "nas:outil" and isinstance(s["services"], list) for s in _st)
+      and _st[0]["services"] == [] and _st[1]["services"] == ["app"] and _st[2]["cwd"] == "/mnt/user/appdata/outil")
+check("item_steps : actions absentes → None", pilot.item_steps(simple, []) is None)
+check("item_steps : élément illisible → None, sans lever", pilot.item_steps(None) is None and pilot.item_steps({"actions": "x"}) is None)
+
+_lots = construire(maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse"))
+lot_app = _lots.get("lot:nas:app:1")
+check("maj : lot:nas:app:1 de 2 actions construit par maint", lot_app is not None and lot_app["kind"] == "lot" and len(lot_app["actions"]) == 2)
+check("maj : lot:nas:app:1 → maj_images", pilot.class_of(lot_app) == "maj_images")
+_lots_db = construire(maj("nas:pg1", title="Mettre à jour immich-db", priority="basse"),
+                      maj("nas:pg2", title="Mettre à jour nextcloud-db", priority="basse"))
+check("maj : lot:nas:db:1 construit par maint", "lot:nas:db:1" in _lots_db)
+check("maj : lot:nas:db:1 → None", pilot.class_of(_lots_db["lot:nas:db:1"]) is None)
+_cust = ["cd /mnt/user/appdata/{0} && docker compose build --pull app && docker compose up -d app"]
+_lots_b = construire(maj("nas:b1", priority="basse", kind="nas-custom", cmds=[_cust[0].format("b1")]),
+                     maj("nas:b2", priority="basse", kind="nas-custom", cmds=[_cust[0].format("b2")]))
+check("maj : lot:nas:build:1 construit par maint", "lot:nas:build:1" in _lots_b)
+check("maj : lot:nas:build:1 → None", pilot.class_of(_lots_b["lot:nas:build:1"]) is None)
+construire(maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse"))
+check("maj : lot d'applications renommé lot:nas:db:1 → None (seul le préfixe lot:nas:app: est admis)",
+      pilot.class_of(dict(lot_app, id="lot:nas:db:1")) is None)
+check("maj : lot d'applications renommé lot:nas:build:1 → None", pilot.class_of(dict(lot_app, id="lot:nas:build:1")) is None)
+check("maj : lot d'applications renommé lot:homelab:app:1 → None", pilot.class_of(dict(lot_app, id="lot:homelab:app:1")) is None)
+
+construire(maj("nas:outil"))
+check("maj : même élément sur homelab → None", pilot.class_of(dict(simple, host="homelab")) is None)
+_hl = un(maj("homelab:outil", host="homelab",
+              cmds=["cd /opt/homelab/outil && sudo docker compose pull app && sudo docker compose up -d app"]))
+check("maj : mise à jour réelle du homelab → None", _hl is not None and pilot.class_of(_hl) is None)
+ACTS[:] = [maj("nas:outil")]
+_noauto = maint.build_items(ACTS, {})[0]
+check("maj : auto faux (construit par maint) → None", _noauto["auto"] is False and pilot.class_of(_noauto) is None)
+check("maj : auto non booléen (1) → None", pilot.class_of(dict(simple, auto=1)) is None)
+_sans = dict(simple)
+del _sans["remote_ok"]
+check("maj : remote_ok absent → None", pilot.class_of(_sans) is None)
+check("maj : remote_ok False → None", pilot.class_of(dict(simple, remote_ok=False)) is None)
+check("maj : remote_ok 1 → None", pilot.class_of(dict(simple, remote_ok=1)) is None)
+check("maj : genre inconnu → None", pilot.class_of(dict(simple, kind="nas-custom")) is None)
+
+# base de données : par le titre, les titres des membres, l'image, les commandes
+_pg = un(maj("nas:stock", title="Mettre à jour stock", priority="haute", image="postgres:16"))
+check("maj : priorité haute, image postgres:16 : remote_ok vrai chez maint", _pg is not None and _pg["remote_ok"] is True)
+check("maj : priorité haute, image postgres:16 → None", pilot.class_of(_pg) is None)
+_pg = un(maj("nas:stock", title="Mettre à jour stock-db", priority="haute"))
+check("maj : priorité haute, titre en -db → None", _pg is not None and _pg["remote_ok"] is True and pilot.class_of(_pg) is None)
+_cmd_db = un(maj("nas:outil", priority="haute",
+                 cmds=["cd /mnt/user/appdata/outil && docker compose pull app postgres && docker compose up -d app postgres"]))
+check("maj : base visible seulement dans une commande (remote_ok vrai) → None",
+      _cmd_db is not None and _cmd_db["remote_ok"] is True and pilot.class_of(_cmd_db) is None)
+_ctn = maj("nas:outil", priority="haute")
+_ctn["containers"] = ["outil", "outil-redis"]
+check("maj : conteneur de base parmi les conteneurs de l'action → None", pilot.class_of(un(_ctn)) is None)
+construire(maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse"))
+_mix = dict(lot_app, titles=[lot_app["titles"][0], "Mettre à jour immich-db"])
+check("maj : lot dont un seul membre a un titre en -db → None", pilot.class_of(_mix) is None)
+ACTS[1] = dict(ACTS[1], title="Mettre à jour paperless-db")
+check("maj : lot dont un membre du plan a un titre en -db → None", pilot.class_of(lot_app) is None)
+check("maj : image de base sur l'élément lui-même → None", pilot.class_of(dict(simple, image="mariadb:11")) is None)
+
+# commandes : seulement cd, pull, up ; services nommés ; parse lu sans exécuter
+_D = "/mnt/user/appdata/outil"
+_sed = f"cd {_D} && sed -i.bak -E 's#image: outil:1#image: outil:2#' docker-compose.yml && docker compose pull app && docker compose up -d app"
+check("maj : la commande sed est bien admise par parse (le refus vient de la classe)", [s["kind"] for s in remedy.parse("nas", _sed)][1] == "sed")
+_e = un(maj("nas:outil", priority="haute", cmds=[_sed]))
+check("item_steps : une étape sed est rendue (services vide), c'est la classe qui la refuse",
+      [s["kind"] for s in pilot.item_steps(_e) or []] == ["cd", "sed", "pull", "up"] and pilot.item_steps(_e)[1]["services"] == [])
+for _nom, _c in (("sed", _sed),
+                 ("build", f"cd {_D} && docker compose build --pull app && docker compose up -d app"),
+                 ("tar", f"tar -czf /mnt/user/backups/outil.tar.gz -C /mnt/user/appdata outil && cd {_D} && docker compose pull app "
+                         "&& docker compose up -d app"),
+                 ("refusée par parse", f"cd {_D} && docker compose down"),
+                 ("up -d sans service", f"cd {_D} && docker compose pull app && docker compose up -d"),
+                 ("pull sans service", f"cd {_D} && docker compose pull && docker compose up -d app"),
+                 ("stop", f"cd {_D} && docker compose stop app && docker compose up -d app"),
+                 ("docker pull", f"docker pull outil:2 && cd {_D} && docker compose up -d app")):
+    _e = un(maj("nas:outil", priority="haute", cmds=[_c]))
+    check(f"maj : commande avec {_nom} → None", _e is not None and pilot.class_of(_e) is None)
+_e = un(maj("nas:outil"))
+ACTS[:] = []
+check("maj : action absente de all_actions → None", pilot.class_of(_e) is None)
+ACTS[:] = [maj("nas:outil"), maj("nas:outil", title="Doublon")]
+check("maj : identifiant d'action en double dans le plan → None", pilot.class_of(_e) is None)
+ACTS[:] = [maj("nas:outil", cmds=[])]
+check("maj : action sans commande dans le plan → None", pilot.class_of(_e) is None)
+ACTS[:] = [maj("nas:outil", host="homelab")]
+check("maj : action du plan sur une autre machine que l'élément → None", pilot.class_of(_e) is None)
+_ex = remedy.parse
+remedy.parse = lambda host, cmd, today=None: 1 / 0
+ACTS[:] = [maj("nas:outil")]
+check("maj : parse qui lève autre chose que Refused → None, sans lever", pilot.class_of(_e) is None and pilot.item_steps(_e) is None)
+remedy.parse = _ex
+remedy.all_actions = lambda: 1 / 0
+check("maj : all_actions qui lève → None, sans lever", pilot.class_of(_e) is None and pilot.item_steps(_e) is None)
+remedy.all_actions = lambda: list(ACTS)
+check("maj : actions de l'élément illisibles → None", pilot.class_of(dict(_e, actions="nas:outil")) is None
+      and pilot.class_of(dict(_e, actions=[])) is None and pilot.class_of(dict(_e, actions=["nas:outil", "nas:outil"])) is None)
+check("maj : élément non dict → None", pilot.class_of(["x"]) is None and pilot.class_of(None) is None)
+
+# projet retiré, nombre de commandes
+_ret = un(maj("nas:n8n", projet="n8n", priority="haute"))
+check("maj : projet retiré (n8n) noté par maint", _ret is not None and any("retiré" in n for n in _ret["notes"]))
+check("maj : projet retiré → None", pilot.class_of(_ret) is None)
+_ret = un(maj("nas:outil", priority="haute", cmds=[f"cd {_D} && docker compose pull nexus-web && docker compose up -d nexus-web"]))
+check("maj : service retiré (config.is_retired) → None", pilot.class_of(_ret) is None)
+construire(maj("nas:outil"))
+check("maj : note « projet retiré » seule → None", pilot.class_of(dict(simple, notes=["Contient un projet retiré (NEXUS ou n8n)"])) is None)
+
+
+def _cmds(n):
+    return [f"cd /mnt/user/appdata/p{i} && docker compose pull app && docker compose up -d app" for i in range(n)]
+
+
+_cinq = un(maj("nas:cinq", priority="haute", cmds=_cmds(5)))
+check("maj : 5 commandes → maj_images", pilot.class_of(_cinq) == "maj_images")
+_six = un(maj("nas:six", priority="haute", cmds=_cmds(6)))
+check("maj : 6 commandes → None", pilot.class_of(_six) is None)
+check("item_steps : 6 commandes lues, 18 étapes (la limite est celle de la classe)", len(pilot.item_steps(_six) or []) == 18)
+
+# identité : ensemble trié des identifiants d'actions
+_l1 = construire(maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse"))["lot:nas:app:1"]
+k1 = pilot.item_key(_l1)
+check("item_key : forme maj: + 16 hexadécimaux", re.fullmatch(r"maj:[0-9a-f]{16}", k1) is not None)
+check("item_key : même clé pour deux lots de numéros différents et de mêmes actions", pilot.item_key(dict(_l1, id="lot:nas:app:2")) == k1)
+check("item_key : ordre des actions indifférent", pilot.item_key(dict(_l1, actions=list(reversed(_l1["actions"])))) == k1)
+_l3 = construire(maj("nas:a1", priority="basse"), maj("nas:a3", priority="basse"))["lot:nas:app:1"]
+check("item_key : clé différente si une action change", pilot.item_key(_l3) not in ("", k1))
+check("item_key : nas-compose simple → maj:", pilot.item_key(simple).startswith("maj:"))
+check("item_key : illisible → chaîne vide", pilot.item_key(None) == "" and pilot.item_key(dict(_l1, actions=[])) == ""
+      and pilot.item_key(dict(_l1, actions=["a", 3])) == "" and pilot.item_key({"kind": "restart"}) == "")
+
+# redemarrage inchangé
+_r = elt(id="restart:nas:x", actions=["restart:nas:x"], title="Redémarrer le conteneur x (unhealthy)")
+ACTS[:] = []
+check("redemarrage : restart:nas:x reste « redemarrage » (actions non lues)", pilot.class_of(_r) == "redemarrage"
+      and pilot.class_of(_r, []) == "redemarrage")
+check("redemarrage : clé = identifiant de l'élément", pilot.item_key(_r) == "restart:nas:x")
 T0 = 1_000_000.0
 
 
@@ -389,6 +565,10 @@ def verdict(item=None, **kw):
 
 v, why = verdict()
 check("decide : contexte de base, lancer", v == "lancer" and bool(why))
+construire(maj("nas:outil"))
+check("decide : un élément maj_images (classe reconnue) n'est jamais lancé, même avec un contexte complet",
+      pilot.class_of(simple) == "maj_images" and verdict(simple, name="outil")[0] == "écarter")
+ACTS[:] = []
 check("decide : lancer aussi en ombre (la boucle tranche)", verdict(mode="ombre")[0] == "lancer")
 check("decide : stopped, écarter", verdict(stopped=True)[0] == "écarter")
 check("decide : tripped, écarter", verdict(tripped=True)[0] == "écarter")
@@ -1369,6 +1549,29 @@ with open(pilot.FILE, "w") as f:
 recharger()
 pilot._load()
 check("pilot.json : enquetes de forme inattendue, liste vide", pilot._P["enquetes"] == [])
+STATE.events.clear()
+
+# ------------------------------------------------------------------------------------------------ maj_images ignorée par la boucle (tâche 1)
+a_neuf("autonome")
+_mm = {"id": "mmaj", "classe": "maj_images", "mode": "autonome", "signed": H[0], "expires": H[0] + 90 * J}
+_mm["mac"] = pilot.mandate_seal(_mm, pilot.mandate_key())
+pilot.class_state("maj_images")
+with pilot._mx:
+    pilot._P["classes"]["maj_images"].update(mode="autonome", mandate=_mm, tripped_at=None, mode_since=H[0] - J, shadow_since=H[0] - 30 * J)
+    pilot._save()
+_maj_el = un(maj("nas:outil"))
+check("boucle maj_images : élément de la classe, mandat autonome valide (le test n'est pas vide)",
+      pilot.class_of(_maj_el) == "maj_images" and pilot.mandate_ok("maj_images", "mmaj")[0])
+monde([_maj_el])
+pilot.run()
+check("boucle maj_images : aucun appel à l'agenda", AG.appels == [])
+check("boucle maj_images : aucune ligne de journal", lignes() == [])
+check("boucle maj_images : aucun préavis", pilot._P["notices"] == {})
+monde([_maj_el, item()])
+pilot.run()
+check("boucle maj_images : le redémarrage du même passage reste déposé, la mise à jour jamais",
+      [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"] and [x["item_id"] for x in lignes()] == ["restart:nas:forgejo"])
+remedy.all_actions = _ALL_ACTIONS
 STATE.events.clear()
 
 print(f"\n{N[0]} contrôles réussis")
