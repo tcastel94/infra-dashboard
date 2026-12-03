@@ -811,8 +811,9 @@ def _maj_images(item, actions, classe="maj_images"):
     de son design ; la condition 7 (projet sans base, d'après le relevé) se contrôle à la décision (`db_project`) et à l'exécution
     (pas de lancement sans retour arrière automatique, que remedy refuse à un téléchargement dans un projet avec base).
     `maj_maison` : conditions 1 à 8 du § 5.2 du projet 3a (la 9, projet sans base, se contrôle à la décision par `db_project`, et
-    au lancement par l'agenda sur le champ `projet_base` de la préparation de remedy) ; une classe dont les étapes admises comptent `build` exige en plus la reconstruction pure (`maison_images`) et
-    jamais deux fois la même image dans l'élément. Toute condition illisible → False."""
+    au lancement par l'agenda sur le champ `projet_base` de la préparation de remedy) ; une classe dont les étapes admises comptent
+    `build` exige en plus la reconstruction pure (`maison_images`) et jamais deux fois la même image dans l'élément. Toute condition
+    illisible → False."""
     from . import maint
     from .config import is_retired
     spec = CLASSES[classe]

@@ -408,7 +408,7 @@ def preflight(host, steps, meta=None):
     `meta` (dictionnaire, facultatif) reçoit ce qui sert au retour arrière : `db_dirs` = projets qui contiennent une base ; et
     `db_lus` = {dossier : True si un service ou une image du projet, tels que relus ici, est reconnu par le motif large de
     `maint._DB_RX`, False si services et images ont été relus sans en trouver un, None sinon} (aucune lecture de plus)."""
-    from .maint import _DB_RX   # import tardif : maint importe remedy à l'appel
+    from .maint import _DB_RX   # import tardif, comme les autres modules lus ici (pas d'import croisé au chargement)
     checks, warns, before = [], [], []
     meta = meta if meta is not None else {}
     meta.setdefault("db_dirs", [])
