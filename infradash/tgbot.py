@@ -15,7 +15,8 @@ Ce qu'il envoie
   avec 3 créneaux en boutons, « Maintenant », « Autres créneaux », « Refuser 7 jours ». Une action n'est pas reproposée avant 3 jours.
 - La liste des actions qui se valident seulement dans l'app (phrase secrète) : bases de données, images maison, actions manuelles.
 - Le compte rendu de chaque créneau : lancé, fait, échec, à confirmer, reporté, périmé, rappel « c'est l'heure ».
-- Pilote (pilot.py) : chaque préavis (« le pilote lancera cette action à HH:MM, sauf opposition ») avec un bouton « S'opposer » ;
+- Pilote (pilot.py) : chaque préavis (« le pilote lancera cette action à HH:MM, sauf opposition ») avec un bouton « S'opposer »
+  (mises à jour d'images : « prévue cette nuit à HH:MM, sans opposition avant HH:MM, elle sera planifiée ») ;
   ses alertes (abandon, disjoncteur, mandat invalide), passées par `clean`. Les créneaux du pilote reportés, périmés ou en échec
   sans lancement ne sont pas répétés ici : c'est le pilote qui annonce l'abandon.
 - Commandes : /creneaux (propositions maintenant), /agenda (créneaux validés), /stop (arrêt d'urgence du pilote, sans phrase secrète),
@@ -217,11 +218,27 @@ def parse_callback(data):
     return (m.group(1), m.group(2), int(m.group(3))) if m else None
 
 
+def _hhmm(ts):
+    """Heure locale « HH:MM » d'un horodatage, ou None s'il est illisible."""
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+        return None
+    try:
+        return datetime.fromtimestamp(ts, TZ).strftime("%H:%M")
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def notice_text(n):
-    """Préavis du pilote → (texte HTML, clavier). Fonction pure : le titre vient du plan de maintenance, il est nettoyé puis échappé."""
+    """Préavis du pilote → (texte HTML, clavier). Fonction pure : le titre vient du plan de maintenance, il est nettoyé puis échappé.
+    maj_images : `at` est l'échéance de l'opposition, `slot` l'heure du créneau de nuit. Classe absente ou inconnue : texte du redémarrage."""
+    titre = html.escape(clean(n["title"]))
+    clavier = {"inline_keyboard": [[{"text": "✋ S'opposer", "callback_data": f"x:{n['tok']}:0"}]]}
+    if n.get("classe") == "maj_images" and _hhmm(n.get("slot")) and _hhmm(n.get("at")):
+        text = (f"🤖 <b>{titre}</b>\nMise à jour prévue cette nuit à {_hhmm(n['slot'])}. "
+                f"Sans opposition avant {_hhmm(n['at'])}, elle sera planifiée.")
+        return text, clavier
     hhmm = datetime.fromtimestamp(n["at"], TZ).strftime("%H:%M")
-    text = f"🤖 <b>{html.escape(clean(n['title']))}</b>\nLe pilote lancera cette action à {hhmm}, sauf opposition."
-    return text, {"inline_keyboard": [[{"text": "✋ S'opposer", "callback_data": f"x:{n['tok']}:0"}]]}
+    return f"🤖 <b>{titre}</b>\nLe pilote lancera cette action à {hhmm}, sauf opposition.", clavier
 
 
 def pilot_text(state):
@@ -233,6 +250,9 @@ def pilot_text(state):
             ligne += f" · mandat jusqu'au {datetime.fromtimestamp(c['mandate_expires'], TZ).strftime('%d/%m/%Y')}"
         if c.get("tripped_at"):
             ligne += " · disjoncté"
+        nuit = c.get("tonight")
+        if isinstance(nuit, dict) and _hhmm(nuit.get("slot")):
+            ligne += f" · cette nuit : {html.escape(clean(nuit.get('title')))} à {_hhmm(nuit['slot'])}" + (" (planifiée)" if nuit.get("deposited") else "")
         lines.append(ligne)
     lines.append("Pour armer ou relancer le pilote : dans l'app, avec la phrase secrète.")
     return "\n".join(lines)
@@ -336,7 +356,10 @@ def on_callback(cq, cfg, now):
         r = pilot.oppose(tok)
         _answer(cq["id"], "Opposition enregistrée." if r["ok"] else clean(r.get("error")), not r["ok"])
         if r["ok"]:
-            _edit(msg_id, "🚫 Opposition enregistrée : rien ne sera lancé pour cette action pendant 24 h.")
+            if r.get("classe") == "maj_images":
+                _edit(msg_id, "🚫 Opposition enregistrée : noté, le pilote n'y touche plus pendant 7 jours.")
+            else:
+                _edit(msg_id, "🚫 Opposition enregistrée : rien ne sera lancé pour cette action pendant 24 h.")
         return
     if act == "c":   # annuler un créneau validé : le jeton est l'identifiant du créneau
         r = agenda.cancel(tok, "telegram")

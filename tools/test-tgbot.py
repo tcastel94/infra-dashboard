@@ -379,6 +379,56 @@ check("créneau du pilote en échec après lancement : message", len(tgbot.chang
 check("créneau du pilote fait : message avec « (pilote) »", len(tgbot.changes([dict(PIL, status="fait")], {})) == 1 and "<i>(pilote)</i>" in tgbot.entry_text(dict(PIL, status="fait")).split("\n")[0])
 check("créneau manuel reporté : message comme avant", len(tgbot.changes([dict(PIL, origin="maintenant")], {})) == 1 and "(pilote)" not in tgbot.entry_text(dict(PIL, origin="maintenant")))
 
+# ------------------------------------------------------------------ préavis du soir (maj_images)
+SLOT = NOW + 5 * 3600
+ECH = NOW + 3 * 3600
+H_SLOT = datetime.fromtimestamp(SLOT, tgbot.TZ).strftime("%H:%M")
+H_ECH = datetime.fromtimestamp(ECH, tgbot.TZ).strftime("%H:%M")
+SOIR = {"item_id": "maj:nas:immich", "tok": "1a2b3c4d", "title": "Mettre à jour <b>immich</b> sur 192.168.2.3", "host": "nas",
+        "classe": "maj_images", "at": ECH, "slot": SLOT}
+t_soir, kb_soir = tgbot.notice_text(SOIR)
+check("préavis du soir : titre en gras, heure du créneau, échéance, planification",
+      t_soir.startswith("🤖 <b>") and f"\nMise à jour prévue cette nuit à {H_SLOT}. Sans opposition avant {H_ECH}, elle sera planifiée." in t_soir)
+check("préavis du soir : même bouton « S'opposer »", kb_soir == {"inline_keyboard": [[{"text": "✋ S'opposer", "callback_data": "x:1a2b3c4d:0"}]]})
+check("préavis du soir : titre nettoyé et échappé, sans IP, sans identifiant d'action, sans version",
+      "192.168" not in t_soir and "<b>immich" not in t_soir and "maj:nas" not in t_soir and "item_id" not in t_soir and "&lt;b&gt;" in t_soir)
+check("préavis du soir : ne dit pas « lancera cette action »", "lancera" not in t_soir)
+t_old, _ = tgbot.notice_text(PREV)
+check("préavis redemarrage : texte inchangé mot pour mot",
+      t_old == f"🤖 <b>Redémarrer &lt;immich&gt; sur [adresse]</b>\nLe pilote lancera cette action à {HHMM}, sauf opposition.")
+check("préavis sans classe ou classe inconnue : texte du redémarrage",
+      tgbot.notice_text(dict(PREV, classe="inconnue"))[0] == t_old and tgbot.notice_text(dict(SOIR, classe=None))[0].endswith("sauf opposition."))
+check("préavis du soir sans heure de créneau lisible : texte du redémarrage, rien d'inventé",
+      "cette nuit" not in tgbot.notice_text(dict(SOIR, slot=None))[0])
+PI.notices, PI.appels = [SOIR], []
+CALLS.clear()
+tgbot.notify()
+env = [p for m, p in CALLS if m == "sendMessage"]
+check("préavis du soir : envoyé une fois puis notice_sent avec la clé de l'élément",
+      len(env) == 1 and env[0]["text"] == t_soir and PI.appels == [("notice_sent", "maj:nas:immich")])
+PI.oppose = lambda tok: {"ok": True, "title": "x", "classe": "maj_images"}
+seq = press("x:1a2b3c4d:0")
+check("opposition (maj_images) : « noté, le pilote n'y touche plus pendant 7 jours »",
+      seq == ["answerCallbackQuery", "editMessageText"] and "noté, le pilote n'y touche plus pendant 7 jours" in last("editMessageText")["text"]
+      and "24 h" not in last("editMessageText")["text"])
+del PI.oppose
+seq = press("x:0a1b2c3d:0")
+check("opposition (redemarrage) : texte 24 h inchangé", last("editMessageText")["text"] == "🚫 Opposition enregistrée : rien ne sera lancé pour cette action pendant 24 h.")
+PI.etat = {"stopped": False, "staging": False, "classes": [
+    {"id": "redemarrage", "label": "Redémarrage de conteneur", "effective": "préavis", "mandate_expires": None, "tripped_at": None},
+    {"id": "maj_images", "label": "Mise à jour d'images", "effective": "préavis", "mandate_expires": None, "tripped_at": None,
+     "tonight": {"title": "Mettre à jour immich sur 192.168.2.3", "slot": SLOT, "deposited": False}}]}
+say("/pilote")
+T = last("sendMessage")["text"]
+check("/pilote : deux classes, « cette nuit » avec heure du créneau, sans IP",
+      T.count("•") == 2 and f"cette nuit : " in T and H_SLOT in T and "192.168" not in T and "immich" in T)
+PI.etat["classes"][1]["tonight"] = None
+say("/pilote")
+check("/pilote : pas de « cette nuit » sans élément retenu", "cette nuit" not in last("sendMessage")["text"])
+PI.etat["classes"][1]["tonight"] = {"title": "<i>x</i>", "slot": "pas un nombre", "deposited": True}
+say("/pilote")
+check("/pilote : tonight au créneau illisible ou titre HTML : échappé, sans exception", "<i>" not in last("sendMessage")["text"])
+
 # ------------------------------------------------------------------------------------------------- écoute, jeton
 tgbot._S["offset"] = 0
 SEEN = []

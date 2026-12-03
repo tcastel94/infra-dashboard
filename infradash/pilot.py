@@ -2286,7 +2286,7 @@ def oppose(tok):
         _persist()   # en cas d'échec, l'opposition tient en mémoire (le côté prudent)
     texte = f"{duree // DAY} jours" if duree >= 2 * DAY and duree % DAY == 0 else f"{duree // 3600} h"
     STATE.event("info", n["host"], f"Pilote : opposition à « {n['title']} »", f"Élément ignoré par le pilote pendant {texte}.", "maint")
-    return {"ok": True, "title": n["title"]}
+    return {"ok": True, "title": n["title"], "classe": n.get("classe")}
 
 
 def disagree(decision_id, undo=False):
