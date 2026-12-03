@@ -414,8 +414,12 @@ function piFaits(f) {
     ["Projet avec base de données", yn(f.db_project, "oui", "non")]];
   return `<div class="tags pi-faits">${rows.map((r) => `<span class="tag mute">${esc(r[0])} : ${esc(r[1])}</span>`).join(" ")}</div>`;
 }
-/* Retour arrière d'un créneau maj_images : « défaite » seulement si l'agenda l'a fait ET que done vaut exactement 0 (comme pilot._retour_maj). */
+/* Retour arrière d'un créneau maj_images : « défaite » seulement si l'agenda l'a fait ET que done vaut exactement 0 (comme pilot._retour_maj).
+   Lot fait en partie (done < total) : « fait · partiel », en orange. Reporté ou périmé après une première commande partie : jamais « non lancé ». */
 function piRunTag(r) {
+  const n = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0;
+  if (r.classe === "maj_images" && r.status === "fait" && n(r.done) && n(r.total) && r.done < r.total) return [`fait · partiel ${r.done}/${r.total}`, "warn"];
+  if (r.classe === "maj_images" && (r.status === "reporté" || r.status === "périmé") && r.launched) return ["interrompue après lancement, à confirmer", "warn"];
   if (r.classe === "maj_images" && r.status === "échec" && r.launched) {
     if (r.undo === "fait") return r.done === 0 ? ["mise à jour défaite · à voir", "warn"] : ["retour arrière partiel · à voir", "warn"];
     return ["échec après lancement · à confirmer", "crit"];
@@ -426,13 +430,17 @@ function piCompte(r) {
   const n = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0;
   return r.classe === "maj_images" && n(r.done) && n(r.total) && r.total > 0 && r.launched ? `<span class="tag mute">${r.done}/${r.total} lancée(s)</span>` : "";
 }
-const PI_RAPPEL = "Le retour arrière remet l'image, pas les données : en cas de migration interne d'une application, le seul recours est la sauvegarde Appdata, restaurée à la main.";
-function piNuit(c) {
+const PI_RAPPEL = "Le retour arrière remet l'image, pas les données : en cas de migration interne d'une application, le seul recours est la sauvegarde Appdata, restaurée à la main."
+  + " Une application dont la base tourne dans un autre projet n'est pas reconnue : ne la laissez pas au pilote.";
+/* Ligne « cette nuit » de maj_images. Classe disjonctée ou pilote arrêté : pas de « prochaine décision » (il n'y en aura pas).
+   Mode effectif ombre : rien ne sera déposé, on le dit au lieu de « pas encore déposé ». */
+function piNuit(c, tripped, stopped) {
   if (c.id !== "maj_images") return "";
   const n = c.tonight;
-  if (!n) return '<p class="mt-p pi-nuit">Prochaine décision ce soir à 20 h</p>';
+  if (!n) return tripped || stopped ? "" : '<p class="mt-p pi-nuit">Prochaine décision ce soir à 20 h</p>';
   const h = piHeure(n.slot);
-  return `<p class="mt-p pi-nuit">Cette nuit : ${esc(n.title)} à ${h ? esc(h) : "une heure à confirmer"}${n.deposited ? " · créneau déposé à l'agenda" : " · pas encore déposé"}</p>`;
+  const etat = n.deposited ? " · créneau déposé à l'agenda" : c.effective === "ombre" ? " · ombre : rien ne sera déposé" : " · pas encore déposé";
+  return `<p class="mt-p pi-nuit">Cette nuit : ${esc(n.title)} à ${h ? esc(h) : "une heure à confirmer"}${etat}</p>`;
 }
 function piHolds(P) {
   const h = Array.isArray(P.holds) ? P.holds : [];
@@ -452,7 +460,7 @@ function piEnquete(e) {
     + ((e.contexte || []).length ? `<ul class="pi-ctx">${e.contexte.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : "")
     + ((e.logs || []).length ? `<pre class="mt-out">${esc(e.logs.join("\n"))}</pre>` : '<p class="mt-p">Aucune ligne de log relevée.</p>');
 }
-function piClass(c, now) {
+function piClass(c, now, stopped) {
   const mode = c.mode, tripped = c.tripped_at && c.tripped_at >= (c.mode_since || 0);
   const exp = c.mandate_expires, expired = exp && exp < now;
   const eff = c.effective !== mode ? `<span class="tag warn" title="Le mandat signé est ${esc(mode)}, mais le pilote agit en ${esc(c.effective)} (instance de test, mandat invalide ou bot Telegram absent)">effectif : ${esc(c.effective)}</span>` : "";
@@ -472,8 +480,8 @@ function piClass(c, now) {
   }
   return `<div class="pi-box" data-classe="${esc(c.id)}"><div class="pi-head"><b>${esc(c.label)}</b><span class="tag ${PI_MODE[mode] || "mute"}">${esc(mode)}</span>${eff}`
     + (tripped ? `<span class="tag crit">disjoncté le ${esc(piWhen(c.tripped_at))}</span>` : "") + (expired ? '<span class="tag warn">mandat expiré</span>' : "") + `</div>`
-    + `<p class="mt-p">${exp ? `Mandat ${expired ? "expiré le" : "jusqu'au"} ${esc(piWhen(exp))}` : "Aucun mandat en vigueur"} · redémarrages sur 24 h : ${budget || "–"} · réussites manuelles : ${+c.manual_ok || 0}</p>`
-    + piNuit(c)
+    + `<p class="mt-p">${exp ? `Mandat ${expired ? "expiré le" : "jusqu'au"} ${esc(piWhen(exp))}` : "Aucun mandat en vigueur"} · ${c.id === "maj_images" ? "lancements" : "redémarrages"} sur 24 h : ${budget || "–"} · réussites manuelles : ${+c.manual_ok || 0}</p>`
+    + piNuit(c, tripped, stopped)
     + `<div class="mt-act"><input class="mt-pin" type="password" autocomplete="off" placeholder="Phrase secrète"><div class="pi-btns">${btns}</div><span class="mt-err pi-err">${esc(PI.msg[c.id] || "")}</span></div>`
     + (c.id === "maj_images" ? `<p class="mt-p pi-rappel">${esc(PI_RAPPEL)}</p>` : "") + `</div>`;
 }
@@ -523,7 +531,7 @@ function renderPilot() {
     + `<span class="mt-title">${esc(e.name)} · ${esc(MT_HOST[e.host] || e.host)}</span><span class="mt-tags"><span class="tag warn">boucle de redémarrages</span></span></summary>${piEnquete(e)}</details>`).join("");
   setHTML(el, (PI.err ? `<p class="mt-err">${esc(PI.err)} Affichage de la dernière lecture réussie.</p>` : "")
     + (P.staging ? '<p class="mt-p">Instance de test : le pilote reste en ombre et n\'exécute rien.</p>' : "") + banner
-    + (P.classes || []).map((c) => piClass(c, now)).join("") + piHolds(P)
+    + (P.classes || []).map((c) => piClass(c, now, !!P.stopped)).join("") + piHolds(P)
     + `<h3 class="pi-h">Actions du pilote (agenda)</h3>${runs}`
     + `<h3 class="pi-h">Dernières décisions</h3>${dec}<h3 class="pi-h">Enquêtes</h3>${enq || '<div class="empty">Aucune boucle de redémarrages relevée</div>'}`);
   for (const i of el.querySelectorAll("input.mt-pin")) {
