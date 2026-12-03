@@ -2081,8 +2081,8 @@ DOCKER_MOUNT = "/var/lib/docker"   # point de montage du disque Docker du NAS (d
 
 def _docker_nas(now):
     """(octets libres, âge du relevé en secondes) du disque Docker du NAS, lus dans le relevé lent (`nas_sched` : `df` et sa date `t`) :
-    l'entrée unique dont le point de montage est DOCKER_MOUNT. Octets : entier exact ≥ 0 (une valeur réelle entière est convertie),
-    sinon None ; âge : maintenant − `t`, ou None. Relevé absent, sans date, `df` illisible, aucune entrée (Docker en dossier) ou
+    l'entrée unique dont le point de montage est DOCKER_MOUNT. Octets : entier exact ≥ 0 (pas un booléen ; un réel, même entier, donne
+    None), sinon None ; âge : maintenant − `t`, ou None. Relevé absent, sans date, `df` illisible, aucune entrée (Docker en dossier) ou
     plusieurs : (None, None). La décision fait attendre sur None (jamais « lancer »). Ne lève jamais."""
     try:
         sched = STATE.get("slow", "nas_sched")
@@ -2093,12 +2093,8 @@ def _docker_nas(now):
         if t is None or len(ent) != 1:
             return None, None
         v = ent[0].get("avail")
-        if _entier(v):
-            libre = v if v >= 0 else None
-        elif isinstance(v, float) and math.isfinite(v) and v >= 0 and v.is_integer():
-            libre = int(v)
-        else:
-            libre = None   # booléen, texte, NaN, négatif, non entier : non relevé
+        # entier exact seulement (nas.py écrit int(...)) : un réel, même entier, est une anomalie → non relevé (échec fermé)
+        libre = v if _entier(v) and v >= 0 else None   # booléen, réel, texte, NaN, négatif : non relevé
         return libre, now - t
     except Exception:  # noqa — relevé illisible : non relevé
         return None, None
@@ -2664,6 +2660,7 @@ def stop(origin):
         _P["notices"] = {}
         # M5 : soirées retenues mais pas déposées libérées (plus de « Cette nuit ») ; une soirée déposée garde son écriture d'intention
         _P["nights"] = {d: v for d, v in _P["nights"].items() if not isinstance(v, dict) or v.get("deposited") is True}
+        _P["ombres"] = {}   # éléments du soir des classes en ombre : jamais déposés, tous libérés
         _persist()
     try:
         n = _agenda().cancel_pilot(f"arrêt d'urgence ({origin})")

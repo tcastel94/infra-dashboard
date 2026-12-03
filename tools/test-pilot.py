@@ -2212,7 +2212,8 @@ for _h in (15, 21):
     pilot.run()
     check(f"boucle maj_maison ({_h} h) : le redémarrage du même passage reste déposé, la reconstruction jamais",
           [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"]
-          and [x["item_id"] for x in lignes() if x.get("classe") == "redemarrage"] == ["restart:nas:forgejo"])
+          and ([x["item_id"] for x in lignes()] == ["restart:nas:forgejo"] if _h == 15   # hors plage : toute ligne est le redémarrage
+               else [x["item_id"] for x in lignes() if x.get("classe") == "redemarrage"] == ["restart:nas:forgejo"]))
 
 
 # ------------------------------------------------------------------------------------------------ boucle du soir de maj_images (tâche 5)
@@ -3914,6 +3915,11 @@ for _i in range(3):
     tourne2([EI, EM])
 check("ombre + autonome : passages suivants, un seul dépôt ; l'ombre garde sa ligne « aurait lancé » et son élément du soir",
       appels() == [EM["id"]] and lmaj()[0]["verdict"] == "lancer" and "aurait lancé" in lmaj()[0]["raison"] and ombre()["key"] == KI)
+# comportement voulu : après le dépôt de l'autre classe, l'ombre voit la nuit prise comme tout élément (et le NAS occupé cette nuit) :
+# une seconde et dernière ligne « attendre », sans « lancer » de plus ; son élément du soir n'est pas libéré par un « attendre »
+check("ombre + autonome : dernière ligne de l'ombre « attendre » (nuit prise ou NAS occupé), deux lignes en tout",
+      [x["verdict"] for x in lmaj()] == ["lancer", "attendre"] and lmaj()[-1]["mode"] == "ombre"
+      and lmaj()[-1]["faits"]["night_taken"] is True and lmaj()[-1]["faits"]["host_busy_night"] is True)
 _tn = {c["id"]: c for c in pilot.public()["classes"]}
 check("public : tonight de chaque classe (ombre : son élément d'ombre)", _tn["maj_images"]["tonight"] == {"title": EI["title"], "slot": T310, "deposited": False}
       and _tn["maj_maison"]["tonight"] == {"title": EM["title"], "slot": T210, "deposited": True})
@@ -4062,6 +4068,18 @@ check("nights de classe illisible : gardée, rangée sous « ? »", pilot._P["ni
 tourne2([EM, EI])
 check("nights de classe illisible : nuit prise, aucune classe ne dépose (maj_images comprise, même clé)", AG.appels == []
       and lmai()[-1]["verdict"] == "attendre" and lmaj()[-1]["verdict"] == "attendre")
+# sens inverse : soirée non déposée de maj_maison dont le mandat a été retiré (classe revenue en ombre) → ne prend pas la nuit
+soir(20, 5)
+mandats("autonome", "ombre")
+with pilot._mx:
+    pilot._P["nights"] = {"2026-12-03": {"key": KM, "actions": list(EM["actions"]), "slot": T210, "deposited": False,
+                                         "title": EM["title"], "classe": "maj_maison"}}
+    pilot._save()
+recharger()
+tourne2([EI, EM])
+check("soirée non déposée de maj_maison revenue en ombre : ne prend pas la nuit, maj_images dépose", appels() == [EI["id"]]
+      and nuit()["key"] == KI and nuit()["classe"] == "maj_images")
+check("soirée de maj_maison revenue en ombre : maj_maison n'a rien déposé", all(a["item_id"] != EM["id"] for a in AG.appels))
 # ombres relues de pilot.json : forme stricte, bornées, purgées comme nights
 with pilot._mx:
     pilot._P["ombres"] = {"2026-11-20": {"maj_images": dict(_vieille)}, "2026-12-03": {"maj_maison": dict(_vieille), "zzz": {"a": 1},
@@ -4110,6 +4128,25 @@ tourne2([EM])
 check("arrêt d'urgence (autonome) : rien déposé", AG.appels == [])
 pilot._STOP["mem"] = False
 os.remove(pilot.STOP_FILE)
+# arrêt d'urgence après 23 h : les éléments du soir des classes en ombre sont libérés (plus de « cette nuit »)
+soir(20, 5)
+mandats("ombre", "ombre")
+tourne2([EI, EM])
+_tn = {c["id"]: c for c in pilot.public()["classes"]}
+check("arrêt d'urgence (ombres) : préparation, éléments du soir affichés", ombre()["key"] == KI and ombre(c="maj_maison")["key"] == KM
+      and _tn["maj_images"]["tonight"] is not None and _tn["maj_maison"]["tonight"] is not None)
+H[0] = ts(2026, 12, 3, 23, 30)
+pilot.stop("test")
+_tn = {c["id"]: c for c in pilot.public()["classes"]}
+check("arrêt d'urgence (ombres) : tonight vide pour les deux classes en ombre", _tn["maj_images"]["tonight"] is None
+      and _tn["maj_maison"]["tonight"] is None and pilot._P["ombres"] == {})
+recharger()
+pilot._load()
+with open(pilot.FILE) as f:
+    _d = json.load(f)
+check("arrêt d'urgence (ombres) : ombres vides sur disque et après rechargement", _d.get("ombres") == {} and pilot._P["ombres"] == {})
+pilot._STOP["mem"] = False
+os.remove(pilot.STOP_FILE)
 
 # instance de test : rien
 for _mode in ("autonome", "préavis"):
@@ -4138,7 +4175,7 @@ for _nom, _dk, _attendu in (("entrée /var/lib/docker absente (Docker en dossier
                             ("valeur non numérique", {"libre": "beaucoup"}, "attendre"),
                             ("valeur booléenne", {"libre": True}, "attendre"),
                             ("valeur négative", {"libre": -1}, "attendre"),
-                            ("valeur réelle entière (50 Gio)", {"libre": float(50 * G)}, "lancer"),
+                            ("valeur réelle entière (50 Gio) : un réel, même entier, n'est pas un relevé", {"libre": float(50 * G)}, "attendre"),
                             ("valeur réelle non entière", {"libre": 50 * G + 0.5}, "attendre"),
                             ("valeur NaN", {"libre": float("nan")}, "attendre"),
                             ("relevé absent", {"sched": None}, "attendre"),
@@ -4161,7 +4198,7 @@ for _nom, _dk, _attendu in (("entrée /var/lib/docker absente (Docker en dossier
 # contexte : les trois clés toujours posées ; docker_free entier exact
 mandats("ombre", "autonome")
 soir(20, 5)
-for _libre, _vu in ((float(50 * G), 50 * G), (50 * G + 0.5, None), (True, None), ("1", None), (-5, None), (float("inf"), None)):
+for _libre, _vu in ((50 * G, 50 * G), (float(50 * G), None), (50 * G + 0.5, None), (True, None), ("1", None), (-5, None), (float("inf"), None)):
     monde_maj([EM], PROJ)
     docker(libre=_libre)
     _c = pilot._ctx_maj(EM, KM, pilot.item_steps(EM, ACTS), "autonome", H[0], 20, pilot.MAJ_MIN_LEAD_S, [], [], "2026-12-03", "maj_maison")
