@@ -100,9 +100,13 @@ Un élément du plan de maintenance appartient à la classe si **toutes** ces co
 6. **Services nommés** : chaque étape `pull` et `up` porte une liste de services non vide. Une commande qui recrée
    **tout** un projet compose (`docker compose up -d` sans nom de service, cas d'Immich par exemple) est hors classe :
    elle recréerait aussi la base du projet sans que rien ne le montre dans le titre.
-7. **Projet sans base de données** : le dossier compose de chaque commande n'est pas un projet avec base (la liste que
-   `remedy` utilise déjà pour refuser un retour arrière, `db_dirs`). Dans un tel projet, l'agenda ne saurait pas défaire la
-   mise à jour : pas de filet, donc pas de pilote. Liste illisible → hors classe.
+7. **Projet sans base de données**, contrôlé deux fois :
+   - *à la décision* (sans contacter la machine) : dans le relevé des conteneurs du NAS, aucun conteneur du même projet
+     compose (étiquette de projet du relevé) n'a une image ou un nom reconnu par `maint._DB_RX`. Projet du service
+     introuvable dans le relevé → hors classe ;
+   - *à l'exécution* (filet réel) : pour un créneau du pilote de cette classe, l'agenda ne lance une commande que si la
+     préparation de `remedy` (qui lit le fichier compose sur la machine) annonce un **retour arrière automatique
+     possible**. Sinon rien n'est lancé pour ce créneau, qui finit « reporté ». Pas de filet, pas de pilote.
 8. Pas de projet retiré (note « projet retiré » de `maint`, `_RETIRED_RX`, `config.is_retired`).
 9. Au plus 5 commandes à lancer au total (limite des lots existante).
 
@@ -162,6 +166,8 @@ Le dépôt se fait par `agenda.approve(item_id, start=<heure annoncée>, via="pi
 demandé à l'agenda**, dans le sens strict : pour `via="pilote"` avec une heure, il refuse si cette heure n'est pas le début
 d'un créneau actuellement proposé pour cet élément (aujourd'hui ce contrôle n'existe que pour Telegram). Le dépôt immédiat
 de la classe `redemarrage` (`start` = maintenant) n'est pas concerné et ne change pas.
+Second changement, strict lui aussi : le refus de lancer sans retour arrière possible (§ 5.2 point 7). Les créneaux validés
+par l'utilisateur gardent leur comportement actuel.
 
 ### 5.5 Décision (fonction pure, par classe)
 
