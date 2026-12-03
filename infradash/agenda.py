@@ -390,9 +390,20 @@ def _pub(e):
     d["phase"], d["phase_t"], d["checks"] = e.get("phase"), e.get("phase_t"), e.get("checks") or []
     d["unit_status"] = e.get("unit_status") or [{"title": u["title"], "status": "attente"} for u in e.get("units") or []]
     d["history"] = (e.get("history") or [])[-8:]
-    acts = e.get("actions")
-    d["actions"] = list(acts) if isinstance(acts, list) and all(isinstance(a, str) for a in acts) else _unit_actions(e.get("units"))
+    d["actions"] = _pub_actions(e)
     return d
+
+
+def _pub_actions(e):
+    """Actions exposées d'un créneau : relues dans ses unités, couvertes par le sceau, quand elles sont toutes lisibles ; sinon (pas
+    d'unité, unité mal formée) le champ `actions` stocké hors sceau, s'il est une liste de chaînes ; sinon ce qui se lit des unités."""
+    units = e.get("units")
+    if isinstance(units, list) and units and all(isinstance(u, dict) and isinstance(u.get("aid"), str) and u["aid"] for u in units):
+        return _unit_actions(units)
+    acts = e.get("actions")
+    if isinstance(acts, list) and all(isinstance(a, str) for a in acts):
+        return list(acts)
+    return _unit_actions(units if isinstance(units, list) else [])
 
 
 def public():

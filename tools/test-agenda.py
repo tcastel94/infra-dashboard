@@ -612,6 +612,12 @@ EL = entree(r["entry"]["id"])
 check("actions : n'entrent pas dans le sceau", agenda.seal_ok(EL, KEY) and agenda.seal(EL, KEY) == agenda.seal({k: v for k, v in EL.items() if k != "actions"}, KEY))
 check("sceau figé toujours inchangé, actions comprises", agenda.seal(dict(E_ANCIEN, actions=["a1"]), KEY) == MAC_ATTENDU)
 check("actions d'un ancien créneau (sans champ) : relues dans ses commandes", agenda._pub({k: v for k, v in EL.items() if k != "actions"})["actions"] == ["a1", "a2"])
+check("actions : relues dans les unités scellées, pas dans le champ hors sceau (modifié à la main)",
+      agenda._pub(dict(EL, actions=["zz"]))["actions"] == ["a1", "a2"] and agenda._pub(dict(EL, actions=[]))["actions"] == ["a1", "a2"])
+check("actions : unités absentes ou vides → le champ stocké est gardé", agenda._pub(dict(EL, units=[], actions=["a9"]))["actions"] == ["a9"]
+      and agenda._pub({k: v for k, v in EL.items() if k != "units"})["actions"] == ["a1", "a2"])
+check("actions : unité mal formée → le champ stocké est gardé, sans lever",
+      agenda._pub(dict(EL, units=[{"aid": "a1", "title": "x"}, {"title": "y"}], actions=["a1", "a3"]))["actions"] == ["a1", "a3"])
 agenda.cancel(EL["id"])
 r = agenda.approve("k1", slot=0)
 check("actions : rappel d'une action manuelle → liste vide", r["ok"] and r["entry"]["actions"] == [])
