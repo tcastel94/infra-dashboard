@@ -2186,7 +2186,8 @@ check("boucle maj_images : le redémarrage du même passage reste déposé, la m
       [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"] and [x["item_id"] for x in lignes()] == ["restart:nas:forgejo"])
 
 # ------------------------------------------------------------------------------------------------ maj_maison ignorée par la boucle (projet 3a, tâche 1)
-# Jusqu'à la tâche 4, un élément de la classe maj_maison n'est ni journalisé ni déposé, même mandat autonome valide, même le soir.
+# Hors de la plage du soir, un élément de la classe maj_maison n'est ni journalisé ni déposé, même mandat autonome valide. Depuis la
+# tâche 4, le soir (21 h), il est décidé : projet absent du relevé, pas de créneau proposé, jamais « lancer », toujours aucun dépôt.
 for _h in (15, 21):
     H[0] = ts(2026, 12, 3, _h, 0)
     a_neuf("autonome")
@@ -2202,12 +2203,16 @@ for _h in (15, 21):
           pilot.class_of(_mai_el) == "maj_maison" and pilot.mandate_ok("maj_maison", "mmai", H[0])[0])
     monde([_mai_el])
     pilot.run()
-    check(f"boucle maj_maison ({_h} h) : aucun appel à l'agenda, aucune ligne de journal, aucun préavis",
-          AG.appels == [] and lignes() == [] and pilot._P["notices"] == {})
+    _lm = [(x["item_id"], x["verdict"]) for x in lignes() if x.get("classe") == "maj_maison"]
+    check(f"boucle maj_maison ({_h} h) : aucun appel à l'agenda, aucun préavis, journal "
+          + ("vide (hors plage)" if _h == 15 else "d'une ligne sans « lancer » (projet absent du relevé, pas de créneau)"),
+          AG.appels == [] and pilot._P["notices"] == {} and len(lignes()) == len(_lm)
+          and (_lm == [] if _h == 15 else (len(_lm) == 1 and _lm[0][0] == "nas:m1" and _lm[0][1] != "lancer")))
     monde([_mai_el, item()])
     pilot.run()
     check(f"boucle maj_maison ({_h} h) : le redémarrage du même passage reste déposé, la reconstruction jamais",
-          [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"] and [x["item_id"] for x in lignes()] == ["restart:nas:forgejo"])
+          [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"]
+          and [x["item_id"] for x in lignes() if x.get("classe") == "redemarrage"] == ["restart:nas:forgejo"])
 
 
 # ------------------------------------------------------------------------------------------------ boucle du soir de maj_images (tâche 5)
@@ -2234,9 +2239,11 @@ class TemoinMaj(Temoin):
         it = next(i for i in STATE.get("slow", "maint")["items"] if i["id"] == item_id)
         if actions is not None and sorted(set(actions)) != sorted(set(it["actions"])):   # comme l'agenda (I1) : élément relu changé
             return {"ok": False, "error": "contenu changé"}
+        # classe du créneau : celle de l'élément (projet 3a : nas-custom et lot build → maj_maison), comme l'agenda la relit
+        classe = "maj_maison" if it.get("kind") == "nas-custom" or str(it["id"]).startswith("lot:nas:build:") else "maj_images"
         e = {"id": f"e{len(self.appels)}", "item_id": item_id, "host": "nas", "title": it["title"], "origin": "pilote", "status": "planifié",
              "start": start, "created": H[0], "actions": list(it["actions"]),
-             "mandate": {"id": (pilot.class_state("maj_images")["mandate"] or {}).get("id"), "classe": "maj_images"}}
+             "mandate": {"id": (pilot.class_state(classe)["mandate"] or {}).get("id"), "classe": classe}}
         self.entries.append(e)
         return {"ok": True, "entry": dict(e)}
 
@@ -2287,6 +2294,11 @@ def nuit(d="2026-12-03"):
     return pilot._P["nights"].get(d)
 
 
+def ombre(d="2026-12-03", c="maj_images"):
+    """Élément d'ombre de la soirée pour la classe `c` (projet 3a, tâche 4 : une classe en ombre ne prend jamais la nuit commune)."""
+    return (pilot._P["ombres"].get(d) or {}).get(c)
+
+
 def tourne(items, projets=("outil",), cts=None):
     monde_maj(items, projets, cts)
     pilot.run()
@@ -2310,9 +2322,10 @@ L = lmaj()
 check("soir ombre : une ligne « aurait lancé » avec le créneau", len(L) == 1 and L[0]["verdict"] == "lancer" and "aurait lancé" in L[0]["raison"]
       and "03 h 10" in L[0]["raison"] and L[0]["mode"] == "ombre" and L[0]["item_id"] == E1["id"] and L[0]["key"] == K1)
 check("soir ombre : aucun appel à l'agenda, aucun préavis", AG.appels == [] and pilot._P["notices"] == {} and pilot.pending_notices() == [])
-_n = nuit()
+_n = ombre()
 check("soir ombre : élément retenu pour la soirée (clé, actions, créneau), non déposé",
       _n is not None and _n["key"] == K1 and _n["actions"] == ["nas:outil"] and _n["slot"] == T310 and _n["deposited"] is False)
+check("soir ombre : la nuit commune n'est pas prise (projet 3a, tâche 4)", nuit() is None)
 soir(20, 6)
 tourne([E1])
 check("soir ombre : pas de seconde ligne au passage suivant", len(lmaj()) == 1)
@@ -2341,11 +2354,11 @@ EA, EB = avec(_deux["nas:outil"]), avec(_deux["nas:autre"], creneau(2026, 12, 4,
 tourne([EA, EB], ("outil", "autre"))
 L = lmaj()
 check("deux éligibles : le premier du plan retenu, l'autre attend", [(x["item_id"], x["verdict"]) for x in L]
-      == [("nas:outil", "lancer"), ("nas:autre", "attendre")] and "déjà retenu" in L[1]["raison"] and nuit()["key"] == pilot.item_key(EA))
+      == [("nas:outil", "lancer"), ("nas:autre", "attendre")] and "déjà retenu" in L[1]["raison"] and ombre()["key"] == pilot.item_key(EA))
 for _i in range(10):
     H[0] += 60
     tourne([EA, EB] if _i < 5 else [EB, EA], ("outil", "autre"))   # ordre du plan inversé à mi-parcours : le choix de la soirée tient
-check("deux éligibles : choix stable sur 10 passages (ordre du plan changé compris)", len(lmaj()) == 2 and nuit()["key"] == pilot.item_key(EA))
+check("deux éligibles : choix stable sur 10 passages (ordre du plan changé compris)", len(lmaj()) == 2 and ombre()["key"] == pilot.item_key(EA))
 
 # autonome : un dépôt à l'heure annoncée
 soir(20, 5)
@@ -2750,7 +2763,8 @@ with pilot._mx:
     pilot._P["nights"] = {"2026-11-25": {"key": "maj:x", "actions": [], "slot": 1.0, "deposited": True},
                           "2026-11-27": {"key": "maj:y", "actions": [], "slot": 1.0, "deposited": False}}
 tourne([E1])
-check("nights : entrées de plus de 7 jours purgées, les autres gardées", sorted(pilot._P["nights"]) == ["2026-11-27", "2026-12-03"])
+check("nights : entrées de plus de 7 jours purgées, les autres gardées", sorted(pilot._P["nights"]) == ["2026-11-27"]
+      and sorted(pilot._P["ombres"]) == ["2026-12-03"])
 
 # relevé de santé : conteneur concerné unhealthy ou relevé de santé de plus de 150 s → attendre
 soir(20, 5)
@@ -2870,11 +2884,11 @@ mandat_maj("ombre")
 tourne([EA, EB], ("outil", "autre"))
 soir(20, 6)
 tourne_vieux([EA, EB], ("outil", "autre"))
-check("constat 2 (ombre) : « attendre » passager, soirée gardée", nuit()["key"] == KA)
+check("constat 2 (ombre) : « attendre » passager, soirée gardée", ombre()["key"] == KA)
 soir(20, 7)
 tourne([EA, EB], ("outil", "autre"), cts=releve("outil", "autre") + [ct("outil-pg", "outil", "base", image="postgres:16",
                                                                          workdir="/mnt/user/appdata/outil")])
-check("constat 2 : « écarter » (base de données) libère la soirée, l'autre élément est retenu", nuit()["key"] == pilot.item_key(EB))
+check("constat 2 : « écarter » (base de données) libère la soirée, l'autre élément est retenu", ombre()["key"] == pilot.item_key(EB))
 # élément retenu qui reste « attendre » jusqu'à la fin de la plage : rien déposé
 soir(20, 5)
 mandat_maj("préavis")
@@ -2907,7 +2921,7 @@ tourne([E1])
 soir(20, 6)
 tourne([avec(E1, creneau(2026, 12, 4, 4, 10), creneau(2026, 12, 4, 3, 10))])
 check("constat 4 : slots[0] passé à 04 h 10, la raison garde le créneau retenu (03 h 10)", len(lmaj()) == 1
-      and "03 h 10" in lmaj()[-1]["raison"] and nuit()["slot"] == T310)
+      and "03 h 10" in lmaj()[-1]["raison"] and ombre()["slot"] == T310)
 
 # 5. envoi d'un préavis du soir enregistré hors de la plage : refusé et signalé
 soir(22, 50)
@@ -3762,5 +3776,440 @@ check("route release : reliée à release_hold, sans via ni exécution", "pilot.
       and "execute_approved" not in _SRC and "undo_approved" not in _SRC)
 remedy.all_actions = _ALL_ACTIONS
 STATE.events.clear()
+
+# ------------------------------------------------------------------------------------------------ boucle du soir de maj_maison, nuit partagée
+# Projet 3a, tâche 4 : les deux classes de mise à jour se partagent un seul dépôt par nuit. Horloge simulée, agenda témoin, plan de
+# correction, relevé du NAS et relevé de l'espace Docker (nas_sched) écrits à la main ; aucune machine contactée.
+remedy.all_actions = lambda: list(ACTS)
+_DEUXC = construire(maj("nas:outil"), mai("nas:m1"))
+EI = avec(_DEUXC["nas:outil"])                               # maj_images, 03 h 10
+EM = avec(_DEUXC["nas:m1"], creneau(2026, 12, 4, 2, 10))     # maj_maison, 02 h 10
+KI, KM = pilot.item_key(EI), pilot.item_key(EM)
+T210 = ts(2026, 12, 4, 2, 10)
+PROJ = ("outil", "m1")
+
+
+def docker(libre=50 * G, age=60, cible="/var/lib/docker", sched=_DEFAUT):
+    """Relevé lent du NAS (nas.py) écrit à la main : disques, et l'espace libre du disque Docker sur `cible`, daté d'il y a `age` s."""
+    if sched is not _DEFAUT:
+        STATE.set("slow", "nas_sched", sched)
+        return
+    STATE.set("slow", "nas_sched", {"df": [{"source": "/dev/md1p1", "size": 4000 * G, "used": 1000 * G, "avail": 3000 * G, "target": "/mnt/disk1"},
+                                           {"source": "/dev/loop2", "size": 100 * G, "used": 10 * G, "avail": libre, "target": cible}],
+                                    "t": H[0] - age})
+
+
+def mandats(m_img, m_mai, bot=True):
+    """État remis à zéro (redemarrage en ombre) ; maj_images dans `m_img`, maj_maison dans `m_mai`, mandats scellés hors ombre."""
+    mandat_maj(m_img, bot=bot)
+    pilot.class_state("maj_maison")
+    with pilot._mx:
+        if m_mai == "ombre":
+            pilot._P["classes"]["maj_maison"].update(mode="ombre", mandate=None, tripped_at=None)
+        else:
+            m = {"id": "mi" + m_mai[:3], "classe": "maj_maison", "mode": m_mai, "signed": H[0], "expires": H[0] + 90 * J}
+            m["mac"] = pilot.mandate_seal(m, pilot.mandate_key())
+            pilot._P["classes"]["maj_maison"].update(mode=m_mai, mandate=m, tripped_at=None, mode_since=H[0] - J, shadow_since=H[0] - 30 * J)
+        pilot._save()
+
+
+def tourne2(items, projets=PROJ, cts=None, **dk):
+    monde_maj(items, projets, cts)
+    docker(**dk)
+    pilot.run()
+
+
+def lmai():
+    return [x for x in lignes() if x.get("classe") == "maj_maison"]
+
+
+def appels():
+    return [a["item_id"] for a in AG.appels]
+
+
+soir(20, 5)
+check("nuit partagée : éléments de départ (une mise à jour, une reconstruction, chacune sa clé, créneau de cette nuit)",
+      pilot.class_of(EI, ACTS) == "maj_images" and pilot.class_of(EM, ACTS) == "maj_maison" and KI.startswith("maj:")
+      and KM.startswith("maison:") and pilot.night_slot(EM, datetime.fromtimestamp(H[0], TZ)) == T210)
+
+# maj_maison autonome seule : un dépôt, à l'heure annoncée, par approve(via="pilote", proposed=True, actions=…)
+soir(20, 5)
+mandats("ombre", "autonome")
+tourne2([EM])
+check("maj_maison autonome seule : un appel à approve, à l'heure du créneau, proposed, via pilote",
+      AG.appels == [{"item_id": EM["id"], "start": T210, "via": "pilote", "proposed": True, "slot": None, "now": False}])
+check("maj_maison autonome seule : actions de l'élément décidé passées à l'agenda", AG.actions_vues == [list(EM["actions"])])
+check("maj_maison autonome seule : créneau de la classe maj_maison", AG.entries[-1]["mandate"]["classe"] == "maj_maison")
+check("maj_maison autonome seule : nuit prise, déposée, avec sa classe et sa clé « maison: »",
+      nuit() is not None and nuit()["key"] == KM and nuit()["classe"] == "maj_maison" and nuit()["deposited"] is True
+      and nuit()["slot"] == T210 and nuit()["actions"] == list(EM["actions"]))
+_l = lmai()
+check("maj_maison autonome seule : une ligne « lancer » avec le créneau et la clé", len(_l) == 1 and _l[0]["verdict"] == "lancer"
+      and "02 h 10" in _l[0]["raison"] and _l[0]["key"] == KM and _l[0]["mode"] == "autonome")
+check("maj_maison : faits du journal enrichis de l'espace Docker et de la durée au pire",
+      _l[0]["faits"].get("docker_free") == 50 * G and _l[0]["faits"].get("worst_end_ok") is True
+      and {"slot", "backup_age_h", "parity", "targets_ok", "host_busy_night", "night_taken", "db_project"} <= set(_l[0]["faits"]))
+check("maj_images : faits du journal inchangés (pas de clés Docker)", all("docker_free" not in x.get("faits", {}) for x in lmaj()))
+for _i in range(3):
+    H[0] += 60
+    tourne2([EM])
+check("maj_maison autonome : pas de second dépôt aux passages suivants", len(AG.appels) == 1)
+_tn = {c["id"]: c for c in pilot.public()["classes"]}
+check("public : tonight de maj_maison (titre, créneau, déposé), maj_images sans soirée",
+      _tn["maj_maison"]["tonight"] == {"title": EM["title"], "slot": T210, "deposited": True} and _tn["maj_images"]["tonight"] is None)
+
+# les deux classes autonomes, un candidat chacune au même passage : un seul dépôt, celui de maj_images
+for _ordre in ([EI, EM], [EM, EI]):
+    soir(20, 5)
+    mandats("autonome", "autonome")
+    tourne2(_ordre)
+    _o = "maj_images d'abord" if _ordre[0] is EI else "reconstruction d'abord dans le plan"
+    check(f"deux classes autonomes ({_o}) : un seul dépôt, celui de maj_images", appels() == [EI["id"]]
+          and nuit()["key"] == KI and nuit()["classe"] == "maj_images")
+    check(f"deux classes autonomes ({_o}) : maj_maison « attendre », nuit déjà prise", [x["verdict"] for x in lmai()] == ["attendre"]
+          and "déjà retenu pour cette nuit" in lmai()[-1]["raison"] and lmai()[-1]["faits"]["night_taken"] is True)
+    for _i in range(5):
+        H[0] += 60
+        tourne2(_ordre)
+    check(f"deux classes autonomes ({_o}) : toujours un seul dépôt après 5 passages", appels() == [EI["id"]])
+
+# premier retenu, premier servi : maj_maison retient à 20 h 05 (préavis), un candidat maj_images apparaît à 21 h
+soir(20, 5)
+mandats("autonome", "préavis")
+tourne2([EM])
+_pn = pilot.pending_notices()
+check("préavis maj_maison : un préavis du soir, avec sa classe, sa clé et l'heure annoncée",
+      len(_pn) == 1 and _pn[0]["item_id"] == KM and _pn[0]["classe"] == "maj_maison" and _pn[0]["slot"] == T210
+      and _pn[0]["at"] == H[0] + 10800 and set(_pn[0]) == {"item_id", "tok", "title", "host", "classe", "at", "slot"})
+check("préavis maj_maison : soirée retenue par maj_maison, pas encore déposée", nuit()["key"] == KM and nuit()["classe"] == "maj_maison"
+      and nuit()["deposited"] is False and AG.appels == [])
+pilot.notice_sent(KM, H[0])
+check("préavis maj_maison : envoi enregistré", pilot._P["notices"][KM]["sent_t"] == H[0])
+soir(21, 0)
+tourne2([EM, EI])
+check("premier retenu : à 21 h, le candidat maj_images attend (nuit déjà prise), rien déposé", AG.appels == []
+      and lmaj()[-1]["verdict"] == "attendre" and "déjà retenu" in lmaj()[-1]["raison"] and nuit()["key"] == KM)
+H[0] = ts(2026, 12, 3, 23, 6)
+tourne2([EM, EI])
+check("premier retenu : maj_maison déposée à l'échéance de son préavis, maj_images jamais", appels() == [EM["id"]]
+      and AG.appels[0]["start"] == T210 and nuit()["deposited"] is True and nuit()["key"] == KM)
+soir(20, 5)
+mandats("autonome", "autonome")
+tourne2([EM])
+soir(21, 0)
+tourne2([EM, EI])
+check("premier retenu (autonome) : maj_maison déposée à 20 h 05, maj_images apparue à 21 h n'est pas déposée", appels() == [EM["id"]])
+
+# maj_images en ombre, maj_maison autonome : l'ombre journalise, la classe signée dépose
+soir(20, 5)
+mandats("ombre", "autonome")
+tourne2([EI, EM])
+check("ombre + autonome : maj_images journalise « aurait lancé »", len(lmaj()) == 1 and lmaj()[0]["verdict"] == "lancer"
+      and "aurait lancé" in lmaj()[0]["raison"] and lmaj()[0]["mode"] == "ombre")
+check("ombre + autonome : maj_maison dépose", appels() == [EM["id"]] and nuit()["key"] == KM and nuit()["deposited"] is True)
+check("ombre + autonome : l'ombre garde son élément du soir à part, jamais déposé", ombre()["key"] == KI and ombre()["deposited"] is False
+      and ombre(c="maj_maison") is None)
+for _i in range(3):
+    H[0] += 60
+    tourne2([EI, EM])
+check("ombre + autonome : passages suivants, un seul dépôt ; l'ombre garde sa ligne « aurait lancé » et son élément du soir",
+      appels() == [EM["id"]] and lmaj()[0]["verdict"] == "lancer" and "aurait lancé" in lmaj()[0]["raison"] and ombre()["key"] == KI)
+_tn = {c["id"]: c for c in pilot.public()["classes"]}
+check("public : tonight de chaque classe (ombre : son élément d'ombre)", _tn["maj_images"]["tonight"] == {"title": EI["title"], "slot": T310, "deposited": False}
+      and _tn["maj_maison"]["tonight"] == {"title": EM["title"], "slot": T210, "deposited": True})
+# et inversement : maj_maison en ombre ne bloque pas maj_images signée
+soir(20, 5)
+mandats("autonome", "ombre")
+tourne2([EI, EM])
+check("autonome + ombre : maj_images dépose", appels() == [EI["id"]] and nuit()["key"] == KI)
+check("autonome + ombre : maj_maison « attendre » (nuit prise par la classe signée), rien déposé pour elle",
+      [x["verdict"] for x in lmai()] == ["attendre"] and ombre(c="maj_maison") is None)
+soir(20, 5)
+mandats("autonome", "ombre")
+tourne2([EM])
+tourne2([EM, EI])
+check("maj_maison en ombre retenue d'abord : maj_images signée dépose quand même", appels() == [EI["id"]]
+      and ombre(c="maj_maison")["key"] == KM and nuit()["key"] == KI)
+
+# les deux en ombre : une ligne chacune, aucun dépôt
+soir(20, 5)
+mandats("ombre", "ombre")
+tourne2([EI, EM])
+H[0] += 60
+tourne2([EI, EM])
+check("deux ombres : une ligne « aurait lancé » chacune", [(x["verdict"], "aurait lancé" in x["raison"]) for x in lmaj()] == [("lancer", True)]
+      and [(x["verdict"], "aurait lancé" in x["raison"]) for x in lmai()] == [("lancer", True)])
+check("deux ombres : aucun dépôt, aucun préavis, nuit commune libre", AG.appels == [] and pilot._P["notices"] == {} and nuit() is None)
+check("deux ombres : chacune son élément d'ombre", ombre()["key"] == KI and ombre(c="maj_maison")["key"] == KM)
+
+# nights perdu après un dépôt : le créneau vu dans l'agenda suffit, dans les deux sens
+for _premier, _second in ((EM, EI), (EI, EM)):
+    soir(20, 5)
+    mandats("autonome", "autonome")
+    tourne2([_premier])
+    check(f"nights perdu ({_premier['id']} d'abord) : dépôt de départ", appels() == [_premier["id"]])
+    with pilot._mx:
+        pilot._P["nights"] = {}
+    soir(20, 30)
+    tourne2([_premier, _second])
+    check(f"nights perdu ({_premier['id']} d'abord) : pas de dépôt de l'autre classe (créneau vu dans l'agenda)",
+          appels() == [_premier["id"]])
+# redémarrage du serveur entre l'intention et le dépôt : écriture d'intention sur disque, non marquée déposée
+soir(20, 5)
+mandats("autonome", "autonome")
+tourne2([EM])
+with pilot._mx:
+    pilot._P["nights"]["2026-12-03"]["deposited"] = False
+    pilot._save()
+recharger()
+soir(20, 30)
+tourne2([EI])
+check("redémarrage entre l'intention et le dépôt : pas de second dépôt pour l'autre classe", appels() == [EM["id"]])
+soir(20, 5)
+mandats("autonome", "autonome")
+with pilot._mx:   # intention écrite, approve jamais appelé (arrêt du serveur juste avant)
+    pilot._P["nights"]["2026-12-03"] = {"key": KM, "actions": list(EM["actions"]), "slot": T210, "deposited": False, "title": EM["title"],
+                                        "classe": "maj_maison"}
+    pilot._save()
+recharger()
+tourne2([EI, EM])
+check("intention sans dépôt, après redémarrage : la classe qui a retenu dépose, l'autre attend", appels() == [EM["id"]]
+      and lmaj()[-1]["verdict"] == "attendre")
+
+# créneau de l'autre classe annulé dans la soirée : nuit toujours prise
+for _premier, _second in ((EM, EI), (EI, EM)):
+    soir(20, 5)
+    mandats("autonome", "autonome")
+    tourne2([_premier])
+    AG.entries[-1]["status"] = "annulé"
+    with pilot._mx:
+        pilot._P["nights"] = {}
+    soir(21, 0)
+    tourne2([_second])
+    check(f"créneau {_premier['id']} annulé dans la soirée (mémoire perdue) : pas de dépôt de l'autre classe", appels() == [_premier["id"]])
+# créneau du pilote de classe illisible créé dans la soirée, même annulé : nuit prise (le doute)
+for _cl in ("bizarre", None, 5):
+    soir(20, 5)
+    mandats("autonome", "autonome")
+    AG.entries.append({"id": "zz", "item_id": "nas:zz", "host": "nas", "title": "zz", "origin": "pilote", "status": "annulé",
+                       "start": ts(2026, 12, 4, 1, 0), "created": ts(2026, 12, 3, 20, 1), "actions": ["nas:zz"],
+                       "mandate": {"id": "x", "classe": _cl}})
+    tourne2([EM])
+    check(f"créneau du pilote de classe illisible ({_cl!r}) annulé ce soir : nuit prise, maj_maison n'est pas déposée", AG.appels == []
+          and lmai()[-1]["verdict"] == "attendre")
+soir(20, 5)
+mandats("autonome", "autonome")
+AG.entries.append({"id": "zz", "item_id": "restart:nas:x", "host": "nas", "title": "zz", "origin": "pilote", "status": "fait",
+                   "start": ts(2026, 12, 3, 20, 1), "created": ts(2026, 12, 3, 20, 1), "mandate": {"id": "x", "classe": "redemarrage"}})
+tourne2([EM])
+check("créneau du pilote de la classe redemarrage ce soir : la nuit des mises à jour reste libre", appels() == [EM["id"]])
+
+# ancien pilot.json : nights sans classe (écrit par maj_images, en ombre ou non), sans ombres
+soir(20, 5)
+mandats("ombre", "autonome")
+with open(pilot.FILE) as f:
+    _d = json.load(f)
+_vieille = {"key": KI, "actions": ["nas:outil"], "slot": T310, "deposited": False, "title": "Mettre à jour outil", "names": ["outil-app-1"]}
+_d["nights"] = {"2026-12-01": {"key": "maj:aaaa", "actions": ["nas:a"], "slot": 1.0, "deposited": True, "title": "a"}, "2026-12-03": dict(_vieille)}
+_d.pop("ombres", None)
+with open(pilot.FILE, "w") as f:
+    json.dump(_d, f)
+recharger()
+pilot._load()
+check("ancien pilot.json : nights sans classe relu maj_images, rien perdu", pilot._P["nights"]["2026-12-03"] == dict(_vieille, classe="maj_images")
+      and pilot._P["nights"]["2026-12-01"]["classe"] == "maj_images" and pilot._P["nights"]["2026-12-01"]["deposited"] is True)
+check("ancien pilot.json : sans ombres, chargé (vide), mandat maj_maison valide", pilot._P["ombres"] == {}
+      and pilot.mandate_ok("maj_maison", "miaut")[0])
+pilot._save()
+with open(pilot.FILE) as f:
+    _o1 = f.read()
+_n1 = json.loads(json.dumps(pilot._P["nights"]))
+recharger()
+pilot._load()
+pilot._save()
+with open(pilot.FILE) as f:
+    _o2 = f.read()
+check("ancien pilot.json : recharger() stable (mêmes nights, même fichier)", pilot._P["nights"] == _n1 and _o1 == _o2)
+tourne2([EI, EM])
+check("ancien pilot.json, soirée non déposée de maj_images (en ombre aujourd'hui) : ne prend pas la nuit, maj_maison dépose",
+      appels() == [EM["id"]] and nuit()["key"] == KM and nuit()["classe"] == "maj_maison")
+check("ancien pilot.json : maj_images en ombre journalise « aurait lancé »", lmaj()[-1]["verdict"] == "lancer" and "aurait lancé" in lmaj()[-1]["raison"])
+soir(20, 5)
+mandats("autonome", "autonome")
+with pilot._mx:
+    pilot._P["nights"] = {"2026-12-03": dict(_vieille, deposited=True)}   # déposée, sans classe, agenda oublié
+    pilot._save()
+recharger()
+tourne2([EM])
+check("ancien pilot.json, soirée déposée sans classe : nuit prise, maj_maison attend", AG.appels == [] and lmai()[-1]["verdict"] == "attendre")
+soir(20, 5)
+mandats("préavis", "autonome")
+with pilot._mx:
+    pilot._P["nights"] = {"2026-12-03": dict(_vieille)}   # non déposée, sans classe, maj_images en préavis : elle peut déposer
+    pilot._save()
+recharger()
+tourne2([EM, EI])
+check("ancien pilot.json, soirée non déposée de maj_images qui peut déposer : nuit prise, maj_maison attend", AG.appels == []
+      and lmai()[-1]["verdict"] == "attendre" and nuit()["key"] == KI)
+soir(20, 5)
+mandats("autonome", "autonome")
+with pilot._mx:
+    pilot._P["nights"] = {"2026-12-03": dict(_vieille, classe="zzz")}   # classe illisible : prend la nuit (le doute)
+    pilot._save()
+recharger()
+pilot._load()
+check("nights de classe illisible : gardée, rangée sous « ? »", pilot._P["nights"]["2026-12-03"]["classe"] == "?")
+tourne2([EM, EI])
+check("nights de classe illisible : nuit prise, aucune classe ne dépose (maj_images comprise, même clé)", AG.appels == []
+      and lmai()[-1]["verdict"] == "attendre" and lmaj()[-1]["verdict"] == "attendre")
+# ombres relues de pilot.json : forme stricte, bornées, purgées comme nights
+with pilot._mx:
+    pilot._P["ombres"] = {"2026-11-20": {"maj_images": dict(_vieille)}, "2026-12-03": {"maj_maison": dict(_vieille), "zzz": {"a": 1},
+                                                                                      "maj_images": "x"}, "mauvaise": [1]}
+    pilot._save()
+recharger()
+pilot._load()
+check("ombres relues : classes connues et valeurs dictionnaires seulement, classe reposée",
+      pilot._P["ombres"] == {"2026-11-20": {"maj_images": dict(_vieille, classe="maj_images")},
+                             "2026-12-03": {"maj_maison": dict(_vieille, classe="maj_maison")}})
+pilot._prune(H[0])
+check("ombres : entrées de plus de 7 jours purgées", list(pilot._P["ombres"]) == ["2026-12-03"])
+
+# opposition à un préavis maj_maison : soirée libérée pour les deux classes
+soir(20, 5)
+mandats("autonome", "préavis")
+tourne2([EM])
+_tok = pilot.pending_notices()[0]["tok"]
+pilot.notice_sent(KM, H[0])
+_r = pilot.oppose(_tok)
+check("opposition maj_maison : acceptée, classe rendue, 7 jours", _r["ok"] is True and _r["classe"] == "maj_maison"
+      and abs(pilot._P["items"][KM]["skip_until"] - (H[0] + 7 * J)) < 1 and pilot._P["notices"] == {})
+check("opposition maj_maison : soirée libérée", nuit() is None)
+soir(20, 10)
+tourne2([EM, EI])
+check("opposition maj_maison : maj_images peut prendre la nuit (déposée)", appels() == [EI["id"]] and nuit()["key"] == KI)
+
+# arrêt d'urgence : rien déposé, préavis retirés
+soir(20, 5)
+mandats("préavis", "préavis")
+tourne2([EM])
+pilot.notice_sent(KM, H[0])
+pilot.stop("test")
+check("arrêt d'urgence : préavis maj_maison retiré, soirée libérée", pilot._P["notices"] == {} and pilot.pending_notices() == [] and nuit() is None)
+soir(21, 0)
+tourne2([EM, EI])
+H[0] = ts(2026, 12, 3, 23, 6)
+tourne2([EM, EI])
+check("arrêt d'urgence : rien déposé, aucun préavis", AG.appels == [] and pilot._P["notices"] == {})
+pilot._STOP["mem"] = False
+os.remove(pilot.STOP_FILE)
+soir(20, 5)
+mandats("autonome", "autonome")
+pilot.stop("test")
+tourne2([EM])
+check("arrêt d'urgence (autonome) : rien déposé", AG.appels == [])
+pilot._STOP["mem"] = False
+os.remove(pilot.STOP_FILE)
+
+# instance de test : rien
+for _mode in ("autonome", "préavis"):
+    soir(20, 5)
+    mandats("ombre", _mode)
+    os.environ["INFRADASH_STAGING"] = "1"
+    _eff = pilot.effective_mode
+    pilot.effective_mode = lambda c, now=None, _m=_mode: _m
+    try:
+        tourne2([EM])
+        H[0] = ts(2026, 12, 3, 23, 30)
+        tourne2([EM])
+        _pend = pilot.pending_notices()
+    finally:
+        pilot.effective_mode = _eff
+        os.environ.pop("INFRADASH_STAGING")
+    check(f"instance de test (maj_maison {_mode}) : aucun appel, aucun préavis", AG.appels == [] and _pend == [] and pilot._P["notices"] == {})
+
+# relevé de l'espace Docker : entrée absente, trop vieux, valeur douteuse → « attendre » au journal, rien déposé
+_DOCKER_TXT = "espace Docker du NAS insuffisant ou non relevé"
+for _nom, _dk, _attendu in (("entrée /var/lib/docker absente (Docker en dossier)", {"cible": "/mnt/user/system/docker"}, "attendre"),
+                            ("relevé de 16 min", {"age": 960}, "attendre"),
+                            ("relevé de 15 min pile", {"age": 900}, "lancer"),
+                            ("10 Gio moins un octet", {"libre": 10 * G - 1}, "attendre"),
+                            ("10 Gio pile", {"libre": 10 * G}, "lancer"),
+                            ("valeur non numérique", {"libre": "beaucoup"}, "attendre"),
+                            ("valeur booléenne", {"libre": True}, "attendre"),
+                            ("valeur négative", {"libre": -1}, "attendre"),
+                            ("valeur réelle entière (50 Gio)", {"libre": float(50 * G)}, "lancer"),
+                            ("valeur réelle non entière", {"libre": 50 * G + 0.5}, "attendre"),
+                            ("valeur NaN", {"libre": float("nan")}, "attendre"),
+                            ("relevé absent", {"sched": None}, "attendre"),
+                            ("relevé sans date", {"sched": {"df": [{"source": "/dev/loop2", "size": 1, "used": 0, "avail": 50 * G,
+                                                                   "target": "/var/lib/docker"}]}}, "attendre"),
+                            ("df illisible", {"sched": {"df": "x", "t": 0.0}}, "attendre"),
+                            ("deux entrées /var/lib/docker", {"sched": {"df": [{"avail": 50 * G, "target": "/var/lib/docker"},
+                                                                               {"avail": 50 * G, "target": "/var/lib/docker"}], "t": 0.0}}, "attendre")):
+    soir(20, 5)
+    mandats("ombre", "autonome")
+    if "sched" in _dk and isinstance(_dk["sched"], dict) and "t" in _dk["sched"]:
+        _dk = {"sched": dict(_dk["sched"], t=H[0] - 60)}
+    tourne2([EM], **_dk)
+    _l = lmai()[-1]
+    if _attendu == "attendre":
+        check(f"espace Docker, {_nom} : « attendre » au journal, rien déposé", _l["verdict"] == "attendre" and _l["raison"] == _DOCKER_TXT
+              and AG.appels == [] and nuit() is None)
+    else:
+        check(f"espace Docker, {_nom} : déposé", _l["verdict"] == "lancer" and appels() == [EM["id"]])
+# contexte : les trois clés toujours posées ; docker_free entier exact
+mandats("ombre", "autonome")
+soir(20, 5)
+for _libre, _vu in ((float(50 * G), 50 * G), (50 * G + 0.5, None), (True, None), ("1", None), (-5, None), (float("inf"), None)):
+    monde_maj([EM], PROJ)
+    docker(libre=_libre)
+    _c = pilot._ctx_maj(EM, KM, pilot.item_steps(EM, ACTS), "autonome", H[0], 20, pilot.MAJ_MIN_LEAD_S, [], [], "2026-12-03", "maj_maison")
+    check(f"contexte maj_maison : docker_free={_libre!r} → {_vu!r}", "docker_free" in _c and _c["docker_free"] == _vu
+          and type(_c["docker_free"]) is (int if _vu is not None else type(None)) and "docker_age_s" in _c and isinstance(_c["worst_end_ok"], bool))
+docker(sched=None)
+_c = pilot._ctx_maj(EM, KM, pilot.item_steps(EM, ACTS), "autonome", H[0], 20, pilot.MAJ_MIN_LEAD_S, [], [], "2026-12-03", "maj_maison")
+check("contexte maj_maison : sans relevé, docker_free et docker_age_s présents et None", _c["docker_free"] is None and _c["docker_age_s"] is None
+      and _c["classe"] == "maj_maison" and pilot.decide(EM, _c)[0] == "attendre")
+docker()
+_c = pilot._ctx_maj(EI, KI, pilot.item_steps(EI, ACTS), "autonome", H[0], 20, pilot.MAJ_MIN_LEAD_S, [], [], "2026-12-03", "maj_images")
+check("contexte maj_images : inchangé (classe maj_images, pas de clés Docker)", _c["classe"] == "maj_images" and "docker_free" not in _c
+      and "worst_end_ok" not in _c)
+# durée au pire : un lot de 3 reconstructions à 05 h 30 finirait à 08 h 00 → attendre ; à 05 h 00, déposé
+_L3 = construire(mai("nas:m1", priority="basse"), mai("nas:m2", priority="basse"), mai("nas:m3", priority="basse"))["lot:nas:build:1"]
+for _hm, _attendu in (((5, 30), "attendre"), ((5, 0), "lancer")):
+    soir(20, 5)
+    mandats("ombre", "autonome")
+    tourne2([avec(_L3, creneau(2026, 12, 4, *_hm))], ("m1", "m2", "m3"))
+    _l = lmai()[-1]
+    check(f"durée au pire : lot de 3 à {_hm[0]:02d} h {_hm[1]:02d} → {_attendu}", _l["verdict"] == _attendu
+          and (_l["raison"] == "le créneau ne finirait pas avant 8 h au pire" if _attendu == "attendre" else len(AG.appels) == 1)
+          and _l["faits"]["worst_end_ok"] is (_attendu == "lancer"))
+construire(maj("nas:outil"), mai("nas:m1"))
+
+# _cle_entree : clé d'un créneau de l'agenda selon sa classe (préfixe « maison: » pour maj_maison)
+_eM = {"start": T210, "actions": list(EM["actions"]), "mandate": {"classe": "maj_maison"}}
+_eI = {"start": T310, "actions": list(EI["actions"]), "mandate": {"classe": "maj_images"}}
+check("_cle_entree : créneau maj_maison sans écriture d'intention → clé « maison: » de l'élément", pilot._cle_entree(_eM, None) == KM)
+check("_cle_entree : créneau maj_images → clé « maj: » inchangée", pilot._cle_entree(_eI, None) == KI
+      and pilot._cle_entree(dict(_eI, mandate={}), None) == KI)
+check("_cle_entree : écriture d'intention de l'autre classe ignorée", pilot._cle_entree(_eM, {"key": KI, "classe": "maj_images"}) == KM
+      and pilot._cle_entree(_eM, {"key": KM, "classe": "maj_maison"}) == KM)
+
+# réussites manuelles de maj_maison : seule une exécution avec une étape build compte
+with open(remedy.AUDIT_FILE, "w") as f:
+    f.write("\n".join([ligne(steps=[{"kind": "cd"}, {"kind": "up"}]), ligne(steps=[{"kind": "cd"}, {"kind": "up"}]),
+                       ligne(steps=[{"kind": "cd"}, {"kind": "pull"}, {"kind": "up"}])]) + "\n")
+check("manual_ok_count(maj_maison) : cd + up non compté", pilot.manual_ok_count("maj_maison") == 0)
+check("manual_ok_count(maj_images) : inchangé (cd + up et cd + pull + up comptés)", pilot.manual_ok_count("maj_images") == 3)
+with open(remedy.AUDIT_FILE, "a") as f:
+    f.write(ligne(steps=[{"kind": "cd"}, {"kind": "build"}, {"kind": "up"}]) + "\n")
+check("manual_ok_count(maj_maison) : cd + build + up compté", pilot.manual_ok_count("maj_maison") == 1)
+check("manual_ok_count(maj_images) : une reconstruction n'est pas une mise à jour d'images", pilot.manual_ok_count("maj_images") == 3)
+os.remove(remedy.AUDIT_FILE)
+H[0] = time.time()
+remedy.all_actions = _ALL_ACTIONS
+STATE.events.clear()
+pilot.take_messages()
 
 print(f"\n{N[0]} contrôles réussis")
