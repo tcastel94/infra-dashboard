@@ -863,8 +863,8 @@ for avec in (False, True):
           and not (pilot._P["items"].get("restart:nas:forgejo") or {}).get("tries"))
 recharger()
 check("acted incertain relu de pilot.json", pilot.class_state("redemarrage") and pilot._P["acted"][0]["uncertain"] is True)
-# récidive après un « à confirmer » (ici d'un ancien mandat, donc sans disjonction) : le message ne dit pas « redémarré »
-a_neuf("autonome")
+# récidive après un « à confirmer » (ici d'un ancien mandat, classe déjà en ombre donc sans disjonction) : le message ne dit pas « redémarré »
+a_neuf("ombre")
 AG.entries.append({"id": "c1", "item_id": "restart:nas:forgejo", "host": "nas", "origin": "pilote", "status": "à confirmer",
                    "mandate": {"id": "ancien", "classe": "redemarrage"}})
 monde([])
@@ -894,6 +894,71 @@ check("ancien mandat : pas de disjonction", s["mode"] == "autonome" and s["tripp
 check("ancien mandat : aucun message, aucun essai", pilot.take_messages() == [] and pilot._P["items"] == {})
 check("ancien mandat : seul le « fait » de moins de 24 h entre dans acted", [a["name"] for a in pilot._P["acted"]] == ["recent"])
 check("ancien mandat : tous marqués traités", {"v1", "v2", "v3", "v4"} <= set(pilot._P["seen"]))
+
+
+# durcissement du disjoncteur : un créneau possiblement lancé de moins de 24 h fait disjoncter une classe hors ombre, quel que soit son mandat
+def lance(eid, nom="forgejo", mandat="absent", status="échec", age=3600, launched=True):
+    e = {"id": eid, "item_id": f"restart:nas:{nom}", "host": "nas", "origin": "pilote", "status": status}
+    if mandat != "absent":
+        e["mandate"] = mandat
+    if launched is not None:
+        e["result"] = {"launched": launched, "finished": H[0] - age}
+    return e
+
+
+AUTRE = {"id": "autre", "classe": "redemarrage"}
+for libelle, mandat in (("mandat d'un autre identifiant (re-signé en cours de route)", AUTRE), ("mandat absent", "absent"), ("mandat sans identifiant", {"classe": "redemarrage"}),
+                        ("mandat None", None)):
+    a_neuf("préavis")
+    AG.entries.append(lance("d1", mandat=mandat))
+    monde([])
+    pilot.run()
+    s = pilot.class_state("redemarrage")
+    msgs = pilot.take_messages()
+    check(f"durcissement, {libelle} : échec lancé < 24 h fait disjoncter", s["mode"] == "ombre" and s["mandate"] is None and s["tripped_at"] == H[0])
+    check(f"durcissement, {libelle} : un message, dans acted", len(msgs) == 1 and [a["name"] for a in pilot._P["acted"]] == ["forgejo"])
+a_neuf("préavis")
+AG.entries.append(lance("d2", mandat=AUTRE, status="à confirmer", launched=None))
+monde([])
+pilot.run()
+check("durcissement : « à confirmer » d'un autre mandat fait aussi disjoncter", pilot.class_state("redemarrage")["tripped_at"] == H[0])
+
+a_neuf("ombre")
+AG.entries.append(lance("d3", mandat=AUTRE))
+AG.entries.append(lance("d4", nom="autre", mandat="absent"))
+monde([])
+pilot.run()
+s = pilot.class_state("redemarrage")
+check("durcissement : classe déjà en ombre, pas de disjonction", s["tripped_at"] is None and s["mode"] == "ombre")
+check("durcissement : classe déjà en ombre, aucun message ni événement crit", pilot.take_messages() == [] and not any(e["level"] == "crit" for e in STATE.recent_events(3000)))
+check("durcissement : classe en ombre, la mémoire du redémarrage reste dans acted", sorted(a["name"] for a in pilot._P["acted"]) == ["autre", "forgejo"])
+
+a_neuf("préavis")
+AG.entries.append(lance("d5", mandat=AUTRE, age=2 * J))
+AG.entries.append(lance("d6", nom="b", mandat="absent", age=25 * 3600))
+monde([])
+pilot.run()
+s = pilot.class_state("redemarrage")
+check("durcissement : créneaux de plus de 24 h, pas de disjonction", s["mode"] == "préavis" and s["tripped_at"] is None and pilot.take_messages() == [])
+check("durcissement : créneaux de plus de 24 h, ni acted ni essai", pilot._P["acted"] == [] and pilot._P["items"] == {})
+
+for status, launched in (("reporté", None), ("périmé", None), ("échec", False), ("échec", None), ("fait", True)):
+    a_neuf("préavis")
+    AG.entries.append(lance("d7", mandat=AUTRE, status=status, launched=launched))
+    monde([])
+    pilot.run()
+    check(f"durcissement : {status} (lancé={launched}) d'un autre mandat, pas de disjonction",
+          pilot.class_state("redemarrage")["tripped_at"] is None and pilot.take_messages() == [])
+
+a_neuf("autonome")
+AG.entries.append(lance("d8", nom="x", mandat=AUTRE))
+AG.entries.append(lance("d9", nom="y", mandat="absent"))
+monde([])
+pilot.run()
+msgs = pilot.take_messages()
+check("durcissement : deux échecs lancés dans le même passage, une seule disjonction et un seul message", len(msgs) == 1
+      and pilot.class_state("redemarrage")["tripped_at"] == H[0] and len([e for e in evenements("disjoncté")]) == 1)
+check("durcissement : les deux dans acted", sorted(a["name"] for a in pilot._P["acted"]) == ["x", "y"])
 
 # notice_sent : l'heure de l'appelant est ignorée
 a_neuf("préavis")

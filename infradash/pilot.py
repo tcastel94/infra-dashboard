@@ -652,7 +652,8 @@ def _finished(entries, now):
       disjonction, aucun essai compté ;
     - `reporté`, `périmé`, `échec` sans lancement → un essai de plus (report 1 h, abandon au 3e) ; `annulé`, `simulé` : rien.
     Un créneau déposé sous un autre mandat que le mandat courant (pilot.json perdu, mandat re-signé ou révoqué entre-temps) est
-    marqué traité sans effet, sauf qu'un `fait` ou un `à confirmer`/lancé de moins de 24 h entre encore dans `acted`."""
+    marqué traité sans effet, sauf qu'un `fait` ou un `à confirmer`/lancé de moins de 24 h entre encore dans `acted`, et que
+    `à confirmer` ou `échec` lancé de moins de 24 h fait disjoncter la classe si elle n'est pas déjà en ombre (mandat absent compris)."""
     for e in entries:
         eid = None
         try:
@@ -678,9 +679,14 @@ def _finished(entries, now):
             fin = _num((res or {}).get("finished"))
             fin = fin if fin is not None else _num(e.get("start"))
             t = fin if fin is not None and fin <= now else now
-            if not courant:   # créneau d'un ancien mandat : sans effet, sauf la mémoire d'un redémarrage récent
+            if not courant:   # créneau d'un autre mandat (ou sans mandat lisible) : sans effet, sauf la mémoire d'un redémarrage récent
                 if possible and now - t < DAY:
                     _add_acted(eid, host, name, t, status != "fait")
+                    # Durcissement : une commande a pu partir il y a moins de 24 h sous un mandat qu'on ne sait pas rattacher au mandat
+                    # courant (mandat absent, sans identifiant, ou re-signé pendant l'exécution) : tant que la classe n'est pas en ombre,
+                    # elle disjoncte. Déjà en ombre : rien à couper, pas de second message.
+                    if status != "fait" and class_state(classe).get("mode") != "ombre":
+                        _trip(classe, host, name, status, now)
                 continue
             if possible:
                 _add_acted(eid, host, name, t, status != "fait")
