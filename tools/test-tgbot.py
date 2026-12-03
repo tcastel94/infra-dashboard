@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TMP = tempfile.mkdtemp(prefix="infradash-test-tgbot-")
@@ -102,7 +103,7 @@ AO = tgbot.app_only(ITEMS)
 check("rappel « dans l'app » : base de données et action manuelle", "PostgreSQL 16" in AO and "homelab" in AO and "(manuelle)" in AO and "Immich" not in AO)
 check("rappel « dans l'app » : rien à dire s'il n'y en a pas", tgbot.app_only([ITEMS[0]]) is None)
 check("bouton : forme valide", tgbot.parse_callback("v:abcd1234:2") == ("v", "abcd1234", 2))
-check("bouton : texte fabriqué refusé", all(tgbot.parse_callback(x) is None for x in ("v:abcd1234:2; rm -rf /", "x:abcd1234:0", "v:ABCD1234:0", "v:abcd:0", "v:abcd1234:12", "", None)))
+check("bouton : texte fabriqué refusé", all(tgbot.parse_callback(x) is None for x in ("v:abcd1234:2; rm -rf /", "y:abcd1234:0", "v:ABCD1234:0", "v:abcd:0", "v:abcd1234:12", "", None)))
 check("à proposer : seulement le validable à distance", [i["id"] for i in tgbot.to_propose(ITEMS, set(), {}, NOW)] == ["a1"])
 check("à proposer : pas une action déjà planifiée ou refusée", tgbot.to_propose(ITEMS, {"a1"}, {}, NOW) == [])
 check("à proposer : pas avant 3 jours", tgbot.to_propose(ITEMS, set(), {"a1": NOW - 86400}, NOW) == [] and len(tgbot.to_propose(ITEMS, set(), {"a1": NOW - 4 * 86400}, NOW)) == 1)
@@ -216,6 +217,139 @@ tgbot.notify()
 check("créneau terminé → un compte rendu, une seule fois", [c[0] for c in CALLS] == ["sendMessage"] and "✅" in CALLS[0][1]["text"])
 tgbot.notify()
 check("… et pas de répétition au passage suivant", len(CALLS) == 1)
+
+# ----------------------------------------------------------------------------------------------------------- pilote
+class FauxPilote:
+    """Témoin du pilote : note les appels, rend ce qu'on lui a préparé. Rien n'est lu ni écrit."""
+
+    def __init__(self):
+        self.notices, self.msgs, self.appels, self.stop_ok, self.oppose_ok = [], [], [], True, True
+        self.etat = {"stopped": False, "staging": False, "classes": []}
+
+    def pending_notices(self):
+        return list(self.notices)
+
+    def notice_sent(self, item_id, now):
+        self.appels.append(("notice_sent", item_id))
+        self.notices = [n for n in self.notices if n["item_id"] != item_id]
+
+    def oppose(self, tok):
+        self.appels.append(("oppose", tok))
+        return {"ok": True, "title": "x"} if self.oppose_ok else {"ok": False, "error": "Préavis introuvable : déjà déposé, retiré ou expiré."}
+
+    def take_messages(self):
+        out, self.msgs = self.msgs, []
+        return out
+
+    def stop(self, origin):
+        self.appels.append(("stop", origin))
+        return {"ok": True, "cancelled": 1} if self.stop_ok else {"ok": False, "error": "/home/jeff/secret/stop impossible", "cancelled": 1}
+
+    def public(self):
+        return self.etat
+
+
+PI = FauxPilote()
+tgbot.pilot = PI
+tgbot._api = fake_api
+PREV = {"item_id": "restart:nas:immich", "tok": "0a1b2c3d", "title": "Redémarrer <immich> sur 192.168.2.3", "host": "nas", "at": NOW + 900}
+HHMM = datetime.fromtimestamp(PREV["at"], tgbot.TZ).strftime("%H:%M")
+tgbot._S["seen"] = {e["id"]: e["status"] for e in entries()}
+tgbot.PROPOSE_AT, tgbot.URGENT_HOURS = "99:99", (0, 0)
+
+check("bouton : la lettre x est admise, rien d'autre de nouveau", tgbot.parse_callback("x:0a1b2c3d:0") == ("x", "0a1b2c3d", 0) and tgbot.parse_callback("y:0a1b2c3d:0") is None)
+PI.notices = [PREV]
+CALLS.clear()
+tgbot.notify()
+env = [p for m, p in CALLS if m == "sendMessage"]
+check("préavis : envoyé une fois, avec le bouton « S'opposer »", len(env) == 1 and env[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "x:0a1b2c3d:0"
+      and "S'opposer" in env[0]["reply_markup"]["inline_keyboard"][0][0]["text"])
+check("préavis : notice_sent appelé après l'envoi réussi", PI.appels == [("notice_sent", "restart:nas:immich")])
+check("préavis : texte fixé avec l'heure du dépôt", env[0]["text"].startswith("🤖 <b>") and f"Le pilote lancera cette action à {HHMM}, sauf opposition." in env[0]["text"])
+check("préavis : ni adresse IP, ni commande, ni balise du titre", "192.168" not in env[0]["text"] and "docker" not in env[0]["text"] and "<immich>" not in env[0]["text"]
+      and "&lt;immich&gt;" in env[0]["text"])
+CALLS.clear()
+tgbot.notify()
+check("préavis : pas renvoyé au passage suivant", CALLS == [] and PI.notices == [])
+
+
+def api_en_panne(method, params=None, timeout=15):
+    raise RuntimeError("Telegram sendMessage : HTTP 500")
+
+
+PI.notices, PI.appels = [PREV], []
+tgbot._api = api_en_panne
+try:
+    tgbot.notify()
+except RuntimeError:
+    pass
+check("préavis : envoi refusé → notice_sent jamais appelé (renvoyé au passage suivant)", PI.appels == [] and PI.notices == [PREV])
+tgbot._api = fake_api
+
+PI.msgs = ["Disjoncteur : 3 échecs sur 192.168.2.3 (clé token=abcdef12345), pilote suspendu <vite>"]
+CALLS.clear()
+tgbot.notify()
+env = [p for m, p in CALLS if m == "sendMessage" and "Disjoncteur" in p["text"]]
+check("alerte du pilote : relayée, sans adresse IP ni secret, HTML échappé", len(env) == 1 and "192.168" not in env[0]["text"] and "abcdef12345" not in env[0]["text"]
+      and "<vite>" not in env[0]["text"])
+CALLS.clear()
+tgbot.notify()
+check("alerte du pilote : une seule fois (file vidée)", [m for m, p in CALLS] == [])
+PI.msgs = ["perdu"]
+tgbot._api = api_en_panne
+try:
+    tgbot.notify()
+except RuntimeError:
+    pass
+tgbot._api = fake_api
+check("alerte du pilote : envoi refusé → texte perdu, jamais remis en file", PI.msgs == [] and PI.take_messages() == [])
+
+PI.appels = []
+check("bouton x d'un inconnu : ignoré, pilote non appelé", press("x:0a1b2c3d:0", user=666) == ["answerCallbackQuery"] and PI.appels == [])
+check("bouton x d'une autre discussion : ignoré, pilote non appelé", press("x:0a1b2c3d:0", chat=-1001) == ["answerCallbackQuery"] and PI.appels == [])
+seq = press("x:0a1b2c3d:0")
+check("bouton x valide : opposition enregistrée", PI.appels == [("oppose", "0a1b2c3d")] and seq == ["answerCallbackQuery", "editMessageText"]
+      and last("editMessageText")["text"] == "🚫 Opposition enregistrée : rien ne sera lancé pour cette action pendant 24 h.")
+PI.appels, PI.oppose_ok = [], False
+seq = press("x:0a1b2c3d:0")
+check("bouton x trop tard : refus expliqué, message inchangé", seq == ["answerCallbackQuery"] and last("answerCallbackQuery")["show_alert"] and "introuvable" in last("answerCallbackQuery")["text"])
+PI.oppose_ok = True
+
+PI.appels = []
+check("/stop d'un inconnu : rien", say("/stop", user=666) == [] and PI.appels == [])
+seq = say("/stop")
+check("/stop : pilote arrêté, sans phrase secrète, relance renvoyée à l'app", PI.appels == [("stop", "telegram")] and seq == ["sendMessage"]
+      and last("sendMessage")["text"] == "⛔ Pilote arrêté. Pour le relancer : dans l'app, avec la phrase secrète.")
+PI.stop_ok = False
+say("/stop")
+check("/stop impossible à écrire : dit la vérité, sans chemin", "n'a pas pu" in last("sendMessage")["text"] and "/home" not in last("sendMessage")["text"] and "app" in last("sendMessage")["text"])
+PI.stop_ok = True
+check("aucune commande ne signe ni ne relance", all("signer" not in tgbot.HELP and "/reprendre" not in tgbot.HELP for _ in [0]) and "/stop" in tgbot.HELP and "/pilote" in tgbot.HELP)
+PI.appels = []
+say("/reprendre")
+say("/mandat")
+check("commandes de signature ou de reprise : inexistantes", PI.appels == [] and "InfraDash" in last("sendMessage")["text"])
+
+check("/pilote d'un inconnu : rien", say("/pilote", user=666) == [])
+PI.etat = {"stopped": False, "staging": False, "classes": [
+    {"id": "redemarrage", "label": "Redémarrage de conteneur", "mode": "préavis", "effective": "préavis", "mandate_expires": NOW + 40 * 86400, "tripped_at": None},
+    {"id": "maj", "label": "Mises à jour <apt>", "mode": "autonome", "effective": "ombre", "mandate_expires": None, "tripped_at": NOW - 3600}]}
+say("/pilote")
+T = last("sendMessage")["text"]
+check("/pilote : une ligne par classe, mode effectif, échéance, disjoncteur", T.count("•") == 2 and "Redémarrage de conteneur" in T and "préavis" in T
+      and "jusqu'au" in T and "disjoncté" in T and "&lt;apt&gt;" in T and "arrêté" not in T)
+PI.etat["stopped"] = True
+say("/pilote")
+check("/pilote : « ⛔ arrêté » en tête, relance renvoyée à l'app", last("sendMessage")["text"].startswith("⛔ arrêté") and "dans l'app" in last("sendMessage")["text"])
+
+PIL = {"id": "p1", "title": "Redémarrer immich", "status": "reporté", "start": NOW, "auto": True, "origin": "pilote", "detail": "x"}
+check("créneau du pilote reporté : aucun message", tgbot.changes([PIL], {}) == [])
+check("créneau du pilote périmé : aucun message", tgbot.changes([dict(PIL, status="périmé")], {}) == [])
+check("créneau du pilote en échec sans lancement : aucun message", tgbot.changes([dict(PIL, status="échec", result={"launched": False})], {}) == []
+      and tgbot.changes([dict(PIL, status="échec")], {}) == [])
+check("créneau du pilote en échec après lancement : message", len(tgbot.changes([dict(PIL, status="échec", result={"launched": True})], {})) == 1)
+check("créneau du pilote fait : message avec « (pilote) »", len(tgbot.changes([dict(PIL, status="fait")], {})) == 1 and "<i>(pilote)</i>" in tgbot.entry_text(dict(PIL, status="fait")).split("\n")[0])
+check("créneau manuel reporté : message comme avant", len(tgbot.changes([dict(PIL, origin="maintenant")], {})) == 1 and "(pilote)" not in tgbot.entry_text(dict(PIL, origin="maintenant")))
 
 # ------------------------------------------------------------------------------------------------- écoute, jeton
 tgbot._S["offset"] = 0

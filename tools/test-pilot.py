@@ -587,6 +587,8 @@ monde([item()])
 pilot.run()
 tok = pilot.pending_notices()[0]["tok"]
 pilot.notice_sent("restart:nas:forgejo", H[0])
+check("public : le jeton d'un préavis n'est jamais exposé (il ne sert qu'au bouton Telegram)",
+      len(pilot.public()["notices"]) == 1 and "tok" not in pilot.public()["notices"][0] and tok not in json.dumps(pilot.public()))
 check("opposition : jeton inconnu refusé", pilot.oppose("00000000")["ok"] is False)
 check("opposition : jeton non ASCII ou mal formé refusé sans exception", pilot.oppose("é" * 8)["ok"] is False and pilot.oppose(None)["ok"] is False)
 r = pilot.oppose(tok)

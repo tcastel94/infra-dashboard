@@ -1133,6 +1133,6 @@ def public():
                         "manual_ok": mok, "budget": budget})
     with _mx:
         enquetes = [dict(e) for e in reversed(_P["enquetes"])]   # la plus récente d'abord
-        notices = [{"item_id": k, "tok": n["tok"], "title": n["title"], "host": n["host"], "sent": n["sent_t"] is not None,
+        notices = [{"item_id": k, "title": n["title"], "host": n["host"], "sent": n["sent_t"] is not None,
                     "at": (n["sent_t"] + PREAVIS_S) if n["sent_t"] is not None else None} for k, n in _P["notices"].items()]
     return {"stopped": stopped(), "staging": _staging(), "classes": classes, "decisions": decisions(), "enquetes": enquetes, "notices": notices}
