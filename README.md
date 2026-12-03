@@ -825,6 +825,8 @@ au journal (« aurait lancé »), sans toucher à aucune machine.
 
 Ajouter une classe à `pilot.CLASSES` demande l'accord explicite de l'utilisateur (règle de `CLAUDE.md`).
 
+La seconde classe, `maj_images` (mises à jour d'images du NAS), est décrite dans la section « Pilote — projet 2 » plus bas ; le socle (mandat, modes, disjoncteur, arrêt d'urgence) est celui de cette section.
+
 ### Modes
 
 | Mode | Ce que fait le pilote | Dépôt d'un créneau |
@@ -1085,3 +1087,303 @@ Si le pilote ne convient pas : le **plus rapide** est de le suspendre (`touch ~/
 en ombre (« Repasser en ombre », sans phrase secrète). Pour retirer le code : `cd ~/infra-dashboard && git revert -m 1 <commit de fusion de la branche pilote>` (repérer le commit avec
 `git log --merges --oneline | head -3`), puis relancer le serveur. Un créneau déjà déposé par le pilote deviendrait « périmé » à son heure (le mandat n'est plus reconnu), sans
 rien exécuter. `data/pilot.json` et `data/pilot.jsonl` peuvent être supprimés sans effet sur le reste.
+
+## Pilote — projet 2 : mises à jour d'images hors base de données (2026-12-03)
+
+Deuxième classe du pilote, `maj_images`, ajoutée sur demande de l'utilisateur le 2026-12-03 : **appliquer seul, la nuit, une mise à
+jour d'image de conteneur du NAS qui corrige une faille, pour un projet sans base de données**, dans le cadre d'un mandat signé avec la
+phrase secrète. Le socle est celui du projet 1 (mandat signé par classe, modes ombre / préavis / autonome, disjoncteur, arrêt
+d'urgence, dépôt par `agenda.approve(via="pilote")` seulement) : les deux classes ont chacune leur mandat, leur mode, leur disjoncteur
+et leurs compteurs, donc une mise à jour ratée ne coupe pas les redémarrages, et inversement. Le pilote ne crée aucune commande :
+il choisit un élément déjà proposé par `maint.py` (une mise à jour seule ou un lot), l'agenda l'exécute par `remedy.py`, grammaire
+inchangée, et le vérifie.
+
+**Rien ne change tant qu'aucun mandat n'est signé** : la classe démarre en `ombre` (le pilote note ce qu'il aurait fait, sans toucher
+au NAS). L'ancienneté d'ombre de `maj_images` démarre au **premier chargement du nouveau code** : la signature de `redemarrage`
+n'avance pas cette horloge.
+
+### Ce qui entre dans la classe
+
+Un élément du plan de maintenance n'est pris que si **les neuf conditions** sont vraies ; dans le doute, il reste hors classe, donc à
+valider à la main comme avant.
+
+1. **Machine** : le NAS seulement.
+2. **Genre** : une mise à jour seule (`nas-compose`) ou un lot « applications » (`lot:nas:app:…`). Jamais un lot `db` ni `build`.
+3. **Exécutable et validable à distance** : `auto` vrai et `remote_ok` vrai (comme `redemarrage`).
+4. **Aucune trace de base de données** : le motif de `maint._DB_RX` (liste donnée plus haut, projet 1) ne doit rien trouver dans
+   l'identifiant, le titre, les titres des membres du lot, l'image, ni dans aucune commande de l'élément. Le pilote refait ce
+   contrôle lui-même, car `remote_ok` ne suffit pas ici : une mise à jour de priorité haute est `remote_ok` même pour une base.
+5. **Commandes de téléchargement seulement** : chaque commande, lue par la grammaire de `remedy.py` en lecture seule (rien n'est
+   exécuté), ne doit donner que des étapes `cd`, `pull` ou `up`. Un `sed` (changement d'étiquette de version dans le fichier compose,
+   souvent un saut de version majeure), un `build`, un `tar`, un `rm`, ou une commande que la grammaire refuse : hors classe.
+6. **Services nommés** : chaque `pull` et `up` désigne ses services. Une commande qui recrée **tout** un projet compose
+   (`docker compose up -d` sans nom de service) est hors classe : elle recréerait aussi la base du projet sans que rien ne le
+   montre dans le titre.
+7. **Projet sans base de données**, contrôlé deux fois :
+   - *à la décision*, sans contacter la machine : dans le dernier relevé des conteneurs du NAS, aucun conteneur du même projet
+     compose n'a un nom, une image ou un service reconnu par `maint._DB_RX`. Un service introuvable ou ambigu dans le relevé : hors classe ;
+   - *à l'exécution*, filet réel : pour un créneau de cette classe, l'agenda ne lance une commande que si la préparation de `remedy.py`
+     (qui lit le fichier compose sur la machine) annonce un **retour arrière automatique possible**. Sinon rien n'est lancé pour ce
+     créneau, qui finit « reporté ». Pas de filet, pas de pilote.
+8. **Pas de projet retiré** (NEXUS, n8n : mêmes motifs que le reste du dashboard).
+9. **Au plus 5 commandes** à lancer en tout (limite des lots, `pilot.MAJ_MAX_CMDS`).
+
+**Exclus, et pourquoi.** Les applications livrées avec leur propre base (Immich, Nextcloud, Paperless et leurs semblables) ne sont
+**jamais** mises à jour par le pilote, même pour leur seul conteneur applicatif : la condition 6 ou 7 les écarte (leur `up` recrée
+le projet entier, ou le projet contient une base). Elles restent à valider à la main. Idem pour les images maison reconstruites
+(`nas-custom`, `build`), les bases de données, `apt`, Unraid, le noyau, clawhost et le homelab : le pilote ne fait ici aucune autre mise à jour que celles-là.
+Ce qu'il mémorise (choix de la soirée, préavis, opposition, retenue, nuits sans lancement) est rattaché à l'**ensemble trié des
+identifiants d'actions** de l'élément, pas au numéro du lot : `lot:nas:app:1` change de contenu à chaque recalcul du plan.
+
+### Une soirée type
+
+Le pilote ne s'occupe des mises à jour que **de 20 h à 23 h** (heure locale du dashboard), pour **la nuit qui vient**.
+
+1. **À partir de 20 h**, la boucle (60 s) examine les éléments de la classe dans l'ordre du plan (priorité haute d'abord). Le premier
+   dont le verdict est « lancer » est **retenu pour la nuit** ; les autres attendent (« un autre élément déjà retenu »). Le choix est
+   écrit sur disque : pas de changement d'avis à chaque passage. **Un seul dépôt par nuit** pour la classe.
+2. Le créneau visé est le **premier créneau proposé** par le plan pour cet élément : il doit commencer dans la plage de nuit de
+   `maint.py` (de 0 h à 6 h), après maintenant et avant 8 h le lendemain, et ne pas être de confiance « faible ». Un élément sans
+   créneau utilisable attend.
+3. Selon le mode : **ombre** : le journal note « aurait lancé » avec les faits (voir plus bas), rien d'autre. **Préavis** : message
+   Telegram du soir, puis dépôt **3 h après l'envoi réel** s'il n'y a pas eu d'opposition. **Autonome** : dépôt dès la décision.
+4. **Le dépôt porte l'heure annoncée**, pas « le premier créneau du moment » : le plan est recalculé toutes les 2 min et peut changer
+   entre 20 h et 23 h. Juste avant de déposer, le pilote relit l'élément ; si l'heure annoncée n'est plus proposée, il ne dépose rien et
+   la décision repart de zéro. L'agenda refuse lui-même un dépôt du pilote dont l'heure n'est pas un créneau proposé, et refuse tout
+   dépôt de cette classe qui ne soit pas à une heure proposée (jamais « tout de suite »).
+5. **Au moins 30 min avant le début du créneau** : sinon le dépôt est abandonné pour la nuit (reprise le lendemain soir). En préavis,
+   aucun préavis n'est créé si l'heure annoncée est à moins de 3 h 30 ; un préavis pas encore parti qui ne peut plus aboutir est retiré.
+6. L'intention (l'élément et ses actions) est **écrite dans `data/pilot.json` avant l'appel à l'agenda** : si le serveur s'arrête entre
+   les deux, le lien avec le créneau n'est pas perdu. Si cette écriture échoue, rien n'est déposé.
+7. **Vers 3 h du matin**, l'agenda refait ses propres contrôles (sauvegarde, parité, visionnage, GPU, une seule exécution à la fois, mandat,
+   arrêt d'urgence, commandes inchangées), exécute chaque commande par `remedy.py`, s'arrête à la première qui échoue, relit les
+   conteneurs en plusieurs passes et remet l'ancienne image si ça ne tourne pas correctement après coup.
+8. Le pilote lit le résultat : `fait` (compté), échec ou « à confirmer » (disjoncteur et retenue), ou pas de lancement (nuit sans lancement).
+   Le **rapport du matin** reprend le résultat réel lu dans l'agenda, jamais la seule décision.
+
+Pendant la soirée, le créneau déposé est visible dans l'agenda : tu peux l'annuler dans l'app, et l'arrêt d'urgence l'annule.
+
+### Conditions de décision
+
+Pour chaque élément, `decide` applique ces refus dans l'ordre ; le premier qui échoue donne le verdict (`écarter` : à traiter à la main ;
+`attendre` : on reverra). C'est une fonction pure, testée sur des exemples écrits à la main. Seuils lus dans `pilot.py` :
+
+1. Arrêt d'urgence, disjoncteur **de la classe**, action non automatique, forme hors classe, projet retiré, créneau déjà planifié ou en
+   cours pour cet élément : écarter. Opposition en cours, relevé de la machine de plus de **90 s** : attendre.
+2. Projet avec base de données, ou projet introuvable dans le relevé : écarter.
+3. Hors de 20 h – 23 h : attendre.
+4. Élément **retenu** après un échec (voir « Suites d'un échec ») : écarter, « mise à jour déjà tentée et défaite : à traiter à la main ».
+5. **3 nuits sans lancement** : écarter.
+6. Pas de créneau utilisable cette nuit : attendre.
+7. Un dépôt de la classe a déjà eu lieu cette nuit, ou un autre élément est retenu : attendre.
+8. Une intervention (du pilote ou de toi) est déjà planifiée ou en cours sur le NAS cette nuit : attendre. On n'empile pas deux interventions la même nuit.
+9. **Sauvegarde Appdata** absente ou de plus de **26 h** : attendre. La date est celle du dernier fichier de sauvegarde présent : elle prouve
+   qu'une sauvegarde a été écrite, pas qu'elle est restaurable. L'agenda refait le contrôle à l'heure du créneau ; si la sauvegarde de la
+   nuit n'a pas tourné, le créneau est reporté, et c'est le bon résultat.
+10. Parité du NAS en cours, en pause ou illisible : attendre.
+11. Panne de masse en cours sur le NAS (même règle que `redemarrage`) : attendre.
+12. Un conteneur concerné par l'élément n'est pas relevé « en marche et pas `unhealthy` » : attendre. On ne met pas à jour quelque chose de
+    déjà cassé, la vérification d'après ne voudrait plus rien dire. L'état de santé doit dater de moins de **150 s**. Un service introuvable
+    dans le relevé : attendre.
+13. Sinon : lancer.
+
+Comme au projet 1, la fonction ne lève jamais et un contexte absent ou mal formé donne « écarter », jamais « lancer ». Les contrôles de
+l'agenda à l'heure du créneau restent ce qu'ils sont : le pilote ne les remplace pas, il évite seulement de déposer ce qui serait reporté.
+
+### Les deux classes côte à côte
+
+| | `redemarrage` | `maj_images` |
+|---|---|---|
+| Action | `docker restart` d'un conteneur `unhealthy` | `pull` / `up` de services nommés (lot de 5 commandes au plus) |
+| Machines | NAS, homelab | NAS seulement |
+| Quand le pilote décide | en continu (boucle de 60 s) | **le soir, de 20 h à 23 h**, pour la nuit qui vient |
+| Préavis | 15 min | **3 h**, dépôt au plus tôt 3 h après l'envoi réel |
+| Opposition | l'élément est ignoré **24 h** | l'élément est ignoré **7 jours** |
+| Cadence | 2 lancements par 24 h et par machine | **1 dépôt par nuit** pour la classe |
+| Retour arrière | aucun (disjoncteur) | **oui** (mécanisme de l'agenda), et pas de lancement sans lui |
+| Après un échec | disjonction de la classe | disjonction de la classe **et retenue 30 jours** des actions |
+| Mandat | 90 jours | 90 jours, **indépendant** |
+
+Le budget des redémarrages ne compte pas les mises à jour, et inversement. Les « pas d'accord » posés sur une décision d'ombre bloquent la
+première signature **de la classe de cette décision** seulement.
+
+### Mandat et signature
+
+Mêmes règles que `redemarrage`, comptées **par classe** : 14 jours d'ombre, **2 exécutions manuelles réussies** sur 90 jours (ici : des
+mises à jour par téléchargement validées par toi, dans l'app ou par Telegram, dont toutes les étapes sont `cd`, `pull` ou `up`, d'après
+`data/remedy-audit.jsonl`), aucun « pas d'accord » de moins de 14 jours de cette classe ; puis 7 jours de préavis sans disjonction avant
+l'autonome ; mandat de 90 jours ; réarmement après disjonction pas avant 24 h et en préavis ; renouvellement refusé s'il y a eu une
+disjonction depuis 30 jours. Un préavis sans bot Telegram actif retombe en ombre. Le mandat ne se signe que dans l'app, avec la phrase
+secrète ; la carte rappelle à cet endroit la limite ci-dessous.
+
+### Limite connue : le retour arrière remet l'image, pas les données
+
+C'est le risque que tu acceptes en signant le mandat de cette classe.
+
+Le retour arrière remet **l'image** (et le fichier compose d'avant), **pas les données**. Une application qui migre sa base interne au
+démarrage (les SQLite de Sonarr, Radarr, Jellyfin…) ne revient pas forcément en arrière avec l'ancienne image, et le motif des bases
+de données ne voit pas ces bases embarquées : le pilote peut donc mettre à jour une telle application, et un retour arrière « réussi »
+peut laisser une application qui ne redémarre pas correctement avec ses données migrées. **Le seul recours est la sauvegarde Appdata de
+la nuit**, exigée de moins de 26 h avant tout dépôt ; elle prouve qu'une sauvegarde a été écrite, pas qu'elle est restaurable ; **la
+restauration reste manuelle**. La carte « Pilote » le rappelle sous la ligne de la classe.
+
+### Suites d'une mise à jour
+
+- **`fait`** : compté ; le compteur de nuits sans lancement de l'élément repart à zéro ; l'élément disparaît du plan au prochain
+  recalcul des failles.
+- **Échec après lancement, ou « à confirmer »** (une commande a pu partir) : la classe `maj_images` **disjoncte** (retour en ombre, mandat
+  effacé, créneaux déposés encore planifiés de la classe annulés, alerte critique et message Telegram), sans toucher à `redemarrage`.
+  Les actions de l'élément sont **retenues 30 jours** : le pilote ne les reprend pas, même après réarmement du mandat, même si elles
+  reviennent dans un autre lot (un lot qui contient une action retenue est hors jeu en entier). Les retenues survivent à un redémarrage
+  du serveur, et sont oubliées après 30 jours.
+- **Ce que dit le message** : « l'ancienne version a été remise et relue en marche » n'est écrit que si le retour arrière est **fait et
+  relu** par l'agenda **et** qu'aucune commande précédente du lot n'était passée. Si le retour arrière est fait mais qu'une commande
+  précédente du lot était déjà passée, le message dit « retour arrière fait pour la commande en échec seulement, le reste est à vérifier
+  dans l'app » : les commandes déjà passées restent sur la nouvelle version, non relues. Dans tous les autres cas : « état à vérifier
+  dans l'app ». Jamais « corrigé ». Aucun message ne cite d'image, de version, de faille, d'adresse ni de commande.
+- **Lot exécuté en partie** : l'étiquette « *fait*/*total* lancée(s) » (par exemple « 2/4 lancée(s) ») s'affiche dans les actions du pilote,
+  quand au moins une commande est partie. Le « mise à jour défaite » de la carte suit la même règle que le message ; sinon c'est
+  « retour arrière partiel » ou « échec après lancement · à confirmer ».
+- **Retenue** : le bloc « **Retenues** » de la carte liste les actions retenues et leur échéance, avec un bouton « Lever ». La levée passe
+  par `POST /api/pilot/release` (en-tête `X-InfraDash: 1`, corps `{"action": "<identifiant d'action>"}`), **sans phrase secrète** : elle
+  ne lance rien, ne réarme pas une classe disjonctée (il faut encore un mandat valide, signé dans l'app) et rend simplement l'élément
+  de nouveau candidat. Refusée tant que `pilot.json` n'est pas lisible ; si l'écriture échoue, la retenue reste.
+- **Nuits sans lancement** : un créneau `reporté`, `périmé` ou en `échec` **sans qu'aucune commande n'ait été lancée** ajoute une nuit
+  au compteur de l'élément ; un créneau `annulé` ne compte pas. Un `fait` remet le compteur à zéro ; sans `fait`, une nuit comptée est
+  oubliée 30 jours après la dernière. À la **3e nuit**, une alerte unique (événement et Telegram, texte fixe) dit que la mise à jour
+  n'a pas pu être lancée et que le pilote la laisse : à traiter à la main. Par ailleurs, 3 essais en 24 h sans lancement (dépôt refusé
+  par l'agenda, créneau reporté ou périmé) font abandonner l'élément 24 h, avec une alerte unique.
+- **Cohabitation** : pendant les 30 min qui suivent la fin d'un créneau `maj_images` sur le NAS, `redemarrage` attend pour les
+  conteneurs de cet élément (si ces conteneurs ne se retrouvent pas, pour tous ceux du NAS) : le retour arrière de l'agenda prime sur un
+  redémarrage.
+
+### Telegram : préavis du soir
+
+Le préavis part **à partir de 20 h** et **jamais hors de la plage 20 h – 23 h** : un préavis dont l'envoi réel tombe après 23 h est
+refusé (retiré, soirée libérée, rien n'est déposé cette nuit, un événement et un message le disent). Le texte, avec le bouton
+« S'opposer » :
+
+> Mise à jour prévue cette nuit à 03:10. Sans opposition avant 23:05, elle sera planifiée.
+
+La première ligne est le titre de l'élément. Il passe par le nettoyage existant, puis **il est coupé avant toute version** (première
+parenthèse, flèche, ou mot qui commence par un chiffre, un « v » suivi d'un chiffre, ou qui contient « : » ou « @ ») ; un titre trop court
+devient « Mise à jour d'images ». Le **détail** (versions, failles, commandes) **reste dans l'app**. Aucune adresse, aucune commande,
+aucun nom de faille. Une opposition après le dépôt est trop tard (le créneau est alors annulable dans l'app). `/pilote` liste les deux
+classes et, pour `maj_images`, l'élément retenu pour la nuit.
+
+### Où le voir
+
+- **Carte « Pilote »** (Machines & conteneurs → Planning & crons) : une ligne par classe. Pour `maj_images` : « prochaine décision ce soir à
+  20 h », ou l'élément retenu pour la nuit avec son heure et « pas encore déposé » / « créneau déposé à l'agenda » ; le bloc « Retenues » ;
+  le rappel de la limite connue. Les décisions des deux classes sont dans la même liste, avec la classe.
+- **Journal d'ombre** : chaque décision de `maj_images` porte les **faits** relevés pour la décision, affichés en étiquettes : créneau
+  retenu, âge de la sauvegarde Appdata, état de la parité, conteneurs cibles relus (oui/non), machine occupée cette nuit, nuit déjà prise,
+  projet avec base de données. C'est ce qui permet de juger pendant l'ombre si « aurait lancé » était justifié. Pas d'enquête Loki pour
+  cette classe (il n'y a pas un conteneur unique à relever).
+- **Rapport du matin** et accueil : phrases fixes (« une mise à jour d'images »), jamais d'image ni de version ; une ligne « mise à jour
+  défaite, à voir » en cas de retour arrière.
+
+### Protection du fichier d'état
+
+`data/pilot.json` porte les mandats, les retenues, les compteurs et le choix de la soirée. S'il existe mais **ne peut pas être relu**
+(droits, erreur d'entrée-sortie, JSON invalide, forme inattendue), le pilote se protège au lieu de repartir d'un état vide :
+
+- une copie **`data/pilot.json.bad`** est gardée (une seule fois : une copie existante n'est jamais écrasée) ;
+- tout reste en ombre **en mémoire**, **le pilote n'écrit plus** `pilot.json` et **ne dépose plus rien** ; les mandats ne sont plus
+  reconnus (un créneau déjà déposé devient « périmé » à son heure, rien n'est lancé) ;
+- signer, révoquer, lever une retenue et poser un « pas d'accord » sont refusés avec un message qui le dit ; **l'arrêt d'urgence reste
+  opérant** (bouton, `/stop`, fichier) ;
+- un événement le signale une fois, et le fichier est relu **à chaque passage** de la boucle (60 s) : dès qu'il redevient lisible, le
+  pilote reprend et un second événement le dit.
+
+Pour s'en sortir : regarder pourquoi le fichier est illisible (droits, disque) et le réparer ; la copie `.bad` sert de point de
+comparaison. Si tu le supprimes ou le renommes, le pilote repart d'un **état neuf, écrivable** : toutes les classes en ombre, horloges
+d'ombre à zéro, **mandats et retenues perdus** (à re-signer et à reconstituer) ; supprime aussi l'ancienne copie `.bad` si tu veux qu'une
+prochaine panne en laisse une nouvelle. Ne rien supprimer tant que la cause n'est pas comprise.
+
+### Mise en service progressive
+
+1. **Fusion** : `git pull`, relancer le serveur. La classe apparaît en **ombre** ; rien ne change sur le NAS.
+2. **Ombre, au moins 14 jours** : chaque matin, lire le « aurait lancé » de la veille et ses faits. Si une décision te paraît mauvaise,
+   « Pas d'accord ». En parallèle, faire toi-même **2 mises à jour par téléchargement** depuis l'app (Planning & crons) : elles comptent
+   comme réussites manuelles.
+3. **Signer le préavis** (phrase secrète, dans l'app), au moins 7 jours avec le message du soir. Sans bot Telegram, la classe reste en ombre.
+4. **Signer l'autonome** seulement après 7 jours de préavis sans disjonction et si les annonces étaient justes.
+5. À tout moment : `/stop`, ou `touch ~/.config/infradash/pilot.stop`.
+
+### Ce que le projet 2 ne fait pas
+
+- Pas d'application avec sa propre base (Immich, Nextcloud, Paperless…), pas d'image maison reconstruite, pas d'`apt`, d'Unraid, de noyau,
+  de clawhost ni de homelab.
+- Pas de restauration de données : le retour arrière ne remet que l'image (voir la limite connue).
+- Pas de nouvelle commande : la grammaire de `remedy.py` et les chemins autorisés sont inchangés. Aucune route HTTP n'exécute quoi que
+  ce soit ; `via` n'est passé par aucune route.
+- Pas de « mise à jour de tout ce qui est plus récent » : seul ce que le plan de maintenance propose pour corriger une faille.
+- Jamais « corrigé » : un état non relu reste « à confirmer ».
+
+### Limite à vérifier une fois sur le homelab : service et dossier compose
+
+Le rapprochement entre une commande (`cd <dossier> && docker compose pull <service>`) et son conteneur repose sur deux champs du relevé du
+NAS, `service` et `workdir`, tirés des étiquettes compose (`com.docker.compose.service` et `…project.working_dir`). Ils sont
+nouveaux et n'ont **pas pu être vérifiés sur le vrai NAS** depuis l'environnement de développement. Si une étiquette manque, le conteneur
+est introuvable pour la classe, qui attend ou écarte : le défaut est sûr, mais le pilote ne ferait alors jamais rien. À vérifier une fois :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; [print(c["name"], "|", c.get("project"), "|", c.get("service"), "|", c.get("workdir")) for c in json.load(sys.stdin)["live"]["nas_containers"]]'
+```
+
+Attendu : chaque conteneur d'un projet compose a un `service` non vide et un `workdir` qui est le dossier du fichier compose.
+
+### Vérifier après mise en service
+
+Sur le homelab (validation faite par toi, après le `git pull` de la branche) :
+
+```bash
+cd ~/infra-dashboard && git pull origin <branche>
+```
+
+```bash
+kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
+```
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/health
+```
+
+Les deux classes, leur mode et leur mandat (`maj_images` attendue en `"mode": "ombre"`, `"effective": "ombre"`, `"mandate_expires": null`) :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/pilot | python3 -c 'import json,sys; p=json.load(sys.stdin); print(p["stopped"], p["staging"]); [print(c["id"], c["mode"], c["effective"], c["mandate_expires"], c["tripped_at"], c["can"]) for c in p["classes"]]'
+```
+
+L'élément retenu pour la soirée en cours (`null` tant que rien n'est retenu, par exemple avant 20 h) :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/pilot | python3 -c 'import json,sys; p=json.load(sys.stdin); print([c.get("tonight") for c in p["classes"] if c["id"] == "maj_images"])'
+```
+
+Les retenues en cours (liste vide tant qu'aucune mise à jour du pilote n'a échoué) :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/pilot | python3 -c 'import json,sys; print(json.load(sys.stdin)["holds"])'
+```
+
+Les cinq dernières décisions de `maj_images`, avec leurs faits :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/pilot | python3 -c 'import json,sys; d=[x for x in json.load(sys.stdin)["decisions"] if x.get("classe") == "maj_images"]; [print(x["verdict"], "|", x["raison"], "|", x.get("faits")) for x in d[:5]]'
+```
+
+Lever une retenue (après avoir lu `holds` ; ne lance rien, la classe reste disjonctée jusqu'au réarmement dans l'app) :
+
+```bash
+curl -fsS -X POST -H 'X-InfraDash: 1' -H 'Content-Type: application/json' -d '{"action": "<identifiant d'"'"'action de holds>"}' http://127.0.0.1:7070/api/pilot/release
+```
+
+Tests sans réseau : `python3 -I tools/test-pilot.py` (aucune machine contactée).
+
+### Retour arrière
+
+Le plus rapide : suspendre le pilote (`touch ~/.config/infradash/pilot.stop`) ou repasser la classe en ombre (« Repasser en ombre », sans
+phrase secrète). Pour retirer le code de cette classe : `cd ~/infra-dashboard && git revert -m 1 <commit de fusion de la branche>`, puis
+relancer le serveur ; un créneau déjà déposé deviendrait « périmé » à son heure (mandat non reconnu), sans rien exécuter.
