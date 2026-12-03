@@ -351,6 +351,14 @@ def public():
                 "staging": bool(os.environ.get("INFRADASH_STAGING")), "t": now}
 
 
+def all_entries():
+    """Tous les créneaux (copies publiques), le plus tardif d'abord, sans la borne de 40 de `public()` : le pilote doit voir chacun
+    des siens (créneau actif, créneau fini à traiter)."""
+    _load()
+    with _mx:
+        return sorted((_pub(e) for e in _A["entries"]), key=lambda e: -e["start"])
+
+
 def _publish():
     STATE.set("derived", "agenda", public())
     try:

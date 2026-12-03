@@ -999,7 +999,7 @@ def run():
                 pass
         entries = None
         try:
-            got = _agenda().public().get("entries")
+            got = _agenda().all_entries()   # sans la borne de 40 de public() (M10)
             entries = got if isinstance(got, list) else None
         except Exception:  # noqa
             entries = None
@@ -1151,8 +1151,29 @@ def decisions(n=40):
     return list(reversed(_read_journal()[-max(0, int(n)):])) if n else []
 
 
+def _runs():
+    """Créneaux déposés par le pilote, relus dans l'agenda (le plus tardif d'abord, 40 au plus) : seule source de « lancé », « fait »,
+    « échec », « à confirmer » ; le journal ne dit que des décisions. None si l'agenda n'a pas pu être lu (état à confirmer)."""
+    try:
+        got = _agenda().all_entries()
+        if not isinstance(got, list):
+            return None
+    except Exception:  # noqa
+        return None
+    out = []
+    for e in got:
+        if not isinstance(e, dict) or e.get("origin") != "pilote":
+            continue
+        res = e.get("result") if isinstance(e.get("result"), dict) else {}
+        out.append({"id": str(e.get("id") or ""), "item_id": str(e.get("item_id") or ""), "title": str(e.get("title") or "")[:200],
+                    "host": str(e.get("host") or ""), "start": _num(e.get("start")), "status": str(e.get("status") or ""),
+                    "launched": res.get("launched") is True, "finished": _num(res.get("finished"))})
+    return out[:40]
+
+
 def public():
-    """État lisible par l'app (GET /api/pilot) : classes, décisions, enquêtes (tâche 5), préavis en cours."""
+    """État lisible par l'app (GET /api/pilot) : classes, décisions (journal : ce que le pilote a décidé), créneaux du pilote relus dans
+    l'agenda (`runs` : ce qui a réellement été lancé), enquêtes (tâche 5), préavis en cours."""
     _load()
     now = _now()
     classes = []
@@ -1171,4 +1192,5 @@ def public():
         enquetes = [dict(e) for e in reversed(_P["enquetes"])]   # la plus récente d'abord
         notices = [{"item_id": k, "title": n["title"], "host": n["host"], "sent": n["sent_t"] is not None,
                     "at": (n["sent_t"] + PREAVIS_S) if n["sent_t"] is not None else None} for k, n in _P["notices"].items()]
-    return {"stopped": stopped(), "staging": _staging(), "classes": classes, "decisions": decisions(), "enquetes": enquetes, "notices": notices}
+    return {"stopped": stopped(), "staging": _staging(), "classes": classes, "decisions": decisions(), "enquetes": enquetes, "notices": notices,
+            "runs": _runs()}

@@ -527,10 +527,16 @@ def kiosk_lines(rep):
     return lines
 
 
-def pilot_lines(decisions, enquetes, t0, t1):
-    """Phrases du pilote pour la fenêtre [t0, t1] : une par action lancée, par « aurait lancé » d'ombre et par enquête. Fonction pure :
-    reçoit des listes (journal des décisions, enquêtes de boucle), ne contacte rien. Les phrases viennent des titres et du mode seulement :
-    jamais d'adresse IP, de ligne de log ni de commande. Une entrée de forme inattendue est ignorée."""
+_RUN_TXT = {"fait": "fait", "en cours": "en cours d'exécution", "planifié": "planifiée, pas encore lancée", "à confirmer": "à confirmer (une commande a pu partir)",
+            "annulé": "non lancée (annulé)", "reporté": "non lancée (reporté)", "périmé": "non lancée (périmé)",
+            "simulé": "non lancée (instance de test)"}
+
+
+def pilot_lines(decisions, enquetes, t0, t1, runs=None):
+    """Phrases du pilote pour la fenêtre [t0, t1] : une par décision de lancer (journal : « a décidé de lancer », jamais « a lancé »),
+    par « aurait lancé » d'ombre, par créneau du pilote de l'agenda (`runs` : seule source de « fait », « échec », « à confirmer »)
+    et par enquête. Fonction pure : reçoit des listes, ne contacte rien. Les phrases viennent des titres, du mode et de l'état du
+    créneau seulement : jamais d'adresse IP, de ligne de log ni de commande. Une entrée de forme inattendue est ignorée."""
     ip = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 
     def clean(v, n=80):
@@ -549,8 +555,21 @@ def pilot_lines(decisions, enquetes, t0, t1):
         titre = clean(d.get("title") or d.get("name") or "une action")
         if d.get("mode") == "ombre":
             rows.append((d["t"], f"À {at(d['t'])}, le pilote aurait lancé « {titre} » (mode ombre : rien n'a été fait)"))
+        elif d.get("mode") == "préavis":
+            rows.append((d["t"], f"À {at(d['t'])}, le pilote a décidé de lancer « {titre} » après préavis"))
         else:
-            rows.append((d["t"], f"À {at(d['t'])}, le pilote a lancé « {titre} »"))
+            rows.append((d["t"], f"À {at(d['t'])}, le pilote a décidé de lancer « {titre} »"))
+    for r in runs or []:
+        if not isinstance(r, dict) or not isinstance(r.get("status"), str):
+            continue
+        fin = r.get("finished")
+        t = fin if isinstance(fin, (int, float)) and not isinstance(fin, bool) else r.get("start")
+        if not dans({"t": t}):
+            continue
+        st = r["status"]
+        etat = (("échec après lancement" if r.get("launched") is True else "non lancée (échec avant lancement)") if st == "échec"
+                else _RUN_TXT.get(st, "état à confirmer"))
+        rows.append((t, f"À {at(t)}, action du pilote « {clean(r.get('title') or 'une action')} » : {etat}"))
     for e in enquetes or []:
         if dans(e):
             rows.append((e["t"], f"À {at(e['t'])}, enquête du pilote : {clean(e.get('name') or 'un conteneur', 60)} redémarre en boucle"))
@@ -580,7 +599,8 @@ def build_report(now=None, use_ai=True):
     arr = (STATE.get("live", "nas") or {}).get("array") or {}
     try:   # le pilote ne doit jamais empêcher le rapport
         from . import pilot
-        rep["pilot"] = pilot_lines(pilot.decisions(200), pilot.public()["enquetes"], t0, t1)
+        pub = pilot.public()
+        rep["pilot"] = pilot_lines(pilot.decisions(200), pub["enquetes"], t0, t1, pub.get("runs"))
     except Exception:  # noqa
         rep["pilot"] = []
     rep["proposals"] = proposals(rep["incidents"], facts, _known_containers(), parity=int(arr.get("mdResyncPos") or 0) > 0)

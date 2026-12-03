@@ -498,4 +498,13 @@ pilot.class_state = _class_state
 os.remove(pilot.STOP_FILE)
 check("arrêt d'urgence pendant la validation : refusé, aucun créneau ajouté", SIGNE3["ok"] and not r["ok"] and len(agenda._A["entries"]) == n_entrees)
 
+# M10 : le pilote lit tous les créneaux, pas seulement les 40 de public()
+with agenda._mx:
+    _sauve = list(agenda._A["entries"])
+    agenda._A["entries"] += [dict(_sauve[0], id=f"m10-{i}", start=T + 86400 + i, status="planifié") for i in range(45)]
+check("all_entries : tous les créneaux, sans la borne de 40", len(agenda.public()["entries"]) == 40
+      and len(agenda.all_entries()) == len(agenda._A["entries"]) and agenda.all_entries()[0]["start"] >= agenda.all_entries()[-1]["start"])
+with agenda._mx:
+    agenda._A["entries"] = _sauve
+
 print(f"{N[0]} tests passés.")

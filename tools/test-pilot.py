@@ -443,6 +443,12 @@ class Temoin:
     def public(self):
         return {"entries": [dict(e) if isinstance(e, dict) else e for e in self.entries]}
 
+    def all_entries(self):
+        got = self.public().get("entries")   # passe par public() : un test qui remplace public() remplace aussi celle-ci
+        if not isinstance(got, list):
+            raise ValueError("agenda de forme inattendue")
+        return got
+
     def cancel_pilot(self, reason):
         hit = [e for e in self.entries if e.get("origin") == "pilote" and e.get("status") == "planifié"]
         for e in hit:
@@ -542,7 +548,8 @@ check("boucle ombre : passages identiques, pas de nouvelle ligne", len(lignes())
 check("decisions : la ligne est relue", pilot.decisions()[0]["id"] == L[0]["id"])
 check("public : état publié dans STATE", STATE.get("derived", "pilot")["classes"][0]["id"] == "redemarrage")
 P = pilot.public()
-check("public : clés attendues", {"stopped", "staging", "classes", "decisions", "enquetes", "notices"} <= set(P) and P["enquetes"] == [])
+check("public : clés attendues", {"stopped", "staging", "classes", "decisions", "enquetes", "notices", "runs"} <= set(P) and P["enquetes"] == [])
+check("public : aucun créneau du pilote en ombre", P["runs"] == [])
 c0 = P["classes"][0]
 check("public : classe complète", {"id", "label", "mode", "effective", "mandate_expires", "tripped_at", "shadow_since", "mode_since", "can",
                                     "manual_ok", "budget"} <= set(c0) and set(c0["can"]) == {"préavis", "autonome"})
@@ -572,6 +579,18 @@ check("autonome : un appel à approve, via pilote", len(AG.appels) == 1 and AG.a
 passe(3)
 check("autonome : créneau actif, pas de second dépôt", len(AG.appels) == 1)
 check("autonome : journal en écarter (créneau actif)", lignes()[-1]["verdict"] == "écarter")
+R = pilot.public()["runs"]
+check("public : le créneau déposé est exposé, planifié, non lancé (I1)", len(R) == 1 and R[0]["status"] == "planifié" and R[0]["launched"] is False
+      and set(R[0]) == {"id", "item_id", "title", "host", "start", "status", "launched", "finished"})
+AG.finir("fait", launched=True)
+R = pilot.public()["runs"]
+check("public : créneau fait, launched vrai", R[0]["status"] == "fait" and R[0]["launched"] is True and R[0]["finished"] == H[0])
+AG.entries.append({"id": "hm", "item_id": "a1", "title": "manuel", "host": "nas", "origin": "choisi", "status": "fait"})
+check("public : un créneau validé à la main n'est pas une action du pilote", [r["id"] for r in pilot.public()["runs"]] == ["e1"])
+_pub0 = AG.public
+AG.public = lambda: (_ for _ in ()).throw(RuntimeError("agenda illisible"))
+check("public : agenda illisible → runs None (à confirmer), jamais une liste vide", pilot.public()["runs"] is None)
+AG.public = _pub0
 
 # instance de test : jamais d'approve, même si effective_mode était changé
 a_neuf("autonome")
