@@ -49,7 +49,7 @@ Cinq situations que la spec implique sans les détailler ; chacune a son test da
 
 ---
 
-### Tâche 1 : état du pilote, mandats et conditions de signature
+### Task 1: état du pilote, mandats et conditions de signature
 
 **Fichiers :** créer `infradash/pilot.py`, `tools/test-pilot.py` ; modifier `infradash/remedy.py` (`_launch`, `_audit`).
 
@@ -104,7 +104,7 @@ Plus : `sign` avec mauvaise phrase → `{"ok": False, "pin": True}` ; `sign` ré
 - [ ] **Étape 4 : relancer** les tests de `test-pilot.py` et `python3 -I tools/test-remedy.py` — attendu : tout `ok`.
 - [ ] **Étape 5 : committer** (`Pilote : état, mandats signés et conditions de signature`).
 
-### Tâche 2 : décision (`decide`), fonctions pures
+### Task 2: décision (`decide`), fonctions pures
 
 **Fichiers :** modifier `infradash/pilot.py`, `tools/test-pilot.py`.
 
@@ -142,7 +142,7 @@ Le point 3 du § 5.5 (mandat) n'est pas un refus : il est porté par `ctx["mode"
 - [ ] **Étape 4 : relancer** — attendu : tout `ok`.
 - [ ] **Étape 5 : committer** (`Pilote : décision par règles fixes`).
 
-### Tâche 3 : l'agenda accepte un dépôt du pilote
+### Task 3: l'agenda accepte un dépôt du pilote
 
 **Fichiers :** modifier `infradash/agenda.py`, `tools/test-agenda.py`.
 
@@ -181,7 +181,7 @@ check("cancel_pilot n'annule que les créneaux du pilote", agenda.cancel_pilot("
 - [ ] **Étape 4 : relancer** `test-agenda.py`, `test-tgbot.py`, `test-pilot.py` — attendu : tout `ok`, les 79 tests existants compris.
 - [ ] **Étape 5 : committer** (`Agenda : dépôt par le pilote sous mandat, résultat « lancé »`).
 
-### Tâche 4 : boucle du pilote, journal, préavis, disjoncteur, arrêt d'urgence
+### Task 4: boucle du pilote, journal, préavis, disjoncteur, arrêt d'urgence
 
 **Fichiers :** modifier `infradash/pilot.py`, `tools/test-pilot.py`.
 
@@ -225,7 +225,7 @@ Règles de la boucle, dans l'ordre :
 - [ ] **Étape 4 : relancer** `test-pilot.py` — attendu : tout `ok`.
 - [ ] **Étape 5 : committer** (`Pilote : boucle, préavis, disjoncteur, arrêt d'urgence`).
 
-### Tâche 5 : enquête automatique
+### Task 5: enquête automatique
 
 **Fichiers :** modifier `infradash/pilot.py`, `tools/test-pilot.py`.
 
@@ -249,7 +249,7 @@ def enquete(host, name, now, containers, ctx, fetch_logs=None) -> dict
 - [ ] **Étape 4 : relancer** — attendu : tout `ok`.
 - [ ] **Étape 5 : committer** (`Pilote : enquête automatique en lecture seule`).
 
-### Tâche 6 : routes HTTP et boucle du serveur
+### Task 6: routes HTTP et boucle du serveur
 
 **Fichiers :** modifier `server.py`.
 
@@ -286,7 +286,7 @@ curl -s -X POST http://127.0.0.1:7070/api/pilot/stop                            
   Arrêter le serveur ; ne rien committer de `data/` ni `logs/`.
 - [ ] **Étape 4 : committer** (`Pilote : routes et boucle du serveur`).
 
-### Tâche 7 : Telegram
+### Task 7: Telegram
 
 **Fichiers :** modifier `infradash/tgbot.py`, `tools/test-tgbot.py`.
 
@@ -307,7 +307,7 @@ curl -s -X POST http://127.0.0.1:7070/api/pilot/stop                            
 - [ ] **Étape 4 : relancer** — attendu : tout `ok`, les 59 tests existants compris.
 - [ ] **Étape 5 : committer** (`Telegram : préavis du pilote, /stop, /pilote`).
 
-### Tâche 8 : interface et rapport du matin
+### Task 8: interface et rapport du matin
 
 **Fichiers :** modifier `static/js/views.js`, `static/js/today.js`, la feuille de style qui porte les cartes de « Planning & crons », `infradash/night.py`, `tools/test-night.py`.
 
@@ -329,7 +329,7 @@ curl -s -X POST http://127.0.0.1:7070/api/pilot/stop                            
 - [ ] **Étape 5 : contrôle visuel en instance de test** (Playwright préinstallé) : ouvrir `http://127.0.0.1:7070`, aller sur Planning & crons, capturer la carte en largeur bureau et en largeur iPad ; vérifier l'absence d'erreur dans la console ; cliquer « Arrêter le pilote » puis vérifier le bandeau. Supprimer ensuite le drapeau d'arrêt créé par l'essai. On juge la mise en page, pas les valeurs.
 - [ ] **Étape 6 : committer** (`Pilote : carte dans Planning & crons, accueil, rapport du matin`).
 
-### Tâche 9 : documentation et règles du projet
+### Task 9: documentation et règles du projet
 
 **Fichiers :** modifier `README.md`, `CLAUDE.md`.
 
