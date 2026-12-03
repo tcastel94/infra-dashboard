@@ -391,7 +391,8 @@ _cust = ["cd /mnt/user/appdata/{0} && docker compose build --pull app && docker 
 _lots_b = construire(maj("nas:b1", priority="basse", kind="nas-custom", cmds=[_cust[0].format("b1")]),
                      maj("nas:b2", priority="basse", kind="nas-custom", cmds=[_cust[0].format("b2")]))
 check("maj : lot:nas:build:1 construit par maint", "lot:nas:build:1" in _lots_b)
-check("maj : lot:nas:build:1 → None", pilot.class_of(_lots_b["lot:nas:build:1"]) is None)
+# Projet 3a : un lot build n'est jamais maj_images ; il est désormais de la classe maj_maison (avant : None, aucune autre classe)
+check("maj : lot:nas:build:1 → jamais maj_images (maj_maison depuis le projet 3a)", pilot.class_of(_lots_b["lot:nas:build:1"]) == "maj_maison")
 construire(maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse"))
 check("maj : lot d'applications renommé lot:nas:db:1 → None (seul le préfixe lot:nas:app: est admis)",
       pilot.class_of(dict(lot_app, id="lot:nas:db:1")) is None)
@@ -522,6 +523,200 @@ ACTS[:] = []
 check("redemarrage : restart:nas:x reste « redemarrage » (actions non lues)", pilot.class_of(_r) == "redemarrage"
       and pilot.class_of(_r, []) == "redemarrage")
 check("redemarrage : clé = identifiant de l'élément", pilot.item_key(_r) == "restart:nas:x")
+
+# ------------------------------------------------------------------------------------------------ classe maj_maison : appartenance (§ 5.2)
+# Reconstruction pure d'une image maison du NAS : `cd`, `build --pull` et `up -d` de services nommés, rien d'autre. Mêmes éléments
+# construits par maint.build_items, même témoin de remedy.all_actions que pour maj_images.
+check("maj_maison : réglages de la classe",
+      pilot.MAJ_CLASSES == ("maj_images", "maj_maison") and pilot.MAISON_STEP_KINDS == ("cd", "build", "up")
+      and pilot.CLASSES["maj_maison"]["label"] == "Reconstruction d'images maison"
+      and pilot.CLASSES["maj_maison"]["kinds"] == ("nas-custom", "lot") and pilot.CLASSES["maj_maison"]["hosts"] == ("nas",)
+      and pilot.CLASSES["maj_maison"]["audit_kinds"] == ("cd", "build", "up")
+      and pilot.CLASSES["maj_maison"]["preavis_s"] == 10800 and pilot.CLASSES["maj_maison"]["oppose_s"] == 604800)
+check("maj_maison : réglages propres à chaque classe de mise à jour",
+      [(pilot.CLASSES[c]["step_kinds"], pilot.CLASSES[c]["action_kind"], pilot.CLASSES[c]["lot_what"], pilot.CLASSES[c]["key_prefix"],
+        pilot.CLASSES[c]["remote_ok"]) for c in pilot.MAJ_CLASSES]
+      == [(("cd", "pull", "up"), "nas-compose", "app", "maj:", True), (("cd", "build", "up"), "nas-custom", "build", "maison:", False)])
+check("maj_maison : réglages de maj_images inchangés",
+      {k: pilot.CLASSES["maj_images"][k] for k in ("label", "kinds", "hosts", "audit_kinds", "preavis_s", "oppose_s")}
+      == {"label": "Mise à jour d'images hors base de données", "kinds": ("nas-compose", "lot"), "hosts": ("nas",),
+          "audit_kinds": ("cd", "pull", "up"), "preavis_s": 10800, "oppose_s": 604800})
+
+
+def mai(aid, cmds=None, priority="moyenne", **kw):
+    """Action de reconstruction d'image maison écrite à la main (forme de vulns._ct_commands)."""
+    p = kw.pop("projet", None) or aid.split(":")[-1]
+    return maj(aid, title=kw.pop("title", f"Reconstruire {p}"), priority=priority, kind="nas-custom", projet=p,
+               cmds=cmds if cmds is not None else
+               [f"cd /mnt/user/appdata/{p} && docker compose build --pull app && docker compose up -d app"], **kw)
+
+
+def bu(build, up, d="/mnt/user/appdata/m1", d_up=None):
+    return f"cd {d} && docker compose build --pull {build}".rstrip() + (f" && cd {d_up}" if d_up else "") \
+        + f" && docker compose up -d {up}".rstrip()
+
+
+msimple = un(mai("nas:m1"))
+check("maj_maison : nas-custom simple, construit par maint (remote_ok faux en priorité moyenne)",
+      msimple is not None and msimple["kind"] == "nas-custom" and msimple["id"] == "nas:m1" and msimple["remote_ok"] is False)
+check("maj_maison : nas-custom simple → maj_maison", pilot.class_of(msimple) == "maj_maison")
+check("maj_maison : actions passées en argument → maj_maison", pilot.class_of(msimple, ACTS) == "maj_maison")
+check("maj_maison : étapes lues cd, build, up", [s["kind"] for s in pilot.item_steps(msimple) or []] == ["cd", "build", "up"])
+check("maison_images : un couple (dossier, service) par service reconstruit, par commande",
+      pilot.maison_images(pilot.item_steps(msimple)) == [[("/mnt/user/appdata/m1", "app")]])
+check("maison_images : illisible → None, sans lever", pilot.maison_images(None) is None and pilot.maison_images([]) is None
+      and pilot.maison_images([{"x": 1}]) is None and pilot.maison_images("cd") is None)
+_mlots = construire(mai("nas:m1", priority="basse"), mai("nas:m2", priority="basse"))
+mlot = _mlots.get("lot:nas:build:1")
+check("maj_maison : lot:nas:build:1 de 2 actions construit par maint", mlot is not None and mlot["kind"] == "lot" and len(mlot["actions"]) == 2)
+check("maj_maison : lot:nas:build:1 → maj_maison", pilot.class_of(mlot) == "maj_maison")
+check("maison_images : lot de deux actions → deux commandes",
+      pilot.maison_images(pilot.item_steps(mlot)) == [[("/mnt/user/appdata/m1", "app")], [("/mnt/user/appdata/m2", "app")]])
+_m1b = un(mai("nas:m1", priority="basse"))
+check("maj_maison : lot d'une seule action rendu sous l'identifiant de l'action, genre nas-custom → maj_maison",
+      _m1b is not None and _m1b["id"] == "nas:m1" and _m1b["kind"] == "nas-custom" and pilot.class_of(_m1b) == "maj_maison")
+
+# remote_ok non exigé ; auto exigé ; NAS seulement
+construire(mai("nas:m1"))
+_ms = dict(msimple)
+del _ms["remote_ok"]
+check("maj_maison : remote_ok absent → maj_maison", pilot.class_of(_ms) == "maj_maison")
+check("maj_maison : remote_ok faux → maj_maison", pilot.class_of(dict(msimple, remote_ok=False)) == "maj_maison")
+_mh = un(mai("nas:m1", priority="haute"))
+check("maj_maison : priorité haute (remote_ok vrai) → maj_maison", _mh["remote_ok"] is True and pilot.class_of(_mh) == "maj_maison")
+ACTS[:] = [mai("nas:m1")]
+_mna = maint.build_items(ACTS, {})[0]
+check("maj_maison : auto faux (construit par maint) → None", _mna["auto"] is False and pilot.class_of(_mna) is None)
+check("maj_maison : auto non booléen (1) → None", pilot.class_of(dict(msimple, auto=1)) is None)
+check("maj_maison : même élément sur homelab → None", pilot.class_of(dict(msimple, host="homelab")) is None)
+_mhl = un(mai("homelab:m1", host="homelab",
+              cmds=["cd /opt/homelab/m1 && sudo docker compose build --pull app && sudo docker compose up -d app"]))
+check("maj_maison : reconstruction réelle du homelab → None", _mhl is not None and pilot.class_of(_mhl) is None)
+construire(mai("nas:m1"))
+check("maj_maison : identifiant d'élément différent de celui de l'action → None", pilot.class_of(dict(msimple, id="nas:autre")) is None)
+check("maj_maison : identifiant en lot: pour un nas-custom → None", pilot.class_of(dict(msimple, id="lot:nas:build:1")) is None)
+check("maj_maison : nas-custom à deux actions → None", pilot.class_of(dict(msimple, actions=["nas:m1", "nas:m2"])) is None)
+ACTS[0] = dict(ACTS[0], kind="nas-compose")
+check("maj_maison : nas-custom dont l'action du plan est nas-compose → None", pilot.class_of(msimple) is None)
+
+# commandes : cd, build --pull, up -d de services nommés, rien d'autre
+_M = "/mnt/user/appdata/m1"
+for _nom, _c in (("sed", f"cd {_M} && sed -i.bak -E 's#FROM base:1#FROM base:2#' docker-compose.yml && docker compose build --pull app "
+                         "&& docker compose up -d app"),
+                 ("compose pull", f"cd {_M} && docker compose pull app && docker compose build --pull app && docker compose up -d app"),
+                 ("docker pull", f"docker pull base:2 && cd {_M} && docker compose build --pull app && docker compose up -d app"),
+                 ("rm -f", f"docker rm -f m1 && cd {_M} && docker compose build --pull app && docker compose up -d app"),
+                 ("tar", f"tar -czf /mnt/user/backups/m1.tar.gz -C /mnt/user/appdata m1 && cd {_M} && docker compose build --pull app "
+                         "&& docker compose up -d app"),
+                 ("sans build (cd + up)", f"cd {_M} && docker compose up -d app"),
+                 ("build --pull sans service", bu("", "app")),
+                 ("up -d sans service", bu("app", "")),
+                 ("build a puis up a b (service relancé sans être reconstruit)", bu("a", "a b")),
+                 ("build a b puis up a (service reconstruit non relancé)", bu("a b", "a")),
+                 ("build sans up", f"cd {_M} && docker compose build --pull app"),
+                 ("up avant build", f"cd {_M} && docker compose up -d app && docker compose build --pull app"),
+                 ("build dans un dossier, up dans un autre", bu("app", "app", d_up="/mnt/user/appdata/m2")),
+                 ("deux build avant le up", f"cd {_M} && docker compose build --pull app && docker compose build --pull app "
+                                            "&& docker compose up -d app"),
+                 ("service en double", bu("app app", "app app")),
+                 ("refusée par parse", f"cd {_M} && docker compose down")):
+    _e = un(mai("nas:m1", cmds=[_c]))
+    check(f"maj_maison : commande avec {_nom} → None", _e is not None and pilot.class_of(_e) is None)
+check("maj_maison : la commande docker pull est bien admise par parse (le refus vient de la classe)",
+      [s["kind"] for s in remedy.parse("nas", f"docker pull base:2 && cd {_M} && docker compose up -d app")][0] == "dpull")
+_e = un(mai("nas:m1", cmds=[bu("a b", "b a")]))
+check("maj_maison : build a b puis up b a (mêmes services, ordre indifférent) → maj_maison", pilot.class_of(_e) == "maj_maison")
+check("maison_images : build a b → deux couples", sorted(pilot.maison_images(pilot.item_steps(_e))[0]) == [(_M, "a"), (_M, "b")])
+_e = un(mai("nas:m1", cmds=[f"cd {_M} && docker compose build --pull a && docker compose up -d a && docker compose build --pull b "
+                            "&& docker compose up -d b"]))
+check("maj_maison : deux paires build/up dans une commande → maj_maison", pilot.class_of(_e) == "maj_maison")
+_e = un(mai("nas:m1", cmds=[bu("app", "app", d_up=_M)]))
+check("maj_maison : cd répété dans le même dossier entre build et up → maj_maison", pilot.class_of(_e) == "maj_maison")
+
+# base de données, projet retiré, nombre de commandes
+_e = un(mai("nas:m1", title="Reconstruire stock-db"))
+check("maj_maison : titre en -db → None", _e is not None and pilot.class_of(_e) is None)
+_e = un(mai("nas:m1", image="postgres:16"))
+check("maj_maison : image postgres → None", _e is not None and pilot.class_of(_e) is None)
+_e = un(mai("nas:m1", cmds=[bu("app postgres", "app postgres")]))
+check("maj_maison : base visible seulement dans une commande → None", _e is not None and pilot.class_of(_e) is None)
+_ctm = mai("nas:m1")
+_ctm["containers"] = ["m1", "m1-redis"]
+check("maj_maison : conteneur de base parmi les conteneurs de l'action → None", pilot.class_of(un(_ctm)) is None)
+construire(mai("nas:m1"))
+check("maj_maison : image de base sur l'élément lui-même → None", pilot.class_of(dict(msimple, image="mariadb:11")) is None)
+_e = un(mai("nas:n8n"))
+check("maj_maison : projet retiré (n8n) → None", _e is not None and any("retiré" in n for n in _e["notes"]) and pilot.class_of(_e) is None)
+_e = un(mai("nas:m1", cmds=[bu("nexus-web", "nexus-web")]))
+check("maj_maison : service retiré (config.is_retired) → None", _e is not None and pilot.class_of(_e) is None)
+construire(mai("nas:m1"))
+check("maj_maison : note « projet retiré » seule → None", pilot.class_of(dict(msimple, notes=["Contient un projet retiré (NEXUS ou n8n)"])) is None)
+
+
+def _bcmds(n):
+    return [bu("app", "app", d=f"/mnt/user/appdata/p{i}") for i in range(n)]
+
+
+_e = un(mai("nas:cinq", cmds=_bcmds(5)))
+check("maj_maison : 5 commandes → maj_maison", pilot.class_of(_e) == "maj_maison")
+_e = un(mai("nas:six", cmds=_bcmds(6)))
+check("maj_maison : 6 commandes → None", _e is not None and pilot.class_of(_e) is None)
+
+# deux commandes d'un même élément ne reconstruisent pas la même image
+_e = un(mai("nas:m1", cmds=[bu("app", "app"), bu("app", "app")]))
+check("maj_maison : même (dossier, service) dans deux commandes d'une action → None", _e is not None and pilot.class_of(_e) is None)
+_e = un(mai("nas:m1", cmds=[bu("app", "app"), bu("app", "app", d=_M + "/")]))
+check("maj_maison : même dossier écrit avec une barre finale → None", _e is not None and pilot.class_of(_e) is None)
+_ml = construire(mai("nas:m1", priority="basse"), mai("nas:m2", priority="basse", projet="m1")).get("lot:nas:build:1")
+check("maj_maison : lot dont deux commandes reconstruisent le même (dossier, service) → None",
+      _ml is not None and len(_ml["actions"]) == 2 and pilot.class_of(_ml) is None)
+_ml = construire(mai("nas:m1", priority="basse"), mai("nas:m2", priority="basse", projet="m1",
+                                                        cmds=[bu("worker", "worker")])).get("lot:nas:build:1")
+check("maj_maison : lot, même dossier mais services différents → maj_maison", _ml is not None and pilot.class_of(_ml) == "maj_maison")
+
+# genres des lots : un lot build n'est jamais maj_images, un lot app jamais maj_maison
+construire(mai("nas:m1", priority="basse"), mai("nas:m2", priority="basse"))
+check("maj_maison : lot build intact → maj_maison (le contrôle suivant n'est pas vide)", pilot.class_of(mlot) == "maj_maison")
+ACTS[1] = dict(ACTS[1], kind="nas-compose")
+check("maj_maison : lot build dont un membre du plan est nas-compose → None", pilot.class_of(mlot) is None)
+ACTS[1] = {k: v for k, v in ACTS[1].items() if k != "kind"}
+check("maj_maison : lot build dont un membre du plan n'a pas de genre → None", pilot.class_of(mlot) is None)
+construire(mai("nas:m1", priority="basse"), mai("nas:m2", priority="basse"))
+check("maj_maison : lot build renommé lot:nas:app:1 → None", pilot.class_of(dict(mlot, id="lot:nas:app:1")) is None)
+check("maj_maison : lot build renommé lot:nas:db:1 → None", pilot.class_of(dict(mlot, id="lot:nas:db:1")) is None)
+check("maj_maison : lot build renommé lot:homelab:build:1 → None", pilot.class_of(dict(mlot, id="lot:homelab:build:1")) is None)
+check("maj_maison : lot build de numéro illisible → None", pilot.class_of(dict(mlot, id="lot:nas:build:0")) is None
+      and pilot.class_of(dict(mlot, id="lot:nas:build:x")) is None)
+_la = construire(maj("nas:a1", priority="basse", cmds=[bu("app", "app", d="/mnt/user/appdata/a1")]),
+                 maj("nas:a2", priority="basse", cmds=[bu("app", "app", d="/mnt/user/appdata/a2")])).get("lot:nas:app:1")
+check("maj_maison : lot app (actions nas-compose) dont les commandes reconstruisent → None pour les deux classes",
+      _la is not None and pilot.class_of(_la) is None and pilot.class_of(dict(_la, id="lot:nas:build:1")) is None)
+construire(maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse"))
+check("maj_maison : lot app intact reste maj_images", pilot.class_of(lot_app) == "maj_images")
+ACTS[:] = [dict(a, kind="nas-custom") for a in ACTS]
+check("maj_maison : lot app aux actions nas-custom (commandes pull/up) → None", pilot.class_of(lot_app) is None)
+
+# identité : « maison: » + même empreinte que maj:
+construire(mai("nas:m1", priority="basse"), mai("nas:m2", priority="basse"))
+km = pilot.item_key(mlot)
+check("item_key : lot build → maison: + 16 hexadécimaux", re.fullmatch(r"maison:[0-9a-f]{16}", km) is not None)
+check("item_key : même clé pour deux lots build de numéros différents et de mêmes actions", pilot.item_key(dict(mlot, id="lot:nas:build:2")) == km)
+check("item_key : nas-custom simple → maison:", re.fullmatch(r"maison:[0-9a-f]{16}", pilot.item_key(msimple)) is not None)
+check("item_key : même empreinte que maj: pour les mêmes actions", km[len("maison:"):] == pilot.item_key(dict(mlot, id="lot:nas:app:1"))[len("maj:"):])
+check("item_key : un lot app et un lot build n'ont jamais la même clé", pilot.item_key(dict(mlot, id="lot:nas:app:1")) != km
+      and pilot.item_key(dict(lot_app, id="lot:nas:build:1")) != pilot.item_key(lot_app))
+check("item_key : nas-compose et nas-custom de mêmes actions → clés différentes",
+      pilot.item_key(dict(msimple, kind="nas-compose")) not in ("", pilot.item_key(msimple)))
+check("item_key : lot sans identifiant → maj: (clé des entrées d'agenda inchangée)",
+      pilot.item_key({"kind": "lot", "actions": ["nas:a1", "nas:a2"]}).startswith("maj:"))
+check("item_key : nas-custom illisible → chaîne vide", pilot.item_key(dict(msimple, actions=[])) == "")
+
+# maj_images inchangée (non-régression des cas déjà couverts plus haut, relus après l'ajout de la classe)
+construire(maj("nas:outil"))
+check("non-régression : nas-compose simple reste maj_images", pilot.class_of(simple) == "maj_images" and pilot.item_key(simple).startswith("maj:"))
+_e = un(maj("nas:outil", priority="haute", cmds=[f"cd {_D} && docker compose build --pull app && docker compose up -d app"]))
+check("non-régression : nas-compose qui reconstruit → None (ni maj_images ni maj_maison)", _e is not None and pilot.class_of(_e) is None)
+ACTS[:] = []
 T0 = 1_000_000.0
 
 
@@ -1817,6 +2012,30 @@ pilot.run()
 check("boucle maj_images : le redémarrage du même passage reste déposé, la mise à jour jamais",
       [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"] and [x["item_id"] for x in lignes()] == ["restart:nas:forgejo"])
 
+# ------------------------------------------------------------------------------------------------ maj_maison ignorée par la boucle (projet 3a, tâche 1)
+# Jusqu'à la tâche 4, un élément de la classe maj_maison n'est ni journalisé ni déposé, même mandat autonome valide, même le soir.
+for _h in (15, 21):
+    H[0] = ts(2026, 12, 3, _h, 0)
+    a_neuf("autonome")
+    _mmm = {"id": "mmai", "classe": "maj_maison", "mode": "autonome", "signed": H[0], "expires": H[0] + 90 * J}
+    _mmm["mac"] = pilot.mandate_seal(_mmm, pilot.mandate_key())
+    pilot.class_state("maj_maison")
+    with pilot._mx:
+        pilot._P["classes"]["maj_maison"].update(mode="autonome", mandate=_mmm, tripped_at=None, mode_since=H[0] - J,
+                                                 shadow_since=H[0] - 30 * J)
+        pilot._save()
+    _mai_el = un(mai("nas:m1"))
+    check(f"boucle maj_maison ({_h} h) : élément de la classe, mandat autonome valide (le test n'est pas vide)",
+          pilot.class_of(_mai_el) == "maj_maison" and pilot.mandate_ok("maj_maison", "mmai", H[0])[0])
+    monde([_mai_el])
+    pilot.run()
+    check(f"boucle maj_maison ({_h} h) : aucun appel à l'agenda, aucune ligne de journal, aucun préavis",
+          AG.appels == [] and lignes() == [] and pilot._P["notices"] == {})
+    monde([_mai_el, item()])
+    pilot.run()
+    check(f"boucle maj_maison ({_h} h) : le redémarrage du même passage reste déposé, la reconstruction jamais",
+          [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"] and [x["item_id"] for x in lignes()] == ["restart:nas:forgejo"])
+
 
 # ------------------------------------------------------------------------------------------------ boucle du soir de maj_images (tâche 5)
 # Horloge du test réglée sur des heures locales (fuseau de maint) ; plan de correction, relevé du NAS et agenda écrits à la main.
@@ -2741,7 +2960,9 @@ monde([item()])
 pilot.run()
 check("boucle : deux mises à jour récentes sur le NAS, le redémarrage est quand même déposé", [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"])
 _P2 = {c["id"]: c for c in pilot.public()["classes"]}
-check("public : deux classes, dans l'ordre de CLASSES", [c["id"] for c in pilot.public()["classes"]] == ["redemarrage", "maj_images"])
+# Projet 3a : la classe maj_maison s'ajoute à CLASSES (avant : deux classes, redemarrage et maj_images)
+check("public : trois classes, dans l'ordre de CLASSES",
+      [c["id"] for c in pilot.public()["classes"]] == ["redemarrage", "maj_images", "maj_maison"])
 check("public : budget propre à chaque classe (les mises à jour ne comptent pas pour redemarrage)",
       _P2["redemarrage"]["budget"] == {"nas": 0, "homelab": 0} and _P2["maj_images"]["budget"] == {"nas": 2})
 check("public : forme des classes inchangée", all({"id", "label", "mode", "effective", "mandate_expires", "tripped_at", "shadow_since",
@@ -2850,7 +3071,8 @@ finally:
     del pilot.open
 check("lecture refusée : drapeau « lecture échouée » posé", _flag is True)
 check("lecture refusée : pilot.json identique octet pour octet après class_state, public et deux passages", octets(pilot.FILE) == _bon)
-check("lecture refusée : toutes les classes en ombre en mémoire", _modes == {"redemarrage": ("ombre", "ombre"), "maj_images": ("ombre", "ombre")})
+check("lecture refusée : toutes les classes en ombre en mémoire", _modes == {"redemarrage": ("ombre", "ombre"), "maj_images": ("ombre", "ombre"),
+                                                                           "maj_maison": ("ombre", "ombre")})   # projet 3a : 3e classe
 check("lecture refusée : pas de copie .bad (rien n'a pu être lu)", not os.path.exists(BAD))
 check("lecture refusée : un seul événement warn, nom du fichier sans chemin",
       len(illisibles()) == 1 and "pilot.json" in illisibles()[0]["title"] + illisibles()[0].get("text", "")

@@ -52,6 +52,8 @@ from .config import DATA_DIR
 from .state import STATE
 
 MAJ_STEP_KINDS = ("cd", "pull", "up")   # seuls genres d'étapes admis dans une mise à jour d'images confiée au pilote (§ 5.2 point 5)
+MAISON_STEP_KINDS = ("cd", "build", "up")   # seuls genres d'étapes admis dans une reconstruction d'image maison (projet 3a, § 5.2 point 5)
+MAJ_CLASSES = ("maj_images", "maj_maison")   # classes de mise à jour nocturne, dans l'ordre où elles sont traitées
 MAJ_MAX_CMDS = 5                         # commandes à lancer au plus pour un élément de la classe (limite des lots, § 5.2 point 9)
 MAJ_FROM_H = 20                          # plage de décision de maj_images : de 20 h (compris) à 23 h (exclu), heure locale de maint (§ 5.3)
 MAJ_TO_H = 23
@@ -61,11 +63,22 @@ MAJ_MAX_NIGHTS = 3                       # nuits sans lancement pour un élémen
 MAJ_MIN_LEAD_S = 1800                    # un dépôt de maj_images se fait au moins 30 min avant le début du créneau, sinon abandon pour la nuit
 MAJ_COOL_S = 1800                        # redemarrage attend 30 min après la fin d'un créneau maj_images sur les conteneurs concernés (§ 5.7)
 # preavis_s : délai entre l'envoi réel du préavis et le dépôt ; oppose_s : durée d'une opposition (§ 5.4)
+# Classes de MAJ_CLASSES, réglages d'appartenance (class_of, item_key) : step_kinds (étapes admises), action_kind (genre de l'élément
+# seul et de chaque action du plan), lot_what (lots `lot:<machine>:<lot_what>:N` de maint), key_prefix (préfixe de item_key),
+# remote_ok (True : `remote_ok` strictement vrai exigé ; False : non exigé).
 CLASSES = {"redemarrage": {"label": "Redémarrage d'un conteneur unhealthy", "kinds": ("restart",), "hosts": ("nas", "homelab"),
                            "audit_kinds": ("restart",), "preavis_s": 900, "oppose_s": 86400},
            # Projet 2 : décidée le soir (20 h – 23 h) pour la nuit qui vient, un seul dépôt par nuit, à l'heure annoncée (_decisions_maj).
            "maj_images": {"label": "Mise à jour d'images hors base de données", "kinds": ("nas-compose", "lot"), "hosts": ("nas",),
-                          "audit_kinds": MAJ_STEP_KINDS, "preavis_s": 10800, "oppose_s": 604800}}
+                          "audit_kinds": MAJ_STEP_KINDS, "preavis_s": 10800, "oppose_s": 604800,
+                          "step_kinds": MAJ_STEP_KINDS, "action_kind": "nas-compose", "lot_what": "app", "key_prefix": "maj:",
+                          "remote_ok": True},
+           # Projet 3a : reconstruction pure d'images maison du NAS (build --pull puis up des mêmes services, projet sans base).
+           # remote_ok non exigé : maint ne le rend vrai, pour une image maison, que si la priorité est haute (§ 5.2 point 3).
+           "maj_maison": {"label": "Reconstruction d'images maison", "kinds": ("nas-custom", "lot"), "hosts": ("nas",),
+                          "audit_kinds": MAISON_STEP_KINDS, "preavis_s": 10800, "oppose_s": 604800,
+                          "step_kinds": MAISON_STEP_KINDS, "action_kind": "nas-custom", "lot_what": "build", "key_prefix": "maison:",
+                          "remote_ok": False}}
 FILE = os.path.join(DATA_DIR, "pilot.json")
 STOP_FILE = os.environ.get("INFRADASH_PILOT_STOP_FILE", os.path.expanduser("~/.config/infradash/pilot.stop"))
 MODES = ("ombre", "préavis", "autonome")
@@ -592,15 +605,17 @@ def class_of(item, actions=None):
     reconnue à son image n'est visible qu'à travers `remote_ok`, que maint calcule avec le titre, l'image et les commandes.
     `remote_ok` absent ou autre que True : hors de la classe.
 
-    Mise à jour d'images : conditions 1 à 6, 8 et 9 du § 5.2 (`_maj_images`). `actions` : plan de correction où relire les commandes
-    de l'élément ; None → `remedy.all_actions()` (lecture de l'état, aucune machine contactée)."""
+    Mise à jour d'images (`maj_images`) et reconstruction d'images maison (`maj_maison`) : la classe visée se lit au genre de
+    l'élément (`_classe_visee`), puis ses conditions du § 5.2 (`_maj_images`, réglages lus dans CLASSES[classe]). `actions` : plan de
+    correction où relire les commandes de l'élément ; None → `remedy.all_actions()` (lecture de l'état, aucune machine contactée)."""
     try:
         if not isinstance(item, dict):
             return None
         if item.get("kind") in CLASSES["redemarrage"]["kinds"]:
             return _redemarrage(item)
-        if item.get("kind") in CLASSES["maj_images"]["kinds"]:
-            return "maj_images" if _maj_images(item, actions) else None
+        classe = _classe_visee(item)
+        if classe is not None:
+            return classe if _maj_images(item, actions, classe) else None
     except Exception:  # noqa — dans le doute, hors de toute classe
         return None
     return None
@@ -617,7 +632,20 @@ def _redemarrage(item):
     return "redemarrage"
 
 
-_LOT_APP_RX = re.compile(r"lot:nas:app:[1-9][0-9]{0,3}")   # lot « applications » du NAS (jamais :db: ni :build:)
+_LOT_RX = re.compile(r"lot:([^:]+):([a-z]+):[1-9][0-9]{0,3}")   # lot de maint : machine, genre (db, build, app), numéro
+
+
+def _classe_visee(item):
+    """Classe de mise à jour visée par le genre de l'élément (rien n'est dit de l'appartenance) : l'`action_kind` d'une classe de
+    MAJ_CLASSES, ou un lot dont le genre est son `lot_what`. Tout autre lot (`db`, identifiant illisible ou absent) : `maj_images`,
+    comme avant le projet 3a (sa clé reste `maj:` ; class_of le refuse ensuite). Autre genre : None."""
+    kind = item.get("kind")
+    m = _LOT_RX.fullmatch(item["id"]) if kind == "lot" and isinstance(item.get("id"), str) else None
+    for classe in MAJ_CLASSES:
+        spec = CLASSES[classe]
+        if kind == spec["action_kind"] or (m is not None and m.group(2) == spec["lot_what"]):
+            return classe
+    return "maj_images" if kind == "lot" else None
 
 
 def _ids_actions(item):
@@ -688,30 +716,32 @@ def _textes(v):
     return [json.dumps(v, ensure_ascii=False, default=str)]
 
 
-def _forme_maj(item):
-    """Conditions du § 5.2 qui se lisent sur l'élément seul, sans le plan de correction : machine, genre et identifiant, `auto` et
-    `remote_ok` strictement vrais, titres présents, aucune base de données dans l'identifiant, le titre, les titres des membres ni
-    l'image, aucune trace de projet retiré. Pure ; toute condition illisible → False."""
+def _forme_maj(item, classe="maj_images"):
+    """Conditions du § 5.2 qui se lisent sur l'élément seul, sans le plan de correction, pour une classe de MAJ_CLASSES : machine,
+    genre et identifiant, `auto` strictement vrai (et `remote_ok` strictement vrai si la classe l'exige), titres présents, aucune base
+    de données dans l'identifiant, le titre, les titres des membres ni l'image, aucune trace de projet retiré. Pure ; toute condition
+    illisible → False."""
     from . import maint
-    spec = CLASSES["maj_images"]
+    spec = CLASSES[classe]
     if not isinstance(item, dict):
         return False
-    # 1. machine ; 2. genre et identifiant
+    # 1. machine ; 2. genre et identifiant : une action seule sous son propre identifiant, ou un lot `lot:<machine>:<lot_what>:N`
     if item.get("host") not in spec["hosts"] or not isinstance(item.get("id"), str):
         return False
     ids = _ids_actions(item)
     if ids is None:
         return False
-    if item.get("kind") == "nas-compose":
+    if item.get("kind") == spec["action_kind"]:
         if len(ids) != 1 or item["id"] != ids[0] or item["id"].startswith("lot:"):
             return False
     elif item.get("kind") == "lot":
-        if not _LOT_APP_RX.fullmatch(item["id"]):
+        m = _LOT_RX.fullmatch(item["id"])
+        if m is None or m.group(1) != item["host"] or m.group(2) != spec["lot_what"]:
             return False
     else:
         return False
-    # 3. exécutable et validable à distance (strictement True)
-    if item.get("auto") is not True or item.get("remote_ok") is not True:
+    # 3. exécutable (strictement True) ; validable à distance (strictement True) si la classe l'exige
+    if item.get("auto") is not True or (spec["remote_ok"] and item.get("remote_ok") is not True):
         return False
     # 4. (partie élément) aucune trace de base de données : identifiant, titre, titres des membres, image
     titles = item.get("titles")
@@ -729,19 +759,23 @@ def _forme_maj(item):
     return True
 
 
-def _maj_images(item, actions):
-    """Conditions 1 à 6, 8 et 9 du § 5.2 ; la condition 7 (projet sans base, d'après le relevé) se contrôle à la décision
-    (`db_project`) et à l'exécution. Toute condition illisible → False."""
+def _maj_images(item, actions, classe="maj_images"):
+    """Appartenance à une classe de MAJ_CLASSES, réglages lus dans CLASSES[classe]. `maj_images` : conditions 1 à 6, 8 et 9 du § 5.2
+    de son design ; la condition 7 (projet sans base, d'après le relevé) se contrôle à la décision (`db_project`) et à l'exécution.
+    `maj_maison` : conditions 1 à 8 du § 5.2 du projet 3a (la 9, projet sans base, se contrôle de même à la décision et à
+    l'exécution) ; une classe dont les étapes admises comptent `build` exige en plus la reconstruction pure (`maison_images`) et
+    jamais deux fois la même image dans l'élément. Toute condition illisible → False."""
     from . import maint
     from .config import is_retired
-    if not _forme_maj(item):   # 1, 2, 3, et 4 et 8 pour ce qui se lit sur l'élément
+    spec = CLASSES[classe]
+    if not _forme_maj(item, classe):   # 1, 2, 3, et 4 et 8 pour ce qui se lit sur l'élément
         return False
     # 4. aucune trace de base de données dans chaque action du plan (titre, image, conteneurs, composant, toutes ses commandes) ;
     #    remote_ok ne suffit pas (une priorité haute est remote_ok même pour une base)
     acts = _actions_de(item, actions)
     if acts is None:
         return False
-    if any(a.get("kind") != "nas-compose" for a in acts):   # genre de chaque action du plan : nas-custom (build) ou absent → hors classe
+    if any(a.get("kind") != spec["action_kind"] for a in acts):   # genre de chaque action du plan : autre genre ou absent → hors classe
         return False
     textes = []
     for a in acts:
@@ -753,12 +787,12 @@ def _maj_images(item, actions):
     # 8. pas de projet retiré : motif des chemins dans les actions, nom de conteneur retiré (service ou dossier du projet)
     if any(maint._RETIRED_RX.search(t) for t in textes):
         return False
-    # 5. étapes cd, pull, up seulement ; 6. services nommés pour pull et up
+    # 5. étapes admises par la classe seulement (cd, pull, up ; ou cd, build, up) ; 6. services nommés pour pull, build et up
     steps = item_steps(item, acts)
     if not steps:
         return False
     for s in steps:
-        if s["kind"] not in MAJ_STEP_KINDS:
+        if s["kind"] not in spec["step_kinds"]:
             return False
         if s["kind"] != "cd" and not s["services"]:
             return False
@@ -769,23 +803,76 @@ def _maj_images(item, actions):
     # 9. au plus MAJ_MAX_CMDS commandes à lancer
     if len({(s["aid"], s["idx"]) for s in steps}) > MAJ_MAX_CMDS:
         return False
+    # reconstruction : chaque commande reconstruit puis relance exactement les mêmes services d'un même dossier, et deux commandes
+    # de l'élément ne reconstruisent pas la même image (le retour arrière de la seconde relèverait une image déjà changée)
+    if "build" in spec["step_kinds"]:
+        images = maison_images(steps)
+        if images is None:
+            return False
+        tout = [c for cmd in images for c in cmd]
+        if len(set(tout)) != len(tout):
+            return False
     return True
 
 
+def maison_images(steps):
+    """Couples (dossier, service) reconstruits par chaque commande des étapes `steps` (forme de `item_steps`), dans l'ordre des
+    commandes : [[(dossier, service), …], …]. Une commande ne se lit que comme une suite de paires `build --pull S` puis `up -d S`
+    dans le même dossier, avec le même ensemble S de services nommés (ordre indifférent, sans doublon), `cd` admis entre elles ; aucun
+    autre genre d'étape. None si une commande ne se lit pas ainsi (aucun `build`, `build` sans `up`, `up` sans `build` qui le
+    précède, services différents, dossiers différents), ou si `steps` est illisible. Dossier normalisé (`os.path.normpath`).
+    Pure ; ne lève jamais."""
+    try:
+        if not isinstance(steps, list) or not steps:
+            return None
+        cmds = {}
+        for s in steps:
+            cmds.setdefault((s["aid"], s["idx"]), []).append(s)   # dict : ordre d'apparition des commandes conservé
+        out = []
+        for etapes in cmds.values():
+            attente, couples = None, []   # attente : (dossier, services) du `build` pas encore relancé
+            for s in etapes:
+                if s["kind"] == "cd":
+                    continue
+                sv, cwd = s["services"], s["cwd"]
+                if (s["kind"] not in ("build", "up") or not isinstance(cwd, str) or not cwd or not isinstance(sv, list) or not sv
+                        or not all(isinstance(x, str) and x for x in sv) or len(set(sv)) != len(sv)):
+                    return None
+                cle = (os.path.normpath(cwd), frozenset(sv))
+                if s["kind"] == "build":
+                    if attente is not None:   # deux `build` de suite : le premier n'est pas relancé tout de suite
+                        return None
+                    attente = cle
+                    couples += [(cle[0], x) for x in sv]
+                elif attente != cle:   # `up` sans `build` qui le précède, autre dossier ou autres services
+                    return None
+                else:
+                    attente = None
+            if attente is not None or not couples:
+                return None
+            out.append(couples)
+        return out
+    except Exception:  # noqa — étapes mal formées : illisible
+        return None
+
+
 def item_key(item):
-    """Identité de l'élément pour tout ce que le pilote mémorise. `maj_images` (genres `nas-compose`, `lot`) : "maj:" + 16 hexadécimaux
-    du sha256 de la liste triée des identifiants d'actions (un lot renuméroté garde sa clé) ; `redemarrage` : l'identifiant de
-    l'élément. "" si illisible ou d'un autre genre. Ne lève jamais ; ne dit rien de l'appartenance à la classe (voir class_of)."""
+    """Identité de l'élément pour tout ce que le pilote mémorise. Classes de MAJ_CLASSES : `key_prefix` de la classe visée par le
+    genre de l'élément (`_classe_visee` : `nas-compose` et lot `app` → "maj:", `nas-custom` et lot `build` → "maison:", tout autre lot
+    → "maj:") + 16 hexadécimaux du sha256 de la liste triée des identifiants d'actions (un lot renuméroté garde sa clé) ;
+    `redemarrage` : l'identifiant de l'élément. "" si illisible ou d'un autre genre. Ne lève jamais ; ne dit rien de l'appartenance à
+    la classe (voir class_of)."""
     try:
         if not isinstance(item, dict):
             return ""
         if item.get("kind") in CLASSES["redemarrage"]["kinds"]:
             return item["id"] if isinstance(item.get("id"), str) and item["id"] else ""
-        if item.get("kind") in CLASSES["maj_images"]["kinds"]:
+        classe = _classe_visee(item)
+        if classe is not None:
             ids = _ids_actions(item)
             if ids is None:
                 return ""
-            return "maj:" + hashlib.sha256(json.dumps(sorted(ids), ensure_ascii=False).encode()).hexdigest()[:16]
+            return CLASSES[classe]["key_prefix"] + hashlib.sha256(json.dumps(sorted(ids), ensure_ascii=False).encode()).hexdigest()[:16]
     except Exception:  # noqa
         return ""
     return ""
@@ -1753,7 +1840,7 @@ def _decisions(items, jobs, entries, now, maint_t=None):
             if classe == "maj_images":   # boucle du soir, après les redémarrages (_decisions_maj), dans l'ordre du plan
                 majs.append(item)
                 continue
-            if classe != "redemarrage":
+            if classe != "redemarrage":   # maj_maison comprise : ignorée ici (ni journal ni dépôt) jusqu'à la boucle du soir partagée
                 continue
             present.add(item["id"])
             if classe not in modes:
