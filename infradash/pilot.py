@@ -62,23 +62,27 @@ MAJ_HOLD_DAYS = 30                       # retenue d'une action après un échec
 MAJ_MAX_NIGHTS = 3                       # nuits sans lancement pour un élément : abandon, à traiter à la main
 MAJ_MIN_LEAD_S = 1800                    # un dépôt de maj_images se fait au moins 30 min avant le début du créneau, sinon abandon pour la nuit
 MAJ_COOL_S = 1800                        # redemarrage attend 30 min après la fin d'un créneau maj_images sur les conteneurs concernés (§ 5.7)
+MAISON_DOCKER_MIN = 10 * 2**30           # maj_maison : octets libres exigés sur le disque Docker du NAS (10 Gio pile passe, § 5.5 du projet 3a)
+MAISON_DOCKER_AGE_S = 900                # maj_maison : âge maximal du relevé de cet espace (15 min pile passe)
+MAISON_WORST_CMD_S = 3000                # maj_maison : durée au pire d'une commande (40 min de build + 10 min d'up accordées par l'agenda)
 # preavis_s : délai entre l'envoi réel du préavis et le dépôt ; oppose_s : durée d'une opposition (§ 5.4)
 # Classes de MAJ_CLASSES, réglages d'appartenance (class_of, item_key) : step_kinds (étapes admises), action_kind (genre de l'élément
 # seul et de chaque action du plan), lot_what (lots `lot:<machine>:<lot_what>:N` de maint), key_prefix (préfixe de item_key),
-# remote_ok (True : `remote_ok` strictement vrai exigé ; False : non exigé).
+# remote_ok (True : `remote_ok` strictement vrai exigé ; False : non exigé). Réglage de décision (decide) : reconstruction (True : espace
+# Docker du NAS et durée au pire exigés en plus des règles de maj_images, clés `docker_free`, `docker_age_s` et `worst_end_ok`).
 CLASSES = {"redemarrage": {"label": "Redémarrage d'un conteneur unhealthy", "kinds": ("restart",), "hosts": ("nas", "homelab"),
                            "audit_kinds": ("restart",), "preavis_s": 900, "oppose_s": 86400},
            # Projet 2 : décidée le soir (20 h – 23 h) pour la nuit qui vient, un seul dépôt par nuit, à l'heure annoncée (_decisions_maj).
            "maj_images": {"label": "Mise à jour d'images hors base de données", "kinds": ("nas-compose", "lot"), "hosts": ("nas",),
                           "audit_kinds": MAJ_STEP_KINDS, "preavis_s": 10800, "oppose_s": 604800,
                           "step_kinds": MAJ_STEP_KINDS, "action_kind": "nas-compose", "lot_what": "app", "key_prefix": "maj:",
-                          "remote_ok": True},
+                          "remote_ok": True, "reconstruction": False},
            # Projet 3a : reconstruction pure d'images maison du NAS (build --pull puis up des mêmes services, projet sans base).
            # remote_ok non exigé : maint ne le rend vrai, pour une image maison, que si la priorité est haute (§ 5.2 point 3).
            "maj_maison": {"label": "Reconstruction d'images maison", "kinds": ("nas-custom", "lot"), "hosts": ("nas",),
                           "audit_kinds": MAISON_STEP_KINDS, "preavis_s": 10800, "oppose_s": 604800,
                           "step_kinds": MAISON_STEP_KINDS, "action_kind": "nas-custom", "lot_what": "build", "key_prefix": "maison:",
-                          "remote_ok": False}}
+                          "remote_ok": False, "reconstruction": True}}
 FILE = os.path.join(DATA_DIR, "pilot.json")
 STOP_FILE = os.environ.get("INFRADASH_PILOT_STOP_FILE", os.path.expanduser("~/.config/infradash/pilot.stop"))
 MODES = ("ombre", "préavis", "autonome")
@@ -918,8 +922,10 @@ def _entier(v):
 
 
 def _contexte_maj(ctx):
-    """Clés de la classe maj_images (toutes obligatoires ; `slot`, `backup_age_h` et `db_project` peuvent valoir None) : nom de la
-    première absente ou mal formée, ou None."""
+    """Clés d'une classe de MAJ_CLASSES (toutes obligatoires ; `slot`, `backup_age_h` et `db_project` peuvent valoir None) : nom de la
+    première absente ou mal formée, ou None. Classe de `reconstruction` (maj_maison) : en plus `docker_free` et `docker_age_s`
+    (présence seule ici : leur valeur est jugée par _decide_maj, toute valeur douteuse donne « attendre ») et `worst_end_ok`
+    (booléen strict)."""
     for k in _BOOLS_MAJ:
         if not isinstance(ctx.get(k), bool):
             return k
@@ -937,6 +943,13 @@ def _contexte_maj(ctx):
         return "parity"
     if "backup_age_h" not in ctx or not (ctx["backup_age_h"] is None or (_nombre(ctx["backup_age_h"]) and ctx["backup_age_h"] >= 0)):
         return "backup_age_h"   # âge négatif : sauvegarde datée dans le futur (horloge du NAS fausse) → rien n'est cru
+    if CLASSES[ctx["classe"]]["reconstruction"]:
+        # présence seulement pour l'espace Docker : None ou une valeur douteuse est un fait (« non relevé »), jugé par _decide_maj
+        for k in ("docker_free", "docker_age_s"):
+            if k not in ctx:
+                return k
+        if not isinstance(ctx.get("worst_end_ok"), bool):
+            return "worst_end_ok"
     return None
 
 
@@ -949,7 +962,7 @@ def _contexte_incomplet(ctx):
         return "now"
     if not isinstance(ctx.get("classe"), str) or not ctx["classe"]:
         return "classe"
-    if ctx["classe"] == "maj_images":
+    if ctx["classe"] in MAJ_CLASSES:
         return _contexte_maj(ctx)
     for k in _BOOLS:
         if not isinstance(ctx.get(k), bool):
@@ -974,12 +987,12 @@ def decide(item, ctx):
     dans l'ordre du § 5.5. Budget et anti-acharnement : seules comptent les entrées de `acted` de la classe `redemarrage`, sans
     classe (projet 1) ou de classe illisible (le pire).
 
-    `ctx["classe"]` (obligatoire) choisit les règles : `redemarrage` (ci-dessous, inchangées) ou `maj_images` (`_decide_maj`) ; toute
-    autre classe est écartée, et un élément dont la forme contredit la classe annoncée aussi."""
+    `ctx["classe"]` (obligatoire) choisit les règles : `redemarrage` (ci-dessous, inchangées), `maj_images` ou `maj_maison`
+    (`_decide_maj`) ; toute autre classe est écartée, et un élément dont la forme contredit la classe annoncée aussi."""
     manque = _contexte_incomplet(ctx)
     if manque:
         return "écarter", f"contexte incomplet : {manque}"
-    if ctx["classe"] == "maj_images":
+    if ctx["classe"] in MAJ_CLASSES:
         try:
             return _decide_maj(item, ctx)
         except Exception:  # noqa — jamais lever, jamais « lancer » dans le doute
@@ -1042,12 +1055,15 @@ def decide(item, ctx):
 
 
 def _decide_maj(item, ctx):
-    """Règles de maj_images (§ 5.5), contexte déjà vérifié complet. Tronc commun (machine, arrêt d'urgence, disjoncteur de la classe,
-    `auto`, forme de l'élément, projet retiré, créneau actif, opposition, relevé frais), puis : projet avec base ou introuvable,
-    plage horaire, retenue, nuits sans lancement, créneau de la nuit, nuit déjà prise, NAS déjà occupé, sauvegarde, parité, panne
-    de masse, conteneurs concernés. Les deux règles « à traiter à la main » passent avant les règles « attendre » : le journal dit
-    la vraie raison."""
-    if not isinstance(item, dict) or item.get("host") not in CLASSES["maj_images"]["hosts"]:
+    """Règles d'une classe de MAJ_CLASSES (§ 5.5), contexte déjà vérifié complet, réglages lus dans CLASSES[ctx["classe"]]. Tronc
+    commun (machine, arrêt d'urgence, disjoncteur de la classe, `auto`, forme de l'élément pour la classe annoncée, projet retiré,
+    créneau actif, opposition, relevé frais), puis : projet avec base ou introuvable, plage horaire, retenue, nuits sans lancement,
+    créneau de la nuit, nuit déjà prise, NAS déjà occupé, sauvegarde, parité, panne de masse, conteneurs concernés. Les deux règles
+    « à traiter à la main » passent avant les règles « attendre » : le journal dit la vraie raison. Classe de `reconstruction`
+    (`maj_maison`, § 5.5 du projet 3a) : en dernier, après toutes ces règles (leurs « écarter » et « attendre » gardent le pas),
+    espace Docker du NAS puis durée au pire ; « lancer » n'est rendu que si ces deux règles passent aussi."""
+    spec = CLASSES[ctx["classe"]]
+    if not isinstance(item, dict) or item.get("host") not in spec["hosts"]:
         return "écarter", "machine inconnue : hors de la classe d'action"
     now = ctx["now"]
     if ctx["stopped"]:
@@ -1057,7 +1073,7 @@ def _decide_maj(item, ctx):
     if not item.get("auto"):
         return "écarter", "action non exécutable automatiquement"
     # Ce qui se lit sur l'élément seul (decide reste pure : le plan de correction n'est pas lu ici, class_of l'a fait en amont)
-    if not _forme_maj(item):
+    if not _forme_maj(item, ctx["classe"]):
         return "écarter", "hors de la classe d'action (base de données, lot non admis ou action à valider dans l'app)"
     if ctx["retired"]:
         return "écarter", "projet déclaré retiré"
@@ -1091,7 +1107,39 @@ def _decide_maj(item, ctx):
         return "attendre", "panne de masse en cours : pas de mise à jour"
     if not ctx["targets_ok"]:
         return "attendre", "conteneurs concernés pas tous relevés en marche et sains à l'instant : état à confirmer"
+    if spec["reconstruction"]:
+        # Espace libre du disque Docker du NAS (octets, entier) et âge de son relevé (secondes) : None (non relevé), valeur mal typée,
+        # booléenne, non finie ou négative, ou hors seuil → attendre (clé absente : contexte incomplet, plus haut)
+        libre, age_d = ctx["docker_free"], ctx["docker_age_s"]
+        if not (_entier(libre) and libre >= MAISON_DOCKER_MIN and _nombre(age_d) and 0 <= age_d <= MAISON_DOCKER_AGE_S):
+            return "attendre", "espace Docker du NAS insuffisant ou non relevé"
+        if ctx["worst_end_ok"] is not True:
+            return "attendre", "le créneau ne finirait pas avant 8 h au pire"
     return "lancer", "toutes les conditions sont réunies"
+
+
+def worst_end_ok(slot, n_cmd, now_local):
+    """Vrai si le créneau commençant à `slot` (epoch, comme le rend night_slot), allongé de `n_cmd` × MAISON_WORST_CMD_S secondes
+    réelles, finit strictement avant le prochain MAJ_MORNING_H h local qui suit `slot`, ce matin-là étant celui de la nuit visée depuis
+    `now_local` (même convention que night_slot : datetime avec fuseau, ramenée au fuseau de maint ; avant MAJ_MORNING_H h, le matin
+    même, sinon le lendemain). Un créneau qui n'est pas après `now_local` et avant ce matin-là donne faux. Durées en secondes réelles :
+    les nuits du changement d'heure sont comptées juste. `n_cmd` : entier ≥ 1. Pure ; ne lève jamais ; tout doute → faux."""
+    from datetime import datetime, timedelta
+    from . import maint
+    try:
+        if not _nombre(slot) or not (_entier(n_cmd) and n_cmd >= 1):
+            return False
+        if not isinstance(now_local, datetime) or now_local.utcoffset() is None:
+            return False
+        now_local = now_local.astimezone(maint.TZ)
+        jour = now_local.date() + timedelta(days=0 if now_local.hour < MAJ_MORNING_H else 1)
+        matin = datetime(jour.year, jour.month, jour.day, MAJ_MORNING_H, tzinfo=maint.TZ).timestamp()
+        start = float(slot)
+        if not now_local.timestamp() < start < matin:
+            return False
+        return start + n_cmd * MAISON_WORST_CMD_S < matin
+    except Exception:  # noqa — date hors limites, fuseau étrange : faux
+        return False
 
 
 def night_slot(item, now_local):
@@ -1141,7 +1189,8 @@ def _nom_compose(dossier):
 
 
 def maj_targets(steps, containers):
-    """Conteneurs du relevé du NAS concernés par les étapes `pull` et `up` (§ 5.5 point 9) : pour chaque service nommé, exactement
+    """Conteneurs du relevé du NAS concernés par les étapes `pull`, `build` et `up` (§ 5.5 point 9 ; `build` : reconstruction de
+    maj_maison, lue comme `pull`) : pour chaque service nommé, exactement
     un conteneur dont le service compose (`service`) est ce nom et dont le dossier du projet compose (`workdir`, étiquette
     com.docker.compose.project.working_dir) est le dossier de l'étape. Si aucun conteneur de ce service n'a de dossier dans le relevé,
     le nom de service doit être unique dans tout le relevé et son projet compose doit être le nom du dossier de l'étape, normalisé
@@ -1155,7 +1204,7 @@ def maj_targets(steps, containers):
         for s in steps:
             if not isinstance(s, dict):
                 return None
-            if s.get("kind") not in ("pull", "up"):
+            if s.get("kind") not in ("pull", "build", "up"):
                 continue
             d, sv = _dossier(s.get("cwd")), s.get("services")
             if d is None or not isinstance(sv, list) or not sv or not all(isinstance(x, str) and x for x in sv):

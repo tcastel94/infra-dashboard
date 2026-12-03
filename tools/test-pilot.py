@@ -1062,6 +1062,179 @@ check("db_project : lot dont un projet a une base → True",
 check("db_project : lot dont un service est introuvable → None", pilot.db_project(_ls, _r[:1]) is None)
 ACTS[:] = []
 
+# ------------------------------------------------------------------------------------------------ décision de la classe maj_maison (projet 3a, § 5.5)
+# Mêmes règles, même ordre et mêmes textes que maj_images, puis deux règles propres : espace Docker du NAS et durée au pire.
+G = 2 ** 30
+check("maj_maison decide : constantes", pilot.MAISON_DOCKER_MIN == 10 * G and pilot.MAISON_DOCKER_AGE_S == 900
+      and pilot.MAISON_WORST_CMD_S == 3000)
+MAI_ACTS = [mai("nas:m1")]
+ITM_M = un(*MAI_ACTS)
+check("maj_maison decide : élément de départ dans la classe", pilot.class_of(ITM_M, MAI_ACTS) == "maj_maison")
+ACTS[:] = []   # decide ne lit pas le plan : plan vide pour la suite
+DOCKER_TXT = "espace Docker du NAS insuffisant ou non relevé"
+FIN_TXT = "le créneau ne finirait pas avant 8 h au pire"
+
+
+def ctx_mai(**kw):
+    c = ctx_maj(classe="maj_maison", docker_free=20 * G, docker_age_s=60, worst_end_ok=True)
+    c.update(kw)
+    return c
+
+
+def vmai(item=None, **kw):
+    return pilot.decide(item or ITM_M, ctx_mai(**kw))
+
+
+v, why = vmai()
+check("maj_maison decide : contexte complet, lancer", v == "lancer" and why == vmaj()[1])
+# espace Docker : seuil exact, âge du relevé exact
+check("maj_maison decide : 10 Gio pile, lancer", vmai(docker_free=10 * G)[0] == "lancer")
+check("maj_maison decide : 10 Gio moins un octet, attendre", vmai(docker_free=10 * G - 1) == ("attendre", DOCKER_TXT))
+check("maj_maison decide : disque plein (0), attendre", vmai(docker_free=0) == ("attendre", DOCKER_TXT))
+check("maj_maison decide : relevé de 900 s, lancer", vmai(docker_age_s=900)[0] == "lancer")
+check("maj_maison decide : relevé de 900.0 s, lancer", vmai(docker_age_s=900.0)[0] == "lancer")
+check("maj_maison decide : relevé de 0 s, lancer", vmai(docker_age_s=0)[0] == "lancer")
+check("maj_maison decide : relevé de 901 s, attendre", vmai(docker_age_s=901) == ("attendre", DOCKER_TXT))
+check("maj_maison decide : relevé de 900.5 s, attendre", vmai(docker_age_s=900.5) == ("attendre", DOCKER_TXT))
+check("maj_maison decide : relevé de 16 min, attendre", vmai(docker_age_s=960) == ("attendre", DOCKER_TXT))
+v, why = vmai(worst_end_ok=False)
+check("maj_maison decide : fin au pire après 8 h, attendre", (v, why) == ("attendre", FIN_TXT))
+# valeurs douteuses des clés nouvelles : jamais « lancer »
+for _cle, _val in (("docker_free", None), ("docker_free", True), ("docker_free", False), ("docker_free", float("nan")),
+                   ("docker_free", float("inf")), ("docker_free", float("-inf")), ("docker_free", -1), ("docker_free", 20.0 * G),
+                   ("docker_free", "21474836480"), ("docker_free", [20 * G]),
+                   ("docker_age_s", None), ("docker_age_s", True), ("docker_age_s", False), ("docker_age_s", float("nan")),
+                   ("docker_age_s", float("inf")), ("docker_age_s", float("-inf")), ("docker_age_s", -1), ("docker_age_s", -0.5),
+                   ("docker_age_s", "60")):
+    check(f"maj_maison decide : {_cle} = {_val!r}, attendre", vmai(**{_cle: _val}) == ("attendre", DOCKER_TXT))
+for _val in (None, 1, 0, "oui", float("nan"), float("inf")):
+    _v = vmai(worst_end_ok=_val)
+    check(f"maj_maison decide : worst_end_ok = {_val!r}, écarter (contexte incomplet)", _v == ("écarter", "contexte incomplet : worst_end_ok"))
+for _cle in ("docker_free", "docker_age_s", "worst_end_ok"):
+    _c = ctx_mai()
+    del _c[_cle]
+    _v = pilot.decide(ITM_M, _c)
+    check(f"maj_maison decide : clé {_cle} absente, écarter sans exception", _v == ("écarter", f"contexte incomplet : {_cle}"))
+# toutes les clés de maj_images restent obligatoires
+for _cle in ctx_maj():
+    if _cle == "mode":
+        continue
+    _c = ctx_mai()
+    del _c[_cle]
+    _v = pilot.decide(ITM_M, _c)
+    check(f"maj_maison decide : clé commune {_cle} absente, écarter sans exception", _v[0] == "écarter" and _cle in _v[1])
+check("maj_maison decide : ctx d'une autre forme, jamais lancer", pilot.decide(ITM_M, None)[0] == "écarter"
+      and pilot.decide(ITM_M, ctx_mai(now=float("nan")))[0] == "écarter")
+# mêmes règles, même ordre, mêmes textes que maj_images
+_CAS = ({"hour": 19}, {"hour": 23}, {"hour": 3}, {"held": True}, {"slot": None}, {"slot": T0 - 60}, {"night_taken": True},
+        {"host_busy_night": True}, {"backup_age_h": 27.0}, {"backup_age_h": None}, {"parity": "en_cours"}, {"parity": "inconnu"},
+        {"mass": True}, {"targets_ok": False}, {"db_project": True}, {"db_project": None}, {"nights_failed": 3}, {"stopped": True},
+        {"tripped": True}, {"retired": True}, {"active_entry": True}, {"skip_until": T0 + 60}, {"host_fresh": False},
+        {"backup_age_h": 26.0}, {"nights_failed": 2}, {"hour": 20}, {"hour": 22},
+        {"backup_age_h": 27.0, "hour": 19}, {"db_project": True, "hour": 19}, {"held": True, "slot": None},
+        {"nights_failed": 3, "slot": None}, {"held": True, "nights_failed": 3}, {"slot": None, "night_taken": True},
+        {"night_taken": True, "host_busy_night": True}, {"host_busy_night": True, "backup_age_h": None},
+        {"backup_age_h": None, "parity": "en_cours"}, {"parity": "en_cours", "mass": True}, {"mass": True, "targets_ok": False},
+        {"stopped": True, "db_project": None, "hour": 3, "held": True}, {"host_fresh": False, "db_project": True},
+        {"backup_age_h": "3"}, {"hour": 24}, {"slot": True}, {"held": 1}, {"nights_failed": -1}, {"parity": None})
+for _kw in _CAS:
+    check(f"maj_maison decide : même verdict et même texte que maj_images pour {_kw!r}", vmai(**_kw) == vmaj(**_kw))
+check("maj_maison decide : base dans le projet, écarter", vmai(db_project=True)[0] == "écarter" and "base de données" in vmai(db_project=True)[1])
+check("maj_maison decide : projet introuvable (db_project None), écarter", vmai(db_project=None)[0] == "écarter")
+check("maj_maison decide : élément non auto, écarter", vmai(dict(ITM_M, auto=False)) == vmaj(dict(ITM, auto=False)))
+check("maj_maison decide : même élément sur le homelab, écarter", vmai(dict(ITM_M, host="homelab"))[0] == "écarter")
+check("maj_maison decide : titre avec postgres, écarter",
+      vmai(dict(ITM_M, title="Reconstruire postgres", titles=["Reconstruire postgres"]))[0] == "écarter")
+check("maj_maison decide : note « projet retiré », écarter", vmai(dict(ITM_M, notes=["projet retiré"]))[0] == "écarter")
+check("maj_maison decide : remote_ok faux, pas exigé → lancer", ITM_M.get("remote_ok") is False and vmai()[0] == "lancer")
+check("maj_maison decide : lot:nas:build:1 de forme correcte, lancer",
+      vmai(dict(ITM_M, kind="lot", id="lot:nas:build:1", actions=["nas:m1", "nas:m2"]))[0] == "lancer")
+check("maj_maison decide : lot:nas:app:1 annoncé maj_maison, écarter", vmai(dict(ITM_M, kind="lot", id="lot:nas:app:1"))[0] == "écarter")
+check("maj_maison decide : élément maj_images annoncé maj_maison, écarter", vmai(ITM)[0] == "écarter")
+check("maj_maison decide : élément maj_maison annoncé maj_images, écarter", vmaj(ITM_M)[0] == "écarter")
+check("maj_maison decide : élément de redémarrage annoncé maj_maison, écarter", vmai(elt())[0] == "écarter")
+check("maj_maison decide : élément non dict, écarter", pilot.decide(None, ctx_mai())[0] == "écarter")
+# place des règles nouvelles : après toutes les règles communes, l'espace Docker avant la durée au pire
+check("maj_maison ordre : arrêt d'urgence l'emporte sur l'espace Docker", vmai(stopped=True, docker_free=None) == vmaj(stopped=True))
+check("maj_maison ordre : base de données l'emporte sur l'espace Docker", vmai(db_project=True, docker_free=None) == vmaj(db_project=True))
+check("maj_maison ordre : retenue l'emporte sur la durée au pire", vmai(held=True, worst_end_ok=False) == vmaj(held=True))
+check("maj_maison ordre : plage fermée l'emporte sur l'espace Docker", vmai(hour=19, docker_free=None) == vmaj(hour=19))
+check("maj_maison ordre : conteneurs concernés l'emportent sur l'espace Docker", vmai(targets_ok=False, docker_age_s=None) == vmaj(targets_ok=False))
+check("maj_maison ordre : espace Docker l'emporte sur la durée au pire", vmai(docker_free=0, worst_end_ok=False) == ("attendre", DOCKER_TXT))
+check("maj_maison ordre : clé nouvelle mal formée l'emporte sur tout (contexte incomplet)",
+      vmai(stopped=True, worst_end_ok=None) == ("écarter", "contexte incomplet : worst_end_ok"))
+# maj_images et redemarrage inchangés, avec ou sans les clés nouvelles
+for _kw in ({}, {"docker_free": None, "docker_age_s": None, "worst_end_ok": False}, {"docker_free": 0, "docker_age_s": 99999, "worst_end_ok": None},
+            {"docker_free": "x", "docker_age_s": float("nan"), "worst_end_ok": "non"}):
+    for _base in ({}, {"hour": 19}, {"db_project": None}, {"targets_ok": False}):
+        check(f"maj_images inchangée avec {_kw!r} et {_base!r}", vmaj(**_base, **_kw) == vmaj(**_base))
+    check(f"redemarrage inchangé avec {_kw!r}", verdict(**_kw) == verdict() and verdict(mass=True, **_kw) == verdict(mass=True))
+check("maj_images inchangée : contexte complet sans clé nouvelle, lancer", vmaj()[0] == "lancer")
+
+# worst_end_ok : fonction pure, mêmes conventions que night_slot (slot : epoch ; now_local : datetime avec fuseau)
+from datetime import timezone  # noqa: E402
+_w = pilot.worst_end_ok
+check("worst_end_ok : 1 commande à 07 h 09 → vrai", _w(ts(2026, 12, 4, 7, 9), 1, SOIR) is True)
+check("worst_end_ok : 1 commande à 07 h 10 (fin à 8 h pile) → faux", _w(ts(2026, 12, 4, 7, 10), 1, SOIR) is False)
+check("worst_end_ok : 1 commande à 07 h 11 → faux", _w(ts(2026, 12, 4, 7, 11), 1, SOIR) is False)
+check("worst_end_ok : 5 commandes à 03 h 49 → vrai", _w(ts(2026, 12, 4, 3, 49), 5, SOIR) is True)
+check("worst_end_ok : 5 commandes à 03 h 50 (fin à 8 h pile) → faux", _w(ts(2026, 12, 4, 3, 50), 5, SOIR) is False)
+check("worst_end_ok : 5 commandes à 03 h 51 → faux", _w(ts(2026, 12, 4, 3, 51), 5, SOIR) is False)
+check("worst_end_ok : 2 commandes à 00 h 00 → vrai", _w(ts(2026, 12, 4, 0, 0), 2, SOIR) is True)
+check("worst_end_ok : créneau à 23 h 30, fin avant le lendemain 8 h → vrai", _w(ts(2026, 12, 3, 23, 30), 5, SOIR) is True)
+check("worst_end_ok : décidé à 2 h du matin, créneau à 3 h → vrai",
+      _w(ts(2026, 12, 4, 3, 0), 1, datetime(2026, 12, 4, 2, 0, tzinfo=TZ)) is True)
+check("worst_end_ok : créneau à 8 h 00, après le matin de la nuit visée → faux",
+      _w(ts(2026, 12, 4, 8, 0), 1, SOIR) is False)
+check("worst_end_ok : créneau déjà passé → faux", _w(ts(2026, 12, 3, 20, 0), 1, SOIR) is False)
+check("worst_end_ok : now_local dans un autre fuseau, même instant → même réponse",
+      _w(ts(2026, 12, 4, 3, 49), 5, SOIR.astimezone(timezone.utc)) is True
+      and _w(ts(2026, 12, 4, 3, 51), 5, SOIR.astimezone(timezone.utc)) is False)
+try:   # nuits du changement d'heure : été (28 mars 2027, 2 h → 3 h) et hiver (31 octobre 2027, 3 h → 2 h)
+    _ete_s, _hiv_s = datetime(2027, 3, 27, 21, 0, tzinfo=TZ), datetime(2027, 10, 30, 21, 0, tzinfo=TZ)
+    _dst = [_w(ts(2027, 3, 28, 3, 49), 5, _ete_s), _w(ts(2027, 3, 28, 3, 51), 5, _ete_s),
+            _w(ts(2027, 3, 28, 1, 0), 5, _ete_s), _w(ts(2027, 3, 28, 7, 9), 1, _ete_s), _w(ts(2027, 3, 28, 7, 11), 1, _ete_s),
+            _w(ts(2027, 10, 31, 3, 49), 5, _hiv_s), _w(ts(2027, 10, 31, 3, 51), 5, _hiv_s),
+            _w(ts(2027, 10, 31, 2, 30), 5, _hiv_s), _w(ts(2027, 10, 31, 7, 9), 1, _hiv_s), _w(ts(2027, 10, 31, 7, 11), 1, _hiv_s)]
+    _ok = True
+except Exception:  # noqa
+    _ok, _dst = False, []
+check("worst_end_ok : nuits du changement d'heure, sans exception, durées réelles",
+      _ok and _dst == [True, False, True, True, False, True, False, True, True, False])
+for _nom, _args in (("slot None", (None, 1, SOIR)), ("slot NaN", (float("nan"), 1, SOIR)), ("slot infini", (float("inf"), 1, SOIR)),
+                    ("slot booléen", (True, 1, SOIR)), ("slot texte", ("x", 1, SOIR)), ("slot démesuré", (1e300, 1, SOIR)),
+                    ("0 commande", (ts(2026, 12, 4, 3, 0), 0, SOIR)), ("commandes négatives", (ts(2026, 12, 4, 3, 0), -1, SOIR)),
+                    ("commandes booléennes", (ts(2026, 12, 4, 3, 0), True, SOIR)), ("commandes None", (ts(2026, 12, 4, 3, 0), None, SOIR)),
+                    ("commandes non entières", (ts(2026, 12, 4, 3, 0), 1.0, SOIR)),
+                    ("now_local sans fuseau", (ts(2026, 12, 4, 3, 0), 1, datetime(2026, 12, 3, 21, 0))),
+                    ("now_local texte", (ts(2026, 12, 4, 3, 0), 1, "ce soir")), ("now_local None", (ts(2026, 12, 4, 3, 0), 1, None))):
+    try:
+        _res = _w(*_args)
+    except Exception:  # noqa
+        _res = "exception"
+    check(f"worst_end_ok : {_nom} → faux, sans exception", _res is False)
+
+# maj_targets et db_project lisent les étapes build et up de la reconstruction
+STEPS_M = pilot.item_steps(ITM_M, MAI_ACTS)
+check("maj_maison : étapes de départ cd, build, up", [s["kind"] for s in STEPS_M or []] == ["cd", "build", "up"])
+R_M = [ct("m1-app-1", "m1", "app", workdir="/mnt/user/appdata/m1"), ct("autre-db-1", "autre", "db", image="postgres:16",
+                                                                         workdir="/mnt/user/appdata/autre")]
+check("maj_targets : reconstruction, service retrouvé", [c["name"] for c in pilot.maj_targets(STEPS_M, R_M) or []] == ["m1-app-1"])
+check("db_project : reconstruction, projet sans base → False", pilot.db_project(STEPS_M, R_M) is False)
+check("db_project : reconstruction, base dans le projet → True",
+      pilot.db_project(STEPS_M, R_M + [ct("m1-redis", "m1", "cache", image="redis:7", workdir="/mnt/user/appdata/m1")]) is True)
+check("db_project : reconstruction, service introuvable → None", pilot.db_project(STEPS_M, R_M[1:]) is None)
+_sb = [s for s in STEPS_M if s["kind"] != "up"]
+check("maj_targets : étape build seule lue comme pull (service retrouvé)", [c["name"] for c in pilot.maj_targets(_sb, R_M) or []] == ["m1-app-1"])
+_sb = [dict(s, cwd="/mnt/user/appdata/zz") if s["kind"] == "build" else s for s in STEPS_M]
+check("maj_targets : build dans un dossier sans conteneur → None", pilot.maj_targets(_sb, R_M) is None and pilot.db_project(_sb, R_M) is None)
+_sb = [dict(s, services=[]) if s["kind"] == "build" else s for s in STEPS_M]
+check("maj_targets : build sans service nommé → None", pilot.maj_targets(_sb, R_M) is None)
+_sb = [dict(s, services=["autre"]) if s["kind"] == "build" else s for s in STEPS_M]
+check("maj_targets : build d'un service sans conteneur → None", pilot.maj_targets(_sb, R_M) is None)
+check("maj_targets : étapes de maj_images inchangées", [c["name"] for c in pilot.maj_targets(STEPS, R_OK) or []] == ["outil-app-1"]
+      and pilot.db_project(STEPS, R_OK) is False)
+
 # ------------------------------------------------------------------------------------------------------- boucle (tâche 4)
 class Temoin:
     """Agenda remplacé : `approve` note ses appels et pose un créneau actif, `public` rend des créneaux écrits à la main."""
