@@ -403,7 +403,9 @@ async function piLoad(force) {
   renderPilot();
 }
 function piHeure(t) { return typeof t === "number" && isFinite(t) ? new Date(t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : ""; }
-/* Faits relevés au moment d'une décision maj_images (P.decisions[].faits) : lisibles tels quels, « inconnu » quand une valeur manque. */
+/* Classes de mise à jour nocturne (pilot.MAJ_CLASSES) : mêmes lignes « Cette nuit », mêmes états de créneaux, mêmes faits. */
+const PI_MAJ = new Set(["maj_images", "maj_maison"]);
+/* Faits relevés au moment d'une décision de mise à jour (maj_images, maj_maison) (P.decisions[].faits) : lisibles tels quels, « inconnu » quand une valeur manque. */
 function piFaits(f) {
   if (!f || typeof f !== "object") return "";
   const yn = (v, oui, non) => v === true ? oui : v === false ? non : "inconnu";
@@ -412,15 +414,18 @@ function piFaits(f) {
     ["Parité", f.parity != null ? String(f.parity) : "inconnue"], ["Conteneurs cibles relus", yn(f.targets_ok, "oui", "non")],
     ["Machine occupée cette nuit", yn(f.host_busy_night, "oui", "non")], ["Nuit déjà prise", yn(f.night_taken, "oui", "non")],
     ["Projet avec base de données", yn(f.db_project, "oui", "non")]];
+  /* Faits propres à maj_maison : présents (même null) seulement pour cette classe. */
+  if ("docker_free" in f) rows.push(["Espace Docker libre", typeof f.docker_free === "number" && isFinite(f.docker_free) ? (f.docker_free / 2 ** 30).toFixed(1) + " Gio" : "non relevé"]);
+  if ("worst_end_ok" in f) rows.push(["Fin au pire avant 8 h", f.worst_end_ok === true ? "oui" : f.worst_end_ok === false ? "non" : "non calculé"]);
   return `<div class="tags pi-faits">${rows.map((r) => `<span class="tag mute">${esc(r[0])} : ${esc(r[1])}</span>`).join(" ")}</div>`;
 }
-/* Retour arrière d'un créneau maj_images : « défaite » seulement si l'agenda l'a fait ET que done vaut exactement 0 (comme pilot._retour_maj).
+/* Retour arrière d'un créneau de mise à jour (PI_MAJ) : « défaite » seulement si l'agenda l'a fait ET que done vaut exactement 0 (comme pilot._retour_maj).
    Lot fait en partie (done < total) : « fait · partiel », en orange. Reporté ou périmé après une première commande partie : jamais « non lancé ». */
 function piRunTag(r) {
   const n = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0;
-  if (r.classe === "maj_images" && r.status === "fait" && n(r.done) && n(r.total) && r.done < r.total) return [`fait · partiel ${r.done}/${r.total}`, "warn"];
-  if (r.classe === "maj_images" && (r.status === "reporté" || r.status === "périmé") && r.launched) return ["interrompue après lancement, à confirmer", "warn"];
-  if (r.classe === "maj_images" && r.status === "échec" && r.launched) {
+  if (PI_MAJ.has(r.classe) && r.status === "fait" && n(r.done) && n(r.total) && r.done < r.total) return [`fait · partiel ${r.done}/${r.total}`, "warn"];
+  if (PI_MAJ.has(r.classe) && (r.status === "reporté" || r.status === "périmé") && r.launched) return ["interrompue après lancement, à confirmer", "warn"];
+  if (PI_MAJ.has(r.classe) && r.status === "échec" && r.launched) {
     if (r.undo === "fait") return r.done === 0 ? ["mise à jour défaite · à voir", "warn"] : ["retour arrière partiel · à voir", "warn"];
     return ["échec après lancement · à confirmer", "crit"];
   }
@@ -428,14 +433,17 @@ function piRunTag(r) {
 }
 function piCompte(r) {
   const n = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0;
-  return r.classe === "maj_images" && n(r.done) && n(r.total) && r.total > 0 && r.launched ? `<span class="tag mute">${r.done}/${r.total} lancée(s)</span>` : "";
+  return PI_MAJ.has(r.classe) && n(r.done) && n(r.total) && r.total > 0 && r.launched ? `<span class="tag mute">${r.done}/${r.total} lancée(s)</span>` : "";
 }
-const PI_RAPPEL = "Le retour arrière remet l'image, pas les données : en cas de migration interne d'une application, le seul recours est la sauvegarde Appdata, restaurée à la main."
-  + " Une application dont la base tourne dans un autre projet n'est pas reconnue : ne la laissez pas au pilote.";
-/* Ligne « cette nuit » de maj_images. Classe disjonctée ou pilote arrêté : pas de « prochaine décision » (il n'y en aura pas).
+const PI_RAPPEL = {
+  maj_images: "Le retour arrière remet l'image, pas les données : en cas de migration interne d'une application, le seul recours est la sauvegarde Appdata, restaurée à la main."
+    + " Une application dont la base tourne dans un autre projet n'est pas reconnue : ne la laissez pas au pilote.",
+  maj_maison: "Le retour arrière remet l'image d'avant, pas les données. Une reconstruction retélécharge ses dépendances : le résultat n'est pas strictement la même application.",
+};
+/* Ligne « cette nuit » d'une classe de mise à jour. Classe disjonctée ou pilote arrêté : pas de « prochaine décision » (il n'y en aura pas).
    Mode effectif ombre : rien ne sera déposé, on le dit au lieu de « pas encore déposé ». */
 function piNuit(c, tripped, stopped) {
-  if (c.id !== "maj_images") return "";
+  if (!PI_MAJ.has(c.id)) return "";
   const n = c.tonight;
   if (!n) return tripped || stopped ? "" : '<p class="mt-p pi-nuit">Prochaine décision ce soir à 20 h</p>';
   const h = piHeure(n.slot);
@@ -480,10 +488,10 @@ function piClass(c, now, stopped) {
   }
   return `<div class="pi-box" data-classe="${esc(c.id)}"><div class="pi-head"><b>${esc(c.label)}</b><span class="tag ${PI_MODE[mode] || "mute"}">${esc(mode)}</span>${eff}`
     + (tripped ? `<span class="tag crit">disjoncté le ${esc(piWhen(c.tripped_at))}</span>` : "") + (expired ? '<span class="tag warn">mandat expiré</span>' : "") + `</div>`
-    + `<p class="mt-p">${exp ? `Mandat ${expired ? "expiré le" : "jusqu'au"} ${esc(piWhen(exp))}` : "Aucun mandat en vigueur"} · ${c.id === "maj_images" ? "lancements" : "redémarrages"} sur 24 h : ${budget || "–"} · réussites manuelles : ${+c.manual_ok || 0}</p>`
+    + `<p class="mt-p">${exp ? `Mandat ${expired ? "expiré le" : "jusqu'au"} ${esc(piWhen(exp))}` : "Aucun mandat en vigueur"} · ${PI_MAJ.has(c.id) ? "lancements" : "redémarrages"} sur 24 h : ${budget || "–"} · réussites manuelles : ${+c.manual_ok || 0}</p>`
     + piNuit(c, tripped, stopped)
     + `<div class="mt-act"><input class="mt-pin" type="password" autocomplete="off" placeholder="Phrase secrète"><div class="pi-btns">${btns}</div><span class="mt-err pi-err">${esc(PI.msg[c.id] || "")}</span></div>`
-    + (c.id === "maj_images" ? `<p class="mt-p pi-rappel">${esc(PI_RAPPEL)}</p>` : "") + `</div>`;
+    + (Object.hasOwn(PI_RAPPEL, c.id) ? `<p class="mt-p pi-rappel">${esc(PI_RAPPEL[c.id])}</p>` : "") + `</div>`;
 }
 function renderPilot() {
   const el = $("#pi-body");
