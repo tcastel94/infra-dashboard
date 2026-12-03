@@ -1806,4 +1806,116 @@ pilot._load()
 check("holds et nights : relus après sauvegarde", len(pilot._P["holds"]) == 200 and len(pilot._P["nights"]) == 30)
 STATE.events.clear()
 
+# ------------------------------------------------------------------------------------------------ pilot.json illisible : jamais écrasé (tâche 4)
+# Un fichier présent mais illisible ne doit jamais être remplacé par un état vide : le mandat et l'ancienneté de l'ombre seraient perdus.
+BAD = pilot.FILE + ".bad"
+
+
+def octets(p):
+    with open(p, "rb") as f:
+        return f.read()
+
+
+def illisibles():
+    return [e for e in STATE.recent_events(3000) if "illisible" in e.get("title", "") and e.get("level") == "warn"]
+
+
+a_neuf("préavis")
+for _f in (BAD,):
+    if os.path.exists(_f):
+        os.remove(_f)
+_bon = octets(pilot.FILE)
+check("lecture en échec : point de départ, mandat préavis valide", pilot.mandate_ok("redemarrage", "mpré")[0] and b"maj_images" not in _bon)
+
+
+def _open_refuse(p, *a, **k):   # root lit tout : le refus de lecture est simulé, pour pilot.json seulement
+    if os.path.abspath(str(p)) == os.path.abspath(pilot.FILE):
+        raise PermissionError(13, "Permission non accordée")
+    return open(p, *a, **k)
+
+
+pilot.open = _open_refuse
+try:
+    recharger()
+    STATE.events.clear()
+    _sm = pilot.class_state("maj_images")   # crée une classe en mémoire : avant la correction, _save écrasait le fichier ici
+    _pub = pilot.public()
+    pilot.run()
+    pilot.run()
+    _flag = pilot._FLAGS["lecture_echouee"]
+    _sg = pilot.sign("redemarrage", "préavis", "phrase de test")
+    _rv = pilot.revoke("redemarrage")
+    _rs = pilot.resume("phrase de test")
+    _ds = pilot.disagree("x", undo=True)
+    _modes = {c["id"]: (c["mode"], c["effective"]) for c in pilot.public()["classes"]}
+finally:
+    del pilot.open
+check("lecture refusée : drapeau « lecture échouée » posé", _flag is True)
+check("lecture refusée : pilot.json identique octet pour octet après class_state, public et deux passages", octets(pilot.FILE) == _bon)
+check("lecture refusée : toutes les classes en ombre en mémoire", _modes == {"redemarrage": ("ombre", "ombre"), "maj_images": ("ombre", "ombre")})
+check("lecture refusée : pas de copie .bad (rien n'a pu être lu)", not os.path.exists(BAD))
+check("lecture refusée : un seul événement warn, nom du fichier sans chemin",
+      len(illisibles()) == 1 and "pilot.json" in illisibles()[0]["title"] + illisibles()[0].get("text", "")
+      and TMP not in json.dumps(illisibles()[0], ensure_ascii=False))
+check("lecture refusée : sign refusé, erreur en clair", _sg["ok"] is False and "pilot.json" in _sg["error"] and _sg["pin"] is False)
+check("lecture refusée : revoke refusé", _rv["ok"] is False and bool(_rv["error"]))
+check("lecture refusée : resume refusé", _rs["ok"] is False and bool(_rs["error"]))
+check("lecture refusée : disagree refusé", _ds["ok"] is False and bool(_ds["error"]))
+check("lecture refusée : aucun .tmp laissé", not os.path.exists(pilot.FILE + ".tmp"))
+pilot.run()   # lecture rétablie : nouvel essai au passage suivant
+check("lecture rétablie au passage suivant : drapeau levé, mandat préavis relu",
+      pilot._FLAGS["lecture_echouee"] is False and pilot.class_state("redemarrage")["mode"] == "préavis"
+      and pilot.mandate_ok("redemarrage", "mpré")[0])
+check("lecture rétablie : la classe maj_images est de nouveau écrite", "maj_images" in json.loads(octets(pilot.FILE))["classes"])
+_bon = octets(pilot.FILE)
+
+for _nom, _contenu in (("JSON tronqué", b'{"classes": {"redemarrage"'), ("forme inattendue (liste)", b"[1, 2]"),
+                       ("octets non décodables", b"\xff\xfe\xfa{")):
+    if os.path.exists(BAD):
+        os.remove(BAD)
+    with open(pilot.FILE, "wb") as f:   # nouvel épisode : d'abord une lecture réussie
+        f.write(_bon)
+    recharger()
+    pilot._load()
+    with open(pilot.FILE, "wb") as f:
+        f.write(_contenu)
+    os.chmod(pilot.FILE, 0o640)
+    recharger()
+    STATE.events.clear()
+    pilot.class_state("maj_images")
+    pilot.public()
+    pilot.run()
+    check(f"{_nom} : fichier d'origine intact", octets(pilot.FILE) == _contenu and pilot._FLAGS["lecture_echouee"] is True)
+    check(f"{_nom} : copie .bad écrite, mêmes octets, mêmes droits", os.path.exists(BAD) and octets(BAD) == _contenu
+          and stat.S_IMODE(os.stat(BAD).st_mode) == 0o640)
+    check(f"{_nom} : sign refusé", pilot.sign("redemarrage", "préavis", "phrase de test")["ok"] is False)
+    check(f"{_nom} : un seul événement", len(illisibles()) == 1)
+_copie = octets(BAD)
+with open(pilot.FILE, "wb") as f:
+    f.write(b"{autre contenu illisible")
+recharger()
+pilot.run()
+check("seconde panne : la copie .bad existante n'est jamais écrasée", octets(BAD) == _copie
+      and octets(pilot.FILE) == b"{autre contenu illisible")
+with open(pilot.FILE, "wb") as f:
+    f.write(_bon)
+pilot.run()
+check("fichier réparé : relu au passage suivant, mandat préavis valide", pilot._FLAGS["lecture_echouee"] is False
+      and pilot.mandate_ok("redemarrage", "mpré")[0])
+r = pilot.revoke("redemarrage")
+check("fichier réparé : écriture de nouveau permise (revoke écrit l'ombre)", r["ok"] is True
+      and json.loads(octets(pilot.FILE))["classes"]["redemarrage"]["mode"] == "ombre")
+with open(pilot.FILE, "wb") as f:
+    f.write(b"{casse")
+recharger()
+pilot.class_state("redemarrage")
+os.remove(pilot.FILE)
+pilot.run()
+check("fichier absent : état neuf, drapeau levé, fichier recréé comme avant", pilot._FLAGS["lecture_echouee"] is False
+      and os.path.exists(pilot.FILE) and pilot.class_state("redemarrage")["mode"] == "ombre")
+for _f in (BAD,):
+    if os.path.exists(_f):
+        os.remove(_f)
+STATE.events.clear()
+
 print(f"\n{N[0]} contrôles réussis")

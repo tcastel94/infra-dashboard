@@ -7,7 +7,9 @@ Ce module porte le socle : l'état par classe d'action, les mandats scellés et 
 
 Garde-fous :
 1. Chaque classe d'action a un mode : `ombre` (le pilote décide sans rien faire), `préavis` (il annonce, tu peux t'opposer),
-   `autonome`. Toute classe démarre en `ombre`. Un fichier absent, vide ou corrompu donne `ombre` partout, sans exception.
+   `autonome`. Toute classe démarre en `ombre`. Un fichier absent, vide ou corrompu donne `ombre` partout, sans exception. Un fichier
+   présent mais illisible n'est jamais réécrit (l'état vide en mémoire écraserait mandat et ancienneté de l'ombre) : copie
+   pilot.json.bad gardée une fois, aucune signature ni retrait possible, nouvel essai de lecture à chaque passage de la boucle.
 2. Un mandat est signé avec la phrase secrète de `remedy.py` (mêmes verrous), jamais par Telegram. Il est scellé (HMAC) avec une clé
    dérivée de la phrase secrète hachée, préfixe distinct de celui de l'agenda : changer la phrase secrète invalide tous les mandats.
    Il dure 90 jours, puis la classe retombe en `ombre`. Une instance de test (`INFRADASH_STAGING=1`) est toujours en `ombre`.
@@ -106,7 +108,8 @@ _LOOP = ("items", "acted", "seen", "notices", "alerts", "last", "enquetes", "msg
 _P = {"loaded": False, "classes": {}, "disagree": {}, **{k: ([] if k in ("acted", "enquetes", "msgs") else {}) for k in _LOOP}}
 MSGS_MAX = 20                 # alertes en attente gardées au plus (bot absent ou Telegram muet) : les plus récentes
 MSGS_KEEP_S = 7 * 86400       # une alerte jamais acceptée par Telegram est oubliée après 7 jours (l'événement de l'app reste)
-_FLAGS = {"save_warned": False, "item_error": set(), "loki_muet": False}
+_FLAGS = {"save_warned": False, "item_error": set(), "loki_muet": False,
+          "lecture_echouee": False}   # pilot.json présent mais illisible : ombre partout, aucune écriture, relu à chaque passage
 _fetch_logs = None            # remplaçable par les tests ; None : requête Loki fixe de pilot_enquete
 ENQUETES_MAX = 30
 HOLDS_MAX = 200               # retenues gardées au plus (les plus récentes) : un pilot.json abîmé ne fait pas grossir la mémoire
@@ -226,37 +229,95 @@ def _load_loop(d):
             "holds": _load_holds(d.get("holds")), "nights": _load_nights(d.get("nights"))}
 
 
+LECTURE_KO = ("pilot.json n'a pas pu être relu : rien ne peut être enregistré tant qu'il n'est pas lisible (le pilote reste en ombre). "
+              "Vérifie le fichier ; il est relu à chaque passage du pilote.")
+
+
+def _copie_bad():
+    """Copie de pilot.json illisible à côté (pilot.json.bad, mêmes droits), une seule fois : une copie existante n'est jamais écrasée.
+    Vrai si la copie a été écrite à l'instant."""
+    bad = FILE + ".bad"
+    try:
+        mode = os.stat(FILE).st_mode & 0o777
+        with open(FILE, "rb") as f:
+            brut = f.read()
+        fd = os.open(bad, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    except (OSError, ValueError):   # copie déjà là (FileExistsError), fichier disparu, dossier en lecture seule
+        return False
+    try:
+        with os.fdopen(fd, "wb") as f:
+            os.fchmod(f.fileno(), mode)
+            f.write(brut)
+        return True
+    except OSError:
+        try:
+            os.remove(bad)   # copie partielle : retirée, pour qu'une prochaine panne puisse en écrire une complète
+        except OSError:
+            pass
+        return False
+
+
 def _load():
+    """Relit pilot.json. Absent : état neuf, écrivable. Présent mais illisible (droits, erreur d'entrée-sortie, décodage, JSON invalide,
+    forme inattendue) : état neuf EN MÉMOIRE seulement (ombre partout), drapeau « lecture échouée » posé, aucune écriture du fichier
+    tant qu'il dure (_save refuse), copie pilot.json.bad gardée si le fichier existe mais ne s'analyse pas, un événement ; `run` relit
+    à chaque passage, et une lecture réussie lève le drapeau."""
+    alerte = None
     with _mx:
         if _P["loaded"]:
             return
         _P["loaded"] = True
         _P["classes"], _P["disagree"] = {}, {}
         _P.update(_load_loop({}))
+        avant = _FLAGS["lecture_echouee"]
         try:
             with open(FILE) as f:
-                d = json.load(f)
-            if not isinstance(d, dict):
-                raise ValueError("forme inattendue")
-            for c, s in _dict(d.get("classes")).items():
-                if c in CLASSES and isinstance(s, dict):
-                    base = _new()
-                    for k in ("shadow_since", "mode_since"):
-                        if _num(s.get(k)) is not None:
-                            base[k] = _num(s[k])
-                    base["tripped_at"] = _num(s.get("tripped_at"))
-                    base["mode"] = s["mode"] if s.get("mode") in MODES else "ombre"
-                    base["mandate"] = s["mandate"] if isinstance(s.get("mandate"), dict) else None
-                    _P["classes"][c] = base
-            _P["disagree"] = _load_disagree(d.get("disagree"))
-            _P.update(_load_loop(d))
-        except (OSError, ValueError, AttributeError, TypeError):
-            _P["classes"], _P["disagree"] = {}, {}   # fichier absent ou corrompu : tout repart en ombre
-            _P.update(_load_loop({}))
+                texte = f.read()
+        except FileNotFoundError:   # absent : comportement d'origine, état neuf et écrivable
+            _FLAGS["lecture_echouee"] = False
+            texte = None
+        except (OSError, ValueError, UnicodeError) as ex:   # UnicodeDecodeError est un ValueError : lu mais pas décodable
+            texte, alerte = None, (type(ex).__name__, isinstance(ex, ValueError) and _copie_bad())
+            _FLAGS["lecture_echouee"] = True
+        if texte is not None:
+            try:
+                d = json.loads(texte)
+                if not isinstance(d, dict):
+                    raise ValueError("forme inattendue")
+                for c, s in _dict(d.get("classes")).items():
+                    if c in CLASSES and isinstance(s, dict):
+                        base = _new()
+                        for k in ("shadow_since", "mode_since"):
+                            if _num(s.get(k)) is not None:
+                                base[k] = _num(s[k])
+                        base["tripped_at"] = _num(s.get("tripped_at"))
+                        base["mode"] = s["mode"] if s.get("mode") in MODES else "ombre"
+                        base["mandate"] = s["mandate"] if isinstance(s.get("mandate"), dict) else None
+                        _P["classes"][c] = base
+                _P["disagree"] = _load_disagree(d.get("disagree"))
+                _P.update(_load_loop(d))
+                _FLAGS["lecture_echouee"] = False
+            except (ValueError, AttributeError, TypeError, RecursionError) as ex:
+                _P["classes"], _P["disagree"] = {}, {}   # rien n'est cru : tout en ombre, en mémoire seulement
+                _P.update(_load_loop({}))
+                _FLAGS["lecture_echouee"] = True
+                alerte = (type(ex).__name__, _copie_bad())
+        apres = _FLAGS["lecture_echouee"]
+    nom = os.path.basename(FILE)
+    if apres and not avant and alerte:   # un événement par épisode, pas un par passage
+        copie = f" Copie gardée dans {nom}.bad." if alerte[1] else ""
+        STATE.event("warn", "dashboard", f"Pilote : {nom} illisible",
+                    f"{nom} n'a pas pu être relu ({alerte[0]}) : toutes les classes restent en ombre et le fichier n'est plus réécrit "
+                    f"tant qu'il n'est pas relu correctement.{copie} Nouvel essai à chaque passage du pilote.", "maint")
+    elif avant and not apres:
+        STATE.event("info", "dashboard", f"Pilote : {nom} relu", "Lecture rétablie : le pilote reprend son état enregistré.", "maint")
 
 
 def _save():
-    """Écrit l'état ; renvoie False si l'écriture a échoué (disque plein ou en lecture seule), .tmp nettoyé."""
+    """Écrit l'état ; renvoie False si l'écriture a échoué (disque plein ou en lecture seule), .tmp nettoyé. Refusée tant que la dernière
+    lecture de pilot.json a échoué : l'état en mémoire est alors un état vide, qui écraserait le mandat et l'ancienneté de l'ombre."""
+    if _FLAGS["lecture_echouee"]:
+        return False
     tmp = FILE + ".tmp"
     try:
         os.makedirs(os.path.dirname(FILE), exist_ok=True)
@@ -425,6 +486,9 @@ def sign(classe, mode, pin, ip=""):
     la classe, le mode et la phrase."""
     if classe not in CLASSES or mode not in MODES:
         return {"ok": False, "error": "Classe ou mode inconnu.", "reasons": [], "pin": False}
+    _load()
+    if _FLAGS["lecture_echouee"]:   # rien ne peut être écrit : aucune promesse, et la phrase secrète n'est pas consommée
+        return {"ok": False, "error": LECTURE_KO, "reasons": [], "pin": False}
     ok, msg = remedy.verify_pin(pin, ip)
     if not ok:
         return {"ok": False, "error": msg, "reasons": [], "pin": True}
@@ -458,6 +522,8 @@ def revoke(classe, ip=""):
     if classe not in CLASSES:
         return {"ok": False, "error": "Classe inconnue."}
     class_state(classe)
+    if _FLAGS["lecture_echouee"]:   # la classe est déjà en ombre en mémoire ; l'ancien mandat, sur disque, ne peut pas être retiré
+        return {"ok": False, "error": LECTURE_KO}
     with _mx:
         cur = _P["classes"][classe]
         if cur["mode"] != "ombre":
@@ -842,7 +908,10 @@ def take_messages():
 
 
 def _persist():
-    """Écrit pilot.json ; un échec est signalé une fois (l'état en mémoire reste le plus prudent des deux)."""
+    """Écrit pilot.json ; un échec est signalé une fois (l'état en mémoire reste le plus prudent des deux). Lecture en échec : rien
+    n'est écrit, sans autre événement que celui de la lecture."""
+    if _FLAGS["lecture_echouee"]:
+        return False
     if _save():
         _FLAGS["save_warned"] = False
         return True
@@ -1276,7 +1345,11 @@ def _prune(now):
 
 
 def run():
-    """Boucle (60 s) : créneaux finis, décisions et journal, préavis, alertes, publication. Ne lève jamais ; dans le doute, ne fait rien."""
+    """Boucle (60 s) : créneaux finis, décisions et journal, préavis, alertes, publication. Ne lève jamais ; dans le doute, ne fait rien.
+    pilot.json illisible au passage précédent : relu ici, à chaque passage, jusqu'à une lecture réussie."""
+    with _mx:
+        if _FLAGS["lecture_echouee"]:
+            _P["loaded"] = False
     _load()
     now = _now()
     _FLAGS["loki_muet"] = False
@@ -1362,6 +1435,8 @@ def disagree(decision_id, undo=False):
     """« Pas d'accord » sur une décision d'ombre « lancer » du journal (bloque 14 jours la première signature de la classe de cette
     décision, relue dans sa ligne de journal), ou retrait avec undo."""
     _load()
+    if _FLAGS["lecture_echouee"]:
+        return {"ok": False, "error": LECTURE_KO}
     did = str(decision_id or "")[:40]
     with _mx:
         if undo:
@@ -1407,7 +1482,11 @@ def stop(origin):
 
 
 def resume(pin, ip=""):
-    """Lève l'arrêt d'urgence : phrase secrète (mêmes verrous que remedy), jamais par Telegram."""
+    """Lève l'arrêt d'urgence : phrase secrète (mêmes verrous que remedy), jamais par Telegram. Refusé tant que pilot.json n'a pas pu
+    être relu : le pilote reste arrêté (le côté prudent)."""
+    _load()
+    if _FLAGS["lecture_echouee"]:
+        return {"ok": False, "error": LECTURE_KO, "pin": False}
     ok, msg = remedy.verify_pin(pin, ip)
     if not ok:
         return {"ok": False, "error": msg, "pin": True}
