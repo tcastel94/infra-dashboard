@@ -23,6 +23,7 @@ Fichier : data/pilot.json (droits 600, écriture atomique, jamais versionné).
 import hashlib
 import hmac
 import json
+import math
 import os
 import threading
 import time
@@ -70,7 +71,7 @@ def _new(now=None):
 
 
 def _num(v):
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
 
 
 def _load():
@@ -100,6 +101,7 @@ def _load():
 
 
 def _save():
+    """Écrit l'état ; renvoie False si l'écriture a échoué (disque plein ou en lecture seule), .tmp nettoyé."""
     tmp = FILE + ".tmp"
     try:
         os.makedirs(os.path.dirname(FILE), exist_ok=True)
@@ -107,8 +109,13 @@ def _save():
             json.dump({"classes": _P["classes"], "disagree": _P["disagree"]}, f, ensure_ascii=False)
         os.chmod(tmp, 0o600)
         os.replace(tmp, FILE)
+        return True
     except OSError:
-        pass
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
 
 
 def class_state(classe):
@@ -171,12 +178,17 @@ def effective_mode(classe, now=None):
     """Mode réellement appliqué : `ombre` si mandat invalide, instance de test, ou préavis sans bot Telegram actif."""
     if os.environ.get("INFRADASH_STAGING") or classe not in CLASSES:
         return "ombre"
-    if not mandate_ok(classe, None, now)[0]:
+    try:
+        if not mandate_ok(classe, None, now)[0]:
+            return "ombre"
+        mode = (class_state(classe)["mandate"] or {}).get("mode")
+        if mode not in ("préavis", "autonome"):
+            return "ombre"
+        if mode == "préavis" and not _bot_actif():
+            return "ombre"
+        return mode
+    except Exception:   # en cas de doute, le pilote ne fait rien
         return "ombre"
-    mode = class_state(classe)["mandate"]["mode"]
-    if mode == "préavis" and not _bot_actif():
-        return "ombre"
-    return mode
 
 
 # ------------------------------------------------------------------------------------------------------- conditions
@@ -270,10 +282,14 @@ def sign(classe, mode, pin, ip=""):
     m["mac"] = mandate_seal(m, key)
     with _mx:
         cur = _P["classes"][classe]
+        avant = dict(cur)
         if cur["mode"] != mode or (cur.get("tripped_at") and cur["tripped_at"] > cur["mode_since"]):   # renouvellement : l'horloge du mode continue
             cur["mode_since"] = now
         cur["mode"], cur["mandate"] = mode, m
-        _save()
+        if not _save():   # un mandat qui n'est pas sur disque n'existe pas : on revient à l'état d'avant
+            cur.clear()
+            cur.update(avant)
+            return {"ok": False, "error": "Écriture de pilot.json impossible : mandat non signé.", "reasons": [], "pin": False}
     return {"ok": True, "mandate": dict(m)}
 
 
@@ -287,7 +303,9 @@ def revoke(classe, ip=""):
         if cur["mode"] != "ombre":
             cur["mode_since"] = time.time()
         cur["mode"], cur["mandate"] = "ombre", None
-        _save()
+        if not _save():   # on garde l'ombre en mémoire (le plus prudent), mais l'ancien mandat reviendrait au redémarrage : on le dit
+            return {"ok": False, "error": "Écriture de pilot.json impossible : révoqué en mémoire seulement, l'ancien mandat reviendrait "
+                                          "au redémarrage. Libère de la place ou crée le fichier d'arrêt d'urgence."}
     return {"ok": True}
 
 

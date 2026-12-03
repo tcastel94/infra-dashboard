@@ -20,8 +20,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TMP = tempfile.mkdtemp(prefix="infradash-test-pilot-")
 os.environ["INFRADASH_EXEC_FILE"] = os.path.join(TMP, "exec.json")
 os.environ["INFRADASH_PILOT_STOP_FILE"] = os.path.join(TMP, "pilot.stop")
+os.environ["INFRADASH_TELEGRAM_FILE"] = os.path.join(TMP, "telegram.json")
 os.environ.pop("INFRADASH_STAGING", None)
-from infradash import pilot, remedy  # noqa: E402
+from infradash import pilot, remedy, tgbot  # noqa: E402
 
 pilot.FILE = os.path.join(TMP, "pilot.json")
 remedy.AUDIT_FILE = os.path.join(TMP, "remedy-audit.jsonl")
@@ -93,6 +94,11 @@ with open(pilot.FILE, "w") as f:
     f.write("[1, 2]")
 recharger()
 check("pilot.json de mauvaise forme → ombre", pilot.class_state("redemarrage")["mode"] == "ombre")
+with open(pilot.FILE, "w") as f:
+    f.write('{"classes": {"redemarrage": {"mode": "autonome", "shadow_since": NaN, "mode_since": Infinity}}}')
+recharger()
+check("NaN et Infinity refusés : dates remises à maintenant", pilot.class_state("redemarrage")["shadow_since"] > 1e9
+      and pilot.class_state("redemarrage")["mode_since"] < 1e11)
 os.remove(pilot.FILE)
 recharger()
 check("pilot.json absent → ombre", pilot.class_state("redemarrage")["mode"] == "ombre")
@@ -156,7 +162,30 @@ check("le mode est enregistré", pilot.class_state("redemarrage")["mode"] == "pr
 check("instance de test : ombre", (os.environ.__setitem__("INFRADASH_STAGING", "1"), pilot.effective_mode("redemarrage"))[1] == "ombre")
 os.environ.pop("INFRADASH_STAGING")
 check("préavis sans bot Telegram actif : ombre", pilot.effective_mode("redemarrage") == "ombre")
+with open(tgbot.CFG_FILE, "w") as f:
+    json.dump({"enabled": True, "token": "x", "chat_id": 1}, f)
+os.chmod(tgbot.CFG_FILE, 0o600)
+check("préavis avec bot Telegram actif : préavis", pilot.effective_mode("redemarrage") == "préavis")
+_cfg = tgbot.config
+tgbot.config = lambda: (_ for _ in ()).throw(RuntimeError("panne"))
+check("tgbot qui lève : ombre, sans exception", pilot.effective_mode("redemarrage") == "ombre")
+tgbot.config = _cfg
+os.remove(tgbot.CFG_FILE)
+check("bot retiré : ombre", pilot.effective_mode("redemarrage") == "ombre")
 check("mandat expiré : refusé", not pilot.mandate_ok("redemarrage", now=m["expires"] + 1)[0])
+
+# autonome : ne dépend pas du bot
+m_pre = dict(pilot.class_state("redemarrage")["mandate"])
+cle = pilot.mandate_key()
+m_auto = dict(m_pre, mode="autonome")
+m_auto["mac"] = pilot.mandate_seal(m_auto, cle)
+with pilot._mx:
+    pilot._P["classes"]["redemarrage"].update(mode="autonome", mandate=m_auto)
+check("autonome sans bot Telegram : autonome", pilot.effective_mode("redemarrage") == "autonome")
+check("autonome : instance de test → ombre", (os.environ.__setitem__("INFRADASH_STAGING", "1"), pilot.effective_mode("redemarrage"))[1] == "ombre")
+os.environ.pop("INFRADASH_STAGING")
+with pilot._mx:
+    pilot._P["classes"]["redemarrage"].update(mode="préavis", mandate=m_pre)
 
 # mandat modifié à la main
 with open(pilot.FILE) as f:
@@ -177,6 +206,36 @@ ecrire_phrase("phrase de test")
 os.remove(remedy.CFG_FILE)
 check("sans exec.json : pas de clé, mandat invalide", pilot.mandate_key() is None and not pilot.mandate_ok("redemarrage")[0])
 ecrire_phrase("phrase de test")
+
+# échec d'écriture : ni signature ni révocation silencieuses
+_save0 = pilot._save
+pilot._save = lambda: False
+r = pilot.revoke("redemarrage")
+check("écriture impossible : revoke renvoie ok False", r["ok"] is False and bool(r["error"]))
+check("écriture impossible : revoke garde l'ombre en mémoire (prudent)", pilot.class_state("redemarrage")["mode"] == "ombre")
+pilot._save = _save0
+recharger()
+check("l'échec n'a rien écrit : l'ancien mandat revient du fichier", pilot.class_state("redemarrage")["mode"] == "préavis")
+poser(mode="ombre", mandate=None, shadow_since=T - 20 * J, mode_since=T - 20 * J, tripped_at=None)
+with open(remedy.AUDIT_FILE, "w") as f:
+    f.write(ligne() + "\n" + ligne() + "\n")
+pilot._save = lambda: False
+r = pilot.sign("redemarrage", "préavis", "phrase de test")
+pilot._save = _save0
+check("écriture impossible : sign renvoie ok False", r["ok"] is False and bool(r["error"]))
+check("écriture impossible : sign ne laisse aucun mandat en mémoire", pilot.class_state("redemarrage")["mandate"] is None
+      and pilot.class_state("redemarrage")["mode"] == "ombre")
+d_ro = os.path.join(TMP, "ro")
+os.mkdir(d_ro)
+FILE0 = pilot.FILE
+pilot.FILE = os.path.join(d_ro, "sub", "pilot.json")
+os.chmod(d_ro, 0o500)
+ok_ro = pilot._save()
+os.chmod(d_ro, 0o700)
+pilot.FILE = FILE0
+check("vraie écriture impossible : _save renvoie False sans .tmp" if os.geteuid() != 0 else "vraie écriture (root : ignorée)", os.geteuid() == 0 or (ok_ro is False))
+r = pilot.sign("redemarrage", "préavis", "phrase de test")
+check("signature rétablie après l'incident", r["ok"] is True)
 
 # retrait et arrêt d'urgence
 avant = pilot.class_state("redemarrage")["shadow_since"]
