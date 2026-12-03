@@ -7,12 +7,15 @@ créneau validé, l'ordonnanceur exécute l'action à l'heure dite, sans autre i
 
 Garde-fous (aucun ne dépend du navigateur) :
 1. Rien ne s'exécute sans validation. Valider une action exécutable exige la phrase secrète de `remedy.py` (mêmes verrous :
-   5 échecs → 15 min). Le navigateur n'envoie jamais de commande : seulement l'identifiant d'une proposition et une heure.
+   5 échecs → 15 min), ou un mandat du pilote, revérifié ici (`pilot.py` : mandat scellé, classe connue, pas d'arrêt d'urgence ;
+   l'identifiant du mandat entre dans le sceau du créneau et le mandat est relu juste avant l'exécution). Le navigateur n'envoie
+   jamais de commande : seulement l'identifiant d'une proposition et une heure.
 2. À la validation, le serveur relit les commandes dans SON plan de correction, les passe par la grammaire de `remedy.py`
    (inchangée) et scelle l'ensemble (HMAC) avec une clé dérivée de la phrase secrète. À l'heure dite, il refait le chemin :
    si une seule commande a changé (nouvelle version, autre conteneur), le créneau est « périmé » et te revient.
 3. Contrôles juste avant (`precheck`) : exécution toujours activée, sceau intact, plan inchangé, machine joignable, sauvegarde
-   de la nuit présente, pas de contrôle de parité, personne devant un film, pas d'autre exécution en cours.
+   de la nuit présente, pas de contrôle de parité, personne devant un film, pas d'autre exécution en cours ; pour un créneau du
+   pilote, mandat toujours valide et pas d'arrêt d'urgence (sinon « périmé »).
    Activité en cours → on réessaie toutes les 5 min pendant 45 min, puis le créneau est « reporté ». Jamais de passage en force.
 4. L'exécution passe par `remedy.plan` puis `remedy.execute_approved` : vérifications préalables SSH, une commande à la fois,
    arrêt à la première erreur, limite de 6 commandes par heure, journal d'audit. L'agenda n'ajoute aucune commande à la grammaire.
@@ -118,14 +121,21 @@ def _when(ts):
 
 # ---------------------------------------------------------------------------------------------------------- sceau
 def seal(e, key):
-    """Empreinte HMAC de ce qui a été validé : l'action, la machine, l'heure et chaque commande avec son empreinte."""
-    body = json.dumps([e["id"], e["item_id"], e["host"], round(e["start"]), [[u["aid"], u["idx"], u["command"], u["fp"]] for u in e["units"]]],
-                      ensure_ascii=False, sort_keys=True)
+    """Empreinte HMAC de ce qui a été validé : l'action, la machine, l'heure et chaque commande avec son empreinte ; pour un créneau
+    du pilote, aussi l'identifiant et la classe du mandat. Sans mandat, le corps scellé est celui d'avant le pilote (créneaux déjà
+    validés toujours valides)."""
+    parts = [e["id"], e["item_id"], e["host"], round(e["start"]), [[u["aid"], u["idx"], u["command"], u["fp"]] for u in e["units"]]]
+    if e.get("mandate"):
+        parts.append([e["mandate"]["id"], e["mandate"]["classe"]])
+    body = json.dumps(parts, ensure_ascii=False, sort_keys=True)
     return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
 
 
 def seal_ok(e, key):
-    return bool(key) and hmac.compare_digest(str(e.get("mac") or ""), seal(e, key))
+    try:
+        return bool(key) and hmac.compare_digest(str(e.get("mac") or ""), seal(e, key))
+    except (KeyError, TypeError, ValueError):   # créneau mal formé (fichier modifié à la main) : invalide, jamais d'exception
+        return False
 
 
 # ------------------------------------------------------------------------------------------------------- commandes
@@ -172,12 +182,27 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
 
     `via="telegram"` : validation à distance par le bot (tgbot.py), sans phrase secrète, réservée aux actions marquées
     `remote_ok` par maint.py ; l'authentification est alors celle du bot (jeton + identifiant de discussion autorisé).
+    `via="pilote"` : dépôt par le pilote (pilot.py), sans phrase secrète, au titre d'un mandat que l'agenda revérifie ici : classe
+    d'action connue, pas d'arrêt d'urgence, mandat scellé et en vigueur. Le créneau porte `origin = "pilote"` et le mandat, scellé avec lui.
     Les routes HTTP ne passent jamais `via`. `proposed=True` : l'heure donnée dans `start` est un créneau proposé par maint.py."""
     from . import maint
     _load()
     it, m = _item(str(item_id)[:200])
     if not it:
         return {"ok": False, "error": "Proposition introuvable (le plan a été recalculé) : rechargez la page."}
+    mandate = None
+    if via == "pilote":   # l'agenda ne croit pas le pilote sur parole : il relit lui-même classe, arrêt d'urgence et mandat
+        from . import pilot   # import tardif : pilot importe agenda
+        classe = pilot.class_of(it)
+        if not classe:
+            return {"ok": False, "error": "Cette action n'est pas du ressort du pilote."}
+        if pilot.stopped():
+            return {"ok": False, "error": "Arrêt d'urgence du pilote actif : aucun dépôt."}
+        mid = (pilot.class_state(classe).get("mandate") or {}).get("id")
+        ok, why = pilot.mandate_ok(classe, mid) if mid else (False, "aucun mandat")
+        if not ok:
+            return {"ok": False, "error": f"Mandat du pilote invalide : {why}."}
+        mandate = {"id": mid, "classe": classe}
     t = time.time()
     with _mx:
         if any(e["item_id"] == it["id"] and e["status"] in ACTIVE for e in _A["entries"]):
@@ -199,6 +224,8 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
         if not (t - 60 <= when <= t + MAX_AHEAD_S):
             return {"ok": False, "error": "Heure hors plage : entre maintenant et dans 14 jours."}
         origin = "proposé" if proposed and via == "telegram" else "choisi"
+    if mandate:
+        origin = "pilote"
     end = when + it["duration_min"] * 60
     if origin != "proposé":   # ton choix prime, mais tu es prévenu de ce qu'il croise
         for j in (m.get("jobs") or {}).get(it["host"]) or []:
@@ -215,6 +242,9 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
                 return {"ok": False, "error": "Cette action se valide dans l'app, avec la phrase secrète."}
             ip = "telegram"
             e["ip"] = ip
+        elif mandate:
+            ip = "pilote"
+            e["ip"], e["mandate"] = ip, mandate
         else:
             ok, msg = remedy.verify_pin(pin, ip)
             if not ok:
@@ -228,6 +258,8 @@ def approve(item_id, slot=None, start=None, now=False, pin=None, ip="", via=None
         e.update(units=units, skipped=skipped)
         e["mac"] = seal(e, key)
         _set(e, "planifié", f"Validé depuis {ip or 'le dashboard'} : exécution le {_when(when)} ({len(units)} commande(s)).")
+    elif mandate:   # class_of exige `auto` : jamais atteint, mais un dépôt du pilote n'est jamais un simple rappel
+        return {"ok": False, "error": "Cette action n'est pas du ressort du pilote."}
     else:
         _set(e, "planifié", f"Rappel posé pour le {_when(when)} : action manuelle, rien ne sera exécuté.")
     with _mx:
@@ -255,6 +287,23 @@ def cancel(entry_id, ip=""):
     return {"ok": True}
 
 
+def cancel_pilot(reason):
+    """Annule tous les créneaux déposés par le pilote encore « planifié » (arrêt d'urgence, disjonction) → leur nombre.
+    Une exécution déjà en cours n'est pas interrompue ; les créneaux validés à la main ne sont pas touchés."""
+    _load()
+    with _mx:
+        hit = [e for e in _A["entries"] if e.get("origin") == "pilote" and e.get("status") == "planifié"]
+        for e in hit:
+            _set(e, "annulé", f"Annulé par le pilote : {str(reason)[:200]}.")
+        if hit:
+            _save()
+    for e in hit:
+        STATE.event("info", e["host"], f"Créneau du pilote annulé : {e['title']}", e["detail"], "maint")
+    if hit:
+        _publish()
+    return len(hit)
+
+
 def refuse(item_id, undo=False):
     """Refuse une proposition : elle n'est plus proposée pendant REFUSE_DAYS jours (ou la rétablit avec undo)."""
     _load()
@@ -277,7 +326,7 @@ def windows(host=None):
 
 def _pub(e):
     d = {k: e.get(k) for k in ("id", "item_id", "title", "host", "auto", "start", "end", "duration_min", "origin", "status", "detail", "ip",
-                               "warnings", "titles", "created", "result")}
+                               "warnings", "titles", "created", "result", "mandate")}
     d["n_units"], d["n_skipped"] = len(e.get("units") or []), len(e.get("skipped") or [])
     d["phase"], d["phase_t"], d["checks"] = e.get("phase"), e.get("phase_t"), e.get("checks") or []
     d["unit_status"] = e.get("unit_status") or [{"title": u["title"], "status": "attente"} for u in e.get("units") or []]
@@ -308,7 +357,8 @@ def precheck(e, ctx):
     """Contrôles juste avant l'exécution. Fonction pure : tout vient de `ctx`.
 
     ctx = {now, key, enabled, actions, fp(host, cmd) → empreinte ou None, host_up, backup_age_h, parity, lan_bps, gpu_util,
-           remedy_busy, runs_last_hour, max_runs_h, forced}
+           remedy_busy, runs_last_hour, max_runs_h, forced, mandate_ok, mandate_text}
+    (`mandate_ok`, `mandate_text` : lus seulement pour un créneau du pilote, qui porte `mandate`.)
     Rend (verdict, [{"ok", "text"}]) ; verdict = "go" | "attendre" | "reporter" | "périmé".
     """
     checks, verdict = [], "go"
@@ -321,6 +371,9 @@ def precheck(e, ctx):
             verdict = fail
     add(ctx.get("enabled"), "Exécution activée" if ctx.get("enabled") else "Exécution désactivée (exec.json)", "périmé")
     add(seal_ok(e, ctx.get("key")), "Validation intacte" if seal_ok(e, ctx.get("key")) else "Validation invalide : créneau modifié ou phrase secrète changée", "périmé")
+    if e.get("mandate"):   # créneau du pilote : le mandat doit tenir encore à l'heure dite
+        mok = ctx.get("mandate_ok") is True
+        add(mok, "Mandat du pilote valide" if mok else (ctx.get("mandate_text") or "Mandat du pilote invalide"), "périmé")
     by = {a["id"]: a for a in ctx.get("actions") or []}
     changed = []
     for u in e.get("units") or []:
@@ -375,12 +428,23 @@ def _ctx(e, now):
             return None
     with remedy._mx:
         runs = len([x for x in remedy._HIST if now - x < 3600])
+    m, mok, mtext = e.get("mandate"), None, None
+    if m:   # créneau du pilote : mandat relu à l'heure dite (révoqué, expiré, remplacé, classe en ombre, arrêt d'urgence → refus)
+        try:
+            from . import pilot   # import tardif : pilot importe agenda
+            ok, why = pilot.mandate_ok(m.get("classe"), m.get("id"), now)
+            stop = pilot.stopped()
+        except Exception:  # noqa
+            ok, why, stop = False, "état du pilote illisible", False
+        mok = bool(ok) and not stop
+        mtext = "Mandat du pilote valide" if mok else ("Arrêt d'urgence du pilote actif" if stop else f"Mandat du pilote invalide : {why}")
     return {"now": now, "key": remedy.approval_key(), "enabled": remedy.config()[0] is not None,
             "actions": remedy.all_actions(), "fp": fp,
             "host_up": bool(live) and not live.get("down") and now - (live.get("t") or 0) < FRESH_S,
             "backup_age_h": age, "parity": parity, "lan_bps": (edge["ab"] + edge["ba"]) if edge else None, "gpu_util": gpu,
             "remedy_busy": (remedy._RUN or {}).get("status") == "en_cours", "runs_last_hour": runs, "max_runs_h": remedy.MAX_RUNS_H,
-            "forced": e.get("origin") != "proposé"}
+            "forced": e.get("origin") not in ("proposé", "pilote") and not m,   # le pilote n'est jamais « forcé » : visionnage et GPU s'appliquent
+            "mandate_ok": mok, "mandate_text": mtext}
 
 
 # ---------------------------------------------------------------------------------------------- vérification après
@@ -477,13 +541,14 @@ def _rollback(e, ks, runs, unit_names):
 
 def _execute(e):
     """Fil d'exécution d'un créneau : chaque commande passe par remedy.plan (vérifications SSH) puis remedy.execute_approved."""
-    names, rollback, done = set(), [], 0
+    names, rollback, done, launched = set(), [], 0, False   # launched : au moins une commande acceptée par le moteur (disjoncteur du pilote)
     runs, unit_names, whole, before_run = {}, [set() for _ in e["units"]], False, set()
+    origin = f"pilote, mandat {e['mandate']['id']}" if e.get("mandate") else f"créneau validé le {_when(e['created'])}"
 
     def fail(k, detail):
         """Une commande a échoué en cours de route : retour arrière de celle-ci, les précédentes restent en place."""
         st, txt = _rollback(e, [k], runs, unit_names)
-        return _finish(e, "échec", detail + (" " + txt if txt else ""), done, [] if st == "fait" else rollback, undo=st)
+        return _finish(e, "échec", detail + (" " + txt if txt else ""), done, [] if st == "fait" else rollback, undo=st, launched=launched)
     try:
         for k, u in enumerate(e["units"]):
             n, t_unit = len(e["units"]), time.time()
@@ -497,12 +562,12 @@ def _execute(e):
             if not p.get("ok") or p["fingerprint"] != u["fp"] or not p["preflight_ok"]:
                 _phase(e, "Arrêt avant exécution", k, "refusée")
             if not p.get("ok"):
-                return _finish(e, "échec", f"Préparation refusée pour « {u['title']} » : {p.get('error')}", done, rollback)
+                return _finish(e, "échec", f"Préparation refusée pour « {u['title']} » : {p.get('error')}", done, rollback, launched=launched)
             if p["fingerprint"] != u["fp"]:
-                return _finish(e, "périmé", f"« {u['title']} » a changé entre la validation et l'exécution : rien n'a été lancé pour elle.", done, rollback)
+                return _finish(e, "périmé", f"« {u['title']} » a changé entre la validation et l'exécution : rien n'a été lancé pour elle.", done, rollback, launched=launched)
             if not p["preflight_ok"]:
                 ko = "; ".join(c["text"] for c in p["checks"] if not c["ok"])[:300]
-                return _finish(e, "échec" if done else "reporté", f"Vérifications préalables en échec pour « {u['title']} » : {ko}", done, rollback)
+                return _finish(e, "échec" if done else "reporté", f"Vérifications préalables en échec pour « {u['title']} » : {ko}", done, rollback, launched=launched)
             unit_names[k] = set(p.get("names") or [b["line"].split()[0].lstrip("/") for b in p.get("before") or [] if b.get("line")])
             if p.get("whole_host"):   # apt : tout ce qui tournait avant doit tourner après
                 whole = True
@@ -510,10 +575,11 @@ def _execute(e):
             names |= unit_names[k]
             rollback += [r for r in p.get("rollback") or [] if r not in rollback]
             _phase(e, f"Commande {k + 1}/{n} : exécution — {u['title']}", k, "en cours")
-            r = remedy.execute_approved(p["plan_id"], p["fingerprint"], f"créneau validé le {_when(e['created'])}")
+            r = remedy.execute_approved(p["plan_id"], p["fingerprint"], origin)
             if not r.get("ok"):
                 _phase(e, "Lancement refusé", k, "refusée")
-                return _finish(e, "échec" if done else "reporté", f"Lancement refusé pour « {u['title']} » : {r.get('error')}", done, rollback)
+                return _finish(e, "échec" if done else "reporté", f"Lancement refusé pour « {u['title']} » : {r.get('error')}", done, rollback, launched=launched)
+            launched = True
             runs[k] = r["run"]["run_id"]
             res = _wait_run(runs[k])
             _phase(e, f"Commande {k + 1}/{n} terminée", k, "ok" if res.get("status") == "ok" else "erreur", time.time() - t_unit)
@@ -527,17 +593,20 @@ def _execute(e):
             detail += " Un redémarrage du homelab est nécessaire pour finir (noyau ou bibliothèque) : à faire toi-même, quand tu veux."
         if status == "échec":
             st, txt = _rollback(e, rollback_targets(unit_names, rounds), runs, unit_names)
-            return _finish(e, "échec", detail + (" " + txt if txt else ""), done, [] if st == "fait" else rollback, undo=st)
-        _finish(e, status, detail, done, rollback)
+            return _finish(e, "échec", detail + (" " + txt if txt else ""), done, [] if st == "fait" else rollback, undo=st, launched=launched)
+        _finish(e, status, detail, done, rollback, launched=launched)
     except Exception as ex:  # noqa
-        _finish(e, "à confirmer", f"Erreur interne pendant l'exécution ({type(ex).__name__}) : état réel à vérifier sur la machine.", done, rollback)
+        _finish(e, "à confirmer", f"Erreur interne pendant l'exécution ({type(ex).__name__}) : état réel à vérifier sur la machine.", done, rollback,
+                launched=launched)
     finally:
         _running["id"] = None
 
 
-def _finish(e, status, detail, done, rollback, undo=None):
+def _finish(e, status, detail, done, rollback, undo=None, launched=False):
+    """`launched` : au moins une commande a été acceptée par le moteur (un échec sans lancement ne fait pas disjoncter le pilote)."""
     with _mx:
-        e["result"] = {"done": done, "total": len(e["units"]), "rollback": rollback[:6], "finished": time.time(), "undo": undo}
+        e["result"] = {"done": done, "total": len(e["units"]), "rollback": rollback[:6], "finished": time.time(), "undo": undo,
+                       "launched": bool(launched)}
         e["phase"] = None
         if status in ("échec", "à confirmer") and rollback:
             detail += " Pour revenir en arrière : " + " | ".join(rollback[:3])[:500]

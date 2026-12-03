@@ -19,10 +19,14 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TMP = tempfile.mkdtemp(prefix="infradash-test-agenda-")
 os.environ["INFRADASH_EXEC_FILE"] = os.path.join(TMP, "exec.json")
-from infradash import agenda, remedy  # noqa: E402
+os.environ["INFRADASH_PILOT_STOP_FILE"] = os.path.join(TMP, "pilot.stop")
+os.environ.pop("INFRADASH_STAGING", None)
+from infradash import agenda, pilot, remedy  # noqa: E402
 from infradash.state import STATE  # noqa: E402
 
 agenda.FILE = os.path.join(TMP, "agenda.json")
+pilot.FILE = os.path.join(TMP, "pilot.json")
+remedy.AUDIT_FILE = os.path.join(TMP, "remedy-audit.jsonl")
 SALT = "00" * 16
 with open(remedy.CFG_FILE, "w") as f:
     json.dump({"enabled": True, "salt": SALT, "hash": remedy.hash_pin("phrase de test", bytes.fromhex(SALT))}, f)
@@ -167,6 +171,7 @@ check("vérification : conteneurs inconnus → à confirmer", agenda.verify_afte
 # --------------------------------------------------------------------------------------------------- ordonnanceur
 CALLS = []
 REAL_EXECUTE = agenda._execute
+REAL_CTX = agenda._ctx   # gardé pour les tests du pilote (contrôle du mandat relu par le vrai _ctx)
 agenda._execute = lambda e: CALLS.append(e["id"])   # témoin : note l'appel, n'exécute rien
 remedy.plan = remedy.execute_approved = lambda *a, **k: (_ for _ in ()).throw(AssertionError("le moteur ne doit pas être appelé dans ces tests"))
 E1["start"] = time.time() - 60
@@ -268,5 +273,170 @@ check("exécution : erreur à la deuxième → échec, une commande déjà faite
 ENT = fresh_entry(); engine(); agenda._reading = lambda host: {"fresh": False, "containers": []}; REAL_EXECUTE(ENT)
 check("exécution : machine illisible après → à confirmer, jamais fait", ENT["status"] == "à confirmer")
 check("exécution : le verrou « en cours » est toujours rendu", agenda._running["id"] is None)
+
+# ------------------------------------------------------------------------------------ dépôt par le pilote (mandat)
+# Créneau fixe, scellé AVANT l'ajout du mandat dans le sceau : un créneau déjà dans data/agenda.json doit rester valide.
+E_ANCIEN = {"id": "0a1b2c3d4e5f", "item_id": "a1", "host": "nas", "start": 1796000000.4, "title": "Mettre à jour Immich", "origin": "proposé",
+            "units": [{"aid": "a1", "idx": 1, "command": C_IMMICH, "fp": "0123456789abcdef", "title": "Mettre à jour Immich"}]}
+MAC_ATTENDU = "e9e0ee4ba0a570ed9c78df27689f604b2e005857d125abc61b5bf41834564dbb"
+check("sceau inchangé pour un créneau sans mandat", agenda.seal(E_ANCIEN, KEY) == MAC_ATTENDU)
+check("sceau : un mandat vide n'entre pas dans le sceau", agenda.seal(dict(E_ANCIEN, mandate=None), KEY) == MAC_ATTENDU)
+
+J = 86400
+R_CMD = "docker restart forgejo"
+R_ACTION = {"id": "restart:nas:forgejo", "host": "nas", "kind": "restart", "title": "Redémarrer le conteneur forgejo (unhealthy)", "commands": [R_CMD]}
+R_ITEM = {"id": "restart:nas:forgejo", "kind": "restart", "title": "Redémarrer le conteneur forgejo (unhealthy)", "host": "nas", "auto": True,
+          "remote_ok": True, "duration_min": 3, "actions": ["restart:nas:forgejo"], "image": "codeberg.org/forgejo/forgejo:9", "slots": []}
+ALL = ACTIONS + [R_ACTION]
+STATE.set("live", "nas_containers", [{"name": "forgejo", "state": "running", "health": "unhealthy", "image": "codeberg.org/forgejo/forgejo:9"}])
+STATE.set("derived", "ops_actions", [R_ACTION])
+STATE.set("slow", "maint", {"items": ITEMS + [R_ITEM], "jobs": {}})
+T = time.time() + 1800
+
+
+def poser(**champs):
+    """Écrit l'état de la classe dans le fichier du pilote, comme si les jours étaient passés."""
+    pilot.class_state("redemarrage")
+    with pilot._mx:
+        pilot._P["classes"]["redemarrage"].update(champs)
+        pilot._save()
+
+
+def entree(entry_id):
+    return next(x for x in agenda._A["entries"] if x["id"] == entry_id)
+
+
+r = agenda.approve("restart:nas:forgejo", start=T, via="pilote")
+check("via pilote sans mandat : refusé", not r["ok"] and "mandat" in r["error"].lower() and not any(x.get("origin") == "pilote" for x in agenda._A["entries"]))
+# Mandat de test signé par le vrai chemin (phrase secrète, conditions) : 15 jours d'ombre et 2 réussites manuelles au journal d'audit.
+with open(remedy.AUDIT_FILE, "w") as f:
+    for _ in range(2):
+        f.write(json.dumps({"t": time.time() - J, "ok": True, "origin": "depuis 192.168.2.50", "steps": [{"kind": "restart"}]}) + "\n")
+poser(shadow_since=time.time() - 15 * J, mode_since=time.time() - 15 * J)
+SIGNE = pilot.sign("redemarrage", "préavis", "phrase de test")
+check("préparation : mandat de test signé (préavis)", SIGNE["ok"] and pilot.mandate_ok("redemarrage")[0])
+M_ID = SIGNE["mandate"]["id"]
+r = agenda.approve("restart:nas:forgejo", start=T, via="pilote")
+check("via pilote avec mandat : planifié, origine pilote", r["ok"] and r["entry"]["origin"] == "pilote" and r["entry"]["mandate"]["classe"] == "redemarrage")
+EP = entree(r["entry"]["id"])
+check("via pilote : ip « pilote », identifiant du mandat courant, sans phrase secrète", EP["ip"] == "pilote" and EP["mandate"] == {"id": M_ID, "classe": "redemarrage"} and EP["status"] == "planifié")
+check("via pilote : créneau scellé, commande relue dans le plan", agenda.seal_ok(EP, KEY) and [u["command"] for u in EP["units"]] == [R_CMD])
+check("via pilote : la réponse expose le mandat, ni sceau ni commande", r["entry"]["mandate"]["id"] == M_ID and "mac" not in r["entry"] and "units" not in r["entry"])
+r = agenda.approve("a1", start=T, via="pilote")
+check("via pilote sur une mise à jour : refusé", not r["ok"] and "pilote" in r["error"])
+check("via pilote sur une action manuelle : refusé", not agenda.approve("k1", start=T, via="pilote")["ok"])
+agenda.cancel(EP["id"])
+open(pilot.STOP_FILE, "w").close()
+r = agenda.approve("restart:nas:forgejo", start=T, via="pilote")
+check("via pilote, arrêt d'urgence posé : refusé", not r["ok"] and "arrêt d'urgence" in r["error"].lower())
+os.remove(pilot.STOP_FILE)
+r = agenda.approve("restart:nas:forgejo", start=T, via="pilote")
+EP = entree(r["entry"]["id"])
+check("arrêt d'urgence levé : dépôt de nouveau possible", r["ok"])
+check("validation à la main d'un élément du pilote : phrase secrète toujours exigée", agenda.approve("restart:nas:forgejo", start=T)["ok"] is False)
+
+# sceau
+check("identifiant de mandat modifié dans le créneau : sceau invalide", not agenda.seal_ok(dict(EP, mandate=dict(EP["mandate"], id="autre")), KEY))
+check("classe du mandat modifiée dans le créneau : sceau invalide", not agenda.seal_ok(dict(EP, mandate=dict(EP["mandate"], classe="autre")), KEY))
+check("mandat retiré du créneau : sceau invalide", not agenda.seal_ok({k: v for k, v in EP.items() if k != "mandate"}, KEY))
+check("mandat illisible dans le créneau : sceau invalide, sans exception", not agenda.seal_ok(dict(EP, mandate="x"), KEY))
+
+# contrôles avant
+OK_M = {"mandate_ok": True, "mandate_text": "Mandat du pilote valide"}
+V, CH = agenda.precheck(EP, ctx(actions=ALL, **OK_M))
+check("créneau du pilote, mandat valide → go", V == "go" and any(c["ok"] and c["text"] == "Mandat du pilote valide" for c in CH))
+check("mandat révoqué avant l'heure : périmé", agenda.precheck(EP, ctx(actions=ALL, mandate_ok=False, mandate_text="Mandat du pilote invalide : aucun mandat"))[0] == "périmé")
+check("contexte sans information de mandat : périmé", agenda.precheck(EP, ctx(actions=ALL))[0] == "périmé")
+check("créneau sans mandat : aucun contrôle de mandat ajouté", not any("Mandat" in c["text"] for c in agenda.precheck(E1, ctx())[1]))
+check("créneau du pilote : visionnage en cours → attendre", agenda.precheck(EP, ctx(actions=ALL, lan_bps=3e6, **OK_M))[0] == "attendre")
+check("créneau du pilote : GPU occupé → attendre", agenda.precheck(EP, ctx(actions=ALL, gpu_util=80.0, **OK_M))[0] == "attendre")
+
+# le vrai _ctx relit le mandat (copie sur le homelab : pas de lecture GPU par SSH)
+EH = dict(EP, host="homelab")
+c = REAL_CTX(EH, time.time())
+check("contexte réel : mandat valide, créneau du pilote non forcé", c["mandate_ok"] is True and c["mandate_text"] == "Mandat du pilote valide" and c["forced"] is False)
+check("contexte réel : origine du pilote modifiée à la main, toujours non forcé", REAL_CTX(dict(EH, origin="maintenant"), time.time())["forced"] is False)
+check("contexte réel : créneau « maintenant » sans mandat toujours forcé, « proposé » non",
+      REAL_CTX(dict(E_ANCIEN, host="homelab", origin="maintenant"), time.time())["forced"] is True
+      and REAL_CTX(dict(E_ANCIEN, host="homelab"), time.time())["forced"] is False)
+check("contexte réel : créneau sans mandat, rien sur le mandat", REAL_CTX(dict(E_ANCIEN, host="homelab"), time.time()).get("mandate_ok") is None)
+open(pilot.STOP_FILE, "w").close()
+c = REAL_CTX(EH, time.time())
+check("contexte réel : arrêt d'urgence posé → mandat refusé, périmé", c["mandate_ok"] is False and agenda.precheck(EP, ctx(actions=ALL, mandate_ok=c["mandate_ok"], mandate_text=c["mandate_text"]))[0] == "périmé")
+os.remove(pilot.STOP_FILE)
+c = REAL_CTX(EH, SIGNE["mandate"]["expires"] + 1)
+check("contexte réel : mandat expiré → périmé", c["mandate_ok"] is False and "expiré" in c["mandate_text"]
+      and agenda.precheck(EP, ctx(actions=ALL, mandate_ok=c["mandate_ok"], mandate_text=c["mandate_text"]))[0] == "périmé")
+check("contexte réel : autre classe dans le créneau → refusé", REAL_CTX(dict(EH, mandate={"id": M_ID, "classe": "autre"}), time.time())["mandate_ok"] is False)
+SIGNE2 = pilot.sign("redemarrage", "préavis", "phrase de test")   # renouvellement : nouvel identifiant
+c = REAL_CTX(EH, time.time())
+check("contexte réel : mandat remplacé par un autre → périmé", SIGNE2["ok"] and SIGNE2["mandate"]["id"] != M_ID and c["mandate_ok"] is False
+      and agenda.precheck(EP, ctx(actions=ALL, mandate_ok=c["mandate_ok"], mandate_text=c["mandate_text"]))[0] == "périmé")
+pilot.revoke("redemarrage")
+c = REAL_CTX(dict(EH, mandate={"id": SIGNE2["mandate"]["id"], "classe": "redemarrage"}), time.time())
+check("contexte réel : classe revenue en ombre → périmé", c["mandate_ok"] is False
+      and agenda.precheck(EP, ctx(actions=ALL, mandate_ok=c["mandate_ok"], mandate_text=c["mandate_text"]))[0] == "périmé")
+r = agenda.approve("a2", start=T, via="pilote")
+check("via pilote, classe revenue en ombre : refusé", not agenda.approve("restart:nas:forgejo", start=T + 60, via="pilote")["ok"] and not r["ok"])
+
+# ordonnanceur : le créneau du pilote dont le mandat ne tient plus finit périmé, rien d'exécuté
+EP.update(start=time.time() - 60)
+agenda._ctx = lambda e, now: ctx(now=now, actions=ALL, **{k: v for k, v in REAL_CTX(dict(e, host="homelab"), now).items() if k.startswith("mandate_")})
+agenda._running["id"] = None
+n_calls = len(CALLS)
+agenda.tick()
+check("ordonnanceur : mandat révoqué avant l'heure → créneau du pilote périmé, rien d'exécuté", EP["status"] == "périmé" and len(CALLS) == n_calls)
+
+# résultat « lancé » : le vrai fil d'exécution, moteur factice
+ENT = fresh_entry(); engine(preflight=False); REAL_EXECUTE(ENT)
+check("échec avant la première commande : launched faux", ENT["result"]["launched"] is False)
+ENT = fresh_entry(); engine(fp_ok=False); REAL_EXECUTE(ENT)
+check("empreinte changée avant toute commande : launched faux", ENT["status"] == "périmé" and ENT["result"]["launched"] is False)
+ENT = fresh_entry(); engine(launch=False); REAL_EXECUTE(ENT)
+check("lancement refusé par le moteur : launched faux", ENT["result"]["launched"] is False)
+ENT = fresh_entry(); engine(fail_at=1); REAL_EXECUTE(ENT)
+check("échec après une commande lancée : launched vrai", ENT["status"] == "échec" and ENT["result"]["launched"] is True)
+ENT = fresh_entry(); engine(); agenda._reading = reading("exited"); REAL_EXECUTE(ENT)
+check("vérification en échec après lancement : launched vrai", ENT["status"] == "échec" and ENT["result"]["launched"] is True)
+ENT = fresh_entry(); engine(); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("exécution réussie : launched vrai", ENT["status"] == "fait" and ENT["result"]["launched"] is True)
+ENT = fresh_entry(); engine()
+remedy._public = lambda: (_ for _ in ()).throw(RuntimeError("panne"))
+REAL_EXECUTE(ENT)
+check("erreur interne après une commande lancée : à confirmer, launched vrai", ENT["status"] == "à confirmer" and ENT["result"]["launched"] is True)
+ENT = fresh_entry(); engine()
+remedy.plan = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("panne"))
+REAL_EXECUTE(ENT)
+check("erreur interne avant toute commande : launched faux", ENT["status"] == "à confirmer" and ENT["result"]["launched"] is False)
+check("le résultat « lancé » est exposé", agenda._pub(ENT)["result"]["launched"] is False)
+
+# origine transmise au moteur pour un créneau du pilote
+ORIGINES = []
+ENT = fresh_entry(); engine(); agenda._reading = reading()
+ENT.update(origin="pilote", mandate={"id": "m0123456789a", "classe": "redemarrage"})
+_run = remedy.execute_approved
+remedy.execute_approved = lambda plan_id, fingerprint, origin: ORIGINES.append(origin) or _run(plan_id, fingerprint, origin)
+REAL_EXECUTE(ENT)
+check("créneau du pilote : origine « pilote, mandat … » transmise au moteur", ORIGINES and all(o == "pilote, mandat m0123456789a" for o in ORIGINES))
+ORIGINES.clear()
+ENT = fresh_entry(); engine(); agenda._reading = reading()
+remedy.execute_approved = lambda plan_id, fingerprint, origin: ORIGINES.append(origin) or _run(plan_id, fingerprint, origin)
+REAL_EXECUTE(ENT)
+check("créneau validé à la main : origine inchangée", ORIGINES and all(o.startswith("créneau validé le ") for o in ORIGINES))
+
+# arrêt d'urgence : annulation des créneaux du pilote encore planifiés
+for x in agenda._A["entries"]:   # repart d'un agenda sans créneau actif
+    if x["status"] == "planifié":
+        x["status"] = "annulé"
+r = agenda.approve("a2", start=T, pin="phrase de test")
+e_manuel = entree(r["entry"]["id"])
+e_pilote = dict(EP, id="pilote000001", status="planifié", start=T)
+e_pilote_cours = dict(EP, id="pilote000002", status="en cours", start=T)
+e_pilote_fait = dict(EP, id="pilote000003", status="fait", start=T)
+agenda._A["entries"] += [e_pilote, e_pilote_cours, e_pilote_fait]
+check("cancel_pilot n'annule que les créneaux du pilote", agenda.cancel_pilot("arrêt d'urgence") == 1 and e_manuel["status"] == "planifié")
+check("cancel_pilot : le créneau du pilote est annulé avec la raison", e_pilote["status"] == "annulé" and "arrêt d'urgence" in e_pilote["detail"])
+check("cancel_pilot : exécution en cours et créneau terminé intacts", e_pilote_cours["status"] == "en cours" and e_pilote_fait["status"] == "fait")
+check("cancel_pilot : rien à annuler → 0", agenda.cancel_pilot("arrêt d'urgence") == 0)
 
 print(f"{N[0]} tests passés.")
