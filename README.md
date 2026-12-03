@@ -830,7 +830,8 @@ au journal (« aurait lancé »), sans toucher à aucune machine.
 
 Ajouter une classe à `pilot.CLASSES` demande l'accord explicite de l'utilisateur (règle de `CLAUDE.md`).
 
-La seconde classe, `maj_images` (mises à jour d'images du NAS), est décrite dans la section « Pilote — projet 2 » plus bas ; le socle (mandat, modes, disjoncteur, arrêt d'urgence) est celui de cette section.
+La seconde classe, `maj_images` (mises à jour d'images du NAS), est décrite dans la section « Pilote — projet 2 » plus bas, la troisième,
+`maj_maison` (reconstruction d'images maison du NAS), dans « Pilote — projet 3a » ; le socle (mandat, modes, disjoncteur, arrêt d'urgence) est celui de cette section.
 
 ### Modes
 
@@ -1144,8 +1145,9 @@ valider à la main comme avant.
 pas mises à jour par le pilote tant que leur projet contient un conteneur reconnu comme base (condition 7) ou que leur `up` recrée tout le
 projet (condition 6, cas habituel) : le code n'a aucune liste d'applications, l'exclusion ne tient qu'à ces deux conditions. Elles restent
 alors à valider à la main. Une application **sans** conteneur de base reconnu (base SQLite embarquée, voir la limite connue) n'est **pas**
-écartée par cette règle. Idem pour les images maison reconstruites
-(`nas-custom`, `build`), les bases de données, `apt`, Unraid, le noyau, clawhost et le homelab : le pilote ne fait ici aucune autre mise à jour que celles-là.
+écartée par cette règle. Les images maison reconstruites (`nas-custom`, `build`) ne sont pas de cette classe : elles ont la leur,
+`maj_maison`, décrite dans la section « Pilote — projet 3a » plus bas. Les bases de données, `apt`, Unraid, le noyau, clawhost et le
+homelab restent hors du pilote : il ne fait ici aucune autre mise à jour que celles-là.
 Ce qu'il mémorise (choix de la soirée, préavis, opposition, retenue, nuits sans lancement) est rattaché à l'**ensemble trié des
 identifiants d'actions** de l'élément, pas au numéro du lot : `lot:nas:app:1` change de contenu à chaque recalcul du plan.
 
@@ -1359,8 +1361,8 @@ prochaine panne en laisse une nouvelle. Ne rien supprimer tant que la cause n'es
 
 ### Ce que le projet 2 ne fait pas
 
-- Pas d'application avec sa propre base (Immich, Nextcloud, Paperless…), pas d'image maison reconstruite, pas d'`apt`, d'Unraid, de noyau,
-  de clawhost ni de homelab.
+- Pas d'application avec sa propre base (Immich, Nextcloud, Paperless…), pas d'`apt`, d'Unraid, de noyau, de clawhost ni de homelab.
+  Pas d'image maison reconstruite dans cette classe : c'est la classe `maj_maison` du projet 3a (section suivante).
 - Pas de restauration de données : le retour arrière ne remet que l'image (voir la limite connue).
 - Pas de nouvelle commande : la grammaire de `remedy.py` et les chemins autorisés sont inchangés. Aucune route HTTP n'exécute quoi que
   ce soit ; `via` n'est passé par aucune route.
@@ -1452,3 +1454,324 @@ Tests sans réseau : `python3 -I tools/test-pilot.py` (aucune machine contactée
 Le plus rapide : suspendre le pilote (`touch ~/.config/infradash/pilot.stop`) ou repasser la classe en ombre (« Repasser en ombre », sans
 phrase secrète). Pour retirer le code de cette classe : `cd ~/infra-dashboard && git revert -m 1 <commit de fusion de la branche>`, puis
 relancer le serveur ; un créneau déjà déposé deviendrait « périmé » à son heure (mandat non reconnu), sans rien exécuter.
+
+## Pilote — projet 3a : reconstruction des images maison (2026-12-03)
+
+Troisième classe du pilote, `maj_maison`, ajoutée avec l'accord de l'utilisateur le 2026-12-03 : **reconstruire seul, la nuit, une
+image maison du NAS** (une image que le NAS construit lui-même à partir d'un `Dockerfile`, genre `nas-custom` du plan) pour corriger une
+faille du système ou du langage embarqué, **dans un projet sans base de données**, au titre d'un mandat signé avec la phrase secrète.
+
+Une reconstruction ne télécharge pas une nouvelle version de l'application : elle **refait la même application sur une image de base à
+jour** (`docker compose build --pull <service>` puis `docker compose up -d <service>`). Le filet existe déjà depuis la phase D : avant de
+lancer, l'agenda relève l'identifiant de l'image en service ; en cas d'échec, il remet l'étiquette sur cette ancienne image et recrée le
+service. Il manquait seulement celui qui dit « oui ». Analogie : un troisième changement standard pré-approuvé en CAB, avec sa fiche à lui.
+
+Tout le socle des projets 1 et 2 est repris (mandat par classe, modes ombre / préavis / autonome, disjoncteur, arrêt d'urgence, décision
+le soir, dépôt par `agenda.approve(via="pilote")` seulement, exécution et vérification par l'agenda, grammaire de `remedy.py` inchangée).
+Ce qui change : la classe a ses propres conditions, deux règles de plus (espace Docker et durée au pire), et **elle partage la nuit avec
+`maj_images`** : un seul dépôt de mise à jour par nuit, toutes classes confondues.
+
+**Rien ne change tant qu'aucun mandat n'est signé** : la classe démarre en `ombre`. Son ancienneté d'ombre démarre au premier chargement
+du nouveau code ; les mandats déjà signés de `redemarrage` et `maj_images` ne la couvrent pas, et un mandat `maj_maison` ne couvre
+aucune autre classe.
+
+### Ce qui entre dans la classe
+
+Toutes les images maison n'y entrent pas. Selon ce qu'il y a à corriger, le plan de correction propose soit une **reconstruction pure**
+(`build --pull` puis `up`), soit une suite plus lourde (changement de l'image de base par `sed`, téléchargement, suppression). **Seule la
+reconstruction pure entre dans la classe** ; le reste se valide à la main, comme avant.
+
+Un élément du plan n'est pris que si **toutes** ces conditions sont vraies, lues sur l'élément et ses commandes sans contacter de machine
+(`pilot.class_of`). Dans le doute, il reste hors classe.
+
+1. **Machine** : le NAS seulement.
+2. **Genre** : une reconstruction seule (`nas-custom`), ou un lot « reconstructions » (`lot:nas:build:…`) dont **chaque** action est de
+   genre `nas-custom`.
+3. **Exécutable** : `auto` vrai. `remote_ok` n'est **pas** exigé, contrairement à `maj_images` : pour une image maison, `maint.py` ne le
+   rend vrai que si la priorité est haute, ce qui ne dit rien de la sûreté de l'action. Ce qui tient lieu de garde, ce sont les conditions
+   4 à 9.
+4. **Aucune trace de base de données** (motif `maint._DB_RX`) dans l'identifiant, le titre, les titres des membres du lot, l'image, ni
+   dans les actions (titre, image, conteneurs, composant, commandes) : on ne reconstruit pas une image de base de données, même maison.
+5. **Étapes `cd`, `build` et `up` seulement**, telles que la grammaire de `remedy.py` les lit (en lecture, rien n'est exécuté). La
+   grammaire n'admet `build` que sous la forme `build --pull`. Un `pull`, un `sed`, un `rm`, un `tar`, ou une commande refusée par la
+   grammaire : hors classe.
+6. **Reconstruction pure, services nommés** : chaque `build` et chaque `up` désigne ses services (jamais « tout le projet »). Dans une
+   même commande, chaque `build` est suivi d'un `up` **des mêmes services exactement, dans le même dossier** (l'ordre des noms ne compte
+   pas). Un service relancé sans avoir été reconstruit, un `build` jamais relancé, deux `build` de suite, ou une commande sans `build` :
+   hors classe, à valider à la main. (C'est plus strict que le design, qui admettait qu'un `up` relance plus de services que le `build`
+   n'en reconstruit : le code a choisi l'égalité.)
+7. **Pas de projet retiré** (mêmes contrôles que `maj_images`).
+8. **Au plus 5 commandes** (`pilot.MAJ_MAX_CMDS`), et **jamais deux fois la même image** dans l'élément : si deux commandes (ou deux
+   paires d'une même commande) reconstruisent le même service du même dossier, l'élément est hors classe. Sinon, le retour arrière de la
+   seconde relèverait comme « image d'avant » une image déjà changée par la première.
+9. **Projet compose sans base de données** : voir ci-dessous.
+
+**Pourquoi un projet avec base reste à la main, alors que le retour arrière d'une reconstruction y est permis** (décision du
+2026-11-23, phase D) : `docker compose up -d <service>` s'occupe aussi des services dont il dépend (`depends_on`) et les **recrée** si
+leur définition dans le fichier compose ne correspond plus au conteneur en marche (par exemple une version de base changée dans le
+fichier mais jamais appliquée). L'option `--no-deps`, qui l'empêcherait, n'existe pas dans la grammaire de `remedy.py`, et aucun
+contrôle ne regarde les dépendances. Tant qu'elle n'existe pas, un projet avec base reste à la main ; elle sera proposée avec la famille
+« bases de données » (projet 3b), qui demandera de toute façon ton accord pour de nouvelles commandes.
+
+**Où se fait le contrôle « projet sans base ».** Il se fait **à la décision du soir**, comme pour `maj_images` : dans le dernier relevé
+des conteneurs du NAS, aucun conteneur du même projet compose ne doit avoir un nom, une image ou un service reconnu par `maint._DB_RX`
+(service introuvable ou ambigu dans le relevé, ou relevé absent : écarter). **À l'exécution, le filet du projet 2 ne joue pas ce rôle
+pour une reconstruction** : l'agenda exige bien que la préparation annonce un retour arrière automatique (sinon : non lancée), mais pour
+une reconstruction pure ce retour arrière est permis **même dans un projet avec base** (exception de la phase D) ; il n'est refusé que si
+le service reconstruit est lui-même une base (`remedy._DB_IMG`). Autrement dit, pour cette classe, la seule barrière contre une base
+dans le même projet est le relevé du soir. Une base ajoutée au projet entre la décision du soir et le créneau de nuit ne serait pas vue.
+
+### Une soirée type
+
+Comme `maj_images` (voir projet 2, « Une soirée type ») : décision **de 20 h à 23 h** (heure locale du dashboard) pour la nuit qui vient,
+premier créneau proposé par le plan qui commence dans la plage de nuit de `maint.py` (0 h – 6 h), après maintenant et avant 8 h ; dépôt
+à l'heure annoncée, **au moins 30 min avant** le début du créneau ; préavis de **3 h** ; opposition tenue **7 jours**. L'agenda refuse
+lui-même tout dépôt de cette classe qui ne soit pas à l'heure d'un créneau proposé, et refuse un dépôt dont l'élément relu n'a plus
+exactement le même ensemble d'actions. Ce que le pilote mémorise pour un élément est rangé sous une clé `maison:` (empreinte de la liste
+triée des actions), distincte des clés `maj:` de `maj_images`.
+
+### Partage de la nuit avec `maj_images`
+
+**Un seul dépôt de mise à jour par nuit, pour les deux classes ensemble.** Décision de l'utilisateur : un seul changement à démêler au
+matin. Les règles :
+
+- **Seule une classe qui peut déposer prend la nuit** (mode effectif préavis ou autonome) : dès qu'elle a retenu un élément pour la
+  soirée. Ce choix est écrit dans `data/pilot.json` avec le nom de la classe.
+- **Une classe en ombre ne prend jamais la nuit** : elle tient son propre élément du soir à part (un par soir et par classe), pour le
+  journal « aurait lancé », et ne bloque pas l'autre. Sinon `maj_images` en ombre empêcherait chaque soir une `maj_maison` signée.
+- **Premier retenu, premier servi** : la classe qui a retenu la soirée la garde, même si l'autre trouve un candidat plus tard dans la
+  soirée. Pas de délogement (un préavis déjà parti resterait sans suite). Quand les deux ont un candidat **au même passage** de la boucle,
+  `maj_images` passe d'abord : une image téléchargée corrige en général la faille la plus directe, en moins de temps.
+- **Conséquence assumée** : tant que `maj_images` (en préavis ou autonome) a un candidat chaque soir, `maj_maison` attend. Le journal le
+  dit (« un dépôt ou un autre élément déjà retenu pour cette nuit »), et la carte affiche le fait « Nuit déjà prise : oui ».
+- Est aussi comptée comme prise une nuit où un créneau du pilote d'une des deux classes a été **créé dans la soirée, même annulé depuis**
+  (relu dans l'agenda) : annuler le créneau ne libère pas un second dépôt la même nuit.
+- Une soirée libérée (opposition, abandon, élément disparu du plan) l'est pour les deux classes ; une soirée déposée ne l'est jamais.
+  **L'arrêt d'urgence** libère les soirées retenues et pas encore déposées, et efface aussi les éléments du soir des classes en ombre.
+
+### Conditions de décision
+
+Mêmes refus que `maj_images`, dans le même ordre (voir projet 2, « Conditions de décision » : arrêt d'urgence, disjoncteur **de la
+classe**, forme, projet retiré, créneau actif, opposition, relevé de plus de 90 s, projet avec base, plage horaire, retenue, 3 nuits sans
+lancement, créneau, nuit déjà prise, NAS déjà occupé cette nuit, sauvegarde Appdata de moins de 26 h, parité, panne de masse, conteneurs
+concernés en marche et pas `unhealthy` avec une santé relevée il y a moins de 150 s). Puis, **en dernier**, deux règles propres à
+`maj_maison` ; « lancer » n'est rendu que si elles passent aussi.
+
+1. **Espace libre du disque Docker du NAS.** Une reconstruction garde l'ancienne image (c'est le filet du retour arrière) en plus de la
+   nouvelle et des couches intermédiaires : un disque Docker plein ferait tomber les autres conteneurs. La valeur vient du relevé lent du
+   NAS (toutes les 5 min, `df -B1`, en octets), entrée dont le point de montage est exactement **`/var/lib/docker`** (le `docker.img`
+   d'Unraid). Exigé : **au moins 10 Gio libres** (10 × 2³⁰ octets ; 10 Gio pile passe) et un relevé de **15 min au plus** (15 min pile
+   passe). Sinon : attendre, « espace Docker du NAS insuffisant ou non relevé ». La valeur n'est acceptée que si c'est un **entier
+   exact** (un nombre à virgule, même rond, un texte ou une valeur négative comptent comme « non relevé »).
+   **Docker configuré en dossier** (et non en `docker.img`) : le relevé n'a pas d'entrée `/var/lib/docker`, et la classe **attend
+   toujours, sans jamais lancer**. Ça se voit dès le journal d'ombre (fait « Espace Docker libre : non relevé ») et avec la commande de
+   vérification plus bas. Même chose si le relevé manque, n'est pas daté, contient plusieurs entrées `/var/lib/docker` ou date de plus
+   de 15 min.
+2. **Durée au pire.** Le plan annonce 16 min pour une reconstruction seule (10 min fixes + 6 par commande), mais l'agenda accorde jusqu'à
+   **40 min au `build` et 10 min au `up`** avant de couper (`remedy.TIMEOUTS`). Le pilote compte donc **50 min par commande** : si le
+   créneau retenu, allongé de 50 min × nombre de commandes, ne finit pas **strictement avant 8 h**, attendre (« le créneau ne finirait pas
+   avant 8 h au pire »). Comme le créneau commence de toute façon entre 0 h et 6 h, la règle ne joue que pour un lot de 3 commandes ou
+   plus : un lot de 3 doit commencer avant 5 h 30, de 4 avant 4 h 40, de 5 avant 3 h 50. Calcul en temps réel : les nuits de changement
+   d'heure sont comptées juste.
+
+En préavis, `decide` est redemandé au moment du dépôt (3 h après l'envoi réel du message), avec un relevé frais : l'espace Docker et la
+durée au pire sont donc vérifiés deux fois, le soir et au dépôt. Toute entrée absente, mal typée ou douteuse : jamais « lancer ».
+
+### À l'heure du créneau : ce que l'agenda ajoute pour cette classe
+
+L'agenda fait ses contrôles habituels (mandat, arrêt d'urgence, commandes inchangées, sauvegarde, parité…), puis, commande par commande :
+
+- **Pas de lancement sans retour arrière automatique** annoncé par la préparation (comme `maj_images`) ;
+- **espace Docker revérifié** par la préparation de `remedy.py`, qui relit `df` sur le NAS. Son seuil est celui de la phase D, inchangé :
+  **plus de 3 Gio libres** (affiché « Espace libre pour Docker : N Go »). Pour une commande de l'utilisateur, ce contrôle n'est qu'un
+  avertissement ; **pour un créneau `maj_maison`, un espace jugé insuffisant, ou non relu, empêche le lancement**. Si c'est la première
+  commande, rien n'est lancé et le créneau finit **« reporté »** ; si c'est une commande suivante d'un lot, la boucle s'arrête là, comme
+  au projet 2 (« n/total lancée(s) »). Le seuil de 10 Gio du soir et celui de 3 Gio de la nuit sont différents à dessein : le premier
+  laisse de la marge pour les heures qui séparent la décision du lancement, le second est celui de la préparation de `remedy.py`, que
+  ce projet ne change pas.
+- **Un `build` qui échoue compte comme un échec après lancement** : il laisse l'ancien conteneur en marche, mais peut avoir déjà déplacé
+  l'étiquette d'une image (quand il construit plusieurs services). Le créneau finit « échec » avec une commande lancée : **jamais
+  « rien n'a changé »**, et les suites sont celles d'un échec (ci-dessous). Un `up` qui échoue, ou une vérification mauvaise, déclenche
+  le retour arrière existant (étiquette remise sur l'image d'avant, service recréé), puis une relecture. Ce retour arrière suppose que
+  l'ancienne image existe encore : rien dans InfraDash ne nettoie les images.
+
+### Les classes de mise à jour côte à côte
+
+| | `maj_images` (projet 2) | `maj_maison` (projet 3a) |
+|---|---|---|
+| Action | `pull` / `up` de services nommés | `build --pull` / `up` des **mêmes** services nommés |
+| Genre | `nas-compose`, lot `lot:nas:app:…` | `nas-custom`, lot `lot:nas:build:…` |
+| `remote_ok` exigé | oui | non |
+| Décision, préavis, opposition | 20 h – 23 h, 3 h, 7 jours | identiques |
+| Cadence | **1 dépôt par nuit pour les deux classes ensemble** ; `maj_images` d'abord au même passage | idem (nuit commune) |
+| Règles en plus | — | espace Docker ≥ 10 Gio (relevé ≤ 15 min), fin au pire avant 8 h (50 min par commande) |
+| À l'exécution | pas de lancement sans retour arrière | idem, plus espace Docker > 3 Gio relu par la préparation |
+| Après un échec | disjonction **de la classe**, retenue 30 jours | identique, pour cette classe seule |
+| Mandat | 90 jours, indépendant | 90 jours, indépendant |
+
+### Mandat et signature
+
+Mêmes règles que les autres classes, comptées **pour `maj_maison` seule** : 14 jours d'ombre, **2 exécutions manuelles réussies** sur
+90 jours, aucun « pas d'accord » de moins de 14 jours de cette classe, puis 7 jours de préavis sans disjonction avant l'autonome ; mandat
+de 90 jours ; réarmement pas avant 24 h et en préavis. Une exécution manuelle ne compte ici que si **toutes ses étapes sont `cd`, `build`
+ou `up` et qu'au moins une est un `build`** (un `cd` + `up` seul n'est pas une reconstruction), d'après `data/remedy-audit.jsonl` ;
+qu'elle ait été validée dans l'app ou par Telegram. Un mandat `maj_images` ne vaut pas pour `maj_maison`, et inversement.
+
+### Limites connues, à lire avant de signer
+
+C'est ce que tu acceptes en signant le mandat de cette classe. La carte « Pilote » en rappelle l'essentiel sous les boutons de signature.
+
+- **Le retour arrière remet l'image d'avant, pas les données.** Si l'application reconstruite a écrit dans sa base ou ses fichiers
+  quelque chose que l'ancienne image ne relit pas, le seul recours est la **sauvegarde Appdata, restaurée à la main**. C'est peu
+  probable pour une reconstruction (même code), mais une image de base plus récente peut changer une bibliothèque.
+- **Ce n'est pas strictement « la même application ».** Une reconstruction dépend de ce que le `Dockerfile` télécharge au moment du
+  `build` (paquets, dépendances non épinglées). La vérification après lancement et le retour arrière couvrent le cas où elle ne démarre
+  plus, **pas une régression silencieuse** (une fonction qui marche moins bien sans que le conteneur tombe).
+- **Une seule nuit pour deux classes** : les reconstructions passent après les mises à jour d'images téléchargées ; une soirée où
+  `maj_images` a un candidat, `maj_maison` attend.
+- **Projet avec base, ou correction plus lourde qu'une reconstruction** (changement d'image de base) : reste à valider à la main
+  (pas de `--no-deps` dans la grammaire, voir plus haut).
+- **Base dans un autre projet compose** : comme pour `maj_images`, elle n'est pas vue (« projet sans base » veut dire : aucun conteneur
+  **du même projet compose** reconnu comme base).
+- **Docker en dossier** : sans entrée `/var/lib/docker` dans le relevé du NAS, la classe attend toujours (voir « Conditions de
+  décision »).
+- **Même image écrite sous deux chemins** : le contrôle « jamais deux fois la même image » compare les dossiers après normalisation du
+  chemin seulement. Le même projet Unraid écrit une fois sous `/mnt/user/...` et une fois sous `/mnt/cache/...` dans deux commandes d'un
+  lot ne serait pas reconnu comme la même image.
+- **Libellés partagés** : après une reconstruction (en cours, ou finie depuis moins de 30 min), un redémarrage du même conteneur par la
+  classe `redemarrage` attend, mais la raison affichée dit « mise à jour d'images en cours ou finie il y a moins de 30 min » ; la carte
+  affiche « mise à jour défaite · à voir » pour un retour arrière fait ; le détail de l'alerte des 3 nuits sans lancement dit « le
+  pilote laisse cette mise à jour » ; la levée d'une retenue sans titre parle de « mise à jour » ; un titre trop court dans Telegram
+  devient « Mise à jour d'images ». Ces textes sont communs aux deux classes de mise à jour : imprécis
+  pour une reconstruction, pas faux sur ce qui s'est passé.
+
+### Suites d'une reconstruction
+
+Comme `maj_images` (voir projet 2, « Suites d'une mise à jour »), **pour la classe `maj_maison` seule** :
+
+- **`fait`** : compté ; le compteur de nuits sans lancement de l'élément repart à zéro.
+- **Échec après lancement (dont un `build` en échec), ou « à confirmer »** : `maj_maison` **disjoncte** (retour en ombre, mandat effacé,
+  ses créneaux encore planifiés annulés, alerte critique et message Telegram), **sans toucher** à `redemarrage` ni à `maj_images`. Les
+  actions de l'élément sont **retenues 30 jours**. Le message ne dit « l'ancienne image a été remise et relue en marche » que si le retour
+  arrière est fait et relu par l'agenda **et** qu'aucune commande précédente du lot n'était passée ; sinon « retour arrière fait pour la
+  commande en échec seulement, le reste est à vérifier dans l'app », ou « état à vérifier dans l'app ». Jamais « corrigé ».
+- **Retenues communes aux deux classes de mise à jour** : une action retenue l'est pour `maj_images` comme pour `maj_maison` ; la classe
+  `redemarrage` ne lit pas les retenues (comportement inchangé). Elles se lèvent dans la carte (bloc « Retenues », bouton « Lever »), sans
+  phrase secrète : ça ne lance rien.
+- **`reporté`, `périmé`, `échec` sans lancement** (dont l'espace Docker jugé insuffisant à l'heure du créneau) : une nuit sans lancement de
+  plus ; à la **3e**, une alerte unique dit que « une reconstruction d'image maison » n'a pas pu être lancée 3 nuits de suite et que le
+  pilote la laisse : à traiter à la main. 3 essais en 24 h sans lancement font abandonner l'élément 24 h.
+- **`annulé`, `simulé`** : rien.
+- **Cohabitation** : pendant une reconstruction du pilote sur le NAS, puis 30 min après sa fin, `redemarrage` attend pour les conteneurs
+  concernés (pour tous ceux du NAS si on ne sait pas lesquels) : le retour arrière éventuel passe d'abord.
+
+### Telegram et rapport du matin
+
+Mêmes règles que `maj_images` : titre coupé avant toute version (`tgbot.maj_title`), puis **phrases fixes**, avec le mot
+« reconstruction ». Ni image, ni version, ni commande, ni adresse, ni détail de faille. Exemples :
+
+> Reconstruction prévue cette nuit à 03:10. Sans opposition avant 23:05, elle sera planifiée.
+
+- Opposition : « noté, le pilote n'y touche plus pendant 7 jours ».
+- Préavis parti puis abandonné : « Pilote : la reconstruction annoncée ce soir n'aura pas lieu cette nuit (conditions plus réunies au
+  moment de la planifier). Rien n'a été planifié. »
+- Comptes rendus de créneau : « Fait — reconstruction faite (n/total lancée(s)). », « Échec — retour arrière fait : image remise, à voir
+  dans l'app. », « Échec après lancement — état à confirmer dans l'app. », « Échec — non lancée (échec avant lancement). »
+- `/pilote` : une ligne par classe, dont « Reconstruction d'images maison », avec l'élément retenu pour la nuit.
+- **Rapport du matin** : « le pilote aurait lancé « une reconstruction d'image maison » (mode ombre : rien n'a été fait) », puis pour un
+  créneau « reconstruction d'image maison du NAS par le pilote : reconstruction faite » (ou « reconstruction défaite, à voir », « à
+  confirmer »…). Les décisions de la classe y sont reprises depuis 20 h la veille, comme pour `maj_images`.
+
+### Où le voir
+
+- **Carte « Pilote »** (Machines & conteneurs → Planning & crons) : une troisième ligne, **« Reconstruction d'images maison »**, avec
+  « prochaine décision ce soir à 20 h » ou « Cette nuit : … » (élément retenu, heure, « pas encore déposé » / « créneau déposé à
+  l'agenda » / « ombre : rien ne sera déposé »), et sous les boutons de signature le rappel : « Le retour arrière remet l'image d'avant, pas
+  les données. Une reconstruction retélécharge ses dépendances : le résultat n'est pas strictement la même application. »
+- **Journal d'ombre** : chaque décision porte les mêmes faits que `maj_images`, plus **« Espace Docker libre »** (en Gio, ou « non
+  relevé ») et **« Fin au pire avant 8 h »** (oui, non, ou « non calculé »).
+
+### Mise en service progressive
+
+1. **Fusion** : `git pull`, relancer le serveur. La classe apparaît en **ombre** ; rien ne change sur le NAS.
+2. **Vérifier une fois l'entrée `/var/lib/docker`** du relevé du NAS (commande plus bas). Si elle est absente, la classe n'agira
+   jamais : inutile d'aller plus loin tant que Docker est en dossier.
+3. **Ombre, au moins 14 jours** : chaque matin, lire les « aurait lancé » et leurs faits (espace Docker, fin au pire, nuit déjà prise).
+   « Pas d'accord » si une décision te paraît mauvaise. En parallèle, faire toi-même **2 reconstructions** depuis l'app (Planning &
+   crons) : elles comptent comme réussites manuelles.
+4. **Signer le préavis** (phrase secrète, dans l'app), puis **l'autonome** après 7 jours de préavis sans disjonction et si les annonces
+   étaient justes. Sans bot Telegram, le préavis retombe en ombre.
+5. À tout moment : `/stop`, ou `touch ~/.config/infradash/pilot.stop`.
+
+### Ce que le projet 3a ne fait pas
+
+- Pas de projet avec base de données, pas de changement d'image de base (`sed`), pas de `--no-deps` : rien n'est ajouté à la grammaire de
+  `remedy.py` ni aux chemins autorisés. `maint.py` et `vulns.py` sont inchangés.
+- Pas de reconstruction « parce qu'une image de base plus récente existe » : seul ce que le plan propose pour corriger une faille.
+- Pas de nettoyage d'images, pas de restauration de données.
+- Pas de bases de données, d'`apt`, d'Unraid, de homelab ni de clawhost (suites du projet 3).
+- Aucune route HTTP nouvelle ; `via` et la liste d'actions passée à l'agenda ne passent par aucune route.
+
+### Vérifier après mise en service
+
+Ce travail a été fait et testé dans un conteneur cloud, **où le homelab et le NAS sont injoignables** : les contrôles sans réseau
+(`tools/test-pilot.py`, `test-agenda.py`, `test-tgbot.py`, `test-night.py`…) passent, mais **rien n'a été validé sur les vraies
+machines**. La validation fonctionnelle se fait sur le homelab, par toi, après le `git pull` :
+
+```bash
+cd ~/infra-dashboard && git pull origin <branche>
+```
+
+```bash
+kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
+```
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/health
+```
+
+Les trois classes, leur mode et leur mandat (`maj_maison` attendue en `ombre`, effectif `ombre`, mandat `None`, pas disjonctée ; les deux
+autres inchangées) :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/pilot | python3 -c 'import json,sys; p=json.load(sys.stdin); print(p["stopped"], p["staging"]); [print(c["id"], c["mode"], c["effective"], c["mandate_expires"], c["tripped_at"], c.get("tonight"), c["manual_ok"]) for c in p["classes"]]'
+```
+
+L'entrée `/var/lib/docker` du relevé du NAS (lecture seule) :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys,time; s=(json.load(sys.stdin).get("slow") or {}).get("nas_sched") or {}; t=s.get("t"); d=[x for x in s.get("df") or [] if isinstance(x, dict) and x.get("target") == "/var/lib/docker"]; print("relevé du NAS il y a", round(time.time() - t) if isinstance(t, (int, float)) else "?", "s"); print("absent" if not d else [(x.get("avail"), type(x.get("avail")).__name__, round(x["avail"] / 2**30, 1) if isinstance(x.get("avail"), int) else "?") for x in d])'
+```
+
+Attendu : un relevé de moins de 300 s environ, puis **une seule** entrée `[(octets, 'int', Gio)]`, par exemple
+`[(32212254720, 'int', 30.0)]`. **`absent`** veut dire que Docker n'est pas sur un `docker.img` monté sur `/var/lib/docker` (Docker en
+dossier), ou que le relevé lent n'a pas encore tourné (attendre 5 min et relancer) : tant que c'est le cas, la classe **attendra
+toujours** et ne lancera jamais rien. Un type autre que `int`, ou deux entrées : même effet.
+
+Les décisions de `maj_maison` parmi les 40 dernières du journal (toutes classes confondues, donc parfois aucune), avec leurs faits (à
+partir de 20 h) :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/pilot | python3 -c 'import json,sys; d=[x for x in json.load(sys.stdin)["decisions"] if x.get("classe") == "maj_maison"]; [print(x["verdict"], "|", x["raison"], "|", x.get("faits")) for x in d[:5]]'
+```
+
+Attendu dans les faits : `docker_free` (octets, ou `None` si non relevé) et `worst_end_ok` (`True` / `False`).
+
+Les retenues en cours (communes aux deux classes de mise à jour ; liste vide tant qu'aucune n'a échoué) :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/pilot | python3 -c 'import json,sys; print(json.load(sys.stdin)["holds"])'
+```
+
+Tests sans réseau (aucune machine contactée) :
+
+```bash
+python3 -I tools/test-pilot.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-night.py
+```
+
+### Retour arrière
+
+Le plus rapide : repasser `maj_maison` en ombre (« Repasser en ombre », sans phrase secrète) ou suspendre tout le pilote
+(`touch ~/.config/infradash/pilot.stop`). Pour retirer le code de cette classe : `cd ~/infra-dashboard && git revert -m 1 <commit de
+fusion de la branche>`, puis relancer le serveur ; un créneau déjà déposé deviendrait « périmé » à son heure (mandat non reconnu), sans
+rien exécuter.
