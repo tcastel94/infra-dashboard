@@ -657,7 +657,7 @@ def _execute(e):
     runs, unit_names, whole, before_run = {}, [set() for _ in e["units"]], False, set()
     m = e.get("mandate")
     classe = m.get("classe") if isinstance(m, dict) else None
-    maison = classe == "maj_maison"   # reconstruction maison : pas de lancement non plus si l'espace Docker est jugé insuffisant
+    maison = classe == "maj_maison"   # reconstruction maison : pas de lancement non plus dans un projet avec base, ni sans espace Docker
     not_run = ""
 
     def fail(k, detail):
@@ -687,9 +687,15 @@ def _execute(e):
                 ko = "; ".join(c["text"] for c in p["checks"] if not c["ok"])[:300]
                 return _finish(e, "échec" if done else "reporté", f"Vérifications préalables en échec pour « {u['title']} » : {ko}", done, rollback, launched=launched)
             bloque = None   # (phase, raison) : commande non lancée, décidé sur la préparation, avant tout lancement
-            if maj and not (isinstance(p.get("undo"), list) and p["undo"]):   # § 5.2 point 7 (maj_images), point 9 (maj_maison)
+            if maj and not (isinstance(p.get("undo"), list) and p["undo"]):   # § 5.2 point 7 (maj_images) ; aussi pour maj_maison
                 why = str(p.get("undo_why") or "retour arrière automatique non annoncé par la préparation")[:300]
                 bloque = ("Pas de retour arrière automatique : non lancée", f"pas de retour arrière automatique possible ({why})")
+            elif maison and p.get("projet_base") is not False:
+                # projet 3a, § 5.2 point 9 (projet sans base), contrôlé au lancement : `undo_steps` garde le retour arrière d'une
+                # reconstruction pure dans un projet avec base, il ne protège donc pas ici. La préparation dit si le projet en contient
+                # une (`projet_base`) ; True, None, absent ou autre chose que False → non lancée. Raison fixe : ni image, ni chemin.
+                bloque = ("Projet avec base de données possible : non lancée",
+                          "projet avec base de données, ou non relu par la préparation : pas de reconstruction automatique")
             elif maison:   # projet 3a, § 5.5 : la préparation revérifie l'espace Docker ; insuffisant ou non relu → non lancée
                 ok_esp, why = _espace_docker(p)
                 if not ok_esp:

@@ -405,10 +405,14 @@ def _exec_ro_nas(cmd, timeout):
 
 def preflight(host, steps, meta=None):
     """Contrôles en lecture seule avant d'autoriser l'exécution : renvoie (checks, ok, avertissements, état actuel des images).
-    `meta` (dictionnaire, facultatif) reçoit ce qui sert au retour arrière : `db_dirs` = projets qui contiennent une base."""
+    `meta` (dictionnaire, facultatif) reçoit ce qui sert au retour arrière : `db_dirs` = projets qui contiennent une base ; et
+    `db_lus` = {dossier : True si un service ou une image du projet, tels que relus ici, est reconnu par le motif large de
+    `maint._DB_RX`, False si services et images ont été relus sans en trouver un, None sinon} (aucune lecture de plus)."""
+    from .maint import _DB_RX   # import tardif : maint importe remedy à l'appel
     checks, warns, before = [], [], []
     meta = meta if meta is not None else {}
     meta.setdefault("db_dirs", [])
+    meta.setdefault("db_lus", {})
 
     def add(ok, text, level=None, cid=None):
         c = {"ok": ok, "text": text, "level": level or ("ok" if ok else "crit")}
@@ -430,6 +434,7 @@ def preflight(host, steps, meta=None):
         pre = "sudo -n " if host == "homelab" else ""
         rc, svc = _ro(host, f"cd {q} && {pre}docker compose config --services", 30)
         have = set(svc.split()) if rc == 0 else set()
+        meta["db_lus"][d] = True if any(_DB_RX.search(x) for x in have) else None   # services relus : base reconnue à son nom
         wanted = {x for s in steps if s.get("cwd") == d for x in s.get("services", [])}
         miss = sorted(wanted - have)
         add(rc == 0 and not miss, "Services demandés présents dans le compose : " + ", ".join(sorted(wanted)) if wanted and rc == 0 and not miss
@@ -442,6 +447,10 @@ def preflight(host, steps, meta=None):
             rc3, imgs = _ro(host, f"cd {q} && {pre}docker compose config --images", 30)
             if rc3 != 0 or _DB_IMG.search(imgs):   # illisible = on suppose une base : pas de retour arrière automatique
                 meta["db_dirs"].append(d)
+            if rc3 == 0 and _DB_RX.search(imgs):
+                meta["db_lus"][d] = True
+            elif rc3 == 0 and meta["db_lus"][d] is None:   # services et images relus, aucun reconnu comme une base
+                meta["db_lus"][d] = False
     pre = "sudo -n " if host == "homelab" else ""
     for s in steps:
         if s["kind"] == "restart":
@@ -633,6 +642,17 @@ def plan(aid, idx, ip=""):
     meta = {}
     checks, ok, warns, before = preflight(host, steps, meta)
     undo, undo_why = undo_steps(host, steps, before, meta.get("db_dirs"))
+    # projet_base (lu par l'agenda pour une reconstruction du pilote, maj_maison) : un dossier `build`/`up` de la commande est dans
+    # db_dirs (illisible = on suppose une base) ou un service ou une image de son projet est reconnu comme une base → True ; tous ces
+    # dossiers relus sans base → False ; sinon (pas de tel dossier, NAS injoignable, compose introuvable ou illisible) → None.
+    bu = {s["cwd"] for s in steps if s["kind"] in ("build", "up") and s.get("cwd")}
+    lus = meta.get("db_lus") or {}
+    if bu & set(meta.get("db_dirs") or ()) or any(lus.get(d) is True for d in bu):
+        projet_base = True
+    elif bu and all(lus.get(d) is False for d in bu):
+        projet_base = False
+    else:
+        projet_base = None
     names = sorted({b["line"].split()[0].lstrip("/") for b in before if b.get("line")} | {n for s in steps for n in s.get("names", [])})
     now = time.time()
     pid = uuid.uuid4().hex[:12]
@@ -648,7 +668,8 @@ def plan(aid, idx, ip=""):
     p = {"plan_id": pid, "fingerprint": fp, "action": a["id"], "index": idx, "host": host, "title": a.get("title"), "command": cmd,
          "steps": [{"kind": s["kind"], "text": s["text"]} for s in steps], "checks": checks, "preflight_ok": ok, "warnings": warns,
          "impact": _impact(host, steps), "rollback": rollback, "before": before, "expires": now + PLAN_TTL, "t": now,
-         "undo": [s["text"] for s in undo], "undo_why": undo_why, "names": names, "whole_host": any(s["kind"] == "apt" for s in steps)}
+         "undo": [s["text"] for s in undo], "undo_why": undo_why, "names": names, "whole_host": any(s["kind"] == "apt" for s in steps),
+         "projet_base": projet_base}
     with _mx:
         for k in [k for k, v in _PLANS.items() if v["expires"] < now]:
             del _PLANS[k]

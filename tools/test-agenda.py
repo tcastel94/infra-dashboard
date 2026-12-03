@@ -225,8 +225,8 @@ agenda.VERIFY_WAIT_S = 0
 LOG = []
 
 
-def engine(fp_ok=True, preflight=True, launch=True, fail_at=None, sans_undo=()):
-    """`sans_undo` : rangs (à partir de 1) des préparations qui n'annoncent aucun retour arrière automatique."""
+def engine(fp_ok=True, preflight=True, launch=True, fail_at=None, sans_undo=(), why="projet avec base de données"):
+    """`sans_undo` : rangs (à partir de 1) des préparations qui n'annoncent aucun retour arrière automatique, avec la raison `why`."""
     LOG.clear()
 
     def plan(aid, idx, ip=""):
@@ -237,7 +237,7 @@ def engine(fp_ok=True, preflight=True, launch=True, fail_at=None, sans_undo=()):
                 "checks": [{"ok": preflight, "text": "Dossier présent"}], "before": [{"line": f"/svc-{aid}-{idx} image:1 sha256:abc"}],
                 "rollback": [f"images actuelles : /svc-{aid}-{idx} image:1"],
                 "undo": [] if rang in sans_undo else [f"remettre l'image d'avant de svc-{aid}-{idx}"],
-                "undo_why": "projet avec base de données" if rang in sans_undo else None}
+                "undo_why": why if rang in sans_undo else None}
 
     def execute_approved(plan_id, fingerprint, origin):
         LOG.append(("run", plan_id))
@@ -777,15 +777,22 @@ remedy._ro = _ro
 
 
 # exécution : pour maj_maison seulement, un espace Docker jugé insuffisant par la préparation empêche le lancement
-def engine_docker(espace=None, illisible=(), **kw):
+ABSENT = object()
+
+
+def engine_docker(espace=None, illisible=(), base=None, **kw):
     """Moteur factice d'`engine`, dont les préparations portent le contrôle d'espace Docker de remedy. `espace` : {rang: ok} ; rang
-    absent → contrôle présent et bon. `illisible` : rangs dont la préparation n'a pas ce contrôle (relevé df illisible)."""
+    absent → contrôle présent et bon. `illisible` : rangs dont la préparation n'a pas ce contrôle (relevé df illisible). `base` :
+    {rang: valeur de `projet_base`} (ABSENT : champ retiré) ; rang absent → `projet_base` exactement False (projet relu, sans base)."""
     engine(**kw)
     _plan = remedy.plan
 
     def plan(aid, idx, ip=""):
         p = _plan(aid, idx, ip)
         rang = len([x for x in LOG if x[0] == "plan"])
+        b = (base or {}).get(rang, False)
+        if b is not ABSENT:
+            p["projet_base"] = b
         if rang not in illisible:
             ok = (espace or {}).get(rang, True)
             p["checks"] = p["checks"] + [{"ok": ok, "text": f"Espace libre pour Docker : {20 if ok else 2} Go", "level": "ok" if ok else "warn",
@@ -807,9 +814,29 @@ def engine_echec_build():
     remedy._public = public
 
 
-ENT = entree_maj("maj_maison"); engine_docker(sans_undo=(1,)); agenda._reading = reading(); REAL_EXECUTE(ENT)
+_NON_RELEVEES = "images d'avant non relevées (conteneur arrêté ou image épinglée par empreinte)"   # raison réelle de remedy.undo_steps
+ENT = entree_maj("maj_maison"); engine_docker(sans_undo=(1,), why=_NON_RELEVEES); agenda._reading = reading(); REAL_EXECUTE(ENT)
 check("maj_maison, pas de retour arrière à la 1re commande : reporté, rien de lancé, launched faux",
-      ENT["status"] == "reporté" and not any(x[0] == "run" for x in LOG) and ENT["result"]["launched"] is False and "projet avec base de données" in ENT["detail"])
+      ENT["status"] == "reporté" and not any(x[0] == "run" for x in LOG) and ENT["result"]["launched"] is False and _NON_RELEVEES in ENT["detail"])
+# F1 (relecture finale) : projet avec base de données, contrôlé au lancement par le champ `projet_base` de la préparation
+_BASE_TXT = "projet avec base de données, ou non relu par la préparation"
+for _val, _quoi in ((True, "True"), (None, "None"), (ABSENT, "absent"), ("non", "non booléen"), (0, "0"), (1, "1")):
+    ENT = entree_maj("maj_maison"); engine_docker(base={1: _val}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+    check(f"maj_maison, projet_base {_quoi} à la 1re : reporté, rien de lancé, launched faux, raison fixe",
+          ENT["status"] == "reporté" and not any(x[0] == "run" for x in LOG) and ENT["result"]["launched"] is False and ENT["result"]["done"] == 0
+          and _BASE_TXT in ENT["detail"] and "Rien n'a été lancé" in ENT["detail"] and ENT["unit_status"][0]["status"] == "refusée")
+ENT = entree_maj("maj_maison"); engine_docker(base={1: True}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, projet_base True : ni image ni chemin dans la raison", "/mnt" not in ENT["detail"] and "image:1" not in ENT["detail"])
+ENT = entree_maj("maj_maison"); engine_docker(base={1: False, 2: False}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, projet_base exactement False partout : lancé", ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
+ENT = entree_maj("maj_maison"); engine_docker(base={2: True}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, projet_base True à la 2e : 1re lancée et vérifiée, 2e jamais lancée, décompte dit",
+      [x[0] for x in LOG] == ["plan", "run", "plan"] and ENT["status"] == "fait" and ENT["result"]["done"] == 1 and ENT["result"]["launched"] is True
+      and "1/2 commande(s) lancée(s)" in ENT["detail"] and "« Immich » non lancée" in ENT["detail"] and _BASE_TXT in ENT["detail"])
+for _classe in ("maj_images", "redemarrage", None):
+    ENT = entree_maj(_classe); engine_docker(base={1: True, 2: True}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+    check(f"{_classe or 'créneau de l’utilisateur'}, projet_base True : lancé comme aujourd'hui",
+          ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
 ENT = entree_maj("maj_maison"); engine_docker(espace={1: False}); agenda._reading = reading(); REAL_EXECUTE(ENT)
 check("maj_maison, espace Docker insuffisant à la 1re préparation : reporté, rien de lancé, launched faux",
       ENT["status"] == "reporté" and not any(x[0] == "run" for x in LOG) and ENT["result"]["launched"] is False and ENT["result"]["done"] == 0
