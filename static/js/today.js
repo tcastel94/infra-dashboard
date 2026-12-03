@@ -157,8 +157,13 @@
     const P = TD.pilot;
     if (!P) return "";
     if (P.stopped) return `<div class="td-ev"><time></time><span class="dot crit"></span><div>Pilote arrêté<small><a href="#planning">Planning &amp; crons</a></small></div></div>`;
-    const n = (P.decisions || []).filter((d) => d && d.verdict === "lancer" && d.mode !== "ombre" && now() - d.t < 86400).length;
-    return n > 0 ? `<div class="td-ev"><time></time><span class="dot"></span><div>Pilote : ${n} action${n > 1 ? "s" : ""} depuis hier<small><a href="#planning">Voir les décisions</a></small></div></div>` : "";
+    /* Compte les vrais lancements (créneaux du pilote de l'agenda, result.launched), jamais les décisions du journal. */
+    if (P.runs == null) return `<div class="td-ev"><time></time><span class="dot warn"></span><div>Pilote : actions à confirmer<small>Créneaux du pilote illisibles · <a href="#planning">Planning &amp; crons</a></small></div></div>`;
+    const recent = P.runs.filter((r) => r && now() - (r.finished || r.start || 0) < 86400);
+    const n = recent.filter((r) => r.launched === true).length, k = recent.filter((r) => r.status === "à confirmer").length;
+    if (!n && !k) return "";
+    return `<div class="td-ev"><time></time><span class="dot${k ? " warn" : ""}"></span><div>Pilote : ${n} action${n > 1 ? "s" : ""} lancée${n > 1 ? "s" : ""} depuis hier${k ? ` · ${k} à confirmer` : ""}`
+      + `<small><a href="#planning">Voir les actions du pilote</a></small></div></div>`;
   }
   function renderDigest() {
     loadPilot();

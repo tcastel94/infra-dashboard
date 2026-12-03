@@ -441,8 +441,13 @@ function renderPilot() {
     el.addEventListener("click", (e) => { const b = e.target.closest("button[data-pi]"); if (b && !b.disabled) { e.preventDefault(); piAct(b); } });
   }
   piLoad(false);
-  const typing = el.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
-  if (typing || [...el.querySelectorAll("input")].some((i) => i.value)) return;
+  /* Une phrase en cours de saisie ne bloque plus l'affichage (un arrêt ou une disjonction ne doit jamais rester caché) : la carte est
+     redessinée, puis la saisie (valeur, curseur) est remise dans le champ du même bloc s'il existe encore. */
+  const piKey = (i) => { const b = i.closest(".pi-box"); return b ? "c:" + b.dataset.classe : i.closest(".pi-stop") ? "stop" : ""; };
+  const act = el.contains(document.activeElement) && document.activeElement.tagName === "INPUT" ? document.activeElement : null;
+  const kept = {};
+  for (const i of el.querySelectorAll("input.mt-pin")) if (i.value) kept[piKey(i)] = i.value;
+  const focus = act ? { key: piKey(act), pos: act.selectionStart } : null;
   const P = PI.data, now = Date.now() / 1000;
   if (!P) { setHTML(el, `<div class="empty">${esc(PI.err || "Lecture de l'état du pilote…")}</div>`); return; }
   const open = new Set([...el.querySelectorAll("details[open]")].map((d) => d.dataset.id));
@@ -450,20 +455,37 @@ function renderPilot() {
     ? `<div class="pi-stop"><b>Pilote arrêté</b><span>Aucune action autonome tant que l'arrêt d'urgence n'est pas levé.</span>`
       + `<div class="mt-act"><input class="mt-pin" type="password" autocomplete="off" placeholder="Phrase secrète"><button class="btn small" data-pi="resume">Relancer</button><span class="mt-err pi-err">${esc(PI.msg.stop || "")}</span></div></div>`
     : `<div class="mt-act"><button class="btn small danger" data-pi="stop">Arrêter le pilote</button><span class="mt-err pi-err">${esc(PI.msg.stop || "")}</span></div>`;
+  /* Le journal ne dit que des décisions : « décidé », jamais « lancé ». Ce qui a réellement été lancé vient des créneaux du pilote dans
+     l'agenda (P.runs : état et result.launched). */
   const dec = (P.decisions || []).map((d) => {
     const shadow = d.mode === "ombre" && d.verdict === "lancer";
-    const tag = d.verdict === "lancer" ? (shadow ? ["aurait lancé", "info"] : ["lancé", "ok"]) : d.verdict === "attendre" ? ["attend", "warn"] : ["écarté", "mute"];
+    const tag = d.verdict === "lancer" ? (shadow ? ["aurait lancé", "info"] : [d.mode === "préavis" ? "décidé · préavis" : "décidé", "info"])
+      : d.verdict === "attendre" ? ["attend", "warn"] : ["écarté", "mute"];
     const dis = PI.dis.has(d.id);
     return `<details class="mt-item pi-dec" data-id="${esc(d.id)}"${open.has(d.id) ? " open" : ""}><summary><span class="mt-when">${esc(piWhen(d.t))}</span>`
       + `<span class="mt-title">${esc(d.title)}</span><span class="mt-tags"><span class="tag ${tag[1]}">${esc(tag[0])}</span>`
       + (shadow ? `<button class="btn small ghost" data-pi="disagree" data-decision="${esc(d.id)}"${dis ? ' data-undo="1"' : ""}>${dis ? "Retirer" : "Pas d'accord"}</button>` : "")
       + `</span></summary><p class="mt-p">${esc(d.raison)}</p>${piEnquete(d.enquete)}<span class="mt-err pi-err">${esc(PI.msg[d.id] || "")}</span></details>`;
   }).join("") || '<div class="empty">Aucune décision enregistrée</div>';
+  const runTag = (r) => r.status === "fait" ? ["fait", "ok"] : r.status === "échec" ? (r.launched ? ["échec après lancement", "crit"] : ["échec · non lancé", "mute"])
+    : r.status === "à confirmer" ? ["à confirmer", "warn"] : r.status === "en cours" || r.status === "planifié" ? [r.status, "info"]
+    : ["annulé", "reporté", "périmé", "simulé"].includes(r.status) ? [r.status + " · non lancé", "mute"] : ["à confirmer", "warn"];
+  const runs = P.runs == null ? '<div class="empty">Créneaux du pilote illisibles dans l\'agenda : état à confirmer</div>'
+    : P.runs.map((r) => { const t = runTag(r); return `<div class="mt-item"><span class="mt-when">${esc(piWhen(r.finished || r.start))}</span>`
+      + `<span class="mt-title">${esc(r.title)} · ${esc(MT_HOST[r.host] || r.host)}</span><span class="mt-tags"><span class="tag ${t[1]}">${esc(t[0])}</span></span></div>`; }).join("")
+      || '<div class="empty">Aucun créneau déposé par le pilote</div>';
   const enq = (P.enquetes || []).map((e, i) => `<details class="mt-item" data-id="enq${i}"${open.has("enq" + i) ? " open" : ""}><summary><span class="mt-when">${esc(piWhen(e.t))}</span>`
     + `<span class="mt-title">${esc(e.name)} · ${esc(MT_HOST[e.host] || e.host)}</span><span class="mt-tags"><span class="tag warn">boucle de redémarrages</span></span></summary>${piEnquete(e)}</details>`).join("");
-  setHTML(el, (P.staging ? '<p class="mt-p">Instance de test : le pilote reste en ombre et n\'exécute rien.</p>' : "") + banner
+  setHTML(el, (PI.err ? `<p class="mt-err">${esc(PI.err)} Affichage de la dernière lecture réussie.</p>` : "")
+    + (P.staging ? '<p class="mt-p">Instance de test : le pilote reste en ombre et n\'exécute rien.</p>' : "") + banner
     + (P.classes || []).map((c) => piClass(c, now)).join("")
+    + `<h3 class="pi-h">Actions du pilote (agenda)</h3>${runs}`
     + `<h3 class="pi-h">Dernières décisions</h3>${dec}<h3 class="pi-h">Enquêtes</h3>${enq || '<div class="empty">Aucune boucle de redémarrages relevée</div>'}`);
+  for (const i of el.querySelectorAll("input.mt-pin")) {
+    const k = piKey(i);
+    if (kept[k]) i.value = kept[k];
+    if (focus && focus.key === k) { i.focus(); try { i.setSelectionRange(focus.pos, focus.pos); } catch (e) { /* champ sans curseur */ } }
+  }
   $("#pi-sub").textContent = P.stopped ? "arrêté" : `${(P.classes || []).length} classe${(P.classes || []).length > 1 ? "s" : ""}`;
 }
 async function piAct(btn) {
@@ -484,7 +506,7 @@ async function piAct(btn) {
   else return;
   say(""); btn.disabled = true;
   let r;
-  try { r = await postJSON(path, body); } catch (e) { btn.disabled = false; return say("Le serveur n'a pas répondu : résultat à confirmer."); }
+  try { r = await postJSON(path, body); } catch (e) { btn.disabled = false; if (pinEl) pinEl.value = ""; return say("Le serveur n'a pas répondu : résultat à confirmer."); }
   btn.disabled = false;
   if (pinEl) pinEl.value = "";
   if (r && r.ok) { if (kind === "disagree") { if (body.undo) PI.dis.delete(body.decision); else PI.dis.add(body.decision); } delete PI.msg[key]; }
