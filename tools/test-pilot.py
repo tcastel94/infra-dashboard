@@ -563,7 +563,7 @@ for forme, modele in FORMES.items():
 
 
 def ctx(**kw):
-    c = {"now": T0, "stopped": False, "mode": "autonome", "tripped": False, "retired": False, "active_entry": False, "host_fresh": True,
+    c = {"now": T0, "classe": "redemarrage", "stopped": False, "mode": "autonome", "tripped": False, "retired": False, "active_entry": False, "host_fresh": True,
          "mass": False, "job_now": None, "acted": [], "name": "forgejo", "skip_until": 0, "tries_24h": 0, "parity": "aucun",
          "backup_age_h": 3.0, "unhealthy_now": True}
     c.update(kw)
@@ -651,6 +651,221 @@ check("decide : acted sans t, anti-acharnement", verdict(acted=[{"host": "nas", 
 check("decide : acted sans host, anti-acharnement", verdict(acted=[{"t": T0 - 60, "name": "autre"}])[0] == "écarter")
 check("decide : acted non dict, écarter", verdict(acted=["x"])[0] == "écarter")
 check("decide : acted illisible compte pour le budget", verdict(acted=[{"t": T0 - 60, "host": "nas", "name": "a"}, {"name": "?"}])[0] == "écarter")
+c = ctx()
+del c["classe"]
+check("decide : clé classe absente, écarter (redemarrage)", pilot.decide(elt(), c) == ("écarter", "contexte incomplet : classe"))
+check("decide : élément redemarrage avec classe maj_images, écarter", verdict(classe="maj_images", hour=21)[0] == "écarter")
+check("decide : classe inconnue, écarter", verdict(classe="turbo")[0] == "écarter")
+check("decide : classe non hachable, écarter sans lever", verdict(classe=["redemarrage"])[0] == "écarter")
+
+# ------------------------------------------------------------------------------------------------ décision de la classe maj_images (tâche 4)
+from datetime import datetime, timedelta  # noqa: E402
+
+MAJ_ACTS = [maj("nas:outil")]
+ITM = un(*MAJ_ACTS)
+check("maj decide : élément de départ dans la classe", pilot.class_of(ITM, MAJ_ACTS) == "maj_images")
+
+
+def ctx_maj(**kw):
+    c = {"now": T0, "classe": "maj_images", "mode": "autonome", "stopped": False, "tripped": False, "retired": False, "active_entry": False,
+         "skip_until": 0, "host_fresh": True, "mass": False, "parity": "aucun", "backup_age_h": 3.0, "hour": 21, "slot": T0 + 5 * 3600,
+         "held": False, "night_taken": False, "host_busy_night": False, "db_project": False, "targets_ok": True, "nights_failed": 0}
+    c.update(kw)
+    return c
+
+
+def vmaj(item=None, **kw):
+    return pilot.decide(item or ITM, ctx_maj(**kw))
+
+
+v, why = vmaj()
+check("maj decide : contexte complet, lancer", v == "lancer" and bool(why))
+check("maj decide : 19 h, attendre", vmaj(hour=19)[0] == "attendre")
+check("maj decide : 20 h, lancer", vmaj(hour=20)[0] == "lancer")
+check("maj decide : 22 h, lancer", vmaj(hour=22)[0] == "lancer")
+check("maj decide : 23 h, attendre", vmaj(hour=23)[0] == "attendre")
+check("maj decide : 3 h du matin, attendre", vmaj(hour=3)[0] == "attendre")
+v, why = vmaj(held=True)
+check("maj decide : élément retenu, écarter (à traiter à la main)", v == "écarter" and "main" in why)
+check("maj decide : pas de créneau cette nuit, attendre", vmaj(slot=None)[0] == "attendre")
+check("maj decide : créneau déjà passé, attendre", vmaj(slot=T0 - 60)[0] == "attendre")
+check("maj decide : nuit déjà prise, attendre", vmaj(night_taken=True)[0] == "attendre")
+check("maj decide : NAS déjà occupé cette nuit, attendre", vmaj(host_busy_night=True)[0] == "attendre")
+v, why = vmaj(backup_age_h=27.0)
+check("maj decide : sauvegarde de 27 h, attendre", v == "attendre" and "sauvegarde" in why)
+check("maj decide : sauvegarde à 26 h, lancer", vmaj(backup_age_h=26.0)[0] == "lancer")
+check("maj decide : sauvegarde absente (None), attendre", vmaj(backup_age_h=None)[0] == "attendre")
+check("maj decide : sauvegarde non numérique, écarter (contexte incomplet)", vmaj(backup_age_h="3") == ("écarter", "contexte incomplet : backup_age_h"))
+check("maj decide : sauvegarde booléenne, écarter", vmaj(backup_age_h=True)[0] == "écarter")
+for _p in ("en_cours", "en_pause", "inconnu"):
+    check(f"maj decide : parité {_p}, attendre", vmaj(parity=_p)[0] == "attendre")
+check("maj decide : parité None, écarter", vmaj(parity=None)[0] == "écarter")
+check("maj decide : panne de masse, attendre", vmaj(mass=True)[0] == "attendre")
+check("maj decide : conteneurs concernés pas sains ou introuvables, attendre", vmaj(targets_ok=False)[0] == "attendre")
+v, why = vmaj(db_project=True)
+check("maj decide : projet avec base de données, écarter", v == "écarter" and "base de données" in why)
+check("maj decide : projet introuvable (db_project None), écarter", vmaj(db_project=None)[0] == "écarter")
+check("maj decide : db_project 0 (pas exactement False), écarter", vmaj(db_project=0)[0] == "écarter")
+v, why = vmaj(nights_failed=pilot.MAJ_MAX_NIGHTS)
+check("maj decide : 3 nuits sans lancement, écarter (à traiter à la main)", v == "écarter" and "main" in why)
+check("maj decide : 2 nuits sans lancement, lancer", vmaj(nights_failed=pilot.MAJ_MAX_NIGHTS - 1)[0] == "lancer")
+# tronc commun
+check("maj decide : arrêt d'urgence, écarter", vmaj(stopped=True)[0] == "écarter")
+check("maj decide : disjoncteur de la classe, écarter", vmaj(tripped=True)[0] == "écarter")
+check("maj decide : élément non auto, écarter", vmaj(dict(ITM, auto=False))[0] == "écarter")
+check("maj decide : projet retiré, écarter", vmaj(retired=True)[0] == "écarter")
+check("maj decide : créneau déjà actif, écarter", vmaj(active_entry=True)[0] == "écarter")
+check("maj decide : opposition en cours, attendre", vmaj(skip_until=T0 + 60)[0] == "attendre")
+check("maj decide : relevé du NAS trop ancien, attendre", vmaj(host_fresh=False)[0] == "attendre")
+# forme de l'élément : ce que decide peut voir sans le plan
+check("maj decide : même élément sur le homelab, écarter", vmaj(dict(ITM, host="homelab"))[0] == "écarter")
+check("maj decide : titre avec postgres, écarter", vmaj(dict(ITM, title="Mettre à jour postgres", titles=["Mettre à jour postgres"]))[0] == "écarter")
+check("maj decide : remote_ok faux, écarter", vmaj(dict(ITM, remote_ok=False))[0] == "écarter")
+check("maj decide : lot:nas:db:1, écarter", vmaj(dict(ITM, kind="lot", id="lot:nas:db:1"))[0] == "écarter")
+check("maj decide : élément de redémarrage avec classe maj_images, écarter", vmaj(elt())[0] == "écarter")
+check("maj decide : élément maj_images avec classe redemarrage, écarter",
+      pilot.decide(ITM, ctx_maj(classe="redemarrage", name="outil", acted=[], tries_24h=0, unhealthy_now=True))[0] == "écarter")
+check("maj decide : élément non dict, écarter", pilot.decide(None, ctx_maj())[0] == "écarter")
+check("maj decide : note « projet retiré » sur l'élément, écarter", vmaj(dict(ITM, notes=["projet retiré"]))[0] == "écarter")
+# ordre des règles
+v, why = vmaj(backup_age_h=27.0, hour=19)
+check("maj ordre : plage fermée l'emporte sur la sauvegarde trop vieille", v == "attendre" and why == vmaj(hour=19)[1])
+check("maj ordre : base de données l'emporte sur la plage", vmaj(db_project=True, hour=19) == vmaj(db_project=True))
+check("maj ordre : retenue l'emporte sur pas de créneau", vmaj(held=True, slot=None) == vmaj(held=True))
+check("maj ordre : 3 nuits l'emportent sur pas de créneau", vmaj(nights_failed=3, slot=None) == vmaj(nights_failed=3))
+check("maj ordre : retenue l'emporte sur 3 nuits", vmaj(held=True, nights_failed=3) == vmaj(held=True))
+check("maj ordre : pas de créneau l'emporte sur nuit prise", vmaj(slot=None, night_taken=True) == vmaj(slot=None))
+check("maj ordre : nuit prise l'emporte sur NAS occupé", vmaj(night_taken=True, host_busy_night=True) == vmaj(night_taken=True))
+check("maj ordre : NAS occupé l'emporte sur la sauvegarde", vmaj(host_busy_night=True, backup_age_h=None) == vmaj(host_busy_night=True))
+check("maj ordre : sauvegarde l'emporte sur la parité", vmaj(backup_age_h=None, parity="en_cours") == vmaj(backup_age_h=None))
+check("maj ordre : parité l'emporte sur la masse", vmaj(parity="en_cours", mass=True) == vmaj(parity="en_cours"))
+check("maj ordre : masse l'emporte sur les conteneurs", vmaj(mass=True, targets_ok=False) == vmaj(mass=True))
+check("maj ordre : arrêt d'urgence l'emporte sur tout", vmaj(stopped=True, db_project=None, hour=3, held=True) == vmaj(stopped=True))
+check("maj ordre : relevé ancien (tronc) l'emporte sur la base", vmaj(host_fresh=False, db_project=True) == vmaj(host_fresh=False))
+# entrées douteuses : jamais « lancer »
+for cle in ctx_maj():
+    if cle == "mode":
+        continue
+    c = ctx_maj()
+    del c[cle]
+    v, why = pilot.decide(ITM, c)
+    check(f"maj decide : clé {cle} absente, écarter sans exception", v == "écarter" and cle in why)
+for cle, val in (("hour", True), ("hour", "20"), ("hour", 24), ("hour", -1), ("hour", 20.5), ("hour", None), ("slot", "x"), ("slot", float("nan")),
+                 ("slot", True), ("held", None), ("held", 1), ("night_taken", "non"), ("host_busy_night", 0), ("targets_ok", 1),
+                 ("db_project", "non"), ("nights_failed", -1), ("nights_failed", True), ("nights_failed", 1.5), ("nights_failed", None),
+                 ("parity", 3), ("backup_age_h", float("inf")), ("stopped", None), ("now", float("nan")), ("skip_until", "0")):
+    v, why = pilot.decide(ITM, ctx_maj(**{cle: val}))
+    check(f"maj decide : {cle} = {val!r}, écarter", v == "écarter" and "contexte incomplet" in why)
+check("maj decide : ctx non dict, écarter", pilot.decide(ITM, "x")[0] == "écarter")
+
+# night_slot : créneau de la nuit qui vient seulement
+TZ = maint.TZ
+
+
+def ts(*a):
+    return datetime(*a, tzinfo=TZ).timestamp()
+
+
+SOIR = datetime(2026, 12, 3, 21, 0, tzinfo=TZ)
+
+
+def avec_creneaux(slots, confidence="normale"):
+    return dict(ITM, slots=slots, confidence=confidence)
+
+
+_c = {"start": ts(2026, 12, 4, 3, 10), "end": ts(2026, 12, 4, 3, 25), "score": 0.1, "label": "x", "reasons": []}
+check("night_slot : 03 h 10 cette nuit → son heure", pilot.night_slot(avec_creneaux([_c]), SOIR) == _c["start"])
+check("night_slot : 00 h 00 cette nuit → son heure", pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 4, 0, 0))]), SOIR)
+      == ts(2026, 12, 4, 0, 0))
+check("night_slot : 06 h 00 (hors NIGHT) → None", pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 4, 6, 0))]), SOIR) is None)
+check("night_slot : 23 h 30 ce soir → None", pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 3, 23, 30))]), SOIR) is None)
+check("night_slot : 03 h 10 dans deux nuits → None", pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 5, 3, 10))]), SOIR) is None)
+check("night_slot : créneau passé → None", pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 3, 3, 10))]), SOIR) is None)
+check("night_slot : seul slots[0] compte (le 2e de cette nuit ignoré)",
+      pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 5, 3, 10)), _c]), SOIR) is None)
+_sans = dict(ITM, confidence="normale")
+check("night_slot : slots absent → None", pilot.night_slot(_sans, SOIR) is None)
+check("night_slot : slots vide → None", pilot.night_slot(avec_creneaux([]), SOIR) is None)
+for _mal in ("x", ["x"], [{}], [{"start": "x"}], [{"start": True}], [{"start": float("nan")}], [None], {"start": 1}):
+    check(f"night_slot : slots mal formé {_mal!r} → None", pilot.night_slot(avec_creneaux(_mal), SOIR) is None)
+check("night_slot : confiance faible → None", pilot.night_slot(avec_creneaux([_c], "faible"), SOIR) is None)
+_sans = avec_creneaux([_c])
+del _sans["confidence"]
+check("night_slot : confiance absente → None", pilot.night_slot(_sans, SOIR) is None)
+check("night_slot : date sans fuseau → None", pilot.night_slot(avec_creneaux([_c]), datetime(2026, 12, 3, 21, 0)) is None)
+check("night_slot : élément non dict, date non datetime → None", pilot.night_slot(None, SOIR) is None
+      and pilot.night_slot(avec_creneaux([_c]), "ce soir") is None)
+try:   # nuit du passage à l'heure d'été (28 mars 2027, 2 h → 3 h) et à l'heure d'hiver (31 octobre 2027, 3 h → 2 h)
+    _ete = pilot.night_slot(avec_creneaux([dict(_c, start=ts(2027, 3, 28, 3, 10))]), datetime(2027, 3, 27, 21, 0, tzinfo=TZ))
+    _hiver = pilot.night_slot(avec_creneaux([dict(_c, start=ts(2027, 10, 31, 2, 30))]), datetime(2027, 10, 30, 21, 0, tzinfo=TZ))
+    _ok = True
+except Exception:  # noqa
+    _ok = False
+check("night_slot : nuits du changement d'heure, sans exception, créneau gardé", _ok and _ete == ts(2027, 3, 28, 3, 10)
+      and _hiver == ts(2027, 10, 31, 2, 30))
+check("night_slot : 7 h 59 le lendemain (hors NIGHT) → None",
+      pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 4, 7, 59))]), SOIR) is None)
+
+# maj_targets et db_project : relevés du NAS écrits à la main
+STEPS = pilot.item_steps(ITM, MAJ_ACTS)
+
+
+def ct(nom, projet, service, image="ghcr.io/x/app:1", workdir=None, **kw):
+    c = {"name": nom, "image": image, "state": "running", "health": "", "project": projet, "service": service}
+    if workdir is not None:
+        c["workdir"] = workdir
+    c.update(kw)
+    return c
+
+
+R_OK = [ct("outil-app-1", "outil", "app", workdir="/mnt/user/appdata/outil"),
+        ct("autre-app-1", "autre", "app", workdir="/mnt/user/appdata/autre"),
+        ct("autre-db-1", "autre", "db", image="postgres:16", workdir="/mnt/user/appdata/autre")]
+check("maj_targets : service retrouvé par le dossier du projet", [c["name"] for c in pilot.maj_targets(STEPS, R_OK) or []] == ["outil-app-1"])
+check("db_project : projet sans base (la base d'un autre projet ne compte pas)", pilot.db_project(STEPS, R_OK) is False)
+_r = R_OK + [ct("outil-postgres", "outil", "pg", image="postgres:16", workdir="/mnt/user/appdata/outil")]
+check("db_project : projet avec postgres → True", pilot.db_project(STEPS, _r) is True)
+_r = R_OK + [ct("outil-cache", "outil", "cache", image="docker.io/library/valkey:8", workdir="/mnt/user/appdata/outil")]
+check("db_project : projet avec valkey (image) → True", pilot.db_project(STEPS, _r) is True)
+_r = R_OK + [ct("outil-db", "outil", "base", image="ghcr.io/x/y:1", workdir="/mnt/user/appdata/outil")]
+check("db_project : conteneur nommé « outil-db » → True", pilot.db_project(STEPS, _r) is True)
+_r = [ct("outil-app-1", "outil", "app", workdir="/mnt/cache/appdata/outil")] + R_OK[1:]
+check("maj_targets : /mnt/cache/appdata et /mnt/user/appdata désignent le même dossier",
+      [c["name"] for c in pilot.maj_targets(STEPS, _r) or []] == ["outil-app-1"])
+_r = R_OK[1:]
+check("maj_targets : service introuvable → None", pilot.maj_targets(STEPS, _r) is None)
+check("db_project : service introuvable → None", pilot.db_project(STEPS, _r) is None)
+check("maj_targets : relevé non-liste → None", pilot.maj_targets(STEPS, {"outil-app-1": R_OK[0]}) is None
+      and pilot.maj_targets(STEPS, None) is None)
+check("db_project : relevé non-liste → None", pilot.db_project(STEPS, "x") is None)
+check("maj_targets : étapes illisibles → None", pilot.maj_targets(None, R_OK) is None and pilot.maj_targets([{"kind": "up"}], R_OK) is None
+      and pilot.db_project(None, R_OK) is None and pilot.maj_targets([], R_OK) is None)
+check("maj_targets : entrée du relevé non dict → None", pilot.maj_targets(STEPS, R_OK + ["x"]) is None)
+_r = [ct("outil-app-1", "outil", "app"), ct("autre-x", "autre", "x")]
+check("maj_targets : sans dossier dans le relevé, nom de service unique → retrouvé",
+      [c["name"] for c in pilot.maj_targets(STEPS, _r) or []] == ["outil-app-1"])
+_r = [ct("outil-app-1", "outil", "app"), ct("autre-app-1", "autre", "app")]
+check("maj_targets : sans dossier, nom de service en double → None", pilot.maj_targets(STEPS, _r) is None and pilot.db_project(STEPS, _r) is None)
+_r = [ct("autre-app-1", "autre", "app", workdir="/mnt/user/appdata/autre")]
+check("maj_targets : seul conteneur du service, mais dans un autre dossier → None", pilot.maj_targets(STEPS, _r) is None)
+_r = [ct("outil-app-1", "outil", "app", workdir="/mnt/user/appdata/outil"), ct("outil-app-2", "outil", "app", workdir="/mnt/user/appdata/outil")]
+check("maj_targets : deux conteneurs pour un service (réplicas) → None", pilot.maj_targets(STEPS, _r) is None)
+_r = [ct("outil-app-1", "", "app", workdir="/mnt/user/appdata/outil")]
+check("maj_targets : conteneur sans projet compose → None", pilot.maj_targets(STEPS, _r) is None)
+_r = [ct("outil-app-1", "outil", "app"), ct("outil-web-1", "autre", "web", workdir="/mnt/user/appdata/outil")]
+check("maj_targets : le relevé rattache le dossier à un autre projet → None", pilot.maj_targets(STEPS, _r) is None)
+_r = R_OK + [ct("outil-x", "outil", "x", image=None, workdir="/mnt/user/appdata/outil")]
+check("db_project : image illisible dans le projet → None", pilot.db_project(STEPS, _r) is None)
+_lot_acts = [maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse")]
+_lot = construire(*_lot_acts)["lot:nas:app:1"]
+_ls = pilot.item_steps(_lot, _lot_acts)
+_r = [ct("a1-app-1", "a1", "app", workdir="/mnt/user/appdata/a1"), ct("a2-app-1", "a2", "app", workdir="/mnt/user/appdata/a2")]
+check("maj_targets : lot de deux projets, deux conteneurs", sorted(c["name"] for c in pilot.maj_targets(_ls, _r) or []) == ["a1-app-1", "a2-app-1"])
+check("db_project : lot sans base → False", pilot.db_project(_ls, _r) is False)
+check("db_project : lot dont un projet a une base → True",
+      pilot.db_project(_ls, _r + [ct("a2-mariadb", "a2", "base", image="mariadb:11", workdir="/mnt/user/appdata/a2")]) is True)
+check("db_project : lot dont un service est introuvable → None", pilot.db_project(_ls, _r[:1]) is None)
+ACTS[:] = []
 
 # ------------------------------------------------------------------------------------------------------- boucle (tâche 4)
 class Temoin:

@@ -181,6 +181,10 @@ def slow():
         labels = dict(kv.split("=", 1) for kv in (j.get("Labels") or "").split(",") if "=" in kv)
         cont[j["Names"]] = {"name": j["Names"], "image": j["Image"], "status": j["Status"], "state": j["State"],
                             "ports": j.get("Ports", ""), "project": labels.get("com.docker.compose.project", ""),
+                            # service compose et dossier du projet : rapprochent une commande « cd <dossier> && docker compose
+                            # pull <service> » de son conteneur (pilote, classe maj_images) ; "" si l'étiquette est absente
+                            "service": labels.get("com.docker.compose.service", ""),
+                            "workdir": labels.get("com.docker.compose.project.working_dir", ""),
                             "networks": j.get("Networks", ""), "health": j.get("HealthStatus", ""), "id": j["ID"]}
     pids, ip2name = {}, {}
     for line in sec.get("inspect", []):

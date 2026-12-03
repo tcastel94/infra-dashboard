@@ -50,6 +50,11 @@ from .state import STATE
 
 MAJ_STEP_KINDS = ("cd", "pull", "up")   # seuls genres d'étapes admis dans une mise à jour d'images confiée au pilote (§ 5.2 point 5)
 MAJ_MAX_CMDS = 5                         # commandes à lancer au plus pour un élément de la classe (limite des lots, § 5.2 point 9)
+MAJ_FROM_H = 20                          # plage de décision de maj_images : de 20 h (compris) à 23 h (exclu), heure locale de maint (§ 5.3)
+MAJ_TO_H = 23
+MAJ_MORNING_H = 8                        # le créneau visé commence avant le lendemain 8 h
+MAJ_HOLD_DAYS = 30                       # retenue d'une action après un échec de mise à jour (§ 5.7)
+MAJ_MAX_NIGHTS = 3                       # nuits sans lancement pour un élément : abandon, à traiter à la main
 CLASSES = {"redemarrage": {"label": "Redémarrage d'un conteneur unhealthy", "kinds": ("restart",), "hosts": ("nas", "homelab"),
                            "audit_kinds": ("restart",)},
            # Projet 2 : appartenance seulement (class_of). La boucle ignore encore cette classe (_decisions) : aucun dépôt.
@@ -310,7 +315,7 @@ def _load():
                     f"{nom} n'a pas pu être relu ({alerte[0]}) : toutes les classes restent en ombre et le fichier n'est plus réécrit "
                     f"tant qu'il n'est pas relu correctement.{copie} Nouvel essai à chaque passage du pilote.", "maint")
     elif avant and not apres:
-        STATE.event("info", "dashboard", f"Pilote : {nom} relu", "Lecture rétablie : le pilote reprend son état enregistré.", "maint")
+        STATE.event("info", "dashboard", f"Pilote : {nom} relu", "Lecture rétablie (ou fichier absent : état neuf) : le pilote reprend normalement.", "maint")
 
 
 def _save():
@@ -659,12 +664,14 @@ def _textes(v):
     return [json.dumps(v, ensure_ascii=False, default=str)]
 
 
-def _maj_images(item, actions):
-    """Conditions 1 à 6, 8 et 9 du § 5.2 ; la condition 7 (projet sans base, d'après le relevé) se contrôle à la décision et à
-    l'exécution. Toute condition illisible → False."""
+def _forme_maj(item):
+    """Conditions du § 5.2 qui se lisent sur l'élément seul, sans le plan de correction : machine, genre et identifiant, `auto` et
+    `remote_ok` strictement vrais, titres présents, aucune base de données dans l'identifiant, le titre, les titres des membres ni
+    l'image, aucune trace de projet retiré. Pure ; toute condition illisible → False."""
     from . import maint
-    from .config import is_retired
     spec = CLASSES["maj_images"]
+    if not isinstance(item, dict):
+        return False
     # 1. machine ; 2. genre et identifiant
     if item.get("host") not in spec["hosts"] or not isinstance(item.get("id"), str):
         return False
@@ -682,28 +689,45 @@ def _maj_images(item, actions):
     # 3. exécutable et validable à distance (strictement True)
     if item.get("auto") is not True or item.get("remote_ok") is not True:
         return False
-    # 4. aucune trace de base de données : élément (titre, titres des membres, image) et chaque action du plan (titre, image,
-    #    conteneurs, composant, toutes ses commandes) ; remote_ok ne suffit pas (une priorité haute est remote_ok même pour une base)
-    acts = _actions_de(item, actions)
-    if acts is None:
-        return False
+    # 4. (partie élément) aucune trace de base de données : identifiant, titre, titres des membres, image
     titles = item.get("titles")
     if not isinstance(titles, list) or not titles:
         return False
     textes = [item["id"]] + _textes(item.get("title")) + _textes(titles) + _textes(item.get("image"))
+    if any(maint._DB_RX.search(t) for t in textes):
+        return False
+    # 8. (partie élément) pas de projet retiré : note de maint, motif des chemins
+    notes = item.get("notes")
+    if notes is not None and not isinstance(notes, list):
+        return False
+    if any("retiré" in str(n) for n in notes or []) or any(maint._RETIRED_RX.search(t) for t in textes):
+        return False
+    return True
+
+
+def _maj_images(item, actions):
+    """Conditions 1 à 6, 8 et 9 du § 5.2 ; la condition 7 (projet sans base, d'après le relevé) se contrôle à la décision
+    (`db_project`) et à l'exécution. Toute condition illisible → False."""
+    from . import maint
+    from .config import is_retired
+    if not _forme_maj(item):   # 1, 2, 3, et 4 et 8 pour ce qui se lit sur l'élément
+        return False
+    # 4. aucune trace de base de données dans chaque action du plan (titre, image, conteneurs, composant, toutes ses commandes) ;
+    #    remote_ok ne suffit pas (une priorité haute est remote_ok même pour une base)
+    acts = _actions_de(item, actions)
+    if acts is None:
+        return False
     if any(a.get("kind") != "nas-compose" for a in acts):   # genre de chaque action du plan : nas-custom (build) ou absent → hors classe
         return False
+    textes = []
     for a in acts:
         textes += [a["id"]] + _textes(a.get("commands"))
         for k in ("title", "image", "container", "containers", "component"):
             textes += _textes(a.get(k))
     if any(maint._DB_RX.search(t) for t in textes):
         return False
-    # 8. pas de projet retiré : note de maint, motif des chemins, nom de conteneur retiré (service ou dossier du projet)
-    notes = item.get("notes")
-    if notes is not None and not isinstance(notes, list):
-        return False
-    if any("retiré" in str(n) for n in notes or []) or any(maint._RETIRED_RX.search(t) for t in textes):
+    # 8. pas de projet retiré : motif des chemins dans les actions, nom de conteneur retiré (service ou dossier du projet)
+    if any(maint._RETIRED_RX.search(t) for t in textes):
         return False
     # 5. étapes cd, pull, up seulement ; 6. services nommés pour pull et up
     steps = item_steps(item, acts)
@@ -775,12 +799,47 @@ _BOOLS = ("stopped", "tripped", "retired", "active_entry", "host_fresh", "mass",
 _PARITE_LIBRE = ("aucun",)   # seul état de `actions._parity_state` qui laisse passer : ni contrôle en cours, ni en pause
 
 
+_BOOLS_MAJ = ("stopped", "tripped", "retired", "active_entry", "host_fresh", "mass", "held", "night_taken", "host_busy_night", "targets_ok")
+
+
+def _entier(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _contexte_maj(ctx):
+    """Clés de la classe maj_images (toutes obligatoires ; `slot`, `backup_age_h` et `db_project` peuvent valoir None) : nom de la
+    première absente ou mal formée, ou None."""
+    for k in _BOOLS_MAJ:
+        if not isinstance(ctx.get(k), bool):
+            return k
+    if not _nombre(ctx.get("skip_until")):
+        return "skip_until"
+    if not (_entier(ctx.get("hour")) and 0 <= ctx["hour"] <= 23):
+        return "hour"
+    if "slot" not in ctx or not (ctx["slot"] is None or _nombre(ctx["slot"])):
+        return "slot"
+    if "db_project" not in ctx or not (ctx["db_project"] is None or isinstance(ctx["db_project"], bool)):
+        return "db_project"
+    if not (_entier(ctx.get("nights_failed")) and ctx["nights_failed"] >= 0):
+        return "nights_failed"
+    if not isinstance(ctx.get("parity"), str):
+        return "parity"
+    if "backup_age_h" not in ctx or not (ctx["backup_age_h"] is None or _nombre(ctx["backup_age_h"])):
+        return "backup_age_h"
+    return None
+
+
 def _contexte_incomplet(ctx):
-    """Nom de la première clé absente ou mal formée de `ctx`, ou None."""
+    """Nom de la première clé absente ou mal formée de `ctx`, ou None. `classe` choisit les clés exigées ensuite ; pour
+    `redemarrage`, les contrôles d'avant la classe maj_images, dans le même ordre."""
     if not isinstance(ctx, dict):
         return "ctx"
     if not _nombre(ctx.get("now")):
         return "now"
+    if not isinstance(ctx.get("classe"), str) or not ctx["classe"]:
+        return "classe"
+    if ctx["classe"] == "maj_images":
+        return _contexte_maj(ctx)
     for k in _BOOLS:
         if not isinstance(ctx.get(k), bool):
             return k
@@ -800,10 +859,20 @@ def decide(item, ctx):
     lisible, entrée de `acted` illisible (comptée comme un redémarrage récent). Le mandat (§ 5.5, point 3) n'est pas un refus :
     `ctx["mode"]` le porte, la boucle en fait un dépôt, un préavis ou une ombre. Le premier refus qui échoue donne le verdict,
     dans l'ordre du § 5.5. Budget et anti-acharnement : seules comptent les entrées de `acted` de la classe `redemarrage`, sans
-    classe (projet 1) ou de classe illisible (le pire)."""
+    classe (projet 1) ou de classe illisible (le pire).
+
+    `ctx["classe"]` (obligatoire) choisit les règles : `redemarrage` (ci-dessous, inchangées) ou `maj_images` (`_decide_maj`) ; toute
+    autre classe est écartée, et un élément dont la forme contredit la classe annoncée aussi."""
     manque = _contexte_incomplet(ctx)
     if manque:
         return "écarter", f"contexte incomplet : {manque}"
+    if ctx["classe"] == "maj_images":
+        try:
+            return _decide_maj(item, ctx)
+        except Exception:  # noqa — jamais lever, jamais « lancer » dans le doute
+            return "écarter", "décision impossible : élément ou contexte illisible"
+    if ctx["classe"] != "redemarrage":
+        return "écarter", "classe d'action inconnue : hors du pilote"
     if not isinstance(item, dict) or item.get("host") not in CLASSES["redemarrage"]["hosts"]:
         return "écarter", "machine inconnue : hors de la classe d'action"
     now, host, name = ctx["now"], item["host"], ctx["name"]
@@ -813,9 +882,9 @@ def decide(item, ctx):
         return "écarter", "disjoncteur déclenché : le pilote est suspendu"
     if not item.get("auto"):
         return "écarter", "action non exécutable automatiquement"
-    # Même porte que l'agenda : base de données (titre ou image, via remote_ok), lot, autre genre. `decide` n'est écrit que pour
-    # `redemarrage` : toute autre classe est écartée ici. Plan vide passé à class_of : decide reste pure (aucune lecture de l'état),
-    # et un élément de mise à jour n'y est de toute façon jamais reconnu.
+    # Même porte que l'agenda : base de données (titre ou image, via remote_ok), lot, autre genre. Classe annoncée
+    # `redemarrage` : un élément d'une autre forme est écarté ici. Plan vide passé à class_of : decide reste pure (aucune lecture de
+    # l'état), et un élément de mise à jour n'y est de toute façon jamais reconnu.
     if class_of(item, ()) != "redemarrage":
         return "écarter", "hors de la classe d'action (base de données ou action à valider dans l'app)"
     if ctx["retired"]:
@@ -855,6 +924,175 @@ def decide(item, ctx):
         if not _nombre(age) or age > BACKUP_MAX_H:
             return "attendre", "sauvegarde du NAS absente ou trop ancienne"
     return "lancer", "toutes les conditions sont réunies"
+
+
+def _decide_maj(item, ctx):
+    """Règles de maj_images (§ 5.5), contexte déjà vérifié complet. Tronc commun (machine, arrêt d'urgence, disjoncteur de la classe,
+    `auto`, forme de l'élément, projet retiré, créneau actif, opposition, relevé frais), puis : projet avec base ou introuvable,
+    plage horaire, retenue, nuits sans lancement, créneau de la nuit, nuit déjà prise, NAS déjà occupé, sauvegarde, parité, panne
+    de masse, conteneurs concernés. Les deux règles « à traiter à la main » passent avant les règles « attendre » : le journal dit
+    la vraie raison."""
+    if not isinstance(item, dict) or item.get("host") not in CLASSES["maj_images"]["hosts"]:
+        return "écarter", "machine inconnue : hors de la classe d'action"
+    now = ctx["now"]
+    if ctx["stopped"]:
+        return "écarter", "arrêt d'urgence actif"
+    if ctx["tripped"]:
+        return "écarter", "disjoncteur déclenché : le pilote est suspendu"
+    if not item.get("auto"):
+        return "écarter", "action non exécutable automatiquement"
+    # Ce qui se lit sur l'élément seul (decide reste pure : le plan de correction n'est pas lu ici, class_of l'a fait en amont)
+    if not _forme_maj(item):
+        return "écarter", "hors de la classe d'action (base de données, lot non admis ou action à valider dans l'app)"
+    if ctx["retired"]:
+        return "écarter", "projet déclaré retiré"
+    if ctx["active_entry"]:
+        return "écarter", "un créneau est déjà planifié ou en cours pour cet élément"
+    if ctx["skip_until"] > now:
+        return "attendre", "opposition ou report en cours : nouvel essai plus tard"
+    if not ctx["host_fresh"]:
+        return "attendre", "relevé de la machine trop ancien : état à confirmer"
+    # Règles de la classe
+    if ctx["db_project"] is not False:
+        return "écarter", "projet avec base de données, ou projet introuvable dans le relevé du NAS : hors de la classe"
+    if not MAJ_FROM_H <= ctx["hour"] < MAJ_TO_H:
+        return "attendre", f"hors de la plage de décision ({MAJ_FROM_H} h – {MAJ_TO_H} h)"
+    if ctx["held"]:
+        return "écarter", "mise à jour déjà tentée et défaite : à traiter à la main"
+    if ctx["nights_failed"] >= MAJ_MAX_NIGHTS:
+        return "écarter", f"{MAJ_MAX_NIGHTS} nuits sans lancement : à traiter à la main"
+    if ctx["slot"] is None or ctx["slot"] <= now:
+        return "attendre", "pas de créneau proposé utilisable cette nuit"
+    if ctx["night_taken"]:
+        return "attendre", "un dépôt ou un autre élément déjà retenu pour cette nuit"
+    if ctx["host_busy_night"]:
+        return "attendre", "une intervention est déjà planifiée ou en cours sur le NAS cette nuit"
+    age = ctx["backup_age_h"]
+    if age is None or age > BACKUP_MAX_H:
+        return "attendre", "sauvegarde Appdata absente ou trop ancienne"
+    if ctx["parity"] not in _PARITE_LIBRE:
+        return "attendre", "parité du NAS en cours, en pause ou illisible"
+    if ctx["mass"]:
+        return "attendre", "panne de masse en cours : pas de mise à jour"
+    if not ctx["targets_ok"]:
+        return "attendre", "conteneurs concernés pas tous relevés en marche et sains à l'instant : état à confirmer"
+    return "lancer", "toutes les conditions sont réunies"
+
+
+def night_slot(item, now_local):
+    """Heure de début (epoch) de `slots[0]` si c'est un créneau de la nuit qui vient : début dans `maint.NIGHT` (heure locale de
+    maint, recalculée : le créneau ne porte pas de marque « nuit »), après `now_local` et avant le prochain MAJ_MORNING_H h (le
+    lendemain matin quand on décide le soir), et confiance de l'élément lisible et autre que `faible`. Sinon None. Pure, ne lève
+    jamais. `now_local` : datetime avec fuseau (ramenée au fuseau de maint)."""
+    from datetime import datetime, timedelta
+    from . import maint
+    try:
+        if not isinstance(item, dict) or not isinstance(now_local, datetime) or now_local.utcoffset() is None:
+            return None
+        conf = item.get("confidence")
+        if not isinstance(conf, str) or conf == "faible":
+            return None
+        slots = item.get("slots")
+        if not isinstance(slots, list) or not slots or not isinstance(slots[0], dict) or not _nombre(slots[0].get("start")):
+            return None
+        start = float(slots[0]["start"])
+        now_local = now_local.astimezone(maint.TZ)
+        if start <= now_local.timestamp():
+            return None
+        jour = now_local.date() + timedelta(days=0 if now_local.hour < MAJ_MORNING_H else 1)
+        if start >= datetime(jour.year, jour.month, jour.day, MAJ_MORNING_H, tzinfo=maint.TZ).timestamp():
+            return None
+        if not maint.NIGHT[0] <= datetime.fromtimestamp(start, maint.TZ).hour < maint.NIGHT[1]:
+            return None
+        return start
+    except Exception:  # noqa — date hors limites, fuseau étrange : pas de créneau
+        return None
+
+
+def _dossier(p):
+    """Dossier comparable : chemin absolu normalisé ; sur le NAS, /mnt/cache/appdata est le même dossier que /mnt/user/appdata
+    (les deux racines de remedy). None si illisible."""
+    if not isinstance(p, str) or not p.startswith("/"):
+        return None
+    p = os.path.normpath(p)
+    if p == "/mnt/cache/appdata" or p.startswith("/mnt/cache/appdata/"):
+        p = "/mnt/user/appdata" + p[len("/mnt/cache/appdata"):]
+    return p
+
+
+def maj_targets(steps, containers):
+    """Conteneurs du relevé du NAS concernés par les étapes `pull` et `up` (§ 5.5 point 9) : pour chaque service nommé, exactement
+    un conteneur dont le service compose (`service`) est ce nom et dont le dossier du projet compose (`workdir`, étiquette
+    com.docker.compose.project.working_dir) est le dossier de l'étape. Si aucun conteneur de ce service n'a de dossier dans le relevé,
+    le nom de service doit être unique dans tout le relevé. Le conteneur doit avoir un projet compose, et si le relevé rattache le
+    dossier de l'étape à des conteneurs, ce doit être à ce seul projet. Copies des conteneurs retenus, ou None (service introuvable,
+    ambigu, entrée illisible). Pure, ne lève jamais."""
+    try:
+        if not isinstance(steps, list) or not isinstance(containers, list) or not all(isinstance(c, dict) for c in containers):
+            return None
+        voulus = []
+        for s in steps:
+            if not isinstance(s, dict):
+                return None
+            if s.get("kind") not in ("pull", "up"):
+                continue
+            d, sv = _dossier(s.get("cwd")), s.get("services")
+            if d is None or not isinstance(sv, list) or not sv or not all(isinstance(x, str) and x for x in sv):
+                return None
+            voulus += [(d, x) for x in sv]
+        if not voulus:
+            return None
+        out = []
+        for d, sv in voulus:
+            meme = [c for c in containers if c.get("service") == sv]
+            par_dossier = [c for c in meme if _dossier(c.get("workdir")) == d]
+            if par_dossier:
+                cands = par_dossier
+            elif len(meme) == 1 and not meme[0].get("workdir"):   # relevé muet sur le dossier : nom unique dans tout le relevé
+                cands = meme
+            else:
+                return None
+            if len(cands) != 1:   # réplicas ou doublons : lequel vérifier ? doute
+                return None
+            c = cands[0]
+            if not isinstance(c.get("project"), str) or not c["project"]:
+                return None
+            projets = {x.get("project") for x in containers if _dossier(x.get("workdir")) == d}
+            if projets and projets != {c["project"]}:
+                return None
+            if not any(x is c for x in out):
+                out.append(c)
+        return [dict(c) for c in out]
+    except Exception:  # noqa
+        return None
+
+
+def db_project(steps, containers):
+    """Condition 7 du § 5.2, à la décision : True si un conteneur d'un projet compose concerné (projets des conteneurs de
+    `maj_targets`) a un nom, une image ou un service reconnu par `maint._DB_RX` ; False seulement si tous les services ont été
+    retrouvés et qu'aucun conteneur de leurs projets n'en a ; None sinon (service introuvable ou ambigu, relevé illisible, nom ou
+    image illisible dans un projet concerné). Pure, ne lève jamais."""
+    from . import maint
+    try:
+        cibles = maj_targets(steps, containers)
+        if cibles is None:
+            return None
+        projets = {c["project"] for c in cibles}
+        douteux = False
+        for c in containers:
+            if c.get("project") not in projets:
+                continue
+            textes = [c.get("name"), c.get("image")]
+            if not all(isinstance(t, str) for t in textes):
+                douteux = True
+                continue
+            if isinstance(c.get("service"), str):
+                textes.append(c["service"])
+            if any(maint._DB_RX.search(t) for t in textes):
+                return True
+        return None if douteux else False
+    except Exception:  # noqa
+        return None
 
 
 # ------------------------------------------------------------------------------------------------------- boucle (§ 5.3, § 5.7 à § 5.9)
@@ -1120,7 +1358,7 @@ def _ctx(item, classe, name, mode, now, entries, events, jobs, deposited=()):
             acted.append({"t": now, "host": h, "name": _name_of(e.get("item_id"), h) or "?", "classe": _classe_lue(m.get("classe") or ())}
                          if h else {"illisible": True})
     text = f"{item.get('title') or ''} {item.get('image') or ''}"
-    return {"now": now, "mode": mode, "stopped": stopped(), "tripped": _tripped(class_state(classe)),
+    return {"now": now, "classe": classe, "mode": mode, "stopped": stopped(), "tripped": _tripped(class_state(classe)),
             "retired": bool(is_retired(name) or maint._RETIRED_RX.search(text) or any("retiré" in str(n) for n in item.get("notes") or [])),
             "active_entry": any(isinstance(e, dict) and e.get("item_id") == item_id and e.get("status") in ("planifié", "en cours") for e in entries),
             "host_fresh": fresh, "mass": mass_episode(events, host, now), "job_now": _job_now(jobs, host, now), "acted": acted, "name": name,
