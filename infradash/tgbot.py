@@ -60,7 +60,7 @@ _HOST = {"nas": "NAS", "homelab": "Homelab", "clawhost": "clawhost"}
 _ICON = {"planifié": "🗓", "en cours": "▶️", "fait": "✅", "échec": "❌", "à confirmer": "❓", "reporté": "⏸", "périmé": "⚠️", "rappel envoyé": "⏰"}
 NOTIFY = ("en cours", "fait", "échec", "à confirmer", "reporté", "périmé", "rappel envoyé")
 HELP = ("<b>InfraDash — maintenance</b>\n/creneaux : les créneaux proposés maintenant\n/agenda : les créneaux validés et leur résultat\n"
-        "/stop : arrêt d'urgence du pilote\n/pilote : état du pilote\n/aide : ce message\n\nLes bases de données, les images maison et les redémarrages de machine se valident dans l'app.")
+        "/stop : arrêt d'urgence du pilote\n/pilote : état du pilote\n/aide : ce message\n\nLes bases de données, les redémarrages de machine et les images maison que le pilote ne reconstruit pas se valident dans l'app.")
 
 _mx = threading.RLock()
 _S = {"loaded": False, "offset": 0, "props": {}, "sent": {}, "seen": None, "last_digest": "", "strangers": 0}
@@ -182,17 +182,32 @@ def app_only(items):
     return "\n".join(lines)
 
 
-def _maj_pilote(e):
-    """Vrai pour un créneau du pilote qui n'est pas de la classe redemarrage : classe maj_images, ou illisible (mandat absent, pas un
-    dictionnaire, classe inconnue). Classe absente d'un mandat lisible : redemarrage (format du projet 1), texte inchangé."""
+def _maj_classe(e):
+    """Classe de MAJ_CLASSES d'un créneau du pilote, ou None s'il n'est pas de mise à jour. Classe du mandat si elle est dans MAJ_CLASSES ;
+    illisible (mandat absent, pas un dictionnaire, classe inconnue) : maj_images (phrases fixes, jamais le détail). Classe absente d'un
+    mandat lisible ou redemarrage : None (format du projet 1), texte inchangé."""
     if e.get("origin") != "pilote":
-        return False
+        return None
     m = e.get("mandate")
-    return not (isinstance(m, dict) and m.get("classe") in (None, "redemarrage"))
+    if isinstance(m, dict) and m.get("classe") in (None, "redemarrage"):
+        return None
+    c = m.get("classe") if isinstance(m, dict) else None
+    return c if isinstance(c, str) and c in pilot.MAJ_CLASSES else pilot.MAJ_CLASSES[0]
+
+
+def _maj_pilote(e):
+    """Vrai pour un créneau du pilote d'une classe de mise à jour (ou de classe illisible) : voir `_maj_classe`."""
+    return _maj_classe(e) is not None
+
+
+def _maj_nom(classe):
+    """« reconstruction » pour une classe qui reconstruit (CLASSES[classe]["reconstruction"]), « mise à jour » sinon, y compris classe inconnue."""
+    spec = pilot.CLASSES.get(classe) if isinstance(classe, str) else None
+    return "reconstruction" if isinstance(spec, dict) and spec.get("reconstruction") is True else "mise à jour"
 
 
 def _maj_phrase(e):
-    """Phrase FIXE du compte rendu d'un créneau maj_images du pilote : selon l'état et `result` (done, total, undo, launched) seulement,
+    """Phrase FIXE du compte rendu d'un créneau de mise à jour du pilote (« mise à jour » ou « reconstruction » selon sa classe) : selon l'état et `result` (done, total, undo, launched) seulement,
     jamais le détail de l'agenda (ni commande, ni sortie, ni nom d'image, ni version). « remise » seulement si le retour arrière est
     `fait` ET que `done` vaut exactement l'entier 0 (même règle que pilot._retour_maj et night._maj_etat) ; sinon partiel ou à confirmer."""
     st = e.get("status")
@@ -200,16 +215,18 @@ def _maj_phrase(e):
     done, total = r.get("done"), r.get("total")
     ok = lambda v: type(v) is int and v >= 0   # noqa: E731
     compte = f" ({done}/{total} lancée(s))" if ok(done) and ok(total) and total > 0 else ""
+    classe = _maj_classe(e) or pilot.MAJ_CLASSES[0]
+    nom = _maj_nom(classe)
     if st == "fait":
         if ok(done) and ok(total) and done < total:
-            return f"Fait — mise à jour partielle{compte}, le reste revient au plan : à voir dans l'app."
-        return f"Fait — mise à jour faite{compte}."
+            return f"Fait — {nom} partielle{compte}, le reste revient au plan : à voir dans l'app."
+        return f"Fait — {nom} faite{compte}."
     if st == "échec":
         if r.get("launched") is not True:
             return "Échec — non lancée (échec avant lancement)."
         if r.get("undo") == "fait":
             if type(done) is int and done == 0:
-                return "Échec — retour arrière fait : images remises, à voir dans l'app."
+                return f"Échec — retour arrière fait : {'image remise' if nom == 'reconstruction' else 'images remises'}, à voir dans l'app."
             return f"Échec — retour arrière partiel{compte}, état à confirmer dans l'app."
         return f"Échec après lancement{compte} — état à confirmer dans l'app."
     if st == "à confirmer":
@@ -220,7 +237,7 @@ def _maj_phrase(e):
 
 
 def entry_text(e):
-    """Compte rendu d'un créneau de l'agenda → texte HTML. Fonction pure. Créneau maj_images du pilote (ou de classe illisible) :
+    """Compte rendu d'un créneau de l'agenda → texte HTML. Fonction pure. Créneau de mise à jour du pilote (maj_images, maj_maison) (ou de classe illisible) :
     titre par `maj_title`, phrase fixe par `_maj_phrase` ; les autres créneaux (utilisateur, redemarrage) gardent leur texte."""
     st = e["status"]
     maj = _maj_pilote(e)
@@ -246,7 +263,7 @@ def agenda_text(entries, now):
         return "Aucun créneau validé, aucune exécution cette semaine."
     lines = []
 
-    def titre(e):   # créneau maj_images du pilote : titre sans version (comme ses comptes rendus)
+    def titre(e):   # créneau de mise à jour du pilote : titre sans version (comme ses comptes rendus)
         return html.escape(maj_title(e.get("title")) if _maj_pilote(e) else e["title"])
 
     if act:
@@ -278,7 +295,7 @@ MAJ_TITRE_FIXE = "Mise à jour d'images"
 
 
 def maj_title(title):
-    """Titre d'un élément maj_images → titre sans version, sans tag ni empreinte d'image. Fonction pure, appliquée après `clean` et avant
+    """Titre d'un élément d'une classe de mise à jour (maj_images, maj_maison) → titre sans version, sans tag ni empreinte d'image. Fonction pure, appliquée après `clean` et avant
     l'échappement HTML : coupé à la première parenthèse ouvrante, flèche (→ -> =>), ou mot
     contenant un chiffre, « : », « @ », « CVE- » ou « GHSA- » (toute casse). Le nombre d'un « Lot de N … » (un
     nombre d'éléments) est simplement retiré. Trop court : libellé fixe."""
@@ -297,12 +314,13 @@ def maj_title(title):
 
 def notice_text(n):
     """Préavis du pilote → (texte HTML, clavier). Fonction pure : le titre vient du plan de maintenance, il est nettoyé puis échappé.
-    maj_images : `at` est l'échéance de l'opposition, `slot` l'heure du créneau de nuit. Classe absente ou inconnue : texte du redémarrage."""
+    Classe de MAJ_CLASSES : `at` est l'échéance de l'opposition, `slot` l'heure du créneau de nuit, « mise à jour » ou « reconstruction »
+    selon la classe. Classe absente ou inconnue : texte du redémarrage."""
     clavier = {"inline_keyboard": [[{"text": "✋ S'opposer", "callback_data": f"x:{n['tok']}:0"}]]}
-    if n.get("classe") == "maj_images":
+    if n.get("classe") in pilot.MAJ_CLASSES:
         if not (_hhmm(n.get("slot")) and _hhmm(n.get("at"))):
             return None, None   # heure illisible : rien ne part (le texte du redémarrage serait faux)
-        text = (f"🤖 <b>{html.escape(maj_title(n['title']))}</b>\nMise à jour prévue cette nuit à {_hhmm(n['slot'])}. "
+        text = (f"🤖 <b>{html.escape(maj_title(n['title']))}</b>\n{_maj_nom(n['classe']).capitalize()} prévue cette nuit à {_hhmm(n['slot'])}. "
                 f"Sans opposition avant {_hhmm(n['at'])}, elle sera planifiée.")
         return text, clavier
     titre = html.escape(clean(n["title"]))
@@ -425,8 +443,9 @@ def on_callback(cq, cfg, now):
         r = pilot.oppose(tok)
         _answer(cq["id"], "Opposition enregistrée." if r["ok"] else clean(r.get("error")), not r["ok"])
         if r["ok"]:
-            if r.get("classe") == "maj_images":
-                _edit(msg_id, "🚫 Opposition enregistrée : noté, le pilote n'y touche plus pendant 7 jours.")
+            spec = pilot.CLASSES.get(r.get("classe")) if r.get("classe") in pilot.MAJ_CLASSES else None
+            if spec:   # classe de mise à jour : durée lue dans ses réglages (7 jours)
+                _edit(msg_id, f"🚫 Opposition enregistrée : noté, le pilote n'y touche plus pendant {spec['oppose_s'] // 86400} jours.")
             else:
                 _edit(msg_id, "🚫 Opposition enregistrée : rien ne sera lancé pour cette action pendant 24 h.")
         return
