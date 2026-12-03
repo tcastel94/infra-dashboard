@@ -11,6 +11,7 @@ Sortie :  une ligne par test, code retour 1 au premier échec.
 """
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -22,9 +23,13 @@ os.environ["INFRADASH_EXEC_FILE"] = os.path.join(TMP, "exec.json")
 os.environ["INFRADASH_PILOT_STOP_FILE"] = os.path.join(TMP, "pilot.stop")
 os.environ["INFRADASH_TELEGRAM_FILE"] = os.path.join(TMP, "telegram.json")
 os.environ.pop("INFRADASH_STAGING", None)
-from infradash import pilot, remedy, tgbot  # noqa: E402
+from infradash import pilot, remedy, state, tgbot  # noqa: E402
+from infradash.state import STATE  # noqa: E402
 
+state.EVENTS_FILE = os.path.join(TMP, "events.jsonl")   # les événements des tests ne vont pas dans data/
+STATE.events.clear()
 pilot.FILE = os.path.join(TMP, "pilot.json")
+pilot.JOURNAL = os.path.join(TMP, "pilot.jsonl")
 remedy.AUDIT_FILE = os.path.join(TMP, "remedy-audit.jsonl")
 SALT = "00" * 16
 
@@ -397,5 +402,461 @@ check("decide : acted sans t, anti-acharnement", verdict(acted=[{"host": "nas", 
 check("decide : acted sans host, anti-acharnement", verdict(acted=[{"t": T0 - 60, "name": "autre"}])[0] == "écarter")
 check("decide : acted non dict, écarter", verdict(acted=["x"])[0] == "écarter")
 check("decide : acted illisible compte pour le budget", verdict(acted=[{"t": T0 - 60, "host": "nas", "name": "a"}, {"name": "?"}])[0] == "écarter")
+
+# ------------------------------------------------------------------------------------------------------- boucle (tâche 4)
+class Temoin:
+    """Agenda remplacé : `approve` note ses appels et pose un créneau actif, `public` rend des créneaux écrits à la main."""
+
+    def __init__(self):
+        self.appels, self.entries, self.annul = [], [], []
+
+    def approve(self, item_id, slot=None, start=None, now=False, pin=None, ip="", via=None, proposed=False):
+        self.appels.append({"item_id": item_id, "start": start, "via": via})
+        e = {"id": f"e{len(self.appels)}", "item_id": item_id, "host": item_id.split(":")[1], "title": item_id, "origin": "pilote",
+             "status": "planifié", "mandate": {"id": "m", "classe": "redemarrage"}}
+        self.entries.append(e)
+        return {"ok": True, "entry": dict(e)}
+
+    def public(self):
+        return {"entries": [dict(e) if isinstance(e, dict) else e for e in self.entries]}
+
+    def cancel_pilot(self, reason):
+        hit = [e for e in self.entries if e.get("origin") == "pilote" and e.get("status") == "planifié"]
+        for e in hit:
+            e["status"] = "annulé"
+        self.annul.append(reason)
+        return len(hit)
+
+    def finir(self, status, launched=None):
+        """Le dernier créneau déposé passe dans un état final, avec ou sans `result`."""
+        e = self.entries[-1]
+        e["status"] = status
+        if launched is not None:
+            e["result"] = {"launched": launched, "done": 1 if launched else 0, "total": 1, "finished": H[0]}
+
+
+AG = Temoin()
+pilot._agenda = lambda: AG
+H = [time.time()]
+pilot._now = lambda: H[0]
+
+
+def item(nom="forgejo", host="nas"):
+    return {"id": f"restart:{host}:{nom}", "kind": "restart", "host": host, "title": f"Redémarrer le conteneur {nom} (unhealthy)",
+            "auto": True, "actions": [f"restart:{host}:{nom}"], "duration_min": 2, "notes": []}
+
+
+def monde(items, jobs=None):
+    """Remplit STATE à la main : machines fraîches, sauvegarde Appdata de 3 h, pas de parité, éléments de maintenance."""
+    for h in ("nas", "homelab"):
+        STATE.set("live", h, {"t": H[0], "array": {"mdResyncPos": 0, "mdResyncAction": ""}} if h == "nas" else {"t": H[0]})
+    STATE.set("derived", "backups", {"chains": [{"id": "appdata", "last_time": H[0] - 3 * 3600}]})
+    STATE.set("slow", "maint", {"items": items, "jobs": jobs or {}, "t": H[0]})
+
+
+def a_neuf(mode, bot=True):
+    """État du pilote remis à zéro, classe dans `mode` avec un mandat scellé valide."""
+    global AG
+    AG = Temoin()
+    for f in (pilot.FILE, pilot.JOURNAL, pilot.STOP_FILE):
+        if os.path.exists(f):
+            os.remove(f)
+    recharger()
+    pilot.take_messages()
+    STATE.events.clear()
+    if mode == "ombre":
+        poser(mode="ombre", mandate=None, tripped_at=None, mode_since=H[0] - J, shadow_since=H[0] - J)
+    else:
+        m = {"id": "m" + mode[:3], "classe": "redemarrage", "mode": mode, "signed": H[0], "expires": H[0] + 90 * J}
+        m["mac"] = pilot.mandate_seal(m, pilot.mandate_key())
+        poser(mode=mode, mandate=m, tripped_at=None, mode_since=H[0] - J, shadow_since=H[0] - 30 * J)
+    if bot:
+        with open(tgbot.CFG_FILE, "w") as f:
+            json.dump({"enabled": True, "token": "x", "chat_id": 1}, f)
+        os.chmod(tgbot.CFG_FILE, 0o600)
+    elif os.path.exists(tgbot.CFG_FILE):
+        os.remove(tgbot.CFG_FILE)
+
+
+def lignes():
+    try:
+        with open(pilot.JOURNAL) as f:
+            return [json.loads(x) for x in f if x.strip()]
+    except OSError:
+        return []
+
+
+def evenements(mot):
+    return [e for e in STATE.recent_events(3000) if mot in e.get("title", "")]
+
+
+def passe(n=1, pas=60):
+    for _ in range(n):
+        pilot.run()
+        H[0] += pas
+        monde(STATE.get("slow", "maint")["items"], STATE.get("slow", "maint").get("jobs"))
+
+
+# ombre : journal seulement
+a_neuf("ombre")
+monde([item()])
+pilot.run()
+L = lignes()
+check("boucle ombre : aucun appel à approve", AG.appels == [])
+check("boucle ombre : une ligne « aurait lancé »", len(L) == 1 and L[0]["verdict"] == "lancer" and "aurait lancé" in L[0]["raison"]
+      and L[0]["mode"] == "ombre")
+check("journal : champs de la ligne", set(L[0]) == {"id", "t", "classe", "item_id", "host", "name", "title", "mode", "verdict", "raison", "enquete"}
+      and L[0]["enquete"] is None and L[0]["name"] == "forgejo" and L[0]["host"] == "nas")
+check("journal : fichier en mode 600", stat.S_IMODE(os.stat(pilot.JOURNAL).st_mode) == 0o600)
+passe(2)
+check("boucle ombre : passages identiques, pas de nouvelle ligne", len(lignes()) == 1)
+check("decisions : la ligne est relue", pilot.decisions()[0]["id"] == L[0]["id"])
+check("public : état publié dans STATE", STATE.get("derived", "pilot")["classes"][0]["id"] == "redemarrage")
+P = pilot.public()
+check("public : clés attendues", {"stopped", "staging", "classes", "decisions", "enquetes", "notices"} <= set(P) and P["enquetes"] == [])
+c0 = P["classes"][0]
+check("public : classe complète", {"id", "label", "mode", "effective", "mandate_expires", "tripped_at", "shadow_since", "mode_since", "can",
+                                    "manual_ok", "budget"} <= set(c0) and set(c0["can"]) == {"préavis", "autonome"})
+
+# pas d'accord sur une décision d'ombre
+check("disagree : décision inconnue refusée", pilot.disagree("inconnue")["ok"] is False)
+check("disagree : décision d'ombre « lancer » marquée", pilot.disagree(L[0]["id"])["ok"] is True and L[0]["id"] in pilot._P["disagree"])
+recharger()
+pilot._load()
+check("disagree : conservé dans pilot.json", L[0]["id"] in pilot._P["disagree"])
+check("disagree : retiré avec undo", pilot.disagree(L[0]["id"], undo=True)["ok"] is True and L[0]["id"] not in pilot._P["disagree"])
+
+# changement de raison : nouvelle ligne
+monde([item()], jobs={"nas": [{"start": H[0] - 60, "end": H[0] + 600, "title": "Mover Unraid"}]})
+pilot.run()
+check("journal : raison changée (tâche planifiée), nouvelle ligne", len(lignes()) == 2 and lignes()[-1]["verdict"] == "attendre")
+monde([item()], jobs={"nas": [{"start": H[0] + 600, "end": H[0] + 1200, "title": "Mover Unraid"}]})
+pilot.run()
+check("decide : tâche dans moins de 15 min (marge), attendre", lignes()[-1]["verdict"] == "attendre")
+
+# autonome : un dépôt
+a_neuf("autonome")
+monde([item()])
+pilot.run()
+check("autonome : un appel à approve, via pilote", len(AG.appels) == 1 and AG.appels[0]["via"] == "pilote"
+      and AG.appels[0]["item_id"] == "restart:nas:forgejo" and AG.appels[0]["start"] == H[0])
+passe(3)
+check("autonome : créneau actif, pas de second dépôt", len(AG.appels) == 1)
+check("autonome : journal en écarter (créneau actif)", lignes()[-1]["verdict"] == "écarter")
+
+# instance de test : jamais d'approve, même si effective_mode était changé
+a_neuf("autonome")
+monde([item()])
+os.environ["INFRADASH_STAGING"] = "1"
+_eff = pilot.effective_mode
+pilot.effective_mode = lambda c, now=None: "autonome"
+pilot.run()
+pilot.effective_mode = _eff
+check("instance de test : aucun appel à approve même en autonome", AG.appels == [])
+check("instance de test : take_messages vide", pilot.take_messages() == [])
+check("instance de test : public dit staging", pilot.public()["staging"] is True)
+os.environ.pop("INFRADASH_STAGING")
+
+# préavis : annonce, délai compté depuis l'envoi
+a_neuf("préavis")
+monde([item()])
+pilot.run()
+N1 = pilot.pending_notices()
+check("préavis : un préavis à envoyer, aucun dépôt", len(N1) == 1 and AG.appels == [] and set(N1[0]) == {"item_id", "tok", "title", "host", "at"})
+check("préavis : jeton de 8 chiffres hexadécimaux", len(N1[0]["tok"]) == 8 and all(ch in "0123456789abcdef" for ch in N1[0]["tok"]))
+passe(20)
+check("préavis : jamais déposé tant qu'il n'est pas envoyé", AG.appels == [] and len(pilot.pending_notices()) == 1)
+pilot.notice_sent("restart:nas:forgejo", H[0])
+check("préavis : envoyé, plus à envoyer", pilot.pending_notices() == [])
+T_ENVOI = H[0]
+passe(14)
+check("préavis : rien avant 900 s", AG.appels == [] and H[0] - T_ENVOI < pilot.PREAVIS_S)
+recharger()   # redémarrage du dashboard pendant le préavis : préavis conservé
+H[0] = T_ENVOI + pilot.PREAVIS_S - 1
+pilot.run()
+check("préavis : à 899 s, toujours rien", AG.appels == [])
+H[0] = T_ENVOI + pilot.PREAVIS_S
+pilot.run()
+check("préavis : déposé à 900 s après un redémarrage", len(AG.appels) == 1 and AG.appels[0]["via"] == "pilote")
+check("préavis : retiré après dépôt", pilot.public()["notices"] == [])
+
+# opposition
+a_neuf("préavis")
+monde([item()])
+pilot.run()
+tok = pilot.pending_notices()[0]["tok"]
+pilot.notice_sent("restart:nas:forgejo", H[0])
+check("opposition : jeton inconnu refusé", pilot.oppose("00000000")["ok"] is False)
+check("opposition : jeton non ASCII ou mal formé refusé sans exception", pilot.oppose("é" * 8)["ok"] is False and pilot.oppose(None)["ok"] is False)
+r = pilot.oppose(tok)
+check("opposition : acceptée, titre rendu", r["ok"] is True and "forgejo" in r["title"])
+check("opposition : seconde fois refusée (préavis retiré)", pilot.oppose(tok)["ok"] is False)
+recharger()
+H[0] += pilot.PREAVIS_S + 60
+pilot.run()
+check("opposition : aucun dépôt à l'échéance", AG.appels == [] and pilot.pending_notices() == [])
+check("opposition : élément en attente (journal)", lignes()[-1]["verdict"] == "attendre")
+H[0] += pilot.OPPOSE_S - pilot.PREAVIS_S - 3600
+pilot.run()
+check("opposition : toujours ignoré avant 24 h", AG.appels == [] and pilot.pending_notices() == [])
+H[0] += 3600
+monde([item()])
+pilot.run()
+check("opposition : repris après 24 h, nouveau préavis (pas de dépôt direct)", AG.appels == [] and len(pilot.pending_notices()) == 1
+      and pilot.pending_notices()[0]["tok"] != tok)
+
+# vigilance 2 : conteneur redevenu sain pendant le préavis
+a_neuf("préavis")
+monde([item()])
+pilot.run()
+pilot.notice_sent("restart:nas:forgejo", H[0])
+H[0] += 300
+monde([])
+pilot.run()
+check("vigilance 2 : élément disparu, préavis retiré", pilot.public()["notices"] == [])
+H[0] += pilot.PREAVIS_S
+monde([item()])
+pilot.run()
+check("vigilance 2 : rien déposé, nouveau préavis à envoyer", AG.appels == [] and len(pilot.pending_notices()) == 1)
+# verdict changé (relevé trop ancien) pendant le préavis
+pilot.notice_sent("restart:nas:forgejo", H[0])
+H[0] += 120
+STATE.set("live", "nas", {"t": H[0] - 600, "array": {"mdResyncPos": 0}})
+pilot.run()
+check("vigilance 2 : verdict devenu « attendre », préavis retiré", pilot.public()["notices"] == [])
+H[0] += pilot.PREAVIS_S
+monde([item()])
+pilot.run()
+check("vigilance 2 : rien déposé après le changement de verdict", AG.appels == [])
+
+# décision impossible pendant le préavis (erreur dans le contexte) : préavis retiré, un seul événement
+a_neuf("préavis")
+monde([item()])
+pilot.run()
+pilot.notice_sent("restart:nas:forgejo", H[0])
+_mass = pilot.mass_episode
+pilot.mass_episode = lambda *a: (_ for _ in ()).throw(RuntimeError("panne"))
+H[0] += pilot.PREAVIS_S
+monde([item()])
+pilot.run()
+pilot.run()
+pilot.mass_episode = _mass
+check("erreur de décision : préavis retiré, rien déposé", AG.appels == [] and pilot.public()["notices"] == [])
+check("erreur de décision : un seul événement", len(evenements("illisible")) == 1)
+
+# vigilance 3 : reprise 46 min après l'échéance
+a_neuf("préavis")
+monde([item()])
+pilot.run()
+pilot.notice_sent("restart:nas:forgejo", H[0])
+recharger()
+H[0] += pilot.PREAVIS_S + 46 * 60
+monde([item()])
+pilot.run()
+check("vigilance 3 : préavis trop tardif retiré, pas d'appel", AG.appels == [] and pilot.public()["notices"] == [])
+pilot.run()
+check("vigilance 3 : la décision reprend de zéro (nouveau préavis, pas encore envoyé)", AG.appels == [] and len(pilot.pending_notices()) == 1)
+
+# disjoncteur : échec avec commande lancée
+a_neuf("autonome")
+monde([item()])
+pilot.run()
+AG.finir("échec", launched=True)
+H[0] += 60
+pilot.run()
+s = pilot.class_state("redemarrage")
+msgs = pilot.take_messages()
+check("disjonction : classe en ombre, mandat effacé, tripped_at posé", s["mode"] == "ombre" and s["mandate"] is None and s["tripped_at"] == H[0])
+check("disjonction : un message", len(msgs) == 1 and "disjonct" in msgs[0].lower())
+check("disjonction : événement crit", any(e["level"] == "crit" for e in evenements("Pilote")))
+check("disjonction : mandat invalide pour l'agenda", not pilot.mandate_ok("redemarrage")[0])
+recharger()
+check("disjonction : écrite dans pilot.json", pilot.class_state("redemarrage")["tripped_at"] is not None
+      and pilot.class_state("redemarrage")["mandate"] is None)
+passe(3)
+check("disjonction : créneau traité une seule fois (pas de second message)", pilot.take_messages() == [])
+check("disjonction : conteneur dans acted", any(a["name"] == "forgejo" for a in pilot._P["acted"]))
+check("disjonction : décisions suivantes écartées", lignes()[-1]["verdict"] == "écarter" and "disjoncteur" in lignes()[-1]["raison"])
+check("disjonction : réarmement refusé avant 24 h", pilot.sign("redemarrage", "préavis", "phrase de test")["ok"] is False)
+
+# disjonction alors que pilot.json ne peut pas être écrit : la mémoire reste disjonctée
+a_neuf("autonome")
+monde([item()])
+pilot.run()
+AG.finir("à confirmer", launched=True)
+_save0 = pilot._save
+pilot._save = lambda: False
+pilot.run()
+pilot._save = _save0
+s = pilot.class_state("redemarrage")
+check("disjonction sans écriture : ombre en mémoire, mandat effacé", s["mode"] == "ombre" and s["mandate"] is None and s["tripped_at"])
+check("disjonction sans écriture : un événement le dit", len(evenements("pilot.json")) >= 1)
+check("disjonction sans écriture : mandat refusé", not pilot.mandate_ok("redemarrage")[0])
+
+# échec sans commande lancée : pas de disjonction, report d'une heure
+a_neuf("autonome")
+monde([item()])
+pilot.run()
+AG.finir("échec", launched=False)
+H[0] += 60
+pilot.run()
+s = pilot.class_state("redemarrage")
+it_st = pilot._P["items"]["restart:nas:forgejo"]
+check("échec sans lancement : pas de disjonction", s["mode"] == "autonome" and s["tripped_at"] is None and s["mandate"])
+check("échec sans lancement : skip_until à +1 h", it_st["skip_until"] == H[0] + pilot.RETRY_S)
+check("échec sans lancement : ni budget ni anti-acharnement consommés", pilot._P["acted"] == [])
+check("échec sans lancement : aucun message", pilot.take_messages() == [])
+check("échec sans lancement : pas de nouveau dépôt avant 1 h", len(AG.appels) == 1)
+
+# trois reports : un seul message d'abandon
+a_neuf("autonome")
+monde([item()])
+for k in range(3):
+    pilot.run()
+    check(f"report {k + 1} : dépôt", len(AG.appels) == k + 1)
+    AG.finir("reporté" if k != 1 else "périmé")   # pas de `result` : rien de lancé
+    H[0] += 60
+    pilot.run()
+    H[0] += pilot.RETRY_S
+    monde([item()])
+msgs = pilot.take_messages()
+check("trois reports : un seul message d'abandon", len(msgs) == 1 and "n'a pas pu être traité" in msgs[0])
+check("trois reports : événement warn", any(e["level"] == "warn" for e in evenements("n'a pas pu être traité")))
+passe(5, pilot.RETRY_S)
+check("trois reports : plus de dépôt, plus de message", len(AG.appels) == 3 and pilot.take_messages() == [])
+check("trois reports : pas de disjonction", pilot.class_state("redemarrage")["tripped_at"] is None)
+
+# fait : acted, puis récidive
+a_neuf("autonome")
+monde([item()])
+pilot.run()
+AG.finir("fait", launched=True)
+H[0] += 60
+pilot.run()
+check("fait : conteneur dans acted", [a["name"] for a in pilot._P["acted"]] == ["forgejo"])
+check("fait : pas de message", pilot.take_messages() == [])
+H[0] += 3600
+monde([item()])
+passe(3)
+recharger()
+passe(2)
+L = lignes()
+msgs = pilot.take_messages()
+check("récidive : écarter « de nouveau en panne »", L[-1]["verdict"] == "écarter" and "de nouveau en panne" in L[-1]["raison"])
+check("récidive : un seul message, même après un redémarrage", len(msgs) == 1 and "forgejo" in msgs[0])
+check("récidive : un seul dépôt", len(AG.appels) == 1)
+
+# budget : deux actions sur le NAS, la troisième écartée
+a_neuf("autonome")
+for nom in ("alpha", "beta"):
+    monde([item(nom)])
+    pilot.run()
+    AG.finir("fait", launched=True)
+    H[0] += 60
+    pilot.run()
+monde([item("gamma")])
+pilot.run()
+check("budget : deux dépôts seulement", len(AG.appels) == 2)
+check("budget : troisième écartée", lignes()[-1]["verdict"] == "écarter" and "budget" in lignes()[-1]["raison"])
+check("public : budget du NAS = 2", pilot.public()["classes"][0]["budget"].get("nas") == 2)
+a_neuf("autonome")
+monde([item("p1"), item("p2"), item("p3")])
+pilot.run()
+check("budget : trois pannes au même passage, deux dépôts seulement", len(AG.appels) == 2)
+H[0] += 60
+monde([item("p1"), item("p2"), item("p3")])
+pilot.run()
+check("budget : créneaux encore actifs comptés au passage suivant", len(AG.appels) == 2
+      and "budget" in [x for x in lignes() if x["item_id"] == "restart:nas:p3"][-1]["raison"])
+monde([item("delta", "homelab")])
+pilot.run()
+check("budget : le homelab garde le sien", len(AG.appels) == 3 and AG.appels[-1]["item_id"] == "restart:homelab:delta")
+
+# arrêt d'urgence
+a_neuf("autonome")
+AG.entries.append({"id": "x1", "item_id": "restart:nas:zeta", "host": "nas", "title": "z", "origin": "pilote", "status": "planifié"})
+r = pilot.stop("test")
+check("stop : ok, un créneau annulé", r["ok"] is True and r["cancelled"] == 1 and AG.annul)
+check("stop : stopped() vrai", pilot.stopped() is True)
+check("stop : fichier en mode 600", stat.S_IMODE(os.stat(pilot.STOP_FILE).st_mode) == 0o600)
+monde([item()])
+passe(3)
+check("stop : aucun dépôt", AG.appels == [])
+check("stop : journal « arrêt d'urgence »", "arrêt d'urgence" in lignes()[-1]["raison"])
+r = pilot.resume("mauvaise phrase")
+check("resume : mauvaise phrase refusée, fichier gardé", r["ok"] is False and pilot.stopped())
+r = pilot.resume("phrase de test")
+check("resume : phrase correcte, fichier supprimé", r["ok"] is True and not pilot.stopped())
+pilot.run()
+check("resume : le pilote reprend", len(AG.appels) == 1)
+STOP0 = pilot.STOP_FILE
+pilot.STOP_FILE = os.path.join(TMP, "pas-un-dossier", "x", "pilot.stop")
+open(os.path.join(TMP, "pas-un-dossier"), "w").close()   # un fichier à la place du dossier : création impossible
+AG.annul = []
+r = pilot.stop("test")
+check("stop : création impossible → ok False, créneaux annulés quand même", r["ok"] is False and AG.annul and r.get("error"))
+pilot.STOP_FILE = STOP0
+
+# vigilance 4 : phrase secrète changée
+a_neuf("autonome")
+monde([item()])
+ecrire_phrase("phrase changée")
+passe(3)
+check("vigilance 4 : aucun dépôt avec un mandat invalide", AG.appels == [])
+check("vigilance 4 : un seul événement en trois passages", len(evenements("mandat")) == 1)
+check("vigilance 4 : un seul message", len(pilot.take_messages()) == 1)
+recharger()
+passe(2)
+check("vigilance 4 : toujours un seul après un redémarrage", len(evenements("mandat")) == 1 and pilot.take_messages() == [])
+ecrire_phrase("phrase de test")
+passe(1)
+check("vigilance 4 : situation finie, alerte réarmée", "mandat:redemarrage" not in pilot._P["alerts"])
+
+# état malformé : la boucle ne lève pas, les autres éléments sont traités
+a_neuf("autonome")
+AG.entries += [{"id": "y1", "origin": "pilote", "status": "échec"}, {"origin": "pilote", "status": "fait"}, "zz",
+               {"id": "y2", "origin": "pilote", "status": "fait", "item_id": None, "result": "illisible"}]
+monde([{"kind": "restart"}, "pas un dict", dict(item("mal"), id=None), item()])
+try:
+    pilot.run()
+    leve = False
+except Exception:  # noqa
+    leve = True
+check("malformé : run ne lève pas", not leve)
+check("malformé : l'élément valide est déposé", [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"])
+check("malformé : pas de disjonction sur un créneau sans launched", pilot.class_state("redemarrage")["mode"] == "autonome")
+STATE.set("slow", "maint", None)
+pilot.run()
+check("maint absent : run ne lève pas", True)
+_pub = AG.public
+AG.public = lambda: (_ for _ in ()).throw(RuntimeError("agenda illisible"))
+pilot.run()
+AG.public = _pub
+check("agenda illisible : run ne lève pas", True)
+
+# pilot.json : l'état de la boucle mal formé est ignoré, jamais cru
+with open(pilot.FILE) as f:
+    d = json.load(f)
+d.update(items={"a": "x", "b": {"tries": ["x"], "skip_until": "y"}}, acted=[{"t": "x"}, 3], seen=[1], notices={"n": {"tok": 5}}, alerts={"k": "v"},
+         last={"z": 1})
+with open(pilot.FILE, "w") as f:
+    json.dump(d, f)
+recharger()
+pilot._load()
+check("pilot.json mal formé : tout le mal formé est écarté", pilot._P["items"] == {} and pilot._P["acted"] == [] and pilot._P["seen"] == {}
+      and pilot._P["notices"] == {} and pilot._P["alerts"] == {} and pilot._P["last"] == {})
+
+# messages : ni adresse IP, ni commande, ni ligne de log
+a_neuf("autonome")
+monde([item()])
+pilot.run()
+AG.entries[-1]["title"] = "Redémarrer 192.168.2.3 docker restart forgejo"
+AG.entries[-1]["detail"] = "erreur ssh root@192.168.2.3 : docker restart forgejo"
+AG.finir("échec", launched=True)
+H[0] += 60
+pilot.run()
+msgs = pilot.take_messages()
+check("messages : un message de disjonction", len(msgs) == 1)
+check("messages : sans adresse IP ni commande", not any(re.search(r"\d+\.\d+\.\d+\.\d+|docker|ssh|sudo", m) for m in msgs))
 
 print(f"\n{N[0]} contrôles réussis")
