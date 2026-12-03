@@ -420,6 +420,56 @@ check("titre maj : tag ou empreinte d'image coupés", not re.search(r"\d|:", TM(
 check("titre maj : lot lisible sans le nombre", TM("Lot de 3 mises à jour d'applications (nas)") == "Lot de mises à jour d'applications")
 check("titre maj : « 1.2.3 » seul ou vide → libellé fixe", TM("1.2.3") == "Mise à jour d'images" and TM("") == "Mise à jour d'images" and TM(None) == "Mise à jour d'images")
 check("titre maj : trop court → libellé fixe", TM("ab 1.2") == "Mise à jour d'images")
+check("I2 titre maj : mot contenant un chiffre coupé (redis7, grafana-11.2.0, nginx1.25, rc1.2)",
+      TM("Mettre à jour redis7") == "Mettre à jour" and TM("Mettre à jour grafana-11.2.0") == "Mettre à jour"
+      and TM("Mettre à jour nginx1.25") == "Mettre à jour" and TM("Mettre à jour app rc1.2") == "Mettre à jour app")
+check("I2 titre maj : coupé à CVE- et GHSA-, toute casse", TM("Corriger GHSA-abcd-efgh dans x") == "Corriger" and TM("Corriger cve-xxxx") == "Corriger"
+      and TM("Corriger Cve-2024-1234") == "Corriger" and TM("Mettre à jour x ghsa-wxyz") == "Mettre à jour x")
+check("I2 titre maj : lot toujours lisible", TM("Lot de 12 mises à jour d'applications") == "Lot de mises à jour d'applications")
+check("I2 titre maj : adresse IP retirée", TM("Mettre à jour x sur 192.168.2.3").startswith("Mettre à jour x") and "192" not in TM("Mettre à jour x sur 192.168.2.3"))
+# I2 : comptes rendus d'un créneau maj_images du pilote : titre sans version, phrase fixe, rien du détail de l'agenda
+PMAJ = {"id": "pm1", "title": "Mettre à jour nginx 1.25.3 → 1.27.0", "status": "en cours", "start": NOW, "auto": True, "origin": "pilote",
+        "mandate": {"id": "m", "classe": "maj_images"}, "n_units": 1,
+        "detail": "a échoué à l'étape « docker compose up -d nginx » : Error response from daemon sur 192.168.2.3. "
+                  "Pour revenir en arrière : images actuelles nginx:1.25.3",
+        "result": {"launched": True, "done": 0, "total": 1, "undo": None}}
+
+
+def tmaj(**kw):
+    r = dict(PMAJ["result"], **kw.pop("result", {}))
+    return tgbot.entry_text(dict(PMAJ, result=r, **kw))
+
+
+def propre(t):
+    return not re.search(r"\d+\.\d+|nginx:|docker|daemon|192\.168|revenir en arrière|images actuelles", t)
+
+
+check("I2 compte rendu maj : titre sans version, « (pilote) »", tmaj().split("\n")[0] == "▶️ <b>Mettre à jour nginx</b> <i>(pilote)</i>" and propre(tmaj()))
+check("I2 compte rendu maj : échec après lancement sans retour arrière → à confirmer, sans commande ni image ni sortie",
+      propre(tmaj(status="échec")) and "à confirmer" in tmaj(status="échec") and "remise" not in tmaj(status="échec"))
+check("I2 compte rendu maj : retour arrière fait et done 0 → remise", "remise" in tmaj(status="échec", result={"undo": "fait", "done": 0})
+      and propre(tmaj(status="échec", result={"undo": "fait", "done": 0})))
+check("I2 compte rendu maj : retour arrière fait, done 1 / « 0 » / faux / absent → partiel, jamais « remise »",
+      all("remise" not in t and "partiel" in t and propre(t) for t in (tmaj(status="échec", result={"undo": "fait", "done": 1, "total": 2}),
+                                                                        tmaj(status="échec", result={"undo": "fait", "done": "0"}),
+                                                                        tmaj(status="échec", result={"undo": "fait", "done": False}),
+                                                                        tmaj(status="échec", result={"undo": "fait", "done": None}))))
+check("I2 compte rendu maj : fait complet / partiel", "faite (2/2" in tmaj(status="fait", result={"done": 2, "total": 2})
+      and "partielle (1/2" in tmaj(status="fait", result={"done": 1, "total": 2}) and propre(tmaj(status="fait", result={"done": 1, "total": 2})))
+check("I2 compte rendu maj : à confirmer, machine non relue", "à confirmer" in tmaj(status="à confirmer").lower() and propre(tmaj(status="à confirmer")))
+check("I2 compte rendu maj : reporté ou périmé après lancement → interrompue, à confirmer",
+      "interrompue après lancement, à confirmer" in tmaj(status="reporté") and propre(tmaj(status="périmé")))
+check("I2 compte rendu maj : classe illisible (mandat absent ou classe inconnue) → phrase fixe aussi",
+      propre(tgbot.entry_text(dict(PMAJ, status="échec", mandate=None))) and propre(tgbot.entry_text(dict(PMAJ, status="échec", mandate={"classe": "zz"}))))
+check("I2 compte rendu redemarrage du pilote : inchangé mot pour mot",
+      tgbot.entry_text(dict(PIL, status="échec", detail="d", mandate={"id": "m"})) == "❌ <b>Redémarrer immich</b> <i>(pilote)</i>\nÉchec — d"
+      and tgbot.entry_text(dict(PIL, status="échec", detail="d", mandate={"id": "m", "classe": "redemarrage"})) == "❌ <b>Redémarrer immich</b> <i>(pilote)</i>\nÉchec — d")
+check("I2 compte rendu d'un créneau de l'utilisateur : inchangé (détail gardé)",
+      tgbot.entry_text(dict(PMAJ, origin="proposé", status="échec", detail="d 1.2")) == "❌ <b>Mettre à jour nginx 1.25.3 → 1.27.0</b>\nÉchec — d 1.2")
+_AT = tgbot.agenda_text([dict(PMAJ, status="planifié"), dict(PMAJ, id="pm2", status="fait"),
+                         dict(PMAJ, id="u1", origin="proposé", status="planifié", title="Mettre à jour x 1.2")], NOW)
+check("I2 /agenda : créneau maj_images du pilote sans version, créneau de l'utilisateur inchangé",
+      _AT.count("Mettre à jour nginx") == 2 and "1.25" not in _AT and "Mettre à jour x 1.2" in _AT)
 SV = dict(SOIR, title="Mettre à jour immich 1.2.3 → 1.3.0")
 check("préavis du soir : aucune version dans le message complet", "Mettre à jour immich</b>" in tgbot.notice_text(SV)[0] and not re.search(r"\d+\.\d+", tgbot.notice_text(SV)[0]))
 PI.etat = {"stopped": False, "staging": False, "classes": [{"id": "maj_images", "label": "Mise à jour d'images", "effective": "préavis", "mandate_expires": None, "tripped_at": None,

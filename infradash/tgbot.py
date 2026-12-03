@@ -182,11 +182,53 @@ def app_only(items):
     return "\n".join(lines)
 
 
+def _maj_pilote(e):
+    """Vrai pour un créneau du pilote qui n'est pas de la classe redemarrage : classe maj_images, ou illisible (mandat absent, pas un
+    dictionnaire, classe inconnue). Classe absente d'un mandat lisible : redemarrage (format du projet 1), texte inchangé."""
+    if e.get("origin") != "pilote":
+        return False
+    m = e.get("mandate")
+    return not (isinstance(m, dict) and m.get("classe") in (None, "redemarrage"))
+
+
+def _maj_phrase(e):
+    """Phrase FIXE du compte rendu d'un créneau maj_images du pilote : selon l'état et `result` (done, total, undo, launched) seulement,
+    jamais le détail de l'agenda (ni commande, ni sortie, ni nom d'image, ni version). « remise » seulement si le retour arrière est
+    `fait` ET que `done` vaut exactement l'entier 0 (même règle que pilot._retour_maj et night._maj_etat) ; sinon partiel ou à confirmer."""
+    st = e.get("status")
+    r = e.get("result") if isinstance(e.get("result"), dict) else {}
+    done, total = r.get("done"), r.get("total")
+    ok = lambda v: type(v) is int and v >= 0   # noqa: E731
+    compte = f" ({done}/{total} lancée(s))" if ok(done) and ok(total) and total > 0 else ""
+    if st == "fait":
+        if ok(done) and ok(total) and done < total:
+            return f"Fait — mise à jour partielle{compte}, le reste revient au plan : à voir dans l'app."
+        return f"Fait — mise à jour faite{compte}."
+    if st == "échec":
+        if r.get("launched") is not True:
+            return "Échec — non lancée (échec avant lancement)."
+        if r.get("undo") == "fait":
+            if type(done) is int and done == 0:
+                return "Échec — retour arrière fait : images remises, à voir dans l'app."
+            return f"Échec — retour arrière partiel{compte}, état à confirmer dans l'app."
+        return f"Échec après lancement{compte} — état à confirmer dans l'app."
+    if st == "à confirmer":
+        return f"À confirmer — une commande a pu partir{compte}, état à vérifier dans l'app."
+    if r.get("launched") is True:
+        return f"{str(st).capitalize()} — interrompue après lancement, à confirmer dans l'app."
+    return f"{str(st).capitalize()} — non lancée."
+
+
 def entry_text(e):
-    """Compte rendu d'un créneau de l'agenda → texte HTML. Fonction pure."""
+    """Compte rendu d'un créneau de l'agenda → texte HTML. Fonction pure. Créneau maj_images du pilote (ou de classe illisible) :
+    titre par `maj_title`, phrase fixe par `_maj_phrase` ; les autres créneaux (utilisateur, redemarrage) gardent leur texte."""
     st = e["status"]
-    head = f"{_ICON.get(st, 'ℹ️')} <b>{html.escape(e['title'])}</b>" + (" <i>(pilote)</i>" if e.get("origin") == "pilote" else "") + "\n"
+    maj = _maj_pilote(e)
+    titre = maj_title(e.get("title")) if maj else e["title"]
+    head = f"{_ICON.get(st, 'ℹ️')} <b>{html.escape(titre)}</b>" + (" <i>(pilote)</i>" if e.get("origin") == "pilote" else "") + "\n"
     when = _short(e["start"])
+    if maj and st not in ("planifié", "en cours"):
+        return head + _maj_phrase(e)
     if st == "planifié":
         return head + (f"Exécution prévue {when}." if e.get("auto") else f"Rappel posé pour {when} (action manuelle).")
     if st == "en cours":
@@ -203,12 +245,16 @@ def agenda_text(entries, now):
     if not act and not done:
         return "Aucun créneau validé, aucune exécution cette semaine."
     lines = []
+
+    def titre(e):   # créneau maj_images du pilote : titre sans version (comme ses comptes rendus)
+        return html.escape(maj_title(e.get("title")) if _maj_pilote(e) else e["title"])
+
     if act:
         lines.append("<b>Validés</b>")
-        lines += [f"{_ICON.get(e['status'], '')} {_short(e['start'])} — {html.escape(e['title'])}" for e in sorted(act, key=lambda e: e["start"])]
+        lines += [f"{_ICON.get(e['status'], '')} {_short(e['start'])} — {titre(e)}" for e in sorted(act, key=lambda e: e["start"])]
     if done:
         lines.append("<b>Cette semaine</b>")
-        lines += [f"{_ICON.get(e['status'], '')} {_short(e['start'])} — {html.escape(e['title'])} ({e['status']})" for e in sorted(done, key=lambda e: -e["start"])[:10]]
+        lines += [f"{_ICON.get(e['status'], '')} {_short(e['start'])} — {titre(e)} ({e['status']})" for e in sorted(done, key=lambda e: -e["start"])[:10]]
     return "\n".join(lines)
 
 
@@ -233,15 +279,16 @@ MAJ_TITRE_FIXE = "Mise à jour d'images"
 
 def maj_title(title):
     """Titre d'un élément maj_images → titre sans version, sans tag ni empreinte d'image. Fonction pure, appliquée après `clean` et avant
-    l'échappement HTML : coupé à la première parenthèse ouvrante, flèche (→ -> =>), ou mot commençant par un chiffre ou « v » + chiffre,
-    ou contenant « : » ou « @ ». Le nombre d'un « Lot de N … » (un nombre d'éléments) est simplement retiré. Trop court : libellé fixe."""
+    l'échappement HTML : coupé à la première parenthèse ouvrante, flèche (→ -> =>), ou mot
+    contenant un chiffre, « : », « @ », « CVE- » ou « GHSA- » (toute casse). Le nombre d'un « Lot de N … » (un
+    nombre d'éléments) est simplement retiré. Trop court : libellé fixe."""
     t = re.sub(r"^(Lot de) \d+ ", r"\1 ", clean(title))
     m = re.search(r"\(|→|->|=>", t)
     if m:
         t = t[:m.start()]
     mots = []
     for w in t.split():
-        if re.match(r"\d|v\d", w) or ":" in w or "@" in w:
+        if re.search(r"\d", w) or re.search(r"(?i)cve-|ghsa-", w) or ":" in w or "@" in w:
             break
         mots.append(w)
     t = " ".join(mots).strip(" \t.,;:-–—/")
