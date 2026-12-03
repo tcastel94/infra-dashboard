@@ -33,7 +33,7 @@ for f in static/js/*.js; do node --check "$f" || echo "ÉCHEC $f"; done
 bash -n run.sh install-autostart.sh tools/clawhost-ro-setup.sh
 
 # Règles de veille, opérateur de nuit et créneaux de maintenance : exemples écrits à la main, ni machine ni IA contactée
-python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py
+python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py
 ```
 
 Le banc de l'IA (`tools/night-bench.py`) interroge l'Ollama du NAS : il ne tourne que sur le homelab, jamais dans le cloud.
@@ -77,9 +77,10 @@ Puis fournir les `curl` ciblés sur les routes `/api/...` concernées par la mod
   `apt-get update` / `apt-get -y --with-new-pkgs upgrade` mot pour mot. Tout autre ajout demande son accord explicite.
 - **Retour arrière** (`remedy.undo_steps`) : étapes construites par le code à partir de valeurs relevées et revalidées, jamais à
   partir d'un texte ; pour un projet avec base de données, seulement une image maison reconstruite (`build --pull` seul), jamais une nouvelle version téléchargée. `remedy.undo_approved` ne doit être reliée à aucune route HTTP.
-- **Exécution planifiée** (`agenda.py`) : seul un créneau validé par l'utilisateur avec la phrase secrète s'exécute, par `remedy.py` et
+- **Exécution planifiée** (`agenda.py`) : seul un créneau validé par l'utilisateur avec la phrase secrète s'exécute, **ou un créneau déposé par le pilote (`pilot.py`) au titre d'un mandat signé avec la phrase secrète, pour une classe listée dans `pilot.CLASSES` (décision de l'utilisateur du 2026-12-03)**, par `remedy.py` et
   sa grammaire inchangée. `remedy.execute_approved` ne doit être reliée à aucune route HTTP. Une instance de test n'exécute rien.
-- **Telegram** (`tgbot.py`) : ne valide que les actions `remote_ok`, pour le seul `chat_id` configuré. Aucun message ne doit contenir
+- **Pilote** (`pilot.py`) : il n'agit que sur un élément déjà proposé par `maint.py`, ne passe que par `agenda.approve(via="pilote")`, et n'appelle jamais `remedy` pour exécuter. `via` n'est passé par aucune route HTTP. Ajouter une classe à `pilot.CLASSES` demande l'accord explicite de l'utilisateur. Un mandat ne se signe et un arrêt ne se lève que dans l'app.
+- **Telegram** (`tgbot.py`) : ne valide que les actions `remote_ok`, pour le seul `chat_id` configuré, et `/stop`, qui arrête le pilote. Aucun message ne doit contenir
   d'adresse IP, de commande ni de détail de faille ; le jeton (`~/.config/infradash/telegram.json`) ne va ni au dépôt ni aux journaux.
 - **Sans dépendance** : Python 3 standard uniquement (pas de pip), ECharts embarqué dans `static/vendor`.
 - Toute route d'écriture (`POST`) exige l'en-tête `X-InfraDash: 1`.

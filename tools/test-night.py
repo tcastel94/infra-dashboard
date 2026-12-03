@@ -6,6 +6,7 @@
 Lancer :  python3 -I tools/test-night.py
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -176,5 +177,44 @@ check("Dossier : toutes les sections, tableau des faits, logs, remédiation",
 check("Dossier : hypothèses écartées par les mesures", "Écartée par les mesures** — Coupure de courant en cours" in md)
 check("Dossier : une barre verticale dans un texte ne casse pas le tableau", "secret" in md and night.dossier(dict(REP, facts=[dict(FACTS[0], txt="a | b")]), logs=[], ctx=[]).count("a \\| b") == 1)
 check("Dossier : mesures écartantes absentes = rien d'affirmé", "Écartée par les mesures" not in night.dossier(REP, logs=[], ctx=["Onduleur : ONBATT"]))
+
+# ----------------------------------------------------------------------------------------------- pilote : phrases du rapport du matin
+ENQ = {"t": T0 + 700, "host": "nas", "name": "forgejo", "state": "running", "health": "unhealthy", "restarts": 3, "image": "forgejo:9",
+       "since": None, "logs": ["2027-01-15 ERROR connexion 192.168.2.4:5432 refusée"], "contexte": ["parité : aucun contrôle en cours"]}
+PD = [{"id": "a1", "t": T0 + 600, "classe": "redemarrage", "item_id": "restart:nas:forgejo", "host": "nas", "name": "forgejo", "title": "Redémarrer forgejo",
+       "mode": "autonome", "verdict": "lancer", "raison": "toutes les conditions sont réunies", "enquete": ENQ},
+      {"id": "a2", "t": T0 + 900, "classe": "redemarrage", "item_id": "restart:nas:sonarr", "host": "nas", "name": "sonarr", "title": "Redémarrer sonarr",
+       "mode": "ombre", "verdict": "lancer", "raison": "aurait lancé (mode ombre) : toutes les conditions sont réunies", "enquete": ENQ},
+      {"id": "a3", "t": T0 + 950, "classe": "redemarrage", "item_id": "restart:nas:radarr", "host": "nas", "name": "radarr", "title": "Redémarrer radarr",
+       "mode": "ombre", "verdict": "attendre", "raison": "parité du NAS en cours", "enquete": None},
+      {"id": "a4", "t": T0 - 4000, "classe": "redemarrage", "item_id": "x", "host": "nas", "name": "vieux", "title": "Redémarrer vieux",
+       "mode": "autonome", "verdict": "lancer", "raison": "ok", "enquete": None}]
+PE = [dict(ENQ, t=T0 + 1000, name="plex", contexte=["5 arrêts ou redémarrages entre 01:00 et 01:20"]), dict(ENQ, t=T1 + 99, name="hors")]
+PL = night.pilot_lines(PD, PE, T0, T1)
+check("Pilote : fenêtre sans décision ni enquête = liste vide", night.pilot_lines([], [], T0, T1) == [] and night.pilot_lines(PD[3:], [PE[1]], T0, T1) == [])
+check("Pilote : une action, un « aurait lancé » et une enquête = trois phrases (les décisions qui attendent et hors fenêtre sont ignorées)",
+      len(PL) == 3 and "forgejo" in PL[0] and "sonarr" in PL[1] and "ombre" in PL[1] and "plex" in PL[2])
+check("Pilote : aucune adresse IP, ligne de log ni commande dans les phrases",
+      not any(re.search(r"\d{1,3}(\.\d{1,3}){3}", x) or "ERROR" in x or "connexion" in x or "docker" in x for x in PL))
+# I1 : le journal dit une décision, jamais un lancement ; « fait / échec / à confirmer » viennent des créneaux du pilote de l'agenda
+check("Pilote : une décision du journal n'est jamais dite « a lancé »", not any("a lancé" in x for x in PL) and "a décidé de lancer" in PL[0])
+PRE = [dict(PD[0], mode="préavis")]
+check("Pilote : décision en préavis = « a décidé de lancer », après préavis, rien de lancé",
+      night.pilot_lines(PRE, [], T0, T1) == [night.pilot_lines(PRE, [], T0, T1)[0]] and "a décidé de lancer" in night.pilot_lines(PRE, [], T0, T1)[0]
+      and "préavis" in night.pilot_lines(PRE, [], T0, T1)[0] and "a lancé" not in night.pilot_lines(PRE, [], T0, T1)[0])
+RUNS = [{"id": "e1", "title": "Redémarrer le conteneur forgejo (unhealthy)", "status": "fait", "start": T0 + 1500, "launched": True, "finished": T0 + 1560},
+        {"id": "e2", "title": "Redémarrer le conteneur sonarr (unhealthy)", "status": "annulé", "start": T0 + 1600, "launched": False},
+        {"id": "e3", "title": "Redémarrer le conteneur radarr sur 192.168.2.3", "status": "à confirmer", "start": T0 + 1700, "launched": False},
+        {"id": "e4", "title": "Redémarrer le conteneur plex", "status": "échec", "start": T0 + 1800, "launched": False},
+        {"id": "e5", "title": "Redémarrer le conteneur lidarr", "status": "échec", "start": T0 + 1900, "launched": True},
+        {"id": "e6", "title": "hors fenêtre", "status": "fait", "start": T1 + 500, "launched": True}, None, {"t": "x"}]
+RL = night.pilot_lines([], [], T0, T1, RUNS)
+check("Pilote : un créneau du pilote par phrase, hors fenêtre et mal formés ignorés", len(RL) == 5)
+check("Pilote : « fait » seulement pour un créneau fait", "fait" in RL[0] and "forgejo" in RL[0])
+check("Pilote : un créneau annulé n'est pas lancé", "sonarr" in RL[1] and "non lancée" in RL[1] and "annulé" in RL[1])
+check("Pilote : « à confirmer » dit tel quel, sans adresse IP", "à confirmer" in RL[2] and "192.168" not in RL[2])
+check("Pilote : échec sans lancement ≠ échec après lancement", "non lancée" in RL[3] and "échec après lancement" in RL[4])
+check("Pilote : runs absent (None) = aucune phrase d'action", night.pilot_lines([], [], T0, T1, None) == [])
+check("Pilote : entrées de forme inattendue ignorées sans lever", night.pilot_lines([None, {"t": "x", "verdict": "lancer"}, {"t": True, "verdict": "lancer"}], [None, 3, {}], T0, T1) == [])
 
 print(f"\n{N[0]} tests passés.")

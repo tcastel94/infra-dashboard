@@ -15,7 +15,11 @@ Ce qu'il envoie
   avec 3 créneaux en boutons, « Maintenant », « Autres créneaux », « Refuser 7 jours ». Une action n'est pas reproposée avant 3 jours.
 - La liste des actions qui se valident seulement dans l'app (phrase secrète) : bases de données, images maison, actions manuelles.
 - Le compte rendu de chaque créneau : lancé, fait, échec, à confirmer, reporté, périmé, rappel « c'est l'heure ».
-- Commandes : /creneaux (propositions maintenant), /agenda (créneaux validés), /aide.
+- Pilote (pilot.py) : chaque préavis (« le pilote lancera cette action à HH:MM, sauf opposition ») avec un bouton « S'opposer » ;
+  ses alertes (abandon, disjoncteur, mandat invalide), passées par `clean`. Les créneaux du pilote reportés, périmés ou en échec
+  sans lancement ne sont pas répétés ici : c'est le pilote qui annonce l'abandon.
+- Commandes : /creneaux (propositions maintenant), /agenda (créneaux validés), /stop (arrêt d'urgence du pilote, sans phrase secrète),
+  /pilote (état des classes), /aide. Aucune commande ne signe un mandat ni ne lève l'arrêt : cela se fait dans l'app.
 
 Sécurité et confidentialité
 - Un bouton n'est pas une phrase secrète : qui tient ton téléphone déverrouillé peut valider. C'est pourquoi seules les actions
@@ -37,7 +41,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime
 
-from . import agenda
+from . import agenda, pilot
 from .config import DATA_DIR
 from .state import STATE
 from .util import TZ, redact
@@ -55,7 +59,7 @@ _HOST = {"nas": "NAS", "homelab": "Homelab", "clawhost": "clawhost"}
 _ICON = {"planifié": "🗓", "en cours": "▶️", "fait": "✅", "échec": "❌", "à confirmer": "❓", "reporté": "⏸", "périmé": "⚠️", "rappel envoyé": "⏰"}
 NOTIFY = ("en cours", "fait", "échec", "à confirmer", "reporté", "périmé", "rappel envoyé")
 HELP = ("<b>InfraDash — maintenance</b>\n/creneaux : les créneaux proposés maintenant\n/agenda : les créneaux validés et leur résultat\n"
-        "/aide : ce message\n\nLes bases de données, les images maison et les redémarrages de machine se valident dans l'app.")
+        "/stop : arrêt d'urgence du pilote\n/pilote : état du pilote\n/aide : ce message\n\nLes bases de données, les images maison et les redémarrages de machine se valident dans l'app.")
 
 _mx = threading.RLock()
 _S = {"loaded": False, "offset": 0, "props": {}, "sent": {}, "seen": None, "last_digest": "", "strangers": 0}
@@ -180,7 +184,7 @@ def app_only(items):
 def entry_text(e):
     """Compte rendu d'un créneau de l'agenda → texte HTML. Fonction pure."""
     st = e["status"]
-    head = f"{_ICON.get(st, 'ℹ️')} <b>{html.escape(e['title'])}</b>\n"
+    head = f"{_ICON.get(st, 'ℹ️')} <b>{html.escape(e['title'])}</b>" + (" <i>(pilote)</i>" if e.get("origin") == "pilote" else "") + "\n"
     when = _short(e["start"])
     if st == "planifié":
         return head + (f"Exécution prévue {when}." if e.get("auto") else f"Rappel posé pour {when} (action manuelle).")
@@ -209,8 +213,29 @@ def agenda_text(entries, now):
 
 def parse_callback(data):
     """« action:jeton:numéro » → (action, jeton, numéro) ou None si le texte n'a pas exactement cette forme."""
-    m = re.fullmatch(r"([vmoruc]):([0-9a-f]{8,12}):(\d)", str(data or ""))
+    m = re.fullmatch(r"([vmorucx]):([0-9a-f]{8,12}):(\d)", str(data or ""))
     return (m.group(1), m.group(2), int(m.group(3))) if m else None
+
+
+def notice_text(n):
+    """Préavis du pilote → (texte HTML, clavier). Fonction pure : le titre vient du plan de maintenance, il est nettoyé puis échappé."""
+    hhmm = datetime.fromtimestamp(n["at"], TZ).strftime("%H:%M")
+    text = f"🤖 <b>{html.escape(clean(n['title']))}</b>\nLe pilote lancera cette action à {hhmm}, sauf opposition."
+    return text, {"inline_keyboard": [[{"text": "✋ S'opposer", "callback_data": f"x:{n['tok']}:0"}]]}
+
+
+def pilot_text(state):
+    """Réponse à /pilote : une ligne par classe. Fonction pure."""
+    lines = ["⛔ arrêté"] if state.get("stopped") else []
+    for c in state.get("classes") or []:
+        ligne = f"• {html.escape(clean(c.get('label')))} : {html.escape(str(c.get('effective')))}"
+        if isinstance(c.get("mandate_expires"), (int, float)):
+            ligne += f" · mandat jusqu'au {datetime.fromtimestamp(c['mandate_expires'], TZ).strftime('%d/%m/%Y')}"
+        if c.get("tripped_at"):
+            ligne += " · disjoncté"
+        lines.append(ligne)
+    lines.append("Pour armer ou relancer le pilote : dans l'app, avec la phrase secrète.")
+    return "\n".join(lines)
 
 
 # ------------------------------------------------------------------------------------------------------ envois
@@ -307,6 +332,12 @@ def on_callback(cq, cfg, now):
     if not parsed:
         return _answer(cq["id"], "Bouton illisible.", True)
     act, tok, n = parsed
+    if act == "x":   # opposition à un préavis du pilote : le jeton est celui du préavis, pas une proposition
+        r = pilot.oppose(tok)
+        _answer(cq["id"], "Opposition enregistrée." if r["ok"] else clean(r.get("error")), not r["ok"])
+        if r["ok"]:
+            _edit(msg_id, "🚫 Opposition enregistrée : rien ne sera lancé pour cette action pendant 24 h.")
+        return
     if act == "c":   # annuler un créneau validé : le jeton est l'identifiant du créneau
         r = agenda.cancel(tok, "telegram")
         _answer(cq["id"], "Créneau annulé." if r["ok"] else r["error"], not r["ok"])
@@ -368,6 +399,14 @@ def on_message(msg, cfg, now):
         return digest(now, force=True)
     if cmd == "/agenda":
         return _send(agenda_text(agenda.public()["entries"], now))
+    if cmd == "/stop":
+        r = pilot.stop("telegram")
+        if r.get("ok"):
+            return _send("⛔ Pilote arrêté. Pour le relancer : dans l'app, avec la phrase secrète.")
+        return _send("⚠️ Pilote arrêté et créneaux du pilote annulés pour cette exécution du serveur, mais l'arrêt n'a pas pu être "
+                     "enregistré : un redémarrage du serveur le lèverait. Retire aussi le mandat dans l'app : « Repasser en ombre ».")
+    if cmd == "/pilote":
+        return _send(pilot_text(pilot.public()))
     return _send(HELP)
 
 
@@ -406,7 +445,32 @@ def poll():
 
 def changes(entries, seen):
     """Créneaux dont l'état a changé depuis le dernier passage et mérite un message → [entrée]. Fonction pure."""
-    return [e for e in entries if seen.get(e["id"]) != e["status"] and e["status"] in NOTIFY]
+    return [e for e in entries if seen.get(e["id"]) != e["status"] and e["status"] in NOTIFY and not _pilot_silent(e)]
+
+
+def _pilot_silent(e):
+    """Créneau du pilote dont l'abandon est déjà annoncé par le pilote : reporté, périmé, ou en échec sans avoir rien lancé."""
+    if e.get("origin") != "pilote":
+        return False
+    return e["status"] in ("reporté", "périmé") or (e["status"] == "échec" and not (e.get("result") or {}).get("launched"))
+
+
+def _notify_pilot():
+    """Préavis à envoyer et alertes du pilote. `notice_sent` / `message_sent` seulement si Telegram a accepté le message : sinon renvoi
+    au prochain passage (rien n'est déposé entre-temps pour un préavis ; une alerte reste dans la file gardée par le pilote)."""
+    for n in pilot.pending_notices():
+        try:
+            text, kb = notice_text(n)
+            _send(text, kb)
+        except RuntimeError:
+            continue
+        pilot.notice_sent(n["item_id"], time.time())
+    for m in pilot.pending_messages():
+        try:
+            _send(html.escape(clean(m["text"])))
+        except RuntimeError:
+            continue
+        pilot.message_sent(m["id"])
 
 
 def notify():
@@ -416,6 +480,10 @@ def notify():
         return
     _load()
     now = time.time()
+    try:
+        _notify_pilot()
+    except Exception:  # noqa — un pilote illisible n'empêche pas les comptes rendus des créneaux
+        pass
     entries = agenda.public()["entries"]
     with _mx:
         first = _S["seen"] is None

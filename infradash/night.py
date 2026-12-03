@@ -469,7 +469,7 @@ AI_RETRY_UNTIL = "09:00"           # …jusqu'à 09:00 ; ensuite le rapport brut
 RUN_GAP_S = 300                    # 5 min entre deux générations à la demande
 SNAPSHOT_WAIT_S = 600              # on attend au plus 10 min l'instantané du jour avant de s'en passer
 LIVE_STALE_S = 120
-KIOSK_INCIDENTS, KIOSK_CHANGES = 5, 2   # avec l'état, le résumé et la ligne « à faire » : 10 lignes au plus sur l'iPad
+KIOSK_INCIDENTS, KIOSK_CHANGES = 5, 2   # avec l'état, le résumé et la ligne « à faire » : 10 lignes au plus sur l'iPad ; la ligne du pilote prend une des places des changements
 # Sans IA en instance de test (même règle que ai.py), sauf demande explicite.
 AI_ENABLED = os.environ.get("INFRADASH_NIGHT_AI", "0" if os.environ.get("INFRADASH_STAGING") else "1") != "0"
 
@@ -519,10 +519,61 @@ def window(now):
 def kiosk_lines(rep):
     """Les lignes de la vue iPad, sous l'état et le résumé : incidents (les plus graves d'abord), changements, « à faire »."""
     lines = [{"kind": i["gravite"], "txt": i["titre"]} for i in rep["incidents"] if i["gravite"] != "info"][:KIOSK_INCIDENTS]
-    lines += [{"kind": "change", "txt": c} for c in rep["changes"][:KIOSK_CHANGES]]
+    pil = (rep.get("pilot") or [])[:1]
+    lines += [{"kind": "change", "txt": c} for c in rep["changes"][:KIOSK_CHANGES - len(pil)]]
+    lines += [{"kind": "change", "txt": c} for c in pil]
     if rep.get("todo_now"):
         lines.append({"kind": "todo", "txt": f"{rep['todo_now']} chose(s) à faire maintenant dans le dashboard"})
     return lines
+
+
+_RUN_TXT = {"fait": "fait", "en cours": "en cours d'exécution", "planifié": "planifiée, pas encore lancée", "à confirmer": "à confirmer (une commande a pu partir)",
+            "annulé": "non lancée (annulé)", "reporté": "non lancée (reporté)", "périmé": "non lancée (périmé)",
+            "simulé": "non lancée (instance de test)"}
+
+
+def pilot_lines(decisions, enquetes, t0, t1, runs=None):
+    """Phrases du pilote pour la fenêtre [t0, t1] : une par décision de lancer (journal : « a décidé de lancer », jamais « a lancé »),
+    par « aurait lancé » d'ombre, par créneau du pilote de l'agenda (`runs` : seule source de « fait », « échec », « à confirmer »)
+    et par enquête. Fonction pure : reçoit des listes, ne contacte rien. Les phrases viennent des titres, du mode et de l'état du
+    créneau seulement : jamais d'adresse IP, de ligne de log ni de commande. Une entrée de forme inattendue est ignorée."""
+    ip = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
+
+    def clean(v, n=80):
+        return ip.sub("…", " ".join(str(v or "").split()))[:n]
+
+    def at(t):
+        return datetime.fromtimestamp(t, TZ).strftime("%H:%M")
+
+    def dans(e):
+        return isinstance(e, dict) and isinstance(e.get("t"), (int, float)) and not isinstance(e.get("t"), bool) and t0 <= e["t"] <= t1
+
+    rows = []
+    for d in decisions or []:
+        if not dans(d) or d.get("verdict") != "lancer":
+            continue
+        titre = clean(d.get("title") or d.get("name") or "une action")
+        if d.get("mode") == "ombre":
+            rows.append((d["t"], f"À {at(d['t'])}, le pilote aurait lancé « {titre} » (mode ombre : rien n'a été fait)"))
+        elif d.get("mode") == "préavis":
+            rows.append((d["t"], f"À {at(d['t'])}, le pilote a décidé de lancer « {titre} » après préavis"))
+        else:
+            rows.append((d["t"], f"À {at(d['t'])}, le pilote a décidé de lancer « {titre} »"))
+    for r in runs or []:
+        if not isinstance(r, dict) or not isinstance(r.get("status"), str):
+            continue
+        fin = r.get("finished")
+        t = fin if isinstance(fin, (int, float)) and not isinstance(fin, bool) else r.get("start")
+        if not dans({"t": t}):
+            continue
+        st = r["status"]
+        etat = (("échec après lancement" if r.get("launched") is True else "non lancée (échec avant lancement)") if st == "échec"
+                else _RUN_TXT.get(st, "état à confirmer"))
+        rows.append((t, f"À {at(t)}, action du pilote « {clean(r.get('title') or 'une action')} » : {etat}"))
+    for e in enquetes or []:
+        if dans(e):
+            rows.append((e["t"], f"À {at(e['t'])}, enquête du pilote : {clean(e.get('name') or 'un conteneur', 60)} redémarre en boucle"))
+    return [txt for _, txt in sorted(rows, key=lambda r: r[0])]
 
 
 def build_report(now=None, use_ai=True):
@@ -546,6 +597,12 @@ def build_report(now=None, use_ai=True):
                 "changes_since": (diff or {}).get("from"),
                 "changes_label": "Depuis hier" if diff and now - diff["from"] < 36 * 3600 else f"Depuis le {_dhm(diff['from'])}" if diff else "", "todo_now": ((STATE.get("derived", "todo") or {}).get("counts") or {}).get("now", 0)})
     arr = (STATE.get("live", "nas") or {}).get("array") or {}
+    try:   # le pilote ne doit jamais empêcher le rapport
+        from . import pilot
+        pub = pilot.public()
+        rep["pilot"] = pilot_lines(pilot.decisions(200), pub["enquetes"], t0, t1, pub.get("runs"))
+    except Exception:  # noqa
+        rep["pilot"] = []
     rep["proposals"] = proposals(rep["incidents"], facts, _known_containers(), parity=int(arr.get("mdResyncPos") or 0) > 0)
     rep["context"] = context_lines()               # mesures figées au moment du rapport, pour le dossier d'escalade
     rep["lines"] = kiosk_lines(rep)

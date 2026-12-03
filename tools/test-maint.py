@@ -181,4 +181,17 @@ R = maint._reasons(PROF, ts(2026, 11, 24, 2, 0), ts(2026, 11, 24, 2, 15), JOBS, 
 check("justification : créneau parfois occupé, avec la cause", R[0] == "Occupé 1 mardi sur 4 sur ce créneau (débit sortant élevé).")
 check("justification : part tous jours confondus", "4 % du temps sur 28 jours" in R[1])
 
+# Bases de données : le motif décide de ce qui n'est JAMAIS validable à distance ni confié au pilote. Un faux positif ne coûte
+# qu'une validation dans l'app ; un oubli ferait redémarrer une base toute seule.
+for txt in ("postgres:16", "tensorchord/pgvecto-rs:pg14-v0.2.0", "pgvector/pgvector:pg16", "valkey/valkey:8", "eqalpha/keydb",
+            "docker.dragonflydb.io/dragonflydb/dragonfly", "mcr.microsoft.com/mssql/server:2022-latest", "sqlserver", "sql-server",
+            "mariadb:11", "mysql:8", "percona:8", "mongo:7", "redis:7", "timescale/timescaledb", "influxdb:2", "couchdb:3",
+            "cockroachdb/cockroach", "clickhouse/clickhouse-server", "cassandra:5", "scylladb/scylla", "neo4j:5", "arangodb",
+            "elasticsearch:8", "opensearchproject/opensearch", "getmeili/meilisearch", "qdrant/qdrant", "quay.io/coreos/etcd",
+            "victoriametrics/victoria-metrics", "prom/prometheus", "docker restart immich-db", "docker restart nextcloud_db",
+            "Redémarrer le conteneur paperless-db-1", "docker restart db", "docker restart authentik-database", "app.db.2"):
+    check(f"base de données reconnue : {txt}", bool(maint._DB_RX.search(txt)))
+for txt in ("Redémarrer le conteneur forgejo", "docker restart sonarr", "lscr.io/linuxserver/radarr:latest", "jellyfin/jellyfin",
+            "docker restart dbus-broker", "adguard/adguardhome", "ghcr.io/home-assistant/home-assistant:stable", "redbot", "dashboard", "adb-server"):
+    check(f"pas une base de données : {txt}", not maint._DB_RX.search(txt))
 print(f"{N[0]} tests passés.")

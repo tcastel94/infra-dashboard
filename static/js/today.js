@@ -141,14 +141,36 @@
     const prop = (nr.proposals || []).slice(0, 3).map((p) => `<div class="td-ev"><time></time><span class="dot"></span><div>Proposé : ${esc(p.title)}<small>${
       p.steps.length ? p.steps.map((st) => `<code>${esc(st.cmd)}</code> ${copyBtn(st.cmd)}`).join(" ") + ` · sur ${esc(HOSTS[p.host] || p.host)}, rien n'est exécuté` : esc(p.check)}</small></div></div>`).join("");
     const chg = (nr.changes || []).length ? `<div class="td-ev"><time></time><span class="dot"></span><div>${esc(nr.changes_label || "Depuis hier")}<small>${esc(nr.changes.join(" · "))}</small></div></div>` : "";
+    const pil = (nr.pilot || []).length ? `<div class="td-ev"><time></time><span class="dot"></span><div>Pilote<small>${esc(nr.pilot.join(" · "))}</small></div></div>` : "";
     return `<div class="td-ev"><time>${fmtTime(nr.t)}</time><span class="dot ${lvl}"></span><div><b>Rapport du matin</b> — ${esc(nr.resume || "")}<small>${
-      nr.ia ? "rédigé par l'IA locale, relu par le dashboard" : "sans IA : " + esc(nr.raison || "alertes brutes")}${nr.escalade ? " · escalade conseillée" : ""} · <a href="/kiosk#detail">détail</a> · <a href="/api/night/dossier" target="_blank" rel="noopener">dossier d'escalade</a> <button class="btn ghost copy" data-night-dossier title="Copie le dossier Markdown, avec les hypothèses examinées par l'IA locale">Copier le dossier</button></small></div></div>${inc}${prop}${chg}`;
+      nr.ia ? "rédigé par l'IA locale, relu par le dashboard" : "sans IA : " + esc(nr.raison || "alertes brutes")}${nr.escalade ? " · escalade conseillée" : ""} · <a href="/kiosk#detail">détail</a> · <a href="/api/night/dossier" target="_blank" rel="noopener">dossier d'escalade</a> <button class="btn ghost copy" data-night-dossier title="Copie le dossier Markdown, avec les hypothèses examinées par l'IA locale">Copier le dossier</button></small></div></div>${inc}${prop}${chg}${pil}`;
+  }
+  /* Pilote (GET /api/pilot, infradash/pilot.py) : une ligne à l'accueil, rien quand il n'a rien fait. Relu au plus une fois par minute. */
+  async function loadPilot() {
+    if (TD.pilotBusy || (TD.pilotT && now() - TD.pilotT < 60)) return;
+    TD.pilotBusy = true;
+    try { const r = await fetch("/api/pilot", { cache: "no-store" }); const p = await r.json(); if (p && Array.isArray(p.decisions)) { TD.pilot = p; TD.pilotT = now(); renderDigest(); } }
+    catch (e) { /* injoignable : aucune ligne, jamais de chiffre inventé */ }
+    TD.pilotBusy = false;
+  }
+  function pilotRow() {
+    const P = TD.pilot;
+    if (!P) return "";
+    if (P.stopped) return `<div class="td-ev"><time></time><span class="dot crit"></span><div>Pilote arrêté<small><a href="#planning">Planning &amp; crons</a></small></div></div>`;
+    /* Compte les vrais lancements (créneaux du pilote de l'agenda, result.launched), jamais les décisions du journal. */
+    if (P.runs == null) return `<div class="td-ev"><time></time><span class="dot warn"></span><div>Pilote : actions à confirmer<small>Créneaux du pilote illisibles · <a href="#planning">Planning &amp; crons</a></small></div></div>`;
+    const recent = P.runs.filter((r) => r && now() - (r.finished || r.start || 0) < 86400);
+    const n = recent.filter((r) => r.launched === true).length, k = recent.filter((r) => r.status === "à confirmer").length;
+    if (!n && !k) return "";
+    return `<div class="td-ev"><time></time><span class="dot${k ? " warn" : ""}"></span><div>Pilote : ${n} action${n > 1 ? "s" : ""} lancée${n > 1 ? "s" : ""} depuis hier${k ? ` · ${k} à confirmer` : ""}`
+      + `<small><a href="#planning">Voir les actions du pilote</a></small></div></div>`;
   }
   function renderDigest() {
+    loadPilot();
     const dg = D().digest, el = $("#td-digest");
     if (!dg) { setHTML(el, '<div class="empty">Calcul en cours…</div>'); return; }
     const nr = D().night, lines = (dg.lines || []).slice(0, nr ? 4 : 7);
-    let html = nightHTML(nr) + lines.map((l) => `<div class="td-ev"><time>${l.kind === "repeat" ? "×" + l.n : fmtTime(l.t)}</time><span class="dot ${lvlDot(l.level)}"></span><div>${esc(l.title)}${l.detail ? `<small>${esc(l.detail)}</small>` : ""}</div></div>`).join("");
+    let html = pilotRow() + nightHTML(nr) + lines.map((l) => `<div class="td-ev"><time>${l.kind === "repeat" ? "×" + l.n : fmtTime(l.t)}</time><span class="dot ${lvlDot(l.level)}"></span><div>${esc(l.title)}${l.detail ? `<small>${esc(l.detail)}</small>` : ""}</div></div>`).join("");
     if (dg.n_noise) html += `<div class="td-ev"><time>${nf0.format(dg.n_noise)} ×</time><span class="dot"></span><div>Bruit replié<small>${esc((dg.noise || []).map((x) => `${x.n} ${x.label}`).join(" · "))}</small></div></div>`;
     setHTML(el, (html || '<div class="empty">Rien depuis hier</div>') + '<div class="td-more"><a href="#journal">Tout le journal →</a></div>');
     $("#td-digest-sub").textContent = `${nf0.format(dg.n_events || 0)} événements · ${lines.length} ligne${lines.length > 1 ? "s" : ""}`;

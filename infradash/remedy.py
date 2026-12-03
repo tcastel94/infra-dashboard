@@ -707,7 +707,7 @@ def _launch(plan_id, fingerprint, ip, origin):
         _HIST.append(now)
         del _PLANS[p["plan_id"]]
     run = {"run_id": uuid.uuid4().hex[:10], "status": "en_cours", "action": p["action"], "host": p["host"], "title": p["title"], "started": now,
-           "steps": [{"text": s["text"], "kind": s["kind"], "status": "attente"} for s in p["_steps"]], "ip": ip, "fingerprint": p["fingerprint"]}
+           "steps": [{"text": s["text"], "kind": s["kind"], "status": "attente"} for s in p["_steps"]], "ip": ip, "origin": origin, "fingerprint": p["fingerprint"]}
     _RUN.clear()
     _RUN.update(run)
     _publish()
@@ -758,7 +758,7 @@ def _worker(p):
 
 
 def _audit(p, ok):
-    rec = {"t": time.time(), "run_id": _RUN.get("run_id"), "ip": _RUN.get("ip"), "host": p["host"], "action": p["action"], "command": p["command"],
+    rec = {"t": time.time(), "run_id": _RUN.get("run_id"), "ip": _RUN.get("ip"), "origin": _RUN.get("origin"), "host": p["host"], "action": p["action"], "command": p["command"],
            "fingerprint": p["fingerprint"], "ok": ok, "steps": [{k: s.get(k) for k in ("kind", "text", "status", "rc", "dur", "out")} for s in _RUN["steps"]]}
     try:
         with open(AUDIT_FILE, "a") as f:

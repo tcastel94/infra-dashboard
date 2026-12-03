@@ -1,0 +1,1242 @@
+"""Pilote : actions autonomes sous mandat signé — état, mandats, conditions de signature, décision et boucle.
+
+@author : Jeff Pomponne
+
+Le pilote redémarre seul un conteneur « unhealthy » hors base de données, mais seulement dans le cadre d'un mandat que TU as signé.
+Ce module porte le socle : l'état par classe d'action, les mandats scellés et les conditions pour en signer un.
+
+Garde-fous :
+1. Chaque classe d'action a un mode : `ombre` (le pilote décide sans rien faire), `préavis` (il annonce, tu peux t'opposer),
+   `autonome`. Toute classe démarre en `ombre`. Un fichier absent, vide ou corrompu donne `ombre` partout, sans exception.
+2. Un mandat est signé avec la phrase secrète de `remedy.py` (mêmes verrous), jamais par Telegram. Il est scellé (HMAC) avec une clé
+   dérivée de la phrase secrète hachée, préfixe distinct de celui de l'agenda : changer la phrase secrète invalide tous les mandats.
+   Il dure 90 jours, puis la classe retombe en `ombre`. Une instance de test (`INFRADASH_STAGING=1`) est toujours en `ombre`.
+3. Conditions de signature (`can_sign`, fonction pure, vérifiées côté serveur) : jamais d'`ombre` à `autonome` directement ; 14 jours
+   d'ombre et 2 réussites manuelles du même genre de commande avant le premier `préavis` ; 7 jours de `préavis` avant `autonome` ;
+   renouvellement seulement sans disjonction depuis 30 jours ; réarmement après disjonction pas avant 24 h, et en `préavis`.
+4. Le journal d'audit ne compte comme « réussite manuelle » que les exécutions réussies, sur 90 jours, dont toutes les étapes sont
+   du genre de la classe et dont l'origine n'est pas le pilote. Une ligne illisible est ignorée.
+5. Révoquer un mandat ne demande pas la phrase secrète : ça ne peut rien casser. L'arrêt d'urgence suspend le pilote : posé par stop()
+   (en mémoire jusqu'au resume, même si le fichier n'a pas pu être écrit), ou fichier existant ou illisible.
+6. Boucle (`run`, 60 s) : le pilote ne dépose un créneau que par `agenda.approve(via="pilote")`, qui revérifie le mandat ; jamais en
+   ombre, en instance de test, sous arrêt d'urgence, classe disjonctée ou mandat invalide. En préavis, le dépôt attend 15 min après
+   l'envoi réel de l'annonce, et un préavis repris plus de 45 min après son échéance est abandonné. Un créneau du pilote qui finit en
+   échec ou « à confirmer » après lancement fait disjoncter la classe (ombre, mandat effacé). Chaque alerte est décidée une seule
+   fois, y compris après un redémarrage du dashboard, et attend dans pilot.json que Telegram l'accepte ; un message Telegram ne
+   contient ni adresse IP, ni commande, ni ligne de log. Le pilote ne décide « lancer » que si le relevé frais montre encore le
+   conteneur en marche et « unhealthy ». Le journal dit des décisions ; ce qui a été lancé se lit dans l'agenda (public()["runs"]).
+7. Enquête (`pilot_enquete.py`, § 5.6) : chaque nouvelle ligne de journal d'une classe connue reçoit un relevé du conteneur, ses lignes d'erreur
+   Loki expurgées et le contexte de la décision ; chaque boucle de redémarrages du NAS reçoit une enquête seule (une par conteneur et par 6 h,
+   30 gardées), sans décision ni dépôt. Lecture seule, aucune commande sur une machine, jamais dans un message Telegram.
+
+Fichiers : data/pilot.json (état, droits 600, écriture atomique) et data/pilot.jsonl (journal des décisions, droits 600), jamais versionnés.
+"""
+import hashlib
+import hmac
+import json
+import math
+import os
+import re
+import secrets
+import threading
+import time
+import uuid
+
+from . import pilot_enquete, remedy
+from .config import DATA_DIR
+from .state import STATE
+
+CLASSES = {"redemarrage": {"label": "Redémarrage d'un conteneur unhealthy", "kinds": ("restart",), "hosts": ("nas", "homelab"),
+                           "audit_kinds": ("restart",)}}
+FILE = os.path.join(DATA_DIR, "pilot.json")
+STOP_FILE = os.environ.get("INFRADASH_PILOT_STOP_FILE", os.path.expanduser("~/.config/infradash/pilot.stop"))
+MODES = ("ombre", "préavis", "autonome")
+
+PREAVIS_S = 900               # préavis avant un lancement en mode préavis
+MANDATE_DAYS = 90             # durée d'un mandat
+SHADOW_MIN_DAYS = 14          # ombre minimale avant le premier préavis
+MIN_MANUAL_OK = 2             # réussites manuelles exigées avant le premier préavis
+PREAVIS_MIN_DAYS = 7          # préavis minimal avant autonome
+REARM_WAIT_S = 86400          # attente après une disjonction avant de réarmer
+NO_TRIP_DAYS = 30             # sans disjonction pour renouveler
+BUDGET_24H = 2                # lancements du pilote par 24 h
+RETRY_S = 3600                # délai avant un nouvel essai sur le même conteneur
+MAX_TRIES = 3                 # essais par conteneur
+OPPOSE_S = 86400              # une opposition tient 24 h
+MASS_COUNT = 5                # conteneurs touchés en un même épisode = panne de masse : le pilote attend (ce n'est pas une disjonction)
+MASS_GAP_S = 300
+MASS_LOOKBACK_S = 1800
+FRESH_S = 90                  # un relevé plus vieux que ça ne prouve rien
+HEALTH_FRESH_S = 150          # âge maximal de l'état de santé des conteneurs (relevé lent, ~60 s + jusqu'à 40 s de commande) :
+                              # un cycle lent est toléré, un cycle manqué fait attendre
+BACKUP_MAX_H = 26             # la sauvegarde de la nuit doit dater de moins de 26 h
+ENQUETE_GAP_S = 21600         # enquête automatique : au plus une toutes les 6 h
+ENQUETE_LINES = 8             # lignes de journal gardées par l'enquête
+AUDIT_DAYS = 90               # fenêtre des réussites manuelles
+DISAGREE_DAYS = 14            # un « pas d'accord » bloque la première signature pendant 14 jours
+DAY = 86400
+
+PREAVIS_LATE_S = 45 * 60      # préavis repris plus de 45 min après son échéance : abandonné (vigilance 3)
+KEEP_SEEN_S = 35 * DAY        # créneaux déjà traités : gardés plus longtemps que l'historique de l'agenda (30 jours)
+JOURNAL = os.path.join(DATA_DIR, "pilot.jsonl")
+JOURNAL_MAX = 2_000_000       # rotation simple du journal des décisions
+FINALS = ("fait", "échec", "à confirmer", "reporté", "périmé", "annulé", "simulé", "rappel envoyé")
+
+_mx = threading.RLock()
+# État de la boucle (tâche 4), gardé dans pilot.json pour qu'un redémarrage ne relance, ne réalerte ni n'oublie rien :
+#   items    {item_id: {"tries": [t…], "skip_until": t}}    essais sans lancement sur 24 h, report ou opposition
+#   acted    [{"t", "host", "name", "entry"}]               redémarrages réellement lancés (budget, anti-acharnement)
+#   seen     {entry_id: t}                                  créneaux du pilote finis, déjà traités
+#   notices  {item_id: {"tok", "created", "sent_t", "classe", "host", "name", "title"}}   préavis en cours
+#   alerts   {clé: t}                                       alertes déjà envoyées (récidive, abandon, mandat invalide)
+#   last     {item_id: [verdict, raison]}                   dernière décision journalisée par élément
+#   enquetes [{"t", "host", "name", "state", "health", "restarts", "image", "since", "logs", "contexte"}]   enquêtes de boucle, 30 dernières
+#   msgs     [{"id", "t", "text"}]                          alertes pour Telegram, retirées seulement une fois l'envoi accepté
+_LOOP = ("items", "acted", "seen", "notices", "alerts", "last", "enquetes", "msgs")
+_P = {"loaded": False, "classes": {}, "disagree": {}, **{k: ([] if k in ("acted", "enquetes", "msgs") else {}) for k in _LOOP}}
+MSGS_MAX = 20                 # alertes en attente gardées au plus (bot absent ou Telegram muet) : les plus récentes
+MSGS_KEEP_S = 7 * 86400       # une alerte jamais acceptée par Telegram est oubliée après 7 jours (l'événement de l'app reste)
+_FLAGS = {"save_warned": False, "item_error": set(), "loki_muet": False}
+_fetch_logs = None            # remplaçable par les tests ; None : requête Loki fixe de pilot_enquete
+ENQUETES_MAX = 30
+
+
+def _now():
+    """Horloge de la boucle ; remplaçable par les tests."""
+    return time.time()
+
+
+def _agenda():
+    from . import agenda   # import tardif : agenda importe pilot ; remplaçable par un témoin dans les tests
+    return agenda
+
+
+# ------------------------------------------------------------------------------------------------------- stockage
+def _new(now=None):
+    now = now or time.time()
+    return {"mode": "ombre", "shadow_since": now, "mode_since": now, "tripped_at": None, "mandate": None}
+
+
+def _num(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+
+
+def _dict(v):
+    return v if isinstance(v, dict) else {}
+
+
+def _texte_ou_none(v):
+    return v if v is None or isinstance(v, str) else False
+
+
+def _enquete_lue(e):
+    """Une enquête relue de pilot.json : forme stricte, sinon écartée (None). Les lignes de log restent des chaînes."""
+    if not (isinstance(e, dict) and _num(e.get("t")) is not None and isinstance(e.get("host"), str) and isinstance(e.get("name"), str)
+            and isinstance(e.get("state"), str) and isinstance(e.get("logs"), list) and isinstance(e.get("contexte"), list)
+            and all(isinstance(x, str) for x in e["logs"] + e["contexte"])
+            and all(_texte_ou_none(e.get(k)) is not False for k in ("health", "image"))
+            and (e.get("restarts") is None or _num(e.get("restarts")) is not None)
+            and (e.get("since") is None or isinstance(e.get("since"), str) or _num(e.get("since")) is not None)):
+        return None
+    return {k: e.get(k) for k in ("t", "host", "name", "state", "health", "restarts", "image", "since", "logs", "contexte")}
+
+
+def _load_loop(d):
+    """État de la boucle relu de pilot.json : tout ce qui est mal formé est écarté, jamais cru."""
+    items = {}
+    for k, v in _dict(d.get("items")).items():
+        if isinstance(v, dict) and _num(v.get("skip_until")) is not None and isinstance(v.get("tries"), list):
+            tries = [_num(t) for t in v["tries"] if _num(t) is not None]
+            items[str(k)] = {"tries": tries, "skip_until": _num(v["skip_until"])}
+    acted = [{"t": _num(a["t"]), "host": a["host"], "name": a["name"], "entry": str(a.get("entry") or ""), "uncertain": a.get("uncertain") is True}
+             for a in (d.get("acted") if isinstance(d.get("acted"), list) else [])
+             if isinstance(a, dict) and _num(a.get("t")) is not None and isinstance(a.get("host"), str) and isinstance(a.get("name"), str)]
+    notices = {}
+    for k, n in _dict(d.get("notices")).items():
+        if (isinstance(n, dict) and isinstance(n.get("tok"), str) and re.fullmatch(r"[0-9a-f]{8}", n["tok"]) and _num(n.get("created")) is not None
+                and (n.get("sent_t") is None or _num(n.get("sent_t")) is not None) and n.get("classe") in CLASSES
+                and all(isinstance(n.get(x), str) for x in ("host", "name", "title"))):
+            notices[str(k)] = {x: n[x] for x in ("tok", "created", "sent_t", "classe", "host", "name", "title")}
+    last = {str(k): [v[0], v[1]] for k, v in _dict(d.get("last")).items()
+            if isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v)}
+    enquetes = [e for e in (_enquete_lue(x) for x in (d.get("enquetes") if isinstance(d.get("enquetes"), list) else [])) if e][-ENQUETES_MAX:]
+    msgs = [{"id": m["id"], "t": _num(m["t"]), "text": m["text"][:400]} for m in (d.get("msgs") if isinstance(d.get("msgs"), list) else [])
+            if isinstance(m, dict) and isinstance(m.get("id"), str) and re.fullmatch(r"[0-9a-f]{12}", m["id"]) and isinstance(m.get("text"), str)
+            and _num(m.get("t")) is not None][-MSGS_MAX:]
+    return {"items": items, "acted": acted, "notices": notices, "last": last, "enquetes": enquetes, "msgs": msgs,
+            "seen": {str(k): _num(v) for k, v in _dict(d.get("seen")).items() if _num(v) is not None},
+            "alerts": {str(k): _num(v) for k, v in _dict(d.get("alerts")).items() if _num(v) is not None}}
+
+
+def _load():
+    with _mx:
+        if _P["loaded"]:
+            return
+        _P["loaded"] = True
+        _P["classes"], _P["disagree"] = {}, {}
+        _P.update(_load_loop({}))
+        try:
+            with open(FILE) as f:
+                d = json.load(f)
+            if not isinstance(d, dict):
+                raise ValueError("forme inattendue")
+            for c, s in (d.get("classes") or {}).items():
+                if c in CLASSES and isinstance(s, dict):
+                    base = _new()
+                    for k in ("shadow_since", "mode_since"):
+                        if _num(s.get(k)) is not None:
+                            base[k] = _num(s[k])
+                    base["tripped_at"] = _num(s.get("tripped_at"))
+                    base["mode"] = s["mode"] if s.get("mode") in MODES else "ombre"
+                    base["mandate"] = s["mandate"] if isinstance(s.get("mandate"), dict) else None
+                    _P["classes"][c] = base
+            _P["disagree"] = {str(k): v for k, v in (d.get("disagree") or {}).items() if _num(v) is not None}
+            _P.update(_load_loop(d))
+        except (OSError, ValueError, AttributeError, TypeError):
+            _P["classes"], _P["disagree"] = {}, {}   # fichier absent ou corrompu : tout repart en ombre
+            _P.update(_load_loop({}))
+
+
+def _save():
+    """Écrit l'état ; renvoie False si l'écriture a échoué (disque plein ou en lecture seule), .tmp nettoyé."""
+    tmp = FILE + ".tmp"
+    try:
+        os.makedirs(os.path.dirname(FILE), exist_ok=True)
+        with open(tmp, "w") as f:
+            json.dump({"classes": _P["classes"], "disagree": _P["disagree"], **{k: _P[k] for k in _LOOP}}, f, ensure_ascii=False)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, FILE)
+        return True
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def class_state(classe):
+    """Copie de l'état d'une classe ; créée en ombre si elle manque. {mode, shadow_since, mode_since, tripped_at, mandate}."""
+    _load()
+    with _mx:
+        if classe not in _P["classes"]:
+            _P["classes"][classe] = _new()
+            _save()
+        return json.loads(json.dumps(_P["classes"][classe]))
+
+
+# ------------------------------------------------------------------------------------------------------- mandats
+def mandate_key():
+    """Clé de scellement des mandats, dérivée de la phrase secrète hachée (préfixe distinct de l'agenda). None sans exec.json."""
+    cfg, _ = remedy.config()
+    try:
+        return hashlib.sha256(b"infradash-mandat:" + bytes.fromhex(cfg["hash"])).digest() if cfg else None
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
+def mandate_seal(m, key):
+    body = json.dumps([m["id"], m["classe"], m["mode"], round(m["signed"]), round(m["expires"])], ensure_ascii=False)
+    return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
+
+
+def mandate_ok(classe, mandate_id=None, now=None):
+    """(valide, raison) : sceau intact, non expiré, mode ≠ ombre, cohérent avec l'état ; `mandate_id` doit être celui du mandat courant."""
+    if classe not in CLASSES:
+        return False, "classe inconnue"
+    st = class_state(classe)
+    m = st["mandate"]
+    if not isinstance(m, dict):
+        return False, "aucun mandat"
+    key = mandate_key()
+    if not key:
+        return False, "exécution non configurée"
+    try:
+        if m.get("classe") != classe or m.get("mode") not in MODES or not hmac.compare_digest(str(m.get("mac") or ""), mandate_seal(m, key)):
+            return False, "sceau du mandat invalide"
+        expires = float(m["expires"])
+        if not math.isfinite(expires):
+            raise ValueError("échéance non finie")
+    except (KeyError, TypeError, ValueError, ArithmeticError):   # Infinity écrit à la main : round() lève OverflowError
+        return False, "sceau du mandat invalide"
+    if m["mode"] == "ombre" or st["mode"] != m["mode"]:
+        return False, "mandat sans effet (mode ombre ou incohérent)"
+    if (now or time.time()) >= expires:
+        return False, "mandat expiré"
+    if mandate_id is not None and mandate_id != m.get("id"):
+        return False, "ce n'est plus le mandat courant"
+    return True, ""
+
+
+def _bot_actif():
+    from . import tgbot   # import tardif : tgbot dépend de modules qui chargent le pilote
+    return tgbot.config()[0] is not None
+
+
+def effective_mode(classe, now=None):
+    """Mode réellement appliqué : `ombre` si mandat invalide, instance de test, ou préavis sans bot Telegram actif."""
+    if os.environ.get("INFRADASH_STAGING") or classe not in CLASSES:
+        return "ombre"
+    try:
+        if not mandate_ok(classe, None, now)[0]:
+            return "ombre"
+        mode = (class_state(classe)["mandate"] or {}).get("mode")
+        if mode not in ("préavis", "autonome"):
+            return "ombre"
+        if mode == "préavis" and not _bot_actif():
+            return "ombre"
+        return mode
+    except Exception:   # en cas de doute, le pilote ne fait rien
+        return "ombre"
+
+
+# ------------------------------------------------------------------------------------------------------- conditions
+def can_sign(st, target, now, manual_ok, disagreements):
+    """(permis, raisons) : tableau des conditions de signature (§ 5.4). Pure : tout ce qu'elle lit lui est passé."""
+    if target not in MODES or target == "ombre":
+        return False, ["Mode demandé inconnu : seuls préavis et autonome se signent (le retour en ombre se fait par révocation)."]
+    mode, tripped = st.get("mode"), st.get("tripped_at")
+    since = st.get("mode_since") or now
+    if tripped and tripped > since:   # réarmement après disjonction
+        if now - tripped < REARM_WAIT_S:
+            return False, [f"Réarmement impossible avant {REARM_WAIT_S // 3600} h après la disjonction (le temps de lire l'enquête)."]
+        if target != "préavis":
+            return False, ["Après une disjonction, on repasse par le préavis : jamais directement en autonome."]
+        return True, []
+    if target == "autonome":
+        if mode == "autonome":   # renouvellement
+            return _renew(tripped, now)
+        if mode != "préavis":
+            return False, ["Jamais d'ombre à autonome directement : il faut d'abord un mandat en préavis."]
+        if now - since < PREAVIS_MIN_DAYS * DAY:
+            return False, [f"{PREAVIS_MIN_DAYS} jours de préavis sans disjonction requis ({int((now - since) / DAY)} écoulés)."]
+        return True, []
+    if mode == "préavis":   # renouvellement du préavis
+        return _renew(tripped, now)
+    if mode == "autonome":
+        return False, ["Passage de autonome à préavis non prévu : révoquer le mandat, puis signer de nouveau."]
+    why = []
+    shadow = now - (st.get("shadow_since") or now)
+    if shadow < SHADOW_MIN_DAYS * DAY:
+        why.append(f"{SHADOW_MIN_DAYS} jours d'ombre requis ({int(shadow / DAY)} écoulés).")
+    if manual_ok < MIN_MANUAL_OK:
+        why.append(f"{MIN_MANUAL_OK} exécutions manuelles réussies requises sur {AUDIT_DAYS} jours ({manual_ok} trouvées).")
+    if disagreements:
+        why.append("Un « pas d'accord » de moins de 14 jours est en cours : retire-le ou attends.")
+    return not why, why
+
+
+def _renew(tripped, now):
+    if tripped and now - tripped < NO_TRIP_DAYS * DAY:
+        return False, [f"Renouvellement refusé : une disjonction date de moins de {NO_TRIP_DAYS} jours."]
+    return True, []
+
+
+def manual_ok_count(classe, now=None):
+    """Exécutions manuelles réussies de cette classe sur 90 jours, d'après le journal d'audit. Absent ou ligne illisible : ce qui se lit.
+    « Manuelle » = décidée par un humain : un créneau validé dans l'app ou par Telegram compte aussi (origine autre que le pilote)."""
+    kinds = CLASSES.get(classe, {}).get("audit_kinds", ())
+    limit = (now or time.time()) - AUDIT_DAYS * DAY
+    n = 0
+    try:
+        with open(remedy.AUDIT_FILE, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+    except OSError:
+        return 0
+    for line in lines:
+        try:
+            r = json.loads(line)
+            steps = r.get("steps")
+            if (not isinstance(r, dict) or r.get("ok") is not True or float(r.get("t") or 0) < limit or not isinstance(steps, list) or not steps
+                    or str(r.get("origin") or "").startswith("pilote") or any(not isinstance(s, dict) or s.get("kind") not in kinds for s in steps)):
+                continue
+        except (ValueError, TypeError, AttributeError):
+            continue
+        n += 1
+    return n
+
+
+def _disagreements(now):
+    return sum(1 for t in _P["disagree"].values() if now - t < DISAGREE_DAYS * DAY)
+
+
+# ------------------------------------------------------------------------------------------------------- signature
+def sign(classe, mode, pin, ip=""):
+    """Signe un mandat : phrase secrète d'abord (mêmes verrous que remedy), puis conditions du tableau. Le navigateur n'envoie que
+    la classe, le mode et la phrase."""
+    if classe not in CLASSES or mode not in MODES:
+        return {"ok": False, "error": "Classe ou mode inconnu.", "reasons": [], "pin": False}
+    ok, msg = remedy.verify_pin(pin, ip)
+    if not ok:
+        return {"ok": False, "error": msg, "reasons": [], "pin": True}
+    key = mandate_key()
+    if not key:
+        return {"ok": False, "error": "Exécution non configurée : pas de phrase secrète.", "reasons": [], "pin": False}
+    _load()
+    now = time.time()
+    class_state(classe)
+    mok = manual_ok_count(classe, now)   # lecture du journal d'audit, hors verrou
+    m = {"id": uuid.uuid4().hex[:12], "classe": classe, "mode": mode, "signed": now, "expires": now + MANDATE_DAYS * DAY}
+    m["mac"] = mandate_seal(m, key)
+    with _mx:   # conditions relues sous le verrou : une disjonction tombée entre-temps n'est jamais écrasée par le nouveau mandat
+        permis, why = can_sign(json.loads(json.dumps(_P["classes"][classe])), mode, now, mok, _disagreements(now))
+        if not permis:
+            return {"ok": False, "error": "Conditions de signature non remplies.", "reasons": why, "pin": False}
+        cur = _P["classes"][classe]
+        avant = dict(cur)
+        if cur["mode"] != mode or (cur.get("tripped_at") and cur["tripped_at"] > cur["mode_since"]):   # renouvellement : l'horloge du mode continue
+            cur["mode_since"] = now
+        cur["mode"], cur["mandate"] = mode, m
+        if not _save():   # un mandat qui n'est pas sur disque n'existe pas : on revient à l'état d'avant
+            cur.clear()
+            cur.update(avant)
+            return {"ok": False, "error": "Écriture de pilot.json impossible : mandat non signé.", "reasons": [], "pin": False}
+    return {"ok": True, "mandate": dict(m)}
+
+
+def revoke(classe, ip=""):
+    """Retour en ombre, sans phrase secrète. `shadow_since` reste inchangé : l'ancienneté de l'ombre n'est pas perdue."""
+    if classe not in CLASSES:
+        return {"ok": False, "error": "Classe inconnue."}
+    class_state(classe)
+    with _mx:
+        cur = _P["classes"][classe]
+        if cur["mode"] != "ombre":
+            cur["mode_since"] = time.time()
+        cur["mode"], cur["mandate"] = "ombre", None
+        if not _save():   # on garde l'ombre en mémoire (le plus prudent), mais l'ancien mandat reviendrait au redémarrage : on le dit
+            return {"ok": False, "error": "Écriture de pilot.json impossible : révoqué en mémoire seulement, l'ancien mandat reviendrait "
+                                          "au redémarrage. Libère de la place ou crée le fichier d'arrêt d'urgence."}
+    return {"ok": True}
+
+
+_STOP = {"mem": False}        # arrêt d'urgence tenu en mémoire : posé par stop() à chaque appel, levé seulement par un resume() réussi
+
+
+def stopped():
+    """Arrêt d'urgence : vrai si stop() a été appelé depuis le démarrage sans resume() réussi (même si le fichier n'a pas pu être
+    écrit, ou a été supprimé à la main), si le fichier existe, ou s'il ne peut pas être lu (dans le doute, arrêté). Le fichier est
+    la partie qui survit à un redémarrage du serveur."""
+    if _STOP["mem"]:
+        return True
+    try:
+        os.stat(STOP_FILE)
+        return True
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):   # dossier illisible, composant qui n'est pas un dossier, chemin invalide : arrêté
+        return True
+
+
+# ------------------------------------------------------------------------------------------------------- décision (§ 5.2, § 5.5)
+def class_of(item):
+    """Classe d'action d'un élément de maintenance, ou None s'il n'est pas du ressort du pilote. Pure.
+    Redémarrage : kind `restart`, machine de la classe, `auto`, une seule action, `remote_ok` strictement vrai, et aucune base de
+    données dans le titre. L'élément publié par maint.build_items ne porte PAS l'image : la base de données reconnue à son image n'est
+    visible qu'à travers `remote_ok`, que maint calcule avec le titre, l'image et les commandes (§ 5.2 « même test que remote_ok »).
+    `remote_ok` absent ou autre que True : hors de la classe."""
+    from . import maint   # import tardif, comme le reste du code
+    spec = CLASSES["redemarrage"]
+    if (not isinstance(item, dict) or item.get("kind") not in spec["kinds"] or item.get("host") not in spec["hosts"] or not item.get("auto")
+            or item.get("remote_ok") is not True or len(item.get("actions") or []) != 1):
+        return None
+    if maint._DB_RX.search(f"{item.get('title') or ''} {item.get('image') or ''}"):
+        return None
+    return "redemarrage"
+
+
+_NOM_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
+
+
+def _nombre(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def mass_episode(events, host, now):
+    """Vrai si au moins MASS_COUNT conteneurs distincts de cette machine ont un événement `container` dans les MASS_LOOKBACK_S dernières
+    secondes, en chaîne : des événements espacés d'au plus MASS_GAP_S (5 min) forment un seul épisode (reboot, mise à jour collective).
+    Pure. Prudence : un événement sans date lisible est ignoré (il ne peut pas être situé), mais un événement dont le nom de conteneur
+    ne s'extrait pas (vide, ou qui n'a pas la forme d'un nom de conteneur) compte comme un conteneur distinct à lui seul, pour ne jamais sous-compter une panne de masse."""
+    from . import forecast   # son extracteur gère « Conteneur recréé/arrêté/supprimé : x » ; watch._ev_name les confond
+    evs = sorted((e for e in events if isinstance(e, dict) and e.get("kind") == "container" and e.get("host") == host
+                  and _nombre(e.get("t")) and now - MASS_LOOKBACK_S <= e["t"] <= now), key=lambda e: e["t"])
+    groupe, dernier = set(), None
+    for i, e in enumerate(evs):
+        if dernier is not None and e["t"] - dernier > MASS_GAP_S:
+            groupe = set()
+        titre = e.get("title")
+        nom = forecast._ev_name(titre) if isinstance(titre, str) else ""
+        groupe.add(nom if _NOM_RX.fullmatch(nom) else ("?", i))   # nom vide ou invraisemblable (ex. « Nouveau conteneur ») : un par événement
+        dernier = e["t"]
+        if len(groupe) >= MASS_COUNT:
+            return True
+    return False
+
+
+_BOOLS = ("stopped", "tripped", "retired", "active_entry", "host_fresh", "mass", "unhealthy_now")
+_PARITE_LIBRE = ("aucun",)   # seul état de `actions._parity_state` qui laisse passer : ni contrôle en cours, ni en pause
+
+
+def _contexte_incomplet(ctx):
+    """Nom de la première clé absente ou mal formée de `ctx`, ou None."""
+    if not isinstance(ctx, dict):
+        return "ctx"
+    if not _nombre(ctx.get("now")):
+        return "now"
+    for k in _BOOLS:
+        if not isinstance(ctx.get(k), bool):
+            return k
+    if not isinstance(ctx.get("acted"), list):
+        return "acted"
+    if not isinstance(ctx.get("name"), str) or not ctx["name"]:
+        return "name"
+    for k in ("skip_until", "tries_24h"):
+        if not _nombre(ctx.get(k)):
+            return k
+    return None
+
+
+def decide(item, ctx):
+    """(verdict, raison) : "lancer", "attendre" ou "écarter". Pure : ne lit que ses deux arguments (ni état, ni fichier, ni horloge).
+    Ne lève jamais et ne rend jamais "lancer" sur une entrée douteuse : contexte absent ou mal formé, machine inconnue, parité non
+    lisible, entrée de `acted` illisible (comptée comme un redémarrage récent). Le mandat (§ 5.5, point 3) n'est pas un refus :
+    `ctx["mode"]` le porte, la boucle en fait un dépôt, un préavis ou une ombre. Le premier refus qui échoue donne le verdict,
+    dans l'ordre du § 5.5."""
+    manque = _contexte_incomplet(ctx)
+    if manque:
+        return "écarter", f"contexte incomplet : {manque}"
+    if not isinstance(item, dict) or item.get("host") not in CLASSES["redemarrage"]["hosts"]:
+        return "écarter", "machine inconnue : hors de la classe d'action"
+    now, host, name = ctx["now"], item["host"], ctx["name"]
+    if ctx["stopped"]:
+        return "écarter", "arrêt d'urgence actif"
+    if ctx["tripped"]:
+        return "écarter", "disjoncteur déclenché : le pilote est suspendu"
+    if not item.get("auto"):
+        return "écarter", "action non exécutable automatiquement"
+    if class_of(item) is None:   # même porte que l'agenda : base de données (titre ou image, via remote_ok), lot, autre genre
+        return "écarter", "hors de la classe d'action (base de données ou action à valider dans l'app)"
+    if ctx["retired"]:
+        return "écarter", "conteneur déclaré retiré"
+    if ctx["active_entry"]:
+        return "écarter", "un créneau est déjà planifié ou en cours pour cet élément"
+    if ctx["skip_until"] > now:
+        return "attendre", "opposition ou report en cours : nouvel essai plus tard"
+    if ctx["tries_24h"] >= MAX_TRIES:
+        return "écarter", f"{MAX_TRIES} essais déjà faits en 24 h : à traiter à la main"
+    if not ctx["host_fresh"]:
+        return "attendre", "relevé de la machine trop ancien : état à confirmer"
+    if not ctx["unhealthy_now"]:   # le plan de maintenance a jusqu'à 2 min de retard : seul le relevé frais prouve la panne
+        return "attendre", "conteneur pas relevé en marche et « unhealthy » à l'instant : état à confirmer"
+    if ctx["mass"]:
+        return "attendre", "panne de masse en cours : pas de redémarrage isolé"
+    if ctx.get("job_now"):
+        return "attendre", f"tâche planifiée en cours : {ctx['job_now']}"
+    recents, deja = 0, False
+    for a in ctx["acted"]:
+        lisible = isinstance(a, dict) and _nombre(a.get("t")) and isinstance(a.get("host"), str) and isinstance(a.get("name"), str)
+        if not lisible:   # entrée illisible : on suppose le pire (récente, sur cette machine, même conteneur)
+            recents, deja = recents + 1, True
+        elif a["host"] == host and now - a["t"] < DAY:
+            recents += 1
+            deja = deja or a["name"] == name
+    if deja:
+        return "écarter", "redémarré il y a moins de 24 h, de nouveau en panne"
+    if recents >= BUDGET_24H:
+        return "écarter", f"budget de {BUDGET_24H} redémarrages par 24 h atteint sur cette machine"
+    if host == "nas":
+        if ctx.get("parity") not in _PARITE_LIBRE:
+            return "attendre", "parité du NAS en cours, en pause ou illisible"
+        age = ctx.get("backup_age_h")
+        if not _nombre(age) or age > BACKUP_MAX_H:
+            return "attendre", "sauvegarde du NAS absente ou trop ancienne"
+    return "lancer", "toutes les conditions sont réunies"
+
+
+# ------------------------------------------------------------------------------------------------------- boucle (§ 5.3, § 5.7 à § 5.9)
+_IP_RX = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+
+
+def _staging():
+    return bool(os.environ.get("INFRADASH_STAGING"))
+
+
+def _say(text):
+    """Message pour Telegram : jamais en instance de test, jamais d'adresse IP. Les textes sont construits ici, à partir du nom du
+    conteneur relu dans l'identifiant de l'élément (jamais d'un détail d'agenda, d'une commande ou d'une ligne de log).
+    La file est gardée dans pilot.json (écrite à la fin du passage) : un redémarrage du dashboard ne perd pas une alerte."""
+    if _staging():
+        return
+    with _mx:
+        _P["msgs"] = (_P["msgs"] + [{"id": uuid.uuid4().hex[:12], "t": _now(), "text": _IP_RX.sub("[adresse]", str(text))[:400]}])[-MSGS_MAX:]
+
+
+def pending_messages():
+    """Alertes à envoyer sur Telegram (abandon, disjonction, récidive, mandat invalide) : [{"id", "text"}], les plus anciennes d'abord.
+    La lecture ne retire rien : `message_sent` seulement une fois l'envoi accepté (comme `notice_sent` pour les préavis)."""
+    _load()
+    if _staging():
+        return []
+    with _mx:
+        return [{"id": m["id"], "text": m["text"]} for m in _P["msgs"]]
+
+
+def message_sent(mid):
+    """Telegram a accepté l'alerte `mid` : retirée de la file et de pilot.json. Si l'écriture échoue, elle est retirée en mémoire
+    (pas de doublon pendant cette exécution) ; elle pourrait repartir une fois après un redémarrage."""
+    _load()
+    with _mx:
+        n = len(_P["msgs"])
+        _P["msgs"] = [m for m in _P["msgs"] if m["id"] != mid]
+        if len(_P["msgs"]) != n:
+            _persist()
+
+
+def take_messages():
+    """Vide la file des alertes et rend leurs textes (outil des tests et de diagnostic ; tgbot utilise pending_messages/message_sent)."""
+    _load()
+    with _mx:
+        out = [] if _staging() else [m["text"] for m in _P["msgs"]]
+        if _P["msgs"]:
+            _P["msgs"] = []
+            _persist()
+    return out
+
+
+def _persist():
+    """Écrit pilot.json ; un échec est signalé une fois (l'état en mémoire reste le plus prudent des deux)."""
+    if _save():
+        _FLAGS["save_warned"] = False
+        return True
+    if not _FLAGS["save_warned"]:
+        _FLAGS["save_warned"] = True
+        STATE.event("warn", "dashboard", "Pilote : écriture de pilot.json impossible",
+                    "L'état du pilote n'est gardé qu'en mémoire : libère de la place ou crée le fichier d'arrêt d'urgence.", "maint")
+    return False
+
+
+def _name_of(item_id, host):
+    """Nom du conteneur, 3e partie de l'identifiant `restart:<machine>:<nom>` ; "" si l'identifiant n'a pas cette forme."""
+    parts = item_id.split(":", 2) if isinstance(item_id, str) else []
+    if len(parts) == 3 and parts[0] == "restart" and parts[1] == host and _NOM_RX.fullmatch(parts[2]):
+        return parts[2]
+    return ""
+
+
+def _label(name):
+    return f"le conteneur {name}" if name else "un conteneur"
+
+
+def _tripped(st):
+    """Classe disjonctée : disjonction postérieure à l'entrée dans le mode courant (un réarmement remet mode_since à plus tard)."""
+    t = _num(st.get("tripped_at"))
+    return t is not None and t >= (_num(st.get("mode_since")) or 0)
+
+
+def _item_state(item_id):
+    return _P["items"].setdefault(item_id, {"tries": [], "skip_until": 0.0})
+
+
+# -------------------------------------------------------------------- règle 1 : créneaux du pilote finis
+def _trip(classe, host, name, status, now):
+    """Disjonction : retour en ombre, mandat effacé, `tripped_at` posé, écrit sur disque. Si l'écriture échoue, la mémoire reste
+    disjonctée (le côté prudent) et un événement le dit. Créneaux du pilote encore planifiés : annulés.
+    `à confirmer` : exécution interrompue, état réel inconnu (une commande a pu partir) ; le message ne dit pas que le redémarrage
+    a échoué, il demande une vérification dans l'app."""
+    class_state(classe)
+    with _mx:
+        cur = _P["classes"][classe]
+        cur.update(mode="ombre", mandate=None, tripped_at=now)   # mode_since inchangé : tripped_at > mode_since jusqu'au réarmement
+        _P["notices"] = {k: v for k, v in _P["notices"].items() if v.get("classe") != classe}
+        ok = _save()
+    label = CLASSES[classe]["label"]
+    if status == "à confirmer":
+        quoi = f"Action du pilote sur {_label(name)} interrompue, état réel inconnu (une commande a pu partir)"
+    else:
+        quoi = f"Créneau du pilote « {status} » pour {_label(name)} après lancement"
+    STATE.event("crit", host, f"Pilote disjoncté : {label}", f"{quoi} : retour en ombre, mandat effacé. "
+                "Réarmement dans l'app, avec la phrase secrète, pas avant 24 h.", "maint")
+    if not ok:
+        STATE.event("crit", "dashboard", "Pilote : disjonction non écrite dans pilot.json",
+                    "La classe est en ombre en mémoire, mais l'ancien mandat reviendrait au redémarrage : crée le fichier d'arrêt "
+                    "d'urgence et libère de la place.", "maint")
+    try:
+        _agenda().cancel_pilot("disjonction du pilote")
+    except Exception:  # noqa — l'agenda revérifie de toute façon le mandat, désormais effacé
+        pass
+    if status == "à confirmer":
+        _say(f"Pilote : disjonction. L'exécution d'une action du pilote sur {_label(name)} a été interrompue : état réel inconnu, "
+             f"à vérifier dans l'app. Classe « {label} » remise en ombre, mandat effacé. Réarmement dans l'app, pas avant 24 h.")
+    else:
+        _say(f"Pilote : disjonction. Le redémarrage de {_label(name)} a fini « {status} » après lancement. Classe « {label} » "
+             "remise en ombre, mandat effacé. Réarmement dans l'app, pas avant 24 h.")
+
+
+def _try_failed(item_id, host, name, why, now):
+    """Rien n'a été lancé : ni budget ni anti-acharnement consommés ; report d'une heure, abandon (un seul message) au MAX_TRIES-ième
+    essai sur 24 h."""
+    with _mx:
+        st = _item_state(item_id)
+        st["tries"] = [t for t in st["tries"] if now - t < DAY] + [now]
+        st["skip_until"] = now + RETRY_S
+        abandon = len(st["tries"]) >= MAX_TRIES
+        key = f"abandon:{item_id}"
+        first = abandon and now - (_P["alerts"].get(key) or -1e18) >= DAY
+        if abandon:
+            st["skip_until"] = now + DAY
+        if first:
+            _P["alerts"][key] = now
+    if first:
+        STATE.event("warn", host, f"Pilote : {_label(name)} n'a pas pu être traité",
+                    f"{MAX_TRIES} essais en 24 h sans lancement ({why}) : abandon pour 24 h, à traiter à la main.", "maint")
+        _say(f"Pilote : {_label(name)} n'a pas pu être traité : {why}. Abandon pour 24 h, à traiter à la main dans l'app.")
+
+
+_WHY = {"reporté": "créneau reporté par l'agenda (activité ou machine injoignable)", "périmé": "créneau périmé (plan ou mandat changé)",
+        "échec": "échec avant tout lancement"}
+
+
+def _add_acted(eid, host, name, t, uncertain):
+    with _mx:
+        if not any(a.get("entry") == eid for a in _P["acted"]):
+            _P["acted"].append({"t": t, "host": host, "name": name or "?", "entry": eid, "uncertain": bool(uncertain)})
+
+
+def _finished(entries, now):
+    """Règle 1 : chaque créneau `origin == "pilote"` arrivé dans un état final est traité une seule fois (`seen`, gardé sur disque).
+
+    - `fait` → `acted` ; `échec` avec `result.launched` vrai → `acted` et disjonction ;
+    - `à confirmer` (avec ou sans `result`, quoi que dise `launched`) : une commande a pu partir → `acted` (marqué incertain),
+      disjonction, aucun essai compté ;
+    - `reporté`, `périmé`, `échec` sans lancement → un essai de plus (report 1 h, abandon au 3e) ; `annulé`, `simulé` : rien.
+    Un créneau déposé sous un autre mandat que le mandat courant (pilot.json perdu, mandat re-signé ou révoqué entre-temps) est
+    marqué traité sans effet, sauf qu'un `fait` ou un `à confirmer`/lancé de moins de 24 h entre encore dans `acted`, et que
+    `à confirmer` ou `échec` lancé de moins de 24 h fait disjoncter la classe si elle n'est pas déjà en ombre (mandat absent compris)."""
+    for e in entries:
+        eid = None
+        try:
+            if not isinstance(e, dict) or e.get("origin") != "pilote" or e.get("status") not in FINALS:
+                continue
+            eid = e.get("id")
+            if not isinstance(eid, str) or not eid:
+                continue
+            with _mx:
+                if eid in _P["seen"]:
+                    continue
+                _P["seen"][eid] = now
+            status, host = e["status"], e.get("host") if isinstance(e.get("host"), str) else ""
+            item_id = e.get("item_id") if isinstance(e.get("item_id"), str) else ""
+            name = _name_of(item_id, host)
+            res = e.get("result") if isinstance(e.get("result"), dict) else None
+            launched = bool(res) and res.get("launched") is True
+            m = e.get("mandate") if isinstance(e.get("mandate"), dict) else {}
+            classe = m.get("classe") if m.get("classe") in CLASSES else "redemarrage"
+            cur = (class_state(classe).get("mandate") or {})
+            courant = isinstance(cur, dict) and bool(m.get("id")) and m.get("id") == cur.get("id")
+            possible = status == "fait" or status == "à confirmer" or (status == "échec" and launched)   # une commande a pu partir
+            fin = _num((res or {}).get("finished"))
+            fin = fin if fin is not None else _num(e.get("start"))
+            t = fin if fin is not None and fin <= now else now
+            if not courant:   # créneau d'un autre mandat (ou sans mandat lisible) : sans effet, sauf la mémoire d'un redémarrage récent
+                if possible and now - t < DAY:
+                    _add_acted(eid, host, name, t, status != "fait")
+                    # Durcissement : une commande a pu partir il y a moins de 24 h sous un mandat qu'on ne sait pas rattacher au mandat
+                    # courant (mandat absent, sans identifiant, ou re-signé pendant l'exécution) : tant que la classe n'est pas en ombre,
+                    # elle disjoncte. Déjà en ombre : rien à couper, pas de second message.
+                    if status != "fait" and class_state(classe).get("mode") != "ombre":
+                        _trip(classe, host, name, status, now)
+                continue
+            if possible:
+                _add_acted(eid, host, name, t, status != "fait")
+                if status != "fait":
+                    _trip(classe, host, name, status, now)
+            elif status in _WHY and item_id:
+                _try_failed(item_id, host, name, _WHY[status], now)
+        except Exception as ex:  # noqa — un créneau illisible ne bloque pas les autres, mais ne disparaît pas en silence
+            if eid is not None:
+                STATE.event("warn", "dashboard", "Pilote : créneau du pilote terminé non traité",
+                            f"Créneau {str(eid)[:20]} : {type(ex).__name__}. État à vérifier dans l'app (disjonction éventuelle non faite).",
+                            "maint")
+            continue
+
+
+# -------------------------------------------------------------------- règles 2 à 6 : décisions, journal, préavis
+def _job_now(jobs, host, now):
+    """Titre d'une tâche planifiée en cours sur la machine, marge maint.MARGIN_S comprise des deux côtés ; None sinon."""
+    from . import maint
+    for j in (jobs or {}).get(host) or []:
+        try:
+            if float(j["start"]) - maint.MARGIN_S <= now <= float(j["end"]) + maint.MARGIN_S:
+                return str(j.get("title") or "tâche planifiée")[:120]
+        except (KeyError, TypeError, ValueError):
+            return "tâche planifiée illisible"   # dans le doute, on attend
+    return None
+
+
+def _ctx(item, classe, name, mode, now, entries, events, jobs, deposited=()):
+    """Contexte de `decide`, construit comme `agenda._ctx` (mêmes faits : fraîcheur, sauvegarde Appdata, parité). Le budget compte
+    aussi les créneaux du pilote encore actifs et les dépôts de ce passage : trois pannes simultanées ne font pas trois dépôts."""
+    from . import actions as act_mod
+    from . import maint
+    from .config import is_retired
+    host, item_id = item["host"], item["id"]
+    live = STATE.get("live", host) or {}
+    t_live = _num(live.get("t")) if isinstance(live, dict) else None
+    fresh = isinstance(live, dict) and bool(live) and not live.get("down") and t_live is not None and now - t_live < FRESH_S
+    chain = next((c for c in _dict(STATE.get("derived", "backups")).get("chains") or [] if isinstance(c, dict) and c.get("id") == "appdata"), {})
+    last = _num(chain.get("last_time"))
+    parity = "inconnu"
+    if host == "nas" and isinstance(live, dict) and live.get("array"):
+        try:
+            parity = act_mod._parity_state(live.get("array"))[0]
+        except Exception:  # noqa
+            parity = "inconnu"
+    cts = STATE.get("live", f"{host}_containers")
+    # I3 : la panne doit se voir dans le relevé des conteneurs de cette machine, par nom exact (pas seulement dans le plan,
+    # recalculé toutes les 2 min) ; machine non relue, relevé absent ou illisible → faux, donc « attendre ».
+    # `fresh` date la lecture de la machine, pas la santé des conteneurs : celle-ci a sa propre date (`<machine>_containers_t`,
+    # posée par le relevé lent). Absente, illisible, dans le futur ou trop vieille → faux. Une machine dont le collecteur ne
+    # pose pas cette date (le homelab, qui n'a pas non plus de champ de santé) n'est donc jamais éligible.
+    t_cts = STATE.get("live", f"{host}_containers_t")
+    t_cts = t_cts if isinstance(t_cts, (int, float)) and not isinstance(t_cts, bool) and math.isfinite(t_cts) else None
+    health_fresh = t_cts is not None and 0 <= now - t_cts < HEALTH_FRESH_S
+    unhealthy_now = fresh and health_fresh and bool(name) and isinstance(cts, list) and any(
+        isinstance(c, dict) and c.get("name") == name and c.get("state") == "running" and c.get("health") == "unhealthy" for c in cts)
+    st = _P["items"].get(item_id) or {}
+    with _mx:
+        acted = [dict(a) for a in _P["acted"]] + [dict(a) for a in deposited]
+    for e in entries:
+        if isinstance(e, dict) and e.get("origin") == "pilote" and e.get("status") in ("planifié", "en cours") and e.get("item_id") != item_id:
+            h = e.get("host") if isinstance(e.get("host"), str) else None
+            acted.append({"t": now, "host": h, "name": _name_of(e.get("item_id"), h) or "?"} if h else {"illisible": True})
+    text = f"{item.get('title') or ''} {item.get('image') or ''}"
+    return {"now": now, "mode": mode, "stopped": stopped(), "tripped": _tripped(class_state(classe)),
+            "retired": bool(is_retired(name) or maint._RETIRED_RX.search(text) or any("retiré" in str(n) for n in item.get("notes") or [])),
+            "active_entry": any(isinstance(e, dict) and e.get("item_id") == item_id and e.get("status") in ("planifié", "en cours") for e in entries),
+            "host_fresh": fresh, "mass": mass_episode(events, host, now), "job_now": _job_now(jobs, host, now), "acted": acted, "name": name,
+            "skip_until": st.get("skip_until", 0.0), "tries_24h": len([t for t in st.get("tries") or [] if now - t < DAY]),
+            "parity": parity, "backup_age_h": (now - last) / 3600 if last is not None else None, "unhealthy_now": unhealthy_now}
+
+
+def _fetch(name):
+    """Lignes de log pour l'enquête, hors verrou. Un nom qui n'a pas la forme d'un nom de conteneur n'est jamais envoyé à Loki. Après un
+    premier échec dans un passage, les suivants sont sautés : un Loki muet coûte un seul délai (45 s) par passage de 60 s, pas un par élément."""
+    if not _NOM_RX.fullmatch(name or ""):
+        raise ValueError("nom de conteneur invalide")
+    if _FLAGS["loki_muet"]:
+        raise OSError("Loki muet pendant ce passage")
+    try:
+        return (_fetch_logs or pilot_enquete.fetch_loki)(name)
+    except Exception:
+        _FLAGS["loki_muet"] = True
+        raise
+
+
+def _enquete(host, name, now, ctx):
+    """Enquête en lecture seule (aucune commande sur une machine) ; ne doit jamais être appelée en tenant `_mx`. None si elle échoue."""
+    try:
+        cts = STATE.get("live", f"{host}_containers")
+        return pilot_enquete.enquete(host, name, now, cts if isinstance(cts, list) else [], ctx, fetch_logs=_fetch)
+    except Exception:  # noqa — l'enquête ne bloque jamais le journal
+        return None
+
+
+def _journal(item, classe, name, mode, verdict, raison, now, ctx=None):
+    """Règle 3 : une ligne seulement si le couple (verdict, raison) de l'élément a changé, avec l'enquête du moment (§ 5.6).
+    Écriture ratée : réessayée au passage suivant."""
+    if mode == "ombre" and verdict == "lancer":
+        raison = f"aurait lancé (mode ombre) : {raison}"
+    with _mx:
+        if _P["last"].get(item["id"]) == [verdict, raison]:
+            return
+    enq = _enquete(item["host"], name, now, ctx)   # hors verrou : Loki peut être lent
+    line = {"id": uuid.uuid4().hex[:12], "t": now, "classe": classe, "item_id": item["id"], "host": item["host"], "name": name,
+            "title": str(item.get("title") or "")[:200], "mode": mode, "verdict": verdict, "raison": raison, "enquete": enq}
+    try:
+        os.makedirs(os.path.dirname(JOURNAL), exist_ok=True)
+        fd = os.open(JOURNAL, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+        os.chmod(JOURNAL, 0o600)
+        if os.path.getsize(JOURNAL) > JOURNAL_MAX:
+            with open(JOURNAL, encoding="utf-8", errors="replace") as f:
+                keep = f.readlines()[-2000:]
+            with open(JOURNAL, "w", encoding="utf-8") as f:
+                f.writelines(keep)
+    except OSError:
+        return
+    with _mx:
+        _P["last"][item["id"]] = [verdict, raison]
+
+
+def _may_deposit(classe, mode, now):
+    """Dernier verrou avant `agenda.approve`, indépendant de `decide` et de `effective_mode` : jamais en instance de test, jamais sous
+    arrêt d'urgence, jamais classe disjonctée, jamais sans mandat valide du même mode."""
+    if _staging() or stopped() or mode not in ("préavis", "autonome"):
+        return False
+    st = class_state(classe)
+    m = st.get("mandate") if isinstance(st.get("mandate"), dict) else {}
+    if _tripped(st) or not m.get("id") or m.get("mode") != mode:
+        return False
+    return mandate_ok(classe, m["id"], now)[0]
+
+
+def _deposit(item, name, classe, mode, now, deposited):
+    if not _may_deposit(classe, mode, now):
+        return
+    deposited.append({"t": now, "host": item["host"], "name": name or "?"})   # compté dans le budget dès l'appel, même refusé
+    try:
+        r = _agenda().approve(item["id"], start=_now(), via="pilote")   # heure relue : l'enquête (Loki) a pu prendre du temps
+    except Exception:  # noqa
+        r = {"ok": False}
+    if not (isinstance(r, dict) and r.get("ok")):
+        _try_failed(item["id"], item["host"], name, "dépôt refusé par l'agenda", now)
+
+
+def _notice(item, name, classe, now, deposited):
+    """Règle 4, mode préavis : crée le préavis, puis dépose quand PREAVIS_S est écoulé depuis l'envoi réel ; au-delà de
+    l'échéance + 45 min, le préavis est retiré et la décision repart de zéro (vigilance 3)."""
+    with _mx:
+        n = _P["notices"].get(item["id"])
+        if n is None:   # opposition arrivée pendant ce passage : pas de nouveau préavis
+            if _may_deposit(classe, "préavis", now) and (_P["items"].get(item["id"]) or {}).get("skip_until", 0) <= now:
+                _P["notices"][item["id"]] = {"tok": secrets.token_hex(4), "created": now, "sent_t": None, "classe": classe,
+                                             "host": item["host"], "name": name, "title": str(item.get("title") or "")[:200]}
+            return
+        sent = n.get("sent_t")
+        if sent is None or now - sent < PREAVIS_S:
+            return
+        del _P["notices"][item["id"]]   # retiré avant le dépôt : une opposition qui arrive après trouve « trop tard »
+        if now - sent > PREAVIS_S + PREAVIS_LATE_S:
+            return
+    _deposit(item, name, classe, "préavis", now, deposited)
+
+
+def _decisions(items, jobs, entries, now, maint_t=None):
+    """Règles 2 à 6. Un élément mal formé ou qui lève n'empêche pas les autres d'être traités. `maint_t` : heure du calcul du plan
+    de maintenance (un élément d'avant la fin du redémarrage n'est pas une récidive, juste un plan pas encore recalculé)."""
+    events = STATE.recent_events(3000)
+    modes, present, deposited = {}, set(), []
+    for item in items:
+        try:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"] or not isinstance(item.get("host"), str):
+                continue
+            classe = class_of(item)
+            if not classe:
+                continue
+            present.add(item["id"])
+            if classe not in modes:
+                modes[classe] = effective_mode(classe, now)
+            mode, name = modes[classe], _name_of(item["id"], item["host"])
+            ctx = _ctx(item, classe, name, mode, now, entries, events, jobs, deposited)
+            verdict, raison = decide(item, ctx)
+            _FLAGS["item_error"].discard(item["id"])
+            _journal(item, classe, name, mode, verdict, raison, now, ctx)
+            if raison == "redémarré il y a moins de 24 h, de nouveau en panne":
+                _recidive(item["host"], name, now, maint_t)
+            if verdict != "lancer" or mode != "préavis":
+                with _mx:
+                    _P["notices"].pop(item["id"], None)   # vigilance 2 : verdict changé, ou mode changé
+            if verdict != "lancer" or mode == "ombre":
+                continue
+            if mode == "autonome":
+                _deposit(item, name, classe, mode, now, deposited)
+            else:
+                _notice(item, name, classe, now, deposited)
+        except Exception as ex:  # noqa — signalé une fois par élément, la boucle continue
+            iid = item.get("id") if isinstance(item, dict) else None
+            present.discard(iid)   # décision impossible : son préavis éventuel est retiré, jamais déposé à l'aveugle
+            if isinstance(iid, str) and iid not in _FLAGS["item_error"]:
+                _FLAGS["item_error"].add(iid)
+                STATE.event("warn", "dashboard", "Pilote : élément de maintenance illisible", f"{type(ex).__name__} : élément ignoré.", "maint")
+    with _mx:   # vigilance 2 : élément disparu (conteneur redevenu sain) → préavis retiré ; mémoire du journal bornée aux présents
+        _P["notices"] = {k: v for k, v in _P["notices"].items() if k in present}
+        _P["last"] = {k: v for k, v in _P["last"].items() if k in present}
+
+
+# -------------------------------------------------------------------- règles 6 et 7 : alertes envoyées une fois
+def _recidive(host, name, now, maint_t):
+    """Règle 6 : « de nouveau en panne », une fois par conteneur et par 24 h, et seulement sur un plan calculé après le redémarrage."""
+    key = f"recidive:{host}:{name}"
+    with _mx:
+        dernier = max((a for a in _P["acted"] if a["host"] == host and a["name"] == name), key=lambda a: a["t"], default=None)
+        if _num(maint_t) is None or dernier is None or maint_t <= dernier["t"] or now - (_P["alerts"].get(key) or -1e18) < DAY:
+            return
+        _P["alerts"][key] = now
+    if dernier.get("uncertain"):   # action interrompue ou non confirmée : on ne prétend pas qu'il a été redémarré
+        quoi = f"une action du pilote sur {_label(name)} s'est terminée sans confirmation il y a moins de 24 h, et il est en panne"
+    else:
+        quoi = f"{_label(name)} a été redémarré il y a moins de 24 h et il est de nouveau en panne"
+    STATE.event("warn", host, f"Pilote : {_label(name)} en panne après une action du pilote", f"{quoi[0].upper()}{quoi[1:]} : "
+                "le pilote n'agit plus sur lui, à examiner.", "maint")
+    _say(f"Pilote : {quoi}. Le pilote n'y touche plus : à examiner dans l'app.")
+
+
+def _boucles(entries, jobs, now):
+    """Enquête seule sur chaque boucle de redémarrages du NAS (`watch.restart_loops`) : au plus une par conteneur et par ENQUETE_GAP_S,
+    rangée dans `_P["enquetes"]` (30 dernières). Aucune décision, aucun dépôt, aucun message : une boucle n'est jamais traitée par le pilote."""
+    from . import watch
+    events = [e for e in STATE.recent_events(3000) if isinstance(e, dict) and e.get("host") == "nas"]
+    for name, n, t0, t1 in watch.restart_loops(events, now):
+        try:
+            if not isinstance(name, str) or not _NOM_RX.fullmatch(name):
+                continue
+            with _mx:
+                if any(e["host"] == "nas" and e["name"] == name and now - e["t"] < ENQUETE_GAP_S for e in _P["enquetes"]):
+                    continue
+            item = {"id": f"restart:nas:{name}", "host": "nas", "title": f"Boucle de redémarrages de {name}", "image": "", "notes": []}
+            try:
+                ctx = _ctx(item, "redemarrage", name, effective_mode("redemarrage", now), now, entries, events, jobs)
+            except Exception:  # noqa — contexte illisible : l'enquête se fait sans
+                ctx = {}
+            enq = _enquete("nas", name, now, ctx)
+            if enq is None:
+                continue
+            hm = lambda t: time.strftime("%H:%M", time.localtime(t))   # noqa: E731
+            enq["contexte"].insert(0, f"{n} arrêts ou redémarrages entre {hm(t0)} et {hm(t1)}")
+            with _mx:
+                _P["enquetes"] = (_P["enquetes"] + [enq])[-ENQUETES_MAX:]
+        except Exception:  # noqa — une boucle illisible ne bloque pas les autres
+            continue
+
+
+def _alerts(now):
+    """Règle 7 (vigilance 4) : mandat devenu invalide alors que le mode enregistré n'est pas l'ombre → une alerte tant que ça dure."""
+    for classe, spec in CLASSES.items():
+        st = class_state(classe)
+        ok, why = mandate_ok(classe, None, now)
+        key = f"mandat:{classe}"
+        if st["mode"] != "ombre" and not ok:
+            with _mx:
+                if key in _P["alerts"]:
+                    continue
+                _P["alerts"][key] = now
+            STATE.event("warn", "dashboard", f"Pilote : mandat invalide ({spec['label']})",
+                        f"{why} : la classe se comporte en ombre. Re-signer dans l'app pour reprendre.", "maint")
+            _say(f"Pilote : le mandat « {spec['label']} » n'est plus valide ({why}). La classe se comporte en ombre : re-signer dans l'app.")
+        else:
+            with _mx:
+                _P["alerts"].pop(key, None)
+
+
+def _prune(now):
+    with _mx:
+        _P["acted"] = [a for a in _P["acted"] if now - a["t"] < 2 * DAY]
+        _P["seen"] = {k: t for k, t in _P["seen"].items() if now - t < KEEP_SEEN_S}
+        _P["alerts"] = {k: t for k, t in _P["alerts"].items() if k.startswith("mandat:") or now - t < 2 * DAY}
+        _P["msgs"] = [m for m in _P["msgs"] if now - m["t"] < MSGS_KEEP_S][-MSGS_MAX:]
+        for k in [k for k, v in _P["items"].items() if v["skip_until"] <= now and not any(now - t < DAY for t in v["tries"])]:
+            del _P["items"][k]
+
+
+def run():
+    """Boucle (60 s) : créneaux finis, décisions et journal, préavis, alertes, publication. Ne lève jamais ; dans le doute, ne fait rien."""
+    _load()
+    now = _now()
+    _FLAGS["loki_muet"] = False
+    try:
+        before = json.dumps({k: _P[k] for k in _LOOP}, sort_keys=True, ensure_ascii=False)
+        if stopped():   # arrêt posé en ligne de commande (touch) : mêmes effets que le bouton, au passage suivant
+            with _mx:
+                _P["notices"] = {}
+            try:
+                _agenda().cancel_pilot("arrêt d'urgence")
+            except Exception:  # noqa — l'agenda relit de toute façon l'arrêt avant de lancer
+                pass
+        entries = None
+        try:
+            got = _agenda().all_entries()   # sans la borne de 40 de public() (M10)
+            entries = got if isinstance(got, list) else None
+        except Exception:  # noqa
+            entries = None
+        if entries is not None:   # agenda illisible : rien n'est décidé ce passage (créneau actif inconnu)
+            _finished(entries, now)
+            maint = STATE.get("slow", "maint")
+            if isinstance(maint, dict) and isinstance(maint.get("items"), list):   # plan pas encore calculé : on attend
+                _decisions(maint["items"], _dict(maint.get("jobs")), entries, now, maint.get("t"))
+        try:
+            m2 = STATE.get("slow", "maint")
+            _boucles(entries or [], _dict(m2.get("jobs")) if isinstance(m2, dict) else {}, now)
+        except Exception:  # noqa — l'enquête de boucle ne doit jamais empêcher la suite du passage
+            pass
+        _alerts(now)
+        _prune(now)
+        if json.dumps({k: _P[k] for k in _LOOP}, sort_keys=True, ensure_ascii=False) != before:
+            _persist()
+    except Exception as ex:  # noqa
+        STATE.event("warn", "dashboard", "Pilote : passage interrompu", f"{type(ex).__name__} : aucun dépôt ce passage.", "maint")
+    try:
+        STATE.set("derived", "pilot", public())
+    except Exception:  # noqa
+        pass
+
+
+# -------------------------------------------------------------------- préavis, opposition, arrêt d'urgence
+def pending_notices():
+    """Préavis à envoyer : [{"item_id", "tok", "title", "host", "at"}] ; `at` = heure prévue du dépôt s'il part maintenant."""
+    _load()
+    if _staging():
+        return []
+    now = _now()
+    with _mx:
+        return [{"item_id": k, "tok": n["tok"], "title": n["title"], "host": n["host"], "at": now + PREAVIS_S}
+                for k, n in _P["notices"].items() if n.get("sent_t") is None]
+
+
+def notice_sent(item_id, now):
+    """Le préavis est parti : le délai de PREAVIS_S court à partir d'ici. `now` est ignoré (gardé pour l'interface) : l'heure est
+    celle du pilote, pour qu'aucun appelant ne puisse raccourcir le délai."""
+    _load()
+    with _mx:
+        n = _P["notices"].get(item_id)
+        if n is None or n.get("sent_t") is not None:
+            return
+        n["sent_t"] = _now()
+        _persist()
+
+
+def oppose(tok):
+    """Opposition à un préavis : retiré, et l'élément n'est plus repris pendant OPPOSE_S. Une opposition après le dépôt est trop tard."""
+    _load()
+    now = _now()
+    with _mx:
+        ok_tok = isinstance(tok, str) and re.fullmatch(r"[0-9a-f]{8}", tok)
+        k = next((k for k, n in _P["notices"].items() if ok_tok and hmac.compare_digest(n["tok"], tok)), None)
+        if k is None:
+            return {"ok": False, "error": "Préavis introuvable : déjà déposé, retiré, expiré ou remplacé par un nouveau préavis."}
+        n = _P["notices"].pop(k)
+        st = _item_state(k)
+        st["skip_until"] = max(st["skip_until"], now + OPPOSE_S)
+        _persist()   # en cas d'échec, l'opposition tient en mémoire (le côté prudent)
+    STATE.event("info", n["host"], f"Pilote : opposition à « {n['title']} »", f"Élément ignoré par le pilote pendant {OPPOSE_S // 3600} h.", "maint")
+    return {"ok": True, "title": n["title"]}
+
+
+def disagree(decision_id, undo=False):
+    """« Pas d'accord » sur une décision d'ombre « lancer » du journal (bloque la première signature 14 jours), ou retrait avec undo."""
+    _load()
+    did = str(decision_id or "")[:40]
+    with _mx:
+        if undo:
+            _P["disagree"].pop(did, None)
+            return {"ok": True} if _save() else {"ok": False, "error": "Écriture de pilot.json impossible."}
+    if not any(d.get("id") == did and d.get("mode") == "ombre" and d.get("verdict") == "lancer" for d in _read_journal()):
+        return {"ok": False, "error": "Décision introuvable, ou ce n'est pas une décision d'ombre « aurait lancé »."}
+    with _mx:
+        _P["disagree"][did] = _now()
+        if not _save():
+            return {"ok": False, "error": "Écriture de pilot.json impossible."}
+    return {"ok": True}
+
+
+def stop(origin):
+    """Arrêt d'urgence, sans phrase secrète : arrêt en mémoire (immédiat, jusqu'au resume), crée STOP_FILE (droits 600) et annule les
+    créneaux du pilote encore planifiés. Si le fichier ne peut pas être créé : arrêté quand même pour cette exécution du serveur,
+    créneaux annulés, ok False (un redémarrage du serveur lèverait l'arrêt)."""
+    _STOP["mem"] = True   # d'abord : quoi qu'il arrive ensuite, le pilote ne décide ni ne dépose plus
+    _load()
+    origin = re.sub(r"[^\w .:-]", "", str(origin or ""))[:40] or "inconnu"
+    err = None
+    try:
+        os.makedirs(os.path.dirname(STOP_FILE), mode=0o700, exist_ok=True)
+        fd = os.open(STOP_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(f"arrêt d'urgence ({origin}) le {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+        os.chmod(STOP_FILE, 0o600)
+    except OSError as ex:
+        err = (f"Fichier d'arrêt d'urgence impossible à créer ({type(ex).__name__}) : pilote arrêté et créneaux annulés pour cette exécution "
+               "du serveur seulement, un redémarrage du serveur lèverait l'arrêt. Retire aussi le mandat : « Repasser en ombre ».")
+    with _mx:
+        _P["notices"] = {}
+        _persist()
+    try:
+        n = _agenda().cancel_pilot(f"arrêt d'urgence ({origin})")
+    except Exception:  # noqa
+        n = 0
+    STATE.event("crit" if err else "warn", "dashboard", "Pilote : arrêt d'urgence", err or f"Demandé depuis {origin} ; {n} créneau(x) annulé(s).", "maint")
+    return {"ok": False, "error": err, "cancelled": n} if err else {"ok": True, "cancelled": n}
+
+
+def resume(pin, ip=""):
+    """Lève l'arrêt d'urgence : phrase secrète (mêmes verrous que remedy), jamais par Telegram."""
+    ok, msg = remedy.verify_pin(pin, ip)
+    if not ok:
+        return {"ok": False, "error": msg, "pin": True}
+    try:
+        os.remove(STOP_FILE)
+    except FileNotFoundError:
+        pass
+    except OSError as ex:
+        return {"ok": False, "error": f"Fichier d'arrêt d'urgence impossible à supprimer ({type(ex).__name__}) : le pilote reste arrêté.",
+                "pin": False}
+    _STOP["mem"] = False
+    STATE.event("info", "dashboard", "Pilote : arrêt d'urgence levé", f"Depuis {ip or 'le dashboard'}.", "maint")
+    return {"ok": True}
+
+
+# -------------------------------------------------------------------- lecture : journal, état public
+def _read_journal():
+    try:
+        with open(JOURNAL, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[-2000:]
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and isinstance(d.get("id"), str):
+            out.append(d)
+    return out
+
+
+def decisions(n=40):
+    """Dernières lignes du journal des décisions, la plus récente d'abord ; une ligne illisible est ignorée."""
+    return list(reversed(_read_journal()[-max(0, int(n)):])) if n else []
+
+
+def _runs():
+    """Créneaux déposés par le pilote, relus dans l'agenda (le plus tardif d'abord, 40 au plus) : seule source de « lancé », « fait »,
+    « échec », « à confirmer » ; le journal ne dit que des décisions. None si l'agenda n'a pas pu être lu (état à confirmer)."""
+    try:
+        got = _agenda().all_entries()
+        if not isinstance(got, list):
+            return None
+    except Exception:  # noqa
+        return None
+    out = []
+    for e in got:
+        if not isinstance(e, dict) or e.get("origin") != "pilote":
+            continue
+        res = e.get("result") if isinstance(e.get("result"), dict) else {}
+        out.append({"id": str(e.get("id") or ""), "item_id": str(e.get("item_id") or ""), "title": str(e.get("title") or "")[:200],
+                    "host": str(e.get("host") or ""), "start": _num(e.get("start")), "status": str(e.get("status") or ""),
+                    "launched": res.get("launched") is True, "finished": _num(res.get("finished"))})
+    return out[:40]
+
+
+def public():
+    """État lisible par l'app (GET /api/pilot) : classes, décisions (journal : ce que le pilote a décidé), créneaux du pilote relus dans
+    l'agenda (`runs` : ce qui a réellement été lancé), enquêtes (tâche 5), préavis en cours."""
+    _load()
+    now = _now()
+    classes = []
+    for classe, spec in CLASSES.items():
+        st = class_state(classe)
+        mok = manual_ok_count(classe, now)
+        with _mx:
+            dis = _disagreements(now)
+            budget = {h: len([a for a in _P["acted"] if a["host"] == h and now - a["t"] < DAY]) for h in spec["hosts"]}
+        classes.append({"id": classe, "label": spec["label"], "mode": st["mode"], "effective": effective_mode(classe, now),
+                        "mandate_expires": (st.get("mandate") or {}).get("expires") if isinstance(st.get("mandate"), dict) else None,
+                        "tripped_at": st["tripped_at"], "shadow_since": st["shadow_since"], "mode_since": st["mode_since"],
+                        "can": {m: list(can_sign(st, m, now, mok, dis)) for m in ("préavis", "autonome")},
+                        "manual_ok": mok, "budget": budget})
+    with _mx:
+        enquetes = [dict(e) for e in reversed(_P["enquetes"])]   # la plus récente d'abord
+        notices = [{"item_id": k, "title": n["title"], "host": n["host"], "sent": n["sent_t"] is not None,
+                    "at": (n["sent_t"] + PREAVIS_S) if n["sent_t"] is not None else None} for k, n in _P["notices"].items()]
+    return {"stopped": stopped(), "staging": _staging(), "classes": classes, "decisions": decisions(), "enquetes": enquetes, "notices": notices,
+            "runs": _runs()}

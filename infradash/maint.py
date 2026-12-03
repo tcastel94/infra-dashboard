@@ -89,7 +89,13 @@ KINDS = {
     "claw-openclaw": (15, 0, "le gateway OpenClaw redémarre"),
     "unraid-os": (60, 0, "le NAS redémarre : array, tous les conteneurs et les VM (Home Assistant) arrêtés"),
 }
-_DB_RX = re.compile(r"postgres|mysql|mariadb|mongo|redis|timescale|influx", re.I)
+# Ce motif décide de ce qui n'est jamais validable à distance ni confié au pilote. Il est volontairement large : un faux positif
+# ne coûte qu'une validation dans l'app, un oubli ferait redémarrer une base toute seule. La dernière branche attrape les noms
+# du genre « immich-db », « nextcloud_db », « authentik-database » (mot « db » ou « database » isolé, pas « dbus » ni « adb »).
+_DB_RX = re.compile(
+    r"postgres|pgvect|pgsql|mysql|mariadb|percona|mongo|redis|valkey|keydb|dragonfly|mssql|sql-?server|timescale|influx|couchdb"
+    r"|cockroach|clickhouse|cassandra|scylla|neo4j|arango|elasticsearch|opensearch|meilisearch|qdrant|etcd|victoria|prometheus"
+    r"|(?<![a-z0-9])(?:db|database)(?![a-z])", re.I)
 _RETIRED_RX = re.compile(r"/appdata/(nexus|n8n)\b", re.I)
 _USER_SCRIPT_RX = re.compile(r"user\.scripts/scripts/([^/]+)/")
 JOB_MIN = {"backup": 60, "stockage": 60, "media": 30, "maintenance": 20}   # durée supposée d'une tâche planifiée, par catégorie

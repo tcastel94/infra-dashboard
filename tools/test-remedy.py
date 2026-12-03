@@ -18,9 +18,13 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TMP = tempfile.mkdtemp(prefix="infradash-test-remedy-")
 os.environ["INFRADASH_EXEC_FILE"] = os.path.join(TMP, "exec.json")
-from infradash import agenda, maint, remedy  # noqa: E402
+os.environ["INFRADASH_PILOT_STOP_FILE"] = os.path.join(TMP, "pilot.stop")
+from infradash import agenda, maint, pilot, remedy, state  # noqa: E402
 from infradash.state import STATE  # noqa: E402
 
+state.EVENTS_FILE = os.path.join(TMP, "events.jsonl")   # les événements des tests ne vont pas dans data/
+pilot.FILE = os.path.join(TMP, "pilot.json")
+pilot.JOURNAL = os.path.join(TMP, "pilot.jsonl")
 agenda.FILE = os.path.join(TMP, "agenda.json")
 remedy.AUDIT_FILE = os.path.join(TMP, "audit.jsonl")
 SALT = "00" * 16

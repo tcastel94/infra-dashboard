@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from infradash import (actions, agenda, ai, alerts, architect, chat, claw, egress, forecast, homelab, journal, lan, logs_ai, model, nas, netscan,  # noqa: E402
-                       maint, network, night, ports, remedy, scores, tgbot, todo, vm, vulns, watch)
+                       maint, network, night, pilot, ports, remedy, scores, tgbot, todo, vm, vulns, watch)
 from infradash.config import ALLOWED_NETS, LISTEN_HOST, LISTEN_PORT, STATIC_DIR  # noqa: E402
 from infradash.runner import loop  # noqa: E402
 from infradash.state import STATE  # noqa: E402
@@ -106,6 +106,7 @@ def start_collectors():
     loop("tgbot.poll", 1, tgbot.poll, initial_delay=160)   # bot Telegram : écoute des boutons et commandes (inactif sans telegram.json ou en instance de test)
     loop("tgbot.notify", 20, tgbot.notify, initial_delay=170)  # bot Telegram : propositions du soir et comptes rendus d'exécution
     loop("maint", 120, maint.run, initial_delay=130)       # créneaux de maintenance proposés (voir infradash/maint.py) : calcul seul, aucune exécution
+    loop("pilot", 60, pilot.run, initial_delay=180)       # pilote : actions autonomes sous mandat signé (voir infradash/pilot.py) ; en instance de test, tout reste en mode ombre
     loop("journal", 60, journal.run, initial_delay=14)    # résumé du journal sur 24 h
     if not os.environ.get("INFRADASH_STAGING"):  # une instance de test n'écrit pas dans VictoriaMetrics et ne sollicite pas le GPU
         loop("vm.push", 15, vm.push, initial_delay=30)
@@ -235,6 +236,8 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/maint":   # créneaux de maintenance proposés et agenda des créneaux validés (lecture seule)
                 return self._send(200, json.dumps(dict(STATE.get("slow", "maint") or {"items": [], "pending": True}, agenda=agenda.public(), telegram=tgbot.status()), default=str, ensure_ascii=False),
                                   extra={"Cache-Control": "no-store"})
+            if p == "/api/pilot":   # état public du pilote : mandats, décisions, arrêt d'urgence (lecture seule)
+                return self._send(200, json.dumps(pilot.public(), default=str, ensure_ascii=False), extra={"Cache-Control": "no-store"})
             if p == "/api/night/dossier":   # dossier d'escalade en Markdown (sans appel à l'IA ; POST pour y joindre ses hypothèses)
                 md = night.dossier_for(parse_qs(u.query).get("date", [None])[0])
                 if md is None:
@@ -266,7 +269,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         """Actions possibles : analyses IA locale (diagnostic, question, architecte), revérification des vulnérabilités, acquittement
         d'alertes, réglages des notifications, scan du réseau local et fiche des appareils (nom, icône…), les actions du catalogue
-        infradash/actions.py (diagnostics en lecture seule, pause / reprise de la parité) et — désactivé par défaut, phrase secrète
+        infradash/actions.py (diagnostics en lecture seule, pause / reprise de la parité), le pilote (infradash/pilot.py : signer ou révoquer un
+        mandat, arrêt d'urgence et reprise, désaccord sur une décision — jamais d'exécution directe, le pilote passe par l'agenda) et — désactivé par défaut, phrase secrète
         obligatoire — l'exécution des commandes du plan de correction après validation par infradash/remedy.py (aucune commande
         n'est jamais lue dans la requête : seulement un identifiant d'action, un numéro et l'empreinte du plan affiché)."""
         if not self._allowed() or not self._host_ok():
@@ -319,6 +323,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(agenda.cancel(str(body.get("entry") or "")[:20], self.client_address[0]), ensure_ascii=False))
             if p == "/api/maint/refuse":   # refuse une proposition pendant 7 jours (undo : la rétablit)
                 return self._send(200, json.dumps(agenda.refuse(str(body.get("item") or "")[:200], undo=body.get("undo") is True), ensure_ascii=False))
+            if p == "/api/pilot/mandate":   # signe un mandat (classe, mode) ; phrase secrète vérifiée par le pilote
+                return self._send(200, json.dumps(pilot.sign(str(body.get("classe") or "")[:40], str(body.get("mode") or "")[:20], body.get("pin"),
+                                                             self.client_address[0]), default=str, ensure_ascii=False))
+            if p == "/api/pilot/revoke":   # révoque le mandat d'une classe
+                return self._send(200, json.dumps(pilot.revoke(str(body.get("classe") or "")[:40], self.client_address[0]), default=str, ensure_ascii=False))
+            if p == "/api/pilot/stop":   # arrêt d'urgence, sans phrase secrète
+                return self._send(200, json.dumps(pilot.stop(f"depuis {self.client_address[0]}"), default=str, ensure_ascii=False))
+            if p == "/api/pilot/resume":   # lève l'arrêt d'urgence ; phrase secrète exigée
+                return self._send(200, json.dumps(pilot.resume(body.get("pin"), self.client_address[0]), default=str, ensure_ascii=False))
+            if p == "/api/pilot/disagree":   # désaccord sur une décision du pilote (undo : le retire)
+                return self._send(200, json.dumps(pilot.disagree(str(body.get("decision") or "")[:40], undo=body.get("undo") is True), default=str, ensure_ascii=False))
             if p == "/api/remedy/plan":
                 return self._send(200, json.dumps(remedy.plan(str(body.get("action") or "")[:200], body.get("index"), self.client_address[0]),
                                                   default=str, ensure_ascii=False))
