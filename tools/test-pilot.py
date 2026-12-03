@@ -2210,6 +2210,119 @@ pilot._STOP["mem"] = False
 os.remove(pilot.STOP_FILE)
 STATE.events.clear()
 
+
+def _tonight():
+    return next(c for c in pilot.public()["classes"] if c["id"] == "maj_images").get("tonight")
+
+
+def _abandons():
+    return [m["text"] for m in pilot._P["msgs"] if "n'aura pas lieu" in m["text"]]
+
+
+# M5 : une opposition hors plage libère la soirée (jamais une soirée déjà déposée) ; l'arrêt d'urgence aussi
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+_tok = pilot.pending_notices()[0]["tok"]
+pilot.notice_sent(K1, H[0])
+H[0] = ts(2026, 12, 3, 23, 30)
+check("M5 : préparation, soirée retenue affichée", nuit() is not None and _tonight() is not None)
+check("M5 : opposition à 23 h 30 acceptée", pilot.oppose(_tok)["ok"] is True)
+check("M5 : opposition hors plage : soirée libérée, plus de « cette nuit »", nuit() is None and _tonight() is None)
+check("M6 : opposition (décision de l'utilisateur) : aucun message d'abandon", _abandons() == [])
+soir(20, 5)
+mandat_maj("préavis")
+with pilot._mx:
+    pilot._P["nights"]["2026-12-03"] = {"key": K1, "actions": ["nas:outil"], "slot": T310, "deposited": True, "title": "x"}
+    pilot._P["notices"][K1] = {"tok": "abcdef01", "created": H[0], "sent_t": H[0], "classe": "maj_images", "host": "nas", "name": "",
+                               "title": "x", "slot": T310}
+check("M5 : opposition sur une soirée déjà déposée : soirée gardée", pilot.oppose("abcdef01")["ok"] is True and nuit()["deposited"] is True)
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+check("M5 : préparation arrêt, soirée retenue non déposée", nuit() is not None and nuit()["deposited"] is False)
+pilot.stop("test")
+check("M5 : arrêt d'urgence : soirée non déposée libérée", nuit() is None and _tonight() is None)
+pilot._STOP["mem"] = False
+os.remove(pilot.STOP_FILE)
+soir(20, 5)
+mandat_maj("autonome")
+tourne([E1])
+check("M5 : préparation, soirée déposée", nuit()["deposited"] is True)
+pilot.stop("test")
+check("M5 : arrêt d'urgence : soirée déposée gardée (écriture d'intention)", nuit() is not None and nuit()["deposited"] is True)
+pilot._STOP["mem"] = False
+os.remove(pilot.STOP_FILE)
+STATE.events.clear()
+
+# M6 : un préavis parti puis abandonné donne un message fixe, une seule fois ; rien pour un préavis jamais parti, rien en instance de test
+soir(20, 30)
+mandat_maj("préavis")
+tourne([E020])
+soir(21, 0)
+pilot.notice_sent(K1, H[0])
+H[0] = ts(2026, 12, 4, 0, 0)
+tourne([E020])
+check("M6 : préavis parti, abandonné faute de marge : un message", len(_abandons()) == 1 and AG.appels == [])
+check("M6 : message fixe, sans titre, version, commande ni adresse",
+      _abandons()[0] == pilot.MAJ_ABANDON_TXT and not re.search(r"outil|\d|docker|192", _abandons()[0]))
+for _i in range(3):
+    H[0] += 60
+    tourne([E020])
+check("M6 : une seule fois par préavis", len(_abandons()) == 1)
+soir(20, 5)
+mandat_maj("préavis")
+construire(*_lot2)
+tourne([LOT], ("a1", "a2"))
+check("M6 : préparation, préavis du lot", len(pilot.pending_notices()) == 1)
+pilot.notice_sent(pilot.item_key(LOT), H[0])
+H[0] += 3 * 3600 + 60
+construire(*_lot3)
+tourne([LOT3], ("a1", "a2", "a3"))
+check("M6 : préavis parti, lot changé (élément disparu) : un message", len(_abandons()) == 1 and AG.appels == [])
+un(*MA)
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+pilot.notice_sent(K1, H[0])
+H[0] += 3 * 3600 + 60
+AG.refus = True
+tourne([E1])
+check("M6 : préavis parti, dépôt refusé par l'agenda : un message", len(AG.appels) == 1 and len(_abandons()) == 1)
+AG.refus = False
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+pilot.notice_sent(K1, H[0])
+soir(21, 0)
+tourne([avec(E1, creneau(2026, 12, 4, 4, 10))])
+check("M6 : préavis parti, heure annoncée plus proposée : un message", len(_abandons()) == 1 and pilot._P["notices"] == {})
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+pilot.notice_sent(K1, H[0])
+H[0] += 3 * 3600 + 60
+tourne([E1])
+check("M6 : préavis parti puis déposé : aucun message d'abandon", len(AG.appels) == 1 and _abandons() == [])
+soir(20, 30)
+mandat_maj("préavis")
+tourne([E010])
+soir(21, 0)
+tourne([E010])
+check("M6 : préavis jamais parti, retiré : aucun message", pilot._P["notices"] == {} and _abandons() == [])
+soir(20, 30)
+mandat_maj("préavis")
+tourne([E020])
+soir(21, 0)
+pilot.notice_sent(K1, H[0])
+os.environ["INFRADASH_STAGING"] = "1"
+try:
+    H[0] = ts(2026, 12, 4, 0, 0)
+    tourne([E020])
+finally:
+    os.environ.pop("INFRADASH_STAGING")
+check("M6 : instance de test : aucun message", _abandons() == [])
+
 # instance de test : rien n'est déposé ni envoyé
 for _mode in ("autonome", "préavis"):
     soir(20, 5)

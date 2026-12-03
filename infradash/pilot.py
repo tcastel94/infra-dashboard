@@ -1782,6 +1782,9 @@ def _decisions(items, jobs, entries, now, maint_t=None):
                 STATE.event("warn", "dashboard", "Pilote : élément de maintenance illisible", f"{type(ex).__name__} : élément ignoré.", "maint")
     _decisions_maj(majs, plan, entries, events, now, present)
     with _mx:   # vigilance 2 : élément disparu (conteneur redevenu sain) → préavis retiré ; mémoire du journal bornée aux présents
+        for k, v in _P["notices"].items():
+            if k not in present:
+                _preavis_abandonne(v)   # préavis du soir parti pour un élément disparu (lot recomposé) : on le dit
         _P["notices"] = {k: v for k, v in _P["notices"].items() if k in present}
         _P["last"] = {k: v for k, v in _P["last"].items() if k in present}
 
@@ -1836,6 +1839,21 @@ def _free_night(soiree, key):
     night = _P["nights"].get(soiree)
     if isinstance(night, dict) and night.get("key") == key and night.get("deposited") is not True:
         del _P["nights"][soiree]
+
+
+MAJ_ABANDON_TXT = ("Pilote : la mise à jour annoncée ce soir n'aura pas lieu cette nuit (conditions plus réunies au moment de la "
+                   "planifier). Rien n'a été planifié.")
+
+
+def _preavis_abandonne(n):
+    """Préavis maj_images retiré sans dépôt : s'il était parti (l'utilisateur a pu le lire), un message FIXE le dit — ni titre, ni
+    version, ni commande, ni adresse —, une seule fois par préavis (marque `dit`). Rien pour un préavis jamais parti, rien en instance
+    de test (`_say`). Pas appelé pour une opposition ni un arrêt d'urgence : c'est l'utilisateur qui l'a demandé."""
+    with _mx:
+        if not isinstance(n, dict) or n.get("classe") != "maj_images" or n.get("sent_t") is None or n.get("dit"):
+            return
+        n["dit"] = True
+    _say(MAJ_ABANDON_TXT)
 
 
 def _ctx_maj(item, key, steps, mode, now, hour, lead, entries, events, soiree):
@@ -1909,20 +1927,31 @@ def _ctx_maj(item, key, steps, mode, now, hour, lead, entries, events, soiree):
             "cibles": sorted({c["name"] for c in cibles if isinstance(c.get("name"), str) and c["name"]}) if cibles else None}
 
 
-def _deposit_maj(item, key, soiree, now, mode):
+def _deposit_maj(item, key, soiree, now, mode, annonce=None):
     """Dépôt à l'heure annoncée de la soirée, par `agenda.approve(via="pilote", proposed=True)` seulement. Vérifié juste avant :
     mandat (`_may_deposit`), élément retenu = cette clé et pas encore déposé, heure annoncée toujours proposée, au moins
     MAJ_MIN_LEAD_S avant son début ; sinon préavis retiré et soirée libérée. L'agenda reçoit les actions de l'élément décidé et refuse
     si l'élément relu ne les a plus toutes, exactement. Écriture d'intention (`nights`, avec les actions) sur
-    disque AVANT l'appel : si elle échoue, rien n'est déposé. Refus ou exception de l'agenda : un essai compté sous la clé."""
+    disque AVANT l'appel : si elle échoue, rien n'est déposé. Refus ou exception de l'agenda : un essai compté sous la clé.
+    `annonce` : le préavis parti (mode préavis) ; s'il n'aboutit pas à un dépôt, `_preavis_abandonne` le dit."""
     classe = "maj_images"
+    depose = False
+    try:
+        depose = _deposit_maj_(item, key, soiree, now, mode, classe)
+    finally:
+        if annonce is not None and not depose:
+            _preavis_abandonne(annonce)
+
+
+def _deposit_maj_(item, key, soiree, now, mode, classe):
+    """Corps de `_deposit_maj` → vrai si l'agenda a accepté le dépôt."""
     if not _may_deposit(classe, mode, now):
-        return
+        return False
     abandon, sur_disque = False, False
     with _mx:
         night = _P["nights"].get(soiree)
         if not isinstance(night, dict) or night.get("key") != key or night.get("deposited") is True:
-            return
+            return False
         t_slot = night.get("slot")
         if not _start_in(item, t_slot) or t_slot - _now() < MAJ_MIN_LEAD_S:   # heure relue : l'enquête d'un autre élément a pu durer
             _P["notices"].pop(key, None)
@@ -1934,9 +1963,9 @@ def _deposit_maj(item, key, soiree, now, mode):
     if abandon:
         STATE.event("info", item["host"], "Pilote : mise à jour non déposée",
                     "Heure annoncée plus proposée, ou moins de 30 min avant le créneau : rien n'est déposé, la décision repart de zéro.", "maint")
-        return
+        return False
     if not sur_disque:   # l'écriture d'intention doit précéder le dépôt
-        return
+        return False
     try:
         # actions de l'élément décidé : l'agenda refuse si l'élément relu sous ce même identifiant n'a plus le même contenu
         r = _agenda().approve(item["id"], start=t_slot, via="pilote", proposed=True, actions=list(item["actions"]))
@@ -1948,8 +1977,9 @@ def _deposit_maj(item, key, soiree, now, mode):
             if isinstance(n, dict) and n.get("key") == key:
                 n["deposited"] = True
             _persist()
-    else:
-        _try_failed(key, item["host"], "", "dépôt refusé par l'agenda", now, quoi=MAJ_QUOI)
+        return True
+    _try_failed(key, item["host"], "", "dépôt refusé par l'agenda", now, quoi=MAJ_QUOI)
+    return False
 
 
 def _notice_maj(item, key, soiree, now, in_range):
@@ -1973,6 +2003,7 @@ def _notice_maj(item, key, soiree, now, in_range):
         if n.get("slot") != t_slot:   # le préavis n'annonce pas l'heure retenue : retiré, la décision repart de zéro
             del _P["notices"][key]
             _free_night(soiree, key)
+            _preavis_abandonne(n)
             return
         sent = n.get("sent_t")
         if sent is None:
@@ -1983,7 +2014,7 @@ def _notice_maj(item, key, soiree, now, in_range):
         if now - sent < preavis:
             return
         del _P["notices"][key]   # retiré avant le dépôt : une opposition qui arrive après trouve « trop tard »
-    _deposit_maj(item, key, soiree, now, "préavis")
+    _deposit_maj(item, key, soiree, now, "préavis", annonce=n)
 
 
 def _maj_item(item, key, plan, entries, events, now, soiree, in_range, mode):
@@ -2013,7 +2044,9 @@ def _maj_item(item, key, plan, entries, events, now, soiree, in_range, mode):
         _journal(item, classe, "", mode, verdict, raison, now, ctx, cle=key)
     with _mx:
         if mode != "préavis":
-            _P["notices"].pop(key, None)
+            retire = _P["notices"].pop(key, None)
+            if mode == "ombre":   # mandat retiré ou classe disjonctée : l'annonce ne sera pas suivie (autonome : le dépôt suit)
+                _preavis_abandonne(retire)
         if verdict != "lancer":
             # « attendre » passager (relevé, santé, sauvegarde, parité, panne de masse, NAS occupé) : rien ce passage, mais soirée et
             # préavis gardés (§ 5.3 : pas de changement d'avis à chaque passage). Retirés seulement sur « écarter », opposition ou
@@ -2027,7 +2060,7 @@ def _maj_item(item, key, plan, entries, events, now, soiree, in_range, mode):
                       # préavis pas encore parti qui ne peut plus aboutir (heure retenue trop proche)
                       or (retenu and isinstance(n, dict) and sent is None and night["slot"] - now < preavis + MAJ_MIN_LEAD_S))
             if libere or echu:
-                _P["notices"].pop(key, None)
+                _preavis_abandonne(_P["notices"].pop(key, None))
                 if not ctx["active_entry"]:   # créneau déposé encore actif : la soirée garde son écriture d'intention
                     _free_night(soiree, key)
             return
@@ -2040,7 +2073,7 @@ def _maj_item(item, key, plan, entries, events, now, soiree, in_range, mode):
         elif not isinstance(night, dict) or night.get("key") != key or night.get("deposited") is True:
             return   # decide l'a déjà vu (night_taken) : jamais atteint
         elif not _start_in(item, night.get("slot")):   # heure retenue plus proposée : préavis retiré, la décision repart de zéro
-            _P["notices"].pop(key, None)
+            _preavis_abandonne(_P["notices"].pop(key, None))
             del _P["nights"][soiree]
             return
     if mode == "autonome":
@@ -2285,6 +2318,8 @@ def oppose(tok):
         duree = CLASSES.get(n.get("classe"), {}).get("oppose_s", OPPOSE_S)
         st = _item_state(k)
         st["skip_until"] = max(st["skip_until"], now + duree)
+        if n.get("classe") == "maj_images":   # M5 : la soirée est libérée tout de suite, même hors plage (jamais une soirée déposée)
+            _free_night(_soiree(now), k)
         _persist()   # en cas d'échec, l'opposition tient en mémoire (le côté prudent)
     texte = f"{duree // DAY} jours" if duree >= 2 * DAY and duree % DAY == 0 else f"{duree // 3600} h"
     STATE.event("info", n["host"], f"Pilote : opposition à « {n['title']} »", f"Élément ignoré par le pilote pendant {texte}.", "maint")
@@ -2337,6 +2372,8 @@ def stop(origin):
             err += "Retire aussi le mandat : « Repasser en ombre »."
     with _mx:
         _P["notices"] = {}
+        # M5 : soirées retenues mais pas déposées libérées (plus de « Cette nuit ») ; une soirée déposée garde son écriture d'intention
+        _P["nights"] = {d: v for d, v in _P["nights"].items() if not isinstance(v, dict) or v.get("deposited") is True}
         _persist()
     try:
         n = _agenda().cancel_pilot(f"arrêt d'urgence ({origin})")
