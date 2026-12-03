@@ -335,6 +335,193 @@ check("C1 : trois éléments réels construits par maint", set(_vrais) == {"rest
 for _iid in ("restart:nas:nextcloud-cache", "restart:nas:paperless-broker"):
     check(f"C1 : {_iid} (base par l'image, nom neutre) hors de la classe", pilot.class_of(_vrais[_iid]) is None)
 check("C1 : le conteneur ordinaire reste dans la classe", pilot.class_of(_vrais["restart:nas:forgejo"]) == "redemarrage")
+
+# ------------------------------------------------------------------------------------------------ classe maj_images : appartenance (§ 5.2)
+# Éléments construits par le vrai maint.build_items à partir d'actions écrites à la main ; remedy.all_actions remplacé par un témoin
+# qui rend ces mêmes actions. remedy.parse ne fait que lire : aucune commande lancée, aucune machine contactée.
+_ALL_ACTIONS = remedy.all_actions
+ACTS = []
+remedy.all_actions = lambda: list(ACTS)
+
+
+def maj(aid, title=None, cmds=None, priority="moyenne", kind="nas-compose", host="nas", image=None, projet=None):
+    """Action de mise à jour écrite à la main, au format du plan de correction (vulns.py)."""
+    p = projet or aid.split(":")[-1]
+    a = {"id": aid, "title": title or f"Mettre à jour {p}", "host": host, "priority": priority, "kind": kind, "rank": 1,
+         "ssh": "ssh root@192.168.2.3",
+         "commands": ["ssh root@192.168.2.3"] + (cmds if cmds is not None else
+                                                 [f"cd /mnt/user/appdata/{p} && docker compose pull app && docker compose up -d app"])}
+    if image is not None:
+        a["image"] = image
+    return a
+
+
+def construire(*acts):
+    """Éléments de maint pour ces actions (toutes exécutables), et le témoin de remedy.all_actions qui les rend."""
+    ACTS[:] = list(acts)
+    return {i["id"]: i for i in maint.build_items(list(acts), {a["id"]: True for a in acts})}
+
+
+def un(*acts):
+    got = list(construire(*acts).values())
+    return got[0] if len(got) == 1 else None
+
+
+simple = un(maj("nas:outil"))
+check("maj : nas-compose simple, construit par maint", simple is not None and simple["kind"] == "nas-compose" and simple["remote_ok"] is True)
+check("maj : nas-compose simple → maj_images", pilot.class_of(simple) == "maj_images")
+check("maj : actions passées en argument → maj_images", pilot.class_of(simple, ACTS) == "maj_images")
+_st = pilot.item_steps(simple)
+check("item_steps : étapes cd, pull, up avec aid, kind, cwd, services",
+      isinstance(_st, list) and [s["kind"] for s in _st] == ["cd", "pull", "up"]
+      and all({"aid", "kind", "cwd", "services"} <= set(s) and s["aid"] == "nas:outil" and isinstance(s["services"], list) for s in _st)
+      and _st[0]["services"] == [] and _st[1]["services"] == ["app"] and _st[2]["cwd"] == "/mnt/user/appdata/outil")
+check("item_steps : actions absentes → None", pilot.item_steps(simple, []) is None)
+check("item_steps : élément illisible → None, sans lever", pilot.item_steps(None) is None and pilot.item_steps({"actions": "x"}) is None)
+
+_lots = construire(maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse"))
+lot_app = _lots.get("lot:nas:app:1")
+check("maj : lot:nas:app:1 de 2 actions construit par maint", lot_app is not None and lot_app["kind"] == "lot" and len(lot_app["actions"]) == 2)
+check("maj : lot:nas:app:1 → maj_images", pilot.class_of(lot_app) == "maj_images")
+_lots_db = construire(maj("nas:pg1", title="Mettre à jour immich-db", priority="basse"),
+                      maj("nas:pg2", title="Mettre à jour nextcloud-db", priority="basse"))
+check("maj : lot:nas:db:1 construit par maint", "lot:nas:db:1" in _lots_db)
+check("maj : lot:nas:db:1 → None", pilot.class_of(_lots_db["lot:nas:db:1"]) is None)
+_cust = ["cd /mnt/user/appdata/{0} && docker compose build --pull app && docker compose up -d app"]
+_lots_b = construire(maj("nas:b1", priority="basse", kind="nas-custom", cmds=[_cust[0].format("b1")]),
+                     maj("nas:b2", priority="basse", kind="nas-custom", cmds=[_cust[0].format("b2")]))
+check("maj : lot:nas:build:1 construit par maint", "lot:nas:build:1" in _lots_b)
+check("maj : lot:nas:build:1 → None", pilot.class_of(_lots_b["lot:nas:build:1"]) is None)
+construire(maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse"))
+check("maj : lot d'applications renommé lot:nas:db:1 → None (seul le préfixe lot:nas:app: est admis)",
+      pilot.class_of(dict(lot_app, id="lot:nas:db:1")) is None)
+check("maj : lot d'applications renommé lot:nas:build:1 → None", pilot.class_of(dict(lot_app, id="lot:nas:build:1")) is None)
+check("maj : lot d'applications renommé lot:homelab:app:1 → None", pilot.class_of(dict(lot_app, id="lot:homelab:app:1")) is None)
+
+construire(maj("nas:outil"))
+check("maj : même élément sur homelab → None", pilot.class_of(dict(simple, host="homelab")) is None)
+_hl = un(maj("homelab:outil", host="homelab",
+              cmds=["cd /opt/homelab/outil && sudo docker compose pull app && sudo docker compose up -d app"]))
+check("maj : mise à jour réelle du homelab → None", _hl is not None and pilot.class_of(_hl) is None)
+ACTS[:] = [maj("nas:outil")]
+_noauto = maint.build_items(ACTS, {})[0]
+check("maj : auto faux (construit par maint) → None", _noauto["auto"] is False and pilot.class_of(_noauto) is None)
+check("maj : auto non booléen (1) → None", pilot.class_of(dict(simple, auto=1)) is None)
+_sans = dict(simple)
+del _sans["remote_ok"]
+check("maj : remote_ok absent → None", pilot.class_of(_sans) is None)
+check("maj : remote_ok False → None", pilot.class_of(dict(simple, remote_ok=False)) is None)
+check("maj : remote_ok 1 → None", pilot.class_of(dict(simple, remote_ok=1)) is None)
+check("maj : genre inconnu → None", pilot.class_of(dict(simple, kind="nas-custom")) is None)
+# Genre de chaque action du plan : un lot fabriqué à la main qui contient une action nas-custom (commandes pull/up seulement) est hors classe
+construire(maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse"))
+check("maj : lot d'applications intact → maj_images (le contrôle suivant n'est pas vide)", pilot.class_of(lot_app) == "maj_images")
+ACTS[1] = dict(ACTS[1], kind="nas-custom")
+check("maj : lot contenant une action nas-custom aux seules commandes pull/up → None", pilot.class_of(lot_app) is None)
+ACTS[1] = {k: v for k, v in ACTS[1].items() if k != "kind"}
+check("maj : lot contenant une action sans genre → None", pilot.class_of(lot_app) is None)
+construire(maj("nas:outil"))
+ACTS[0] = dict(ACTS[0], kind="nas-custom")
+check("maj : nas-compose dont l'action du plan est nas-custom → None", pilot.class_of(simple) is None)
+construire(maj("nas:outil"))
+
+# base de données : par le titre, les titres des membres, l'image, les commandes
+_pg = un(maj("nas:stock", title="Mettre à jour stock", priority="haute", image="postgres:16"))
+check("maj : priorité haute, image postgres:16 : remote_ok vrai chez maint", _pg is not None and _pg["remote_ok"] is True)
+check("maj : priorité haute, image postgres:16 → None", pilot.class_of(_pg) is None)
+_pg = un(maj("nas:stock", title="Mettre à jour stock-db", priority="haute"))
+check("maj : priorité haute, titre en -db → None", _pg is not None and _pg["remote_ok"] is True and pilot.class_of(_pg) is None)
+_cmd_db = un(maj("nas:outil", priority="haute",
+                 cmds=["cd /mnt/user/appdata/outil && docker compose pull app postgres && docker compose up -d app postgres"]))
+check("maj : base visible seulement dans une commande (remote_ok vrai) → None",
+      _cmd_db is not None and _cmd_db["remote_ok"] is True and pilot.class_of(_cmd_db) is None)
+_ctn = maj("nas:outil", priority="haute")
+_ctn["containers"] = ["outil", "outil-redis"]
+check("maj : conteneur de base parmi les conteneurs de l'action → None", pilot.class_of(un(_ctn)) is None)
+construire(maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse"))
+_mix = dict(lot_app, titles=[lot_app["titles"][0], "Mettre à jour immich-db"])
+check("maj : lot dont un seul membre a un titre en -db → None", pilot.class_of(_mix) is None)
+ACTS[1] = dict(ACTS[1], title="Mettre à jour paperless-db")
+check("maj : lot dont un membre du plan a un titre en -db → None", pilot.class_of(lot_app) is None)
+check("maj : image de base sur l'élément lui-même → None", pilot.class_of(dict(simple, image="mariadb:11")) is None)
+
+# commandes : seulement cd, pull, up ; services nommés ; parse lu sans exécuter
+_D = "/mnt/user/appdata/outil"
+_sed = f"cd {_D} && sed -i.bak -E 's#image: outil:1#image: outil:2#' docker-compose.yml && docker compose pull app && docker compose up -d app"
+check("maj : la commande sed est bien admise par parse (le refus vient de la classe)", [s["kind"] for s in remedy.parse("nas", _sed)][1] == "sed")
+_e = un(maj("nas:outil", priority="haute", cmds=[_sed]))
+check("item_steps : une étape sed est rendue (services vide), c'est la classe qui la refuse",
+      [s["kind"] for s in pilot.item_steps(_e) or []] == ["cd", "sed", "pull", "up"] and pilot.item_steps(_e)[1]["services"] == [])
+for _nom, _c in (("sed", _sed),
+                 ("build", f"cd {_D} && docker compose build --pull app && docker compose up -d app"),
+                 ("tar", f"tar -czf /mnt/user/backups/outil.tar.gz -C /mnt/user/appdata outil && cd {_D} && docker compose pull app "
+                         "&& docker compose up -d app"),
+                 ("refusée par parse", f"cd {_D} && docker compose down"),
+                 ("up -d sans service", f"cd {_D} && docker compose pull app && docker compose up -d"),
+                 ("pull sans service", f"cd {_D} && docker compose pull && docker compose up -d app"),
+                 ("stop", f"cd {_D} && docker compose stop app && docker compose up -d app"),
+                 ("docker pull", f"docker pull outil:2 && cd {_D} && docker compose up -d app")):
+    _e = un(maj("nas:outil", priority="haute", cmds=[_c]))
+    check(f"maj : commande avec {_nom} → None", _e is not None and pilot.class_of(_e) is None)
+_e = un(maj("nas:outil"))
+ACTS[:] = []
+check("maj : action absente de all_actions → None", pilot.class_of(_e) is None)
+ACTS[:] = [maj("nas:outil"), maj("nas:outil", title="Doublon")]
+check("maj : identifiant d'action en double dans le plan → None", pilot.class_of(_e) is None)
+ACTS[:] = [maj("nas:outil", cmds=[])]
+check("maj : action sans commande dans le plan → None", pilot.class_of(_e) is None)
+ACTS[:] = [maj("nas:outil", host="homelab")]
+check("maj : action du plan sur une autre machine que l'élément → None", pilot.class_of(_e) is None)
+_ex = remedy.parse
+remedy.parse = lambda host, cmd, today=None: 1 / 0
+ACTS[:] = [maj("nas:outil")]
+check("maj : parse qui lève autre chose que Refused → None, sans lever", pilot.class_of(_e) is None and pilot.item_steps(_e) is None)
+remedy.parse = _ex
+remedy.all_actions = lambda: 1 / 0
+check("maj : all_actions qui lève → None, sans lever", pilot.class_of(_e) is None and pilot.item_steps(_e) is None)
+remedy.all_actions = lambda: list(ACTS)
+check("maj : actions de l'élément illisibles → None", pilot.class_of(dict(_e, actions="nas:outil")) is None
+      and pilot.class_of(dict(_e, actions=[])) is None and pilot.class_of(dict(_e, actions=["nas:outil", "nas:outil"])) is None)
+check("maj : élément non dict → None", pilot.class_of(["x"]) is None and pilot.class_of(None) is None)
+
+# projet retiré, nombre de commandes
+_ret = un(maj("nas:n8n", projet="n8n", priority="haute"))
+check("maj : projet retiré (n8n) noté par maint", _ret is not None and any("retiré" in n for n in _ret["notes"]))
+check("maj : projet retiré → None", pilot.class_of(_ret) is None)
+_ret = un(maj("nas:outil", priority="haute", cmds=[f"cd {_D} && docker compose pull nexus-web && docker compose up -d nexus-web"]))
+check("maj : service retiré (config.is_retired) → None", pilot.class_of(_ret) is None)
+construire(maj("nas:outil"))
+check("maj : note « projet retiré » seule → None", pilot.class_of(dict(simple, notes=["Contient un projet retiré (NEXUS ou n8n)"])) is None)
+
+
+def _cmds(n):
+    return [f"cd /mnt/user/appdata/p{i} && docker compose pull app && docker compose up -d app" for i in range(n)]
+
+
+_cinq = un(maj("nas:cinq", priority="haute", cmds=_cmds(5)))
+check("maj : 5 commandes → maj_images", pilot.class_of(_cinq) == "maj_images")
+_six = un(maj("nas:six", priority="haute", cmds=_cmds(6)))
+check("maj : 6 commandes → None", pilot.class_of(_six) is None)
+check("item_steps : 6 commandes lues, 18 étapes (la limite est celle de la classe)", len(pilot.item_steps(_six) or []) == 18)
+
+# identité : ensemble trié des identifiants d'actions
+_l1 = construire(maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse"))["lot:nas:app:1"]
+k1 = pilot.item_key(_l1)
+check("item_key : forme maj: + 16 hexadécimaux", re.fullmatch(r"maj:[0-9a-f]{16}", k1) is not None)
+check("item_key : même clé pour deux lots de numéros différents et de mêmes actions", pilot.item_key(dict(_l1, id="lot:nas:app:2")) == k1)
+check("item_key : ordre des actions indifférent", pilot.item_key(dict(_l1, actions=list(reversed(_l1["actions"])))) == k1)
+_l3 = construire(maj("nas:a1", priority="basse"), maj("nas:a3", priority="basse"))["lot:nas:app:1"]
+check("item_key : clé différente si une action change", pilot.item_key(_l3) not in ("", k1))
+check("item_key : nas-compose simple → maj:", pilot.item_key(simple).startswith("maj:"))
+check("item_key : illisible → chaîne vide", pilot.item_key(None) == "" and pilot.item_key(dict(_l1, actions=[])) == ""
+      and pilot.item_key(dict(_l1, actions=["a", 3])) == "" and pilot.item_key({"kind": "restart"}) == "")
+
+# redemarrage inchangé
+_r = elt(id="restart:nas:x", actions=["restart:nas:x"], title="Redémarrer le conteneur x (unhealthy)")
+ACTS[:] = []
+check("redemarrage : restart:nas:x reste « redemarrage » (actions non lues)", pilot.class_of(_r) == "redemarrage"
+      and pilot.class_of(_r, []) == "redemarrage")
+check("redemarrage : clé = identifiant de l'élément", pilot.item_key(_r) == "restart:nas:x")
 T0 = 1_000_000.0
 
 
@@ -376,9 +563,9 @@ for forme, modele in FORMES.items():
 
 
 def ctx(**kw):
-    c = {"now": T0, "stopped": False, "mode": "autonome", "tripped": False, "retired": False, "active_entry": False, "host_fresh": True,
+    c = {"now": T0, "classe": "redemarrage", "stopped": False, "mode": "autonome", "tripped": False, "retired": False, "active_entry": False, "host_fresh": True,
          "mass": False, "job_now": None, "acted": [], "name": "forgejo", "skip_until": 0, "tries_24h": 0, "parity": "aucun",
-         "backup_age_h": 3.0, "unhealthy_now": True}
+         "backup_age_h": 3.0, "unhealthy_now": True, "maj_recent": False}
     c.update(kw)
     return c
 
@@ -389,6 +576,10 @@ def verdict(item=None, **kw):
 
 v, why = verdict()
 check("decide : contexte de base, lancer", v == "lancer" and bool(why))
+construire(maj("nas:outil"))
+check("decide : un élément maj_images (classe reconnue) n'est jamais lancé, même avec un contexte complet",
+      pilot.class_of(simple) == "maj_images" and verdict(simple, name="outil")[0] == "écarter")
+ACTS[:] = []
 check("decide : lancer aussi en ombre (la boucle tranche)", verdict(mode="ombre")[0] == "lancer")
 check("decide : stopped, écarter", verdict(stopped=True)[0] == "écarter")
 check("decide : tripped, écarter", verdict(tripped=True)[0] == "écarter")
@@ -460,13 +651,228 @@ check("decide : acted sans t, anti-acharnement", verdict(acted=[{"host": "nas", 
 check("decide : acted sans host, anti-acharnement", verdict(acted=[{"t": T0 - 60, "name": "autre"}])[0] == "écarter")
 check("decide : acted non dict, écarter", verdict(acted=["x"])[0] == "écarter")
 check("decide : acted illisible compte pour le budget", verdict(acted=[{"t": T0 - 60, "host": "nas", "name": "a"}, {"name": "?"}])[0] == "écarter")
+c = ctx()
+del c["classe"]
+check("decide : clé classe absente, écarter (redemarrage)", pilot.decide(elt(), c) == ("écarter", "contexte incomplet : classe"))
+check("decide : élément redemarrage avec classe maj_images, écarter", verdict(classe="maj_images", hour=21)[0] == "écarter")
+check("decide : classe inconnue, écarter", verdict(classe="turbo")[0] == "écarter")
+check("decide : classe non hachable, écarter sans lever", verdict(classe=["redemarrage"])[0] == "écarter")
+
+# ------------------------------------------------------------------------------------------------ décision de la classe maj_images (tâche 4)
+from datetime import datetime, timedelta  # noqa: E402
+
+MAJ_ACTS = [maj("nas:outil")]
+ITM = un(*MAJ_ACTS)
+check("maj decide : élément de départ dans la classe", pilot.class_of(ITM, MAJ_ACTS) == "maj_images")
+
+
+def ctx_maj(**kw):
+    c = {"now": T0, "classe": "maj_images", "mode": "autonome", "stopped": False, "tripped": False, "retired": False, "active_entry": False,
+         "skip_until": 0, "host_fresh": True, "mass": False, "parity": "aucun", "backup_age_h": 3.0, "hour": 21, "slot": T0 + 5 * 3600,
+         "held": False, "night_taken": False, "host_busy_night": False, "db_project": False, "targets_ok": True, "nights_failed": 0}
+    c.update(kw)
+    return c
+
+
+def vmaj(item=None, **kw):
+    return pilot.decide(item or ITM, ctx_maj(**kw))
+
+
+v, why = vmaj()
+check("maj decide : contexte complet, lancer", v == "lancer" and bool(why))
+check("maj decide : 19 h, attendre", vmaj(hour=19)[0] == "attendre")
+check("maj decide : 20 h, lancer", vmaj(hour=20)[0] == "lancer")
+check("maj decide : 22 h, lancer", vmaj(hour=22)[0] == "lancer")
+check("maj decide : 23 h, attendre", vmaj(hour=23)[0] == "attendre")
+check("maj decide : 3 h du matin, attendre", vmaj(hour=3)[0] == "attendre")
+v, why = vmaj(held=True)
+check("maj decide : élément retenu, écarter (à traiter à la main)", v == "écarter" and "main" in why)
+check("maj decide : pas de créneau cette nuit, attendre", vmaj(slot=None)[0] == "attendre")
+check("maj decide : créneau déjà passé, attendre", vmaj(slot=T0 - 60)[0] == "attendre")
+check("maj decide : nuit déjà prise, attendre", vmaj(night_taken=True)[0] == "attendre")
+check("maj decide : NAS déjà occupé cette nuit, attendre", vmaj(host_busy_night=True)[0] == "attendre")
+v, why = vmaj(backup_age_h=27.0)
+check("maj decide : sauvegarde de 27 h, attendre", v == "attendre" and "sauvegarde" in why)
+check("maj decide : sauvegarde à 26 h, lancer", vmaj(backup_age_h=26.0)[0] == "lancer")
+check("maj decide : sauvegarde absente (None), attendre", vmaj(backup_age_h=None)[0] == "attendre")
+check("maj decide : sauvegarde non numérique, écarter (contexte incomplet)", vmaj(backup_age_h="3") == ("écarter", "contexte incomplet : backup_age_h"))
+check("maj decide : sauvegarde booléenne, écarter", vmaj(backup_age_h=True)[0] == "écarter")
+for _p in ("en_cours", "en_pause", "inconnu"):
+    check(f"maj decide : parité {_p}, attendre", vmaj(parity=_p)[0] == "attendre")
+check("maj decide : parité None, écarter", vmaj(parity=None)[0] == "écarter")
+check("maj decide : panne de masse, attendre", vmaj(mass=True)[0] == "attendre")
+check("maj decide : conteneurs concernés pas sains ou introuvables, attendre", vmaj(targets_ok=False)[0] == "attendre")
+v, why = vmaj(db_project=True)
+check("maj decide : projet avec base de données, écarter", v == "écarter" and "base de données" in why)
+check("maj decide : projet introuvable (db_project None), écarter", vmaj(db_project=None)[0] == "écarter")
+check("maj decide : db_project 0 (pas exactement False), écarter", vmaj(db_project=0)[0] == "écarter")
+v, why = vmaj(nights_failed=pilot.MAJ_MAX_NIGHTS)
+check("maj decide : 3 nuits sans lancement, écarter (à traiter à la main)", v == "écarter" and "main" in why)
+check("maj decide : 2 nuits sans lancement, lancer", vmaj(nights_failed=pilot.MAJ_MAX_NIGHTS - 1)[0] == "lancer")
+# tronc commun
+check("maj decide : arrêt d'urgence, écarter", vmaj(stopped=True)[0] == "écarter")
+check("maj decide : disjoncteur de la classe, écarter", vmaj(tripped=True)[0] == "écarter")
+check("maj decide : élément non auto, écarter", vmaj(dict(ITM, auto=False))[0] == "écarter")
+check("maj decide : projet retiré, écarter", vmaj(retired=True)[0] == "écarter")
+check("maj decide : créneau déjà actif, écarter", vmaj(active_entry=True)[0] == "écarter")
+check("maj decide : opposition en cours, attendre", vmaj(skip_until=T0 + 60)[0] == "attendre")
+check("maj decide : relevé du NAS trop ancien, attendre", vmaj(host_fresh=False)[0] == "attendre")
+# forme de l'élément : ce que decide peut voir sans le plan
+check("maj decide : même élément sur le homelab, écarter", vmaj(dict(ITM, host="homelab"))[0] == "écarter")
+check("maj decide : titre avec postgres, écarter", vmaj(dict(ITM, title="Mettre à jour postgres", titles=["Mettre à jour postgres"]))[0] == "écarter")
+check("maj decide : remote_ok faux, écarter", vmaj(dict(ITM, remote_ok=False))[0] == "écarter")
+check("maj decide : lot:nas:db:1, écarter", vmaj(dict(ITM, kind="lot", id="lot:nas:db:1"))[0] == "écarter")
+check("maj decide : élément de redémarrage avec classe maj_images, écarter", vmaj(elt())[0] == "écarter")
+check("maj decide : élément maj_images avec classe redemarrage, écarter",
+      pilot.decide(ITM, ctx_maj(classe="redemarrage", name="outil", acted=[], tries_24h=0, unhealthy_now=True))[0] == "écarter")
+check("maj decide : élément non dict, écarter", pilot.decide(None, ctx_maj())[0] == "écarter")
+check("maj decide : note « projet retiré » sur l'élément, écarter", vmaj(dict(ITM, notes=["projet retiré"]))[0] == "écarter")
+# ordre des règles
+v, why = vmaj(backup_age_h=27.0, hour=19)
+check("maj ordre : plage fermée l'emporte sur la sauvegarde trop vieille", v == "attendre" and why == vmaj(hour=19)[1])
+check("maj ordre : base de données l'emporte sur la plage", vmaj(db_project=True, hour=19) == vmaj(db_project=True))
+check("maj ordre : retenue l'emporte sur pas de créneau", vmaj(held=True, slot=None) == vmaj(held=True))
+check("maj ordre : 3 nuits l'emportent sur pas de créneau", vmaj(nights_failed=3, slot=None) == vmaj(nights_failed=3))
+check("maj ordre : retenue l'emporte sur 3 nuits", vmaj(held=True, nights_failed=3) == vmaj(held=True))
+check("maj ordre : pas de créneau l'emporte sur nuit prise", vmaj(slot=None, night_taken=True) == vmaj(slot=None))
+check("maj ordre : nuit prise l'emporte sur NAS occupé", vmaj(night_taken=True, host_busy_night=True) == vmaj(night_taken=True))
+check("maj ordre : NAS occupé l'emporte sur la sauvegarde", vmaj(host_busy_night=True, backup_age_h=None) == vmaj(host_busy_night=True))
+check("maj ordre : sauvegarde l'emporte sur la parité", vmaj(backup_age_h=None, parity="en_cours") == vmaj(backup_age_h=None))
+check("maj ordre : parité l'emporte sur la masse", vmaj(parity="en_cours", mass=True) == vmaj(parity="en_cours"))
+check("maj ordre : masse l'emporte sur les conteneurs", vmaj(mass=True, targets_ok=False) == vmaj(mass=True))
+check("maj ordre : arrêt d'urgence l'emporte sur tout", vmaj(stopped=True, db_project=None, hour=3, held=True) == vmaj(stopped=True))
+check("maj ordre : relevé ancien (tronc) l'emporte sur la base", vmaj(host_fresh=False, db_project=True) == vmaj(host_fresh=False))
+# entrées douteuses : jamais « lancer »
+for cle in ctx_maj():
+    if cle == "mode":
+        continue
+    c = ctx_maj()
+    del c[cle]
+    v, why = pilot.decide(ITM, c)
+    check(f"maj decide : clé {cle} absente, écarter sans exception", v == "écarter" and cle in why)
+for cle, val in (("hour", True), ("hour", "20"), ("hour", 24), ("hour", -1), ("hour", 20.5), ("hour", None), ("slot", "x"), ("slot", float("nan")),
+                 ("slot", True), ("held", None), ("held", 1), ("night_taken", "non"), ("host_busy_night", 0), ("targets_ok", 1),
+                 ("db_project", "non"), ("nights_failed", -1), ("nights_failed", True), ("nights_failed", 1.5), ("nights_failed", None),
+                 ("parity", 3), ("backup_age_h", float("inf")), ("stopped", None), ("now", float("nan")), ("skip_until", "0")):
+    v, why = pilot.decide(ITM, ctx_maj(**{cle: val}))
+    check(f"maj decide : {cle} = {val!r}, écarter", v == "écarter" and "contexte incomplet" in why)
+check("maj decide : ctx non dict, écarter", pilot.decide(ITM, "x")[0] == "écarter")
+
+# night_slot : créneau de la nuit qui vient seulement
+TZ = maint.TZ
+
+
+def ts(*a):
+    return datetime(*a, tzinfo=TZ).timestamp()
+
+
+SOIR = datetime(2026, 12, 3, 21, 0, tzinfo=TZ)
+
+
+def avec_creneaux(slots, confidence="normale"):
+    return dict(ITM, slots=slots, confidence=confidence)
+
+
+_c = {"start": ts(2026, 12, 4, 3, 10), "end": ts(2026, 12, 4, 3, 25), "score": 0.1, "label": "x", "reasons": []}
+check("night_slot : 03 h 10 cette nuit → son heure", pilot.night_slot(avec_creneaux([_c]), SOIR) == _c["start"])
+check("night_slot : 00 h 00 cette nuit → son heure", pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 4, 0, 0))]), SOIR)
+      == ts(2026, 12, 4, 0, 0))
+check("night_slot : 06 h 00 (hors NIGHT) → None", pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 4, 6, 0))]), SOIR) is None)
+check("night_slot : 23 h 30 ce soir → None", pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 3, 23, 30))]), SOIR) is None)
+check("night_slot : 03 h 10 dans deux nuits → None", pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 5, 3, 10))]), SOIR) is None)
+check("night_slot : créneau passé → None", pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 3, 3, 10))]), SOIR) is None)
+check("night_slot : seul slots[0] compte (le 2e de cette nuit ignoré)",
+      pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 5, 3, 10)), _c]), SOIR) is None)
+_sans = dict(ITM, confidence="normale")
+check("night_slot : slots absent → None", pilot.night_slot(_sans, SOIR) is None)
+check("night_slot : slots vide → None", pilot.night_slot(avec_creneaux([]), SOIR) is None)
+for _mal in ("x", ["x"], [{}], [{"start": "x"}], [{"start": True}], [{"start": float("nan")}], [None], {"start": 1}):
+    check(f"night_slot : slots mal formé {_mal!r} → None", pilot.night_slot(avec_creneaux(_mal), SOIR) is None)
+check("night_slot : confiance faible → None", pilot.night_slot(avec_creneaux([_c], "faible"), SOIR) is None)
+_sans = avec_creneaux([_c])
+del _sans["confidence"]
+check("night_slot : confiance absente → None", pilot.night_slot(_sans, SOIR) is None)
+check("night_slot : date sans fuseau → None", pilot.night_slot(avec_creneaux([_c]), datetime(2026, 12, 3, 21, 0)) is None)
+check("night_slot : élément non dict, date non datetime → None", pilot.night_slot(None, SOIR) is None
+      and pilot.night_slot(avec_creneaux([_c]), "ce soir") is None)
+try:   # nuit du passage à l'heure d'été (28 mars 2027, 2 h → 3 h) et à l'heure d'hiver (31 octobre 2027, 3 h → 2 h)
+    _ete = pilot.night_slot(avec_creneaux([dict(_c, start=ts(2027, 3, 28, 3, 10))]), datetime(2027, 3, 27, 21, 0, tzinfo=TZ))
+    _hiver = pilot.night_slot(avec_creneaux([dict(_c, start=ts(2027, 10, 31, 2, 30))]), datetime(2027, 10, 30, 21, 0, tzinfo=TZ))
+    _ok = True
+except Exception:  # noqa
+    _ok = False
+check("night_slot : nuits du changement d'heure, sans exception, créneau gardé", _ok and _ete == ts(2027, 3, 28, 3, 10)
+      and _hiver == ts(2027, 10, 31, 2, 30))
+check("night_slot : 7 h 59 le lendemain (hors NIGHT) → None",
+      pilot.night_slot(avec_creneaux([dict(_c, start=ts(2026, 12, 4, 7, 59))]), SOIR) is None)
+
+# maj_targets et db_project : relevés du NAS écrits à la main
+STEPS = pilot.item_steps(ITM, MAJ_ACTS)
+
+
+def ct(nom, projet, service, image="ghcr.io/x/app:1", workdir=None, **kw):
+    c = {"name": nom, "image": image, "state": "running", "health": "", "project": projet, "service": service}
+    if workdir is not None:
+        c["workdir"] = workdir
+    c.update(kw)
+    return c
+
+
+R_OK = [ct("outil-app-1", "outil", "app", workdir="/mnt/user/appdata/outil"),
+        ct("autre-app-1", "autre", "app", workdir="/mnt/user/appdata/autre"),
+        ct("autre-db-1", "autre", "db", image="postgres:16", workdir="/mnt/user/appdata/autre")]
+check("maj_targets : service retrouvé par le dossier du projet", [c["name"] for c in pilot.maj_targets(STEPS, R_OK) or []] == ["outil-app-1"])
+check("db_project : projet sans base (la base d'un autre projet ne compte pas)", pilot.db_project(STEPS, R_OK) is False)
+_r = R_OK + [ct("outil-postgres", "outil", "pg", image="postgres:16", workdir="/mnt/user/appdata/outil")]
+check("db_project : projet avec postgres → True", pilot.db_project(STEPS, _r) is True)
+_r = R_OK + [ct("outil-cache", "outil", "cache", image="docker.io/library/valkey:8", workdir="/mnt/user/appdata/outil")]
+check("db_project : projet avec valkey (image) → True", pilot.db_project(STEPS, _r) is True)
+_r = R_OK + [ct("outil-db", "outil", "base", image="ghcr.io/x/y:1", workdir="/mnt/user/appdata/outil")]
+check("db_project : conteneur nommé « outil-db » → True", pilot.db_project(STEPS, _r) is True)
+_r = [ct("outil-app-1", "outil", "app", workdir="/mnt/cache/appdata/outil")] + R_OK[1:]
+check("maj_targets : /mnt/cache/appdata et /mnt/user/appdata désignent le même dossier",
+      [c["name"] for c in pilot.maj_targets(STEPS, _r) or []] == ["outil-app-1"])
+_r = R_OK[1:]
+check("maj_targets : service introuvable → None", pilot.maj_targets(STEPS, _r) is None)
+check("db_project : service introuvable → None", pilot.db_project(STEPS, _r) is None)
+check("maj_targets : relevé non-liste → None", pilot.maj_targets(STEPS, {"outil-app-1": R_OK[0]}) is None
+      and pilot.maj_targets(STEPS, None) is None)
+check("db_project : relevé non-liste → None", pilot.db_project(STEPS, "x") is None)
+check("maj_targets : étapes illisibles → None", pilot.maj_targets(None, R_OK) is None and pilot.maj_targets([{"kind": "up"}], R_OK) is None
+      and pilot.db_project(None, R_OK) is None and pilot.maj_targets([], R_OK) is None)
+check("maj_targets : entrée du relevé non dict → None", pilot.maj_targets(STEPS, R_OK + ["x"]) is None)
+_r = [ct("outil-app-1", "outil", "app"), ct("autre-x", "autre", "x")]
+check("maj_targets : sans dossier dans le relevé, nom de service unique → retrouvé",
+      [c["name"] for c in pilot.maj_targets(STEPS, _r) or []] == ["outil-app-1"])
+_r = [ct("outil-app-1", "outil", "app"), ct("autre-app-1", "autre", "app")]
+check("maj_targets : sans dossier, nom de service en double → None", pilot.maj_targets(STEPS, _r) is None and pilot.db_project(STEPS, _r) is None)
+_r = [ct("autre-app-1", "autre", "app", workdir="/mnt/user/appdata/autre")]
+check("maj_targets : seul conteneur du service, mais dans un autre dossier → None", pilot.maj_targets(STEPS, _r) is None)
+_r = [ct("outil-app-1", "outil", "app", workdir="/mnt/user/appdata/outil"), ct("outil-app-2", "outil", "app", workdir="/mnt/user/appdata/outil")]
+check("maj_targets : deux conteneurs pour un service (réplicas) → None", pilot.maj_targets(STEPS, _r) is None)
+_r = [ct("outil-app-1", "", "app", workdir="/mnt/user/appdata/outil")]
+check("maj_targets : conteneur sans projet compose → None", pilot.maj_targets(STEPS, _r) is None)
+_r = [ct("outil-app-1", "outil", "app"), ct("outil-web-1", "autre", "web", workdir="/mnt/user/appdata/outil")]
+check("maj_targets : le relevé rattache le dossier à un autre projet → None", pilot.maj_targets(STEPS, _r) is None)
+_r = R_OK + [ct("outil-x", "outil", "x", image=None, workdir="/mnt/user/appdata/outil")]
+check("db_project : image illisible dans le projet → None", pilot.db_project(STEPS, _r) is None)
+_lot_acts = [maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse")]
+_lot = construire(*_lot_acts)["lot:nas:app:1"]
+_ls = pilot.item_steps(_lot, _lot_acts)
+_r = [ct("a1-app-1", "a1", "app", workdir="/mnt/user/appdata/a1"), ct("a2-app-1", "a2", "app", workdir="/mnt/user/appdata/a2")]
+check("maj_targets : lot de deux projets, deux conteneurs", sorted(c["name"] for c in pilot.maj_targets(_ls, _r) or []) == ["a1-app-1", "a2-app-1"])
+check("db_project : lot sans base → False", pilot.db_project(_ls, _r) is False)
+check("db_project : lot dont un projet a une base → True",
+      pilot.db_project(_ls, _r + [ct("a2-mariadb", "a2", "base", image="mariadb:11", workdir="/mnt/user/appdata/a2")]) is True)
+check("db_project : lot dont un service est introuvable → None", pilot.db_project(_ls, _r[:1]) is None)
+ACTS[:] = []
 
 # ------------------------------------------------------------------------------------------------------- boucle (tâche 4)
 class Temoin:
     """Agenda remplacé : `approve` note ses appels et pose un créneau actif, `public` rend des créneaux écrits à la main."""
 
     def __init__(self):
-        self.appels, self.entries, self.annul = [], [], []
+        self.appels, self.entries, self.annul, self.annul_classes = [], [], [], []
 
     def approve(self, item_id, slot=None, start=None, now=False, pin=None, ip="", via=None, proposed=False):
         self.appels.append({"item_id": item_id, "start": start, "via": via})
@@ -484,11 +890,15 @@ class Temoin:
             raise ValueError("agenda de forme inattendue")
         return got
 
-    def cancel_pilot(self, reason):
-        hit = [e for e in self.entries if e.get("origin") == "pilote" and e.get("status") == "planifié"]
+    def cancel_pilot(self, reason, classe=None):
+        def vise(e):   # même filtre que l'agenda : classe illisible → annulée aussi
+            c = (e.get("mandate") or {}).get("classe") if isinstance(e.get("mandate"), dict) else None
+            return classe is None or c not in pilot.CLASSES or c == classe
+        hit = [e for e in self.entries if e.get("origin") == "pilote" and e.get("status") == "planifié" and vise(e)]
         for e in hit:
             e["status"] = "annulé"
         self.annul.append(reason)
+        self.annul_classes.append(classe)
         return len(hit)
 
     def finir(self, status, launched=None):
@@ -621,12 +1031,25 @@ check("autonome : créneau actif, pas de second dépôt", len(AG.appels) == 1)
 check("autonome : journal en écarter (créneau actif)", lignes()[-1]["verdict"] == "écarter")
 R = pilot.public()["runs"]
 check("public : le créneau déposé est exposé, planifié, non lancé (I1)", len(R) == 1 and R[0]["status"] == "planifié" and R[0]["launched"] is False
-      and set(R[0]) == {"id", "item_id", "title", "host", "start", "status", "launched", "finished"})
+      and set(R[0]) == {"id", "item_id", "title", "host", "start", "status", "launched", "finished", "classe", "done", "total", "undo"})
 AG.finir("fait", launched=True)
 R = pilot.public()["runs"]
 check("public : créneau fait, launched vrai", R[0]["status"] == "fait" and R[0]["launched"] is True and R[0]["finished"] == H[0])
 AG.entries.append({"id": "hm", "item_id": "a1", "title": "manuel", "host": "nas", "origin": "choisi", "status": "fait"})
 check("public : un créneau validé à la main n'est pas une action du pilote", [r["id"] for r in pilot.public()["runs"]] == ["e1"])
+# T1 : _runs() transmet tels quels classe, done, total et undo (night et la carte les valident)
+AG.entries.append({"id": "t1m", "item_id": "lot:nas:app:1", "title": "Lot", "host": "nas", "origin": "pilote", "status": "échec", "start": H[0],
+                   "mandate": {"id": "m", "classe": "maj_images"}, "result": {"launched": True, "done": 1, "total": 2, "undo": "fait", "finished": H[0]}})
+AG.entries.append({"id": "t1s", "item_id": "x", "title": "Sans résultat", "host": "nas", "origin": "pilote", "status": "planifié", "start": H[0],
+                   "mandate": {"id": "m", "classe": "redemarrage"}})
+_RT = {r["id"]: r for r in pilot._runs()}
+check("T1 : _runs() transmet classe, done, total et undo d'un créneau maj_images",
+      (_RT["t1m"]["classe"], _RT["t1m"]["done"], _RT["t1m"]["total"], _RT["t1m"]["undo"], _RT["t1m"]["launched"]) == ("maj_images", 1, 2, "fait", True))
+check("T1 : _runs() sans résultat : done, total, undo None ; classe redemarrage", (_RT["t1s"]["classe"], _RT["t1s"]["done"], _RT["t1s"]["total"],
+      _RT["t1s"]["undo"], _RT["t1s"]["launched"]) == ("redemarrage", None, None, None, False))
+from infradash import night as _night  # noqa: E402
+check("I4 : night et pilote : même heure de début des décisions maj_images", _night.MAJ_FROM_H == pilot.MAJ_FROM_H)
+AG.entries[:] = [e for e in AG.entries if e["id"] not in ("t1m", "t1s")]
 _pub0 = AG.public
 AG.public = lambda: (_ for _ in ()).throw(RuntimeError("agenda illisible"))
 check("public : agenda illisible → runs None (à confirmer), jamais une liste vide", pilot.public()["runs"] is None)
@@ -1369,6 +1792,1580 @@ with open(pilot.FILE, "w") as f:
 recharger()
 pilot._load()
 check("pilot.json : enquetes de forme inattendue, liste vide", pilot._P["enquetes"] == [])
+STATE.events.clear()
+
+# ------------------------------------------------------------------------------------------------ maj_images ignorée par la boucle (tâche 1)
+# Depuis la tâche 5, la classe décide de 20 h à 23 h : ce passage est fait l'après-midi (heure locale fixée), hors plage.
+H[0] = ts(2026, 12, 3, 15, 0)
+a_neuf("autonome")
+_mm = {"id": "mmaj", "classe": "maj_images", "mode": "autonome", "signed": H[0], "expires": H[0] + 90 * J}
+_mm["mac"] = pilot.mandate_seal(_mm, pilot.mandate_key())
+pilot.class_state("maj_images")
+with pilot._mx:
+    pilot._P["classes"]["maj_images"].update(mode="autonome", mandate=_mm, tripped_at=None, mode_since=H[0] - J, shadow_since=H[0] - 30 * J)
+    pilot._save()
+_maj_el = un(maj("nas:outil"))
+check("boucle maj_images : élément de la classe, mandat autonome valide (le test n'est pas vide)",
+      pilot.class_of(_maj_el) == "maj_images" and pilot.mandate_ok("maj_images", "mmaj", H[0])[0])
+monde([_maj_el])
+pilot.run()
+check("boucle maj_images : aucun appel à l'agenda", AG.appels == [])
+check("boucle maj_images : aucune ligne de journal", lignes() == [])
+check("boucle maj_images : aucun préavis", pilot._P["notices"] == {})
+monde([_maj_el, item()])
+pilot.run()
+check("boucle maj_images : le redémarrage du même passage reste déposé, la mise à jour jamais",
+      [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"] and [x["item_id"] for x in lignes()] == ["restart:nas:forgejo"])
+
+
+# ------------------------------------------------------------------------------------------------ boucle du soir de maj_images (tâche 5)
+# Horloge du test réglée sur des heures locales (fuseau de maint) ; plan de correction, relevé du NAS et agenda écrits à la main.
+class TemoinMaj(Temoin):
+    """Agenda remplacé pour les mises à jour : créneau sur le NAS à l'heure demandée, classe maj_images, actions exposées.
+    `refus` : rend ok False ; `leve` : lève ; `pendant` : appelé pendant approve (témoin de l'écriture d'intention)."""
+
+    def __init__(self):
+        super().__init__()
+        self.refus = self.leve = False
+        self.pendant = None
+        self.actions_vues = []
+
+    def approve(self, item_id, slot=None, start=None, now=False, pin=None, ip="", via=None, proposed=False, actions=None):
+        self.appels.append({"item_id": item_id, "start": start, "via": via, "proposed": proposed, "slot": slot, "now": now})
+        self.actions_vues.append(actions)
+        if self.pendant:
+            self.pendant()
+        if self.leve:
+            raise RuntimeError("agenda en panne")
+        if self.refus:
+            return {"ok": False, "error": "refusé"}
+        it = next(i for i in STATE.get("slow", "maint")["items"] if i["id"] == item_id)
+        if actions is not None and sorted(set(actions)) != sorted(set(it["actions"])):   # comme l'agenda (I1) : élément relu changé
+            return {"ok": False, "error": "contenu changé"}
+        e = {"id": f"e{len(self.appels)}", "item_id": item_id, "host": "nas", "title": it["title"], "origin": "pilote", "status": "planifié",
+             "start": start, "created": H[0], "actions": list(it["actions"]),
+             "mandate": {"id": (pilot.class_state("maj_images")["mandate"] or {}).get("id"), "classe": "maj_images"}}
+        self.entries.append(e)
+        return {"ok": True, "entry": dict(e)}
+
+
+def mandat_maj(mode, bot=True):
+    """État remis à zéro (redemarrage en ombre) ; maj_images dans `mode`, avec un mandat scellé valide hors ombre."""
+    global AG
+    a_neuf("ombre", bot=bot)
+    AG = TemoinMaj()
+    pilot.class_state("maj_images")
+    with pilot._mx:
+        if mode == "ombre":
+            pilot._P["classes"]["maj_images"].update(mode="ombre", mandate=None, tripped_at=None)
+        else:
+            m = {"id": "mm" + mode[:3], "classe": "maj_images", "mode": mode, "signed": H[0], "expires": H[0] + 90 * J}
+            m["mac"] = pilot.mandate_seal(m, pilot.mandate_key())
+            pilot._P["classes"]["maj_images"].update(mode=mode, mandate=m, tripped_at=None, mode_since=H[0] - J, shadow_since=H[0] - 30 * J)
+        pilot._save()
+
+
+def soir(h, m=0, jour=3):
+    H[0] = ts(2026, 12, jour, h, m)
+
+
+def creneau(*a):
+    s = ts(*a)
+    return {"start": s, "end": s + 900, "score": 0.1, "label": "x", "reasons": []}
+
+
+def avec(it, *slots):
+    """Élément avec ses créneaux proposés (par défaut 03 h 10 la nuit du 3 au 4) et une confiance normale."""
+    return dict(it, slots=list(slots) or [creneau(2026, 12, 4, 3, 10)], confidence="normale")
+
+
+def releve(*projets):
+    return [ct(f"{p}-app-1", p, "app", workdir=f"/mnt/user/appdata/{p}") for p in projets]
+
+
+def monde_maj(items, projets=("outil",), cts=None):
+    monde(items, cts={"nas": cts if cts is not None else releve(*projets), "homelab": []})
+
+
+def lmaj():
+    return [x for x in lignes() if x.get("classe") == "maj_images"]
+
+
+def nuit(d="2026-12-03"):
+    return pilot._P["nights"].get(d)
+
+
+def tourne(items, projets=("outil",), cts=None):
+    monde_maj(items, projets, cts)
+    pilot.run()
+
+
+T310 = ts(2026, 12, 4, 3, 10)
+MA = [maj("nas:outil")]
+E1 = avec(un(*MA))
+K1 = pilot.item_key(E1)
+check("soir : réglages par classe (préavis, opposition) et marge minimale",
+      (pilot.CLASSES["redemarrage"]["preavis_s"], pilot.CLASSES["redemarrage"]["oppose_s"]) == (900, 86400)
+      and (pilot.CLASSES["maj_images"]["preavis_s"], pilot.CLASSES["maj_images"]["oppose_s"]) == (10800, 604800) and pilot.MAJ_MIN_LEAD_S == 1800)
+soir(20, 5)
+check("soir : élément de départ dans la classe, créneau de cette nuit",
+      pilot.class_of(E1, MA) == "maj_images" and pilot.night_slot(E1, datetime.fromtimestamp(H[0], TZ)) == T310 and K1.startswith("maj:"))
+
+# ombre à 20 h 05
+mandat_maj("ombre")
+tourne([E1])
+L = lmaj()
+check("soir ombre : une ligne « aurait lancé » avec le créneau", len(L) == 1 and L[0]["verdict"] == "lancer" and "aurait lancé" in L[0]["raison"]
+      and "03 h 10" in L[0]["raison"] and L[0]["mode"] == "ombre" and L[0]["item_id"] == E1["id"] and L[0]["key"] == K1)
+check("soir ombre : aucun appel à l'agenda, aucun préavis", AG.appels == [] and pilot._P["notices"] == {} and pilot.pending_notices() == [])
+_n = nuit()
+check("soir ombre : élément retenu pour la soirée (clé, actions, créneau), non déposé",
+      _n is not None and _n["key"] == K1 and _n["actions"] == ["nas:outil"] and _n["slot"] == T310 and _n["deposited"] is False)
+soir(20, 6)
+tourne([E1])
+check("soir ombre : pas de seconde ligne au passage suivant", len(lmaj()) == 1)
+_P5 = {c["id"]: c for c in pilot.public()["classes"]}
+check("public : tonight de maj_images (titre, créneau, non déposé), pas de tonight pour redemarrage",
+      _P5["maj_images"]["tonight"] == {"title": E1["title"], "slot": T310, "deposited": False} and "tonight" not in _P5["redemarrage"])
+soir(14, 0, jour=4)
+tourne([E1])
+check("public : tonight vide le lendemain après-midi", {c["id"]: c for c in pilot.public()["classes"]}["maj_images"]["tonight"] is None)
+
+# 19 h 59 et 23 h 00 : aucune décision, dans tous les modes
+for _mode in ("ombre", "préavis", "autonome"):
+    for _h, _m in ((19, 59), (23, 0)):
+        soir(_h, _m)
+        mandat_maj(_mode)
+        tourne([E1])
+        tourne([E1])
+        check(f"soir {_mode} : {_h} h {_m:02d}, aucune ligne, aucun préavis, aucun dépôt, rien retenu",
+              lmaj() == [] and AG.appels == [] and pilot._P["notices"] == {} and pilot._P["nights"] == {})
+
+# deux éléments éligibles : un seul retenu, choix stable
+soir(20, 5)
+mandat_maj("ombre")
+_deux = construire(maj("nas:outil"), maj("nas:autre"))
+EA, EB = avec(_deux["nas:outil"]), avec(_deux["nas:autre"], creneau(2026, 12, 4, 4, 10))
+tourne([EA, EB], ("outil", "autre"))
+L = lmaj()
+check("deux éligibles : le premier du plan retenu, l'autre attend", [(x["item_id"], x["verdict"]) for x in L]
+      == [("nas:outil", "lancer"), ("nas:autre", "attendre")] and "déjà retenu" in L[1]["raison"] and nuit()["key"] == pilot.item_key(EA))
+for _i in range(10):
+    H[0] += 60
+    tourne([EA, EB] if _i < 5 else [EB, EA], ("outil", "autre"))   # ordre du plan inversé à mi-parcours : le choix de la soirée tient
+check("deux éligibles : choix stable sur 10 passages (ordre du plan changé compris)", len(lmaj()) == 2 and nuit()["key"] == pilot.item_key(EA))
+
+# autonome : un dépôt à l'heure annoncée
+soir(20, 5)
+mandat_maj("autonome")
+tourne([E1])
+check("autonome : un appel à approve, à l'heure du créneau, proposed, via pilote",
+      len(AG.appels) == 1 and AG.appels[0] == {"item_id": E1["id"], "start": T310, "via": "pilote", "proposed": True, "slot": None, "now": False})
+check("autonome : soirée marquée déposée", nuit()["deposited"] is True and nuit()["key"] == K1)
+check("I1 : le pilote passe à l'agenda les actions de l'élément décidé", AG.actions_vues == [list(E1["actions"])])
+check("autonome : journal « lancer » avec le créneau", lmaj()[-1]["verdict"] == "lancer" and "03 h 10" in lmaj()[-1]["raison"])
+for _i in range(3):
+    H[0] += 60
+    tourne([E1])
+check("autonome : second passage, pas de second dépôt", len(AG.appels) == 1)
+AG.entries[-1]["status"] = "annulé"   # annulé dans l'app : la nuit reste prise
+soir(21, 0)
+tourne([E1])
+check("autonome : créneau annulé, pas de nouveau dépôt la même nuit", len(AG.appels) == 1)
+with pilot._mx:
+    pilot._P["nights"] = {}   # mémoire de la soirée perdue : l'agenda montre encore le dépôt de la classe cette nuit
+soir(21, 10)
+tourne([E1])
+check("autonome : mémoire de soirée perdue, le créneau annulé de cette nuit suffit à ne pas redéposer", len(AG.appels) == 1)
+_E2 = [maj("nas:autre")]
+soir(21, 30)
+_EB = avec(un(*_E2), creneau(2026, 12, 4, 4, 10))
+tourne([_EB], ("autre",))
+check("autonome : un autre élément n'est pas déposé la même nuit", len(AG.appels) == 1)
+un(*MA)
+soir(20, 5, jour=4)
+tourne([avec(E1, creneau(2026, 12, 5, 3, 10))])
+check("autonome : le lendemain soir, nouveau dépôt possible", len(AG.appels) == 2 and AG.appels[1]["start"] == ts(2026, 12, 5, 3, 10)
+      and nuit("2026-12-04")["deposited"] is True)
+
+# I1 : même identifiant, contenu recalculé entre la décision (instantané du pilote) et le dépôt (relecture de l'agenda)
+mandat_maj("autonome")
+soir(20, 5)
+monde_maj([dict(E1, actions=["nas:autre"], titles=["Mettre à jour autre"])])
+with pilot._mx:
+    pilot._P["nights"] = {"2026-12-03": {"key": K1, "actions": list(E1["actions"]), "slot": T310, "deposited": False, "title": E1["title"]}}
+    pilot._save()
+pilot._deposit_maj(E1, K1, "2026-12-03", H[0], "autonome")
+check("I1 : plan changé entre la décision et le dépôt : pas de dépôt, soirée non marquée déposée",
+      AG.actions_vues == [list(E1["actions"])] and AG.entries == [] and nuit()["deposited"] is False)
+
+# écriture d'intention : nights sur disque avant approve
+soir(20, 5)
+mandat_maj("autonome")
+_vu = []
+
+
+def _relire():
+    with open(pilot.FILE) as f:
+        _vu.append(json.load(f).get("nights", {}).get("2026-12-03"))
+
+
+AG.pendant = _relire
+tourne([E1])
+check("intention : nights écrit sur disque avant l'appel à approve (clé, actions, créneau)",
+      len(_vu) == 1 and _vu[0] is not None and _vu[0]["key"] == K1 and _vu[0]["actions"] == ["nas:outil"] and _vu[0]["slot"] == T310)
+mandat_maj("autonome")
+_sv = pilot._save
+pilot._save = lambda: False
+try:
+    tourne([E1])
+finally:
+    pilot._save = _sv
+check("intention : écriture impossible, aucun appel à approve", AG.appels == [])
+
+# approve qui refuse ou qui lève : pas de boucle de dépôts, essai compté
+for _quoi in ("refus", "leve"):
+    soir(20, 5)
+    mandat_maj("autonome")
+    setattr(AG, _quoi, True)
+    tourne([E1])
+    for _i in range(10):
+        H[0] += 60
+        tourne([E1])
+    _it = pilot._P["items"].get(K1) or {}
+    check(f"approve {_quoi} : un seul appel en 10 passages, essai compté sous la clé, report", len(AG.appels) == 1
+          and len(_it.get("tries") or []) == 1 and _it.get("skip_until", 0) > H[0] and E1["id"] not in pilot._P["items"])
+    pilot.take_messages()
+
+# préavis : 3 h après l'envoi réel
+soir(20, 0)
+mandat_maj("préavis")
+tourne([E1])
+N1 = pilot.pending_notices()
+check("préavis : un préavis à envoyer, aucun dépôt", len(N1) == 1 and AG.appels == [])
+check("préavis : forme (item_id = clé, classe, slot, at = maintenant + 3 h)",
+      set(N1[0]) == {"item_id", "tok", "title", "host", "classe", "at", "slot"} and N1[0]["item_id"] == K1 and N1[0]["classe"] == "maj_images"
+      and N1[0]["slot"] == T310 and N1[0]["at"] == H[0] + 10800 and N1[0]["host"] == "nas")
+for _i in range(4):
+    H[0] += 60
+    tourne([E1])
+check("préavis : rien avant l'envoi", AG.appels == [] and len(pilot.pending_notices()) == 1)
+pilot.notice_sent(K1, H[0])
+T_ENV = H[0]
+check("préavis : envoyé, plus à envoyer", pilot.pending_notices() == [])
+_nl = len(lmaj())
+H[0] = T_ENV + 3600
+tourne([E1])
+H[0] = T_ENV + 3 * 3600 - 60
+tourne([E1])
+check("préavis : rien à 2 h 59 après l'envoi", AG.appels == [])
+recharger()   # redémarrage du dashboard pendant le préavis
+H[0] = T_ENV + 3 * 3600 + 60
+tourne([E1])
+check("préavis : déposé à 3 h 01 (après 23 h), à l'heure annoncée", len(AG.appels) == 1
+      and AG.appels[0]["start"] == T310 and AG.appels[0]["proposed"] is True and AG.appels[0]["via"] == "pilote")
+check("préavis : retiré après dépôt, soirée déposée", pilot._P["notices"] == {} and nuit()["deposited"] is True)
+check("préavis : aucune ligne de journal après 23 h", len(lmaj()) == _nl)
+
+# public : échéance d'un préavis envoyé, avec le délai de sa classe
+soir(20, 0)
+mandat_maj("préavis")
+tourne([E1])
+pilot.notice_sent(K1, H[0])
+_pn = pilot.public()["notices"]
+check("public : échéance du préavis = envoi + 3 h", len(_pn) == 1 and _pn[0]["at"] == H[0] + 10800 and _pn[0]["item_id"] == K1)
+
+# opposition : 7 jours
+soir(20, 0)
+mandat_maj("préavis")
+tourne([E1])
+_tok = pilot.pending_notices()[0]["tok"]
+pilot.notice_sent(K1, H[0])
+STATE.events.clear()
+r = pilot.oppose(_tok)
+check("opposition : acceptée", r["ok"] is True and pilot._P["notices"] == {})
+check("opposition : bloque la clé 7 jours", abs(pilot._P["items"][K1]["skip_until"] - (H[0] + 7 * J)) < 1)
+check("opposition : événement « 7 jours »", any("7 jours" in e.get("detail", "") for e in evenements("opposition")))
+H[0] += 3 * 3600 + 60
+tourne([E1])
+check("opposition : rien à l'échéance", AG.appels == [])
+soir(20, 5, jour=9)
+tourne([avec(E1, creneau(2026, 12, 10, 3, 10))])
+check("opposition : rien pendant 7 jours", AG.appels == [] and pilot.pending_notices() == [])
+soir(20, 5, jour=10)
+tourne([avec(E1, creneau(2026, 12, 11, 3, 10))])
+check("opposition : de nouveau candidat après 7 jours (nouveau préavis)", AG.appels == [] and len(pilot.pending_notices()) == 1
+      and pilot.pending_notices()[0]["tok"] != _tok)
+
+# contenu du lot changé avant le dépôt
+_lot2 = [maj("nas:a1", priority="basse"), maj("nas:a2", priority="basse")]
+LOT = avec(construire(*_lot2)["lot:nas:app:1"])
+soir(20, 5)
+mandat_maj("préavis")
+tourne([LOT], ("a1", "a2"))
+check("lot : préavis créé pour le lot", len(pilot.pending_notices()) == 1 and pilot.pending_notices()[0]["item_id"] == pilot.item_key(LOT))
+pilot.notice_sent(pilot.item_key(LOT), H[0])
+_lot3 = _lot2 + [maj("nas:a3", priority="basse")]
+LOT3 = avec(construire(*_lot3)["lot:nas:app:1"])
+check("lot : même identifiant, autre contenu, autre clé", LOT3["id"] == LOT["id"] and pilot.item_key(LOT3) != pilot.item_key(LOT))
+H[0] += 3 * 3600 + 60
+tourne([LOT3], ("a1", "a2", "a3"))
+check("lot : contenu changé, pas de dépôt, préavis retiré", AG.appels == [] and pilot._P["notices"] == {} and pilot.pending_notices() == [])
+check("lot : soirée libérée", nuit() is None)
+
+# créneau disparu des propositions avant le dépôt
+un(*MA)
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+pilot.notice_sent(K1, H[0])
+_nl = len(lmaj())
+H[0] += 3 * 3600 + 60
+tourne([avec(E1, creneau(2026, 12, 4, 4, 10))])
+check("créneau disparu : pas de dépôt, préavis retiré", AG.appels == [] and pilot._P["notices"] == {})
+check("créneau disparu : aucune ligne de journal après 23 h (verdict pourtant changé)", len(lmaj()) == _nl)
+
+# marge de 30 min au moment du dépôt
+soir(20, 30)
+mandat_maj("préavis")
+E010 = avec(E1, creneau(2026, 12, 4, 0, 10))
+tourne([E010])
+check("marge : préavis créé à 20 h 30 pour 00 h 10", len(pilot.pending_notices()) == 1)
+soir(22, 50)
+pilot.notice_sent(K1, H[0])   # envoi tardif (bot muet jusque-là), sans passage entre les deux
+soir(22, 51)
+tourne([E010])
+H[0] = ts(2026, 12, 4, 1, 51)
+tourne([E010])
+check("marge : préavis envoyé à 22 h 50 pour 00 h 10, abandonné", AG.appels == [] and pilot._P["notices"] == {})
+soir(20, 30)
+mandat_maj("préavis")
+E020 = avec(E1, creneau(2026, 12, 4, 0, 20))
+tourne([E020])
+soir(21, 0)
+pilot.notice_sent(K1, H[0])
+H[0] = ts(2026, 12, 4, 0, 0)
+tourne([E020])
+check("marge : dépôt possible 20 min seulement avant le créneau, abandonné", AG.appels == [] and pilot._P["notices"] == {} and nuit() is None)
+soir(20, 30)
+mandat_maj("préavis")
+tourne([E020])
+soir(20, 31)
+pilot.notice_sent(K1, H[0])
+H[0] += 3 * 3600 + 30
+tourne([E020])
+check("marge : 48 min avant le créneau, déposé", len(AG.appels) == 1 and AG.appels[0]["start"] == ts(2026, 12, 4, 0, 20))
+soir(20, 30)
+mandat_maj("préavis")
+tourne([E010])
+soir(21, 0)
+tourne([E010])
+check("marge : préavis pas encore envoyé et déjà trop tard (21 h + 3 h 30 > 00 h 10) : retiré avant l'envoi",
+      pilot.pending_notices() == [] and pilot._P["notices"] == {})
+soir(21, 0)
+mandat_maj("préavis")
+tourne([E010])
+check("marge : pas de préavis créé quand il ne peut plus aboutir", pilot.pending_notices() == [] and AG.appels == [])
+check("marge : en préavis, créneau trop proche pour un préavis de 3 h → « attendre » au journal, rien retenu",
+      lmaj()[-1]["verdict"] == "attendre" and nuit() is None)
+soir(22, 45)
+mandat_maj("autonome")
+tourne([avec(E1, creneau(2026, 12, 4, 0, 10))])
+check("marge : en autonome, 1 h 25 avant le créneau → déposé", len(AG.appels) == 1)
+# heure annoncée qui n'est plus slots[0] mais reste proposée : déposée à l'heure annoncée, avec sa propre marge de 30 min
+soir(20, 30)
+mandat_maj("préavis")
+E_DEUX = avec(E1, creneau(2026, 12, 4, 0, 20), creneau(2026, 12, 4, 3, 10))
+tourne([E_DEUX])
+check("heure annoncée : préavis pour 00 h 20 (slots[0])", len(pilot.pending_notices()) == 1 and pilot.pending_notices()[0]["slot"] == ts(2026, 12, 4, 0, 20))
+soir(21, 0)
+pilot.notice_sent(K1, H[0])
+H[0] = ts(2026, 12, 4, 0, 0)
+tourne([avec(E1, creneau(2026, 12, 4, 3, 10), creneau(2026, 12, 4, 0, 20))])   # plan réordonné : 03 h 10 en tête, 00 h 20 toujours proposé
+check("heure annoncée : 20 min avant elle, abandonnée même si slots[0] (03 h 10) serait possible", AG.appels == [] and pilot._P["notices"] == {})
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+pilot.notice_sent(K1, H[0])
+soir(21, 0)
+tourne([avec(E1, creneau(2026, 12, 4, 4, 10), creneau(2026, 12, 4, 3, 10))])   # slots[0] change, l'heure annoncée reste proposée
+check("heure annoncée : retenue inchangée quand slots[0] change", nuit()["slot"] == T310 and len(pilot._P["notices"]) == 1)
+H[0] = ts(2026, 12, 3, 23, 6)
+tourne([avec(E1, creneau(2026, 12, 4, 4, 10), creneau(2026, 12, 4, 3, 10))])
+check("heure annoncée : dépôt à 03 h 10 (annoncée), pas à 04 h 10 (nouveau slots[0])", len(AG.appels) == 1 and AG.appels[0]["start"] == T310)
+
+# arrêt d'urgence à 21 h
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+pilot.notice_sent(K1, H[0])
+soir(21, 0)
+pilot.stop("test")
+tourne([E1])
+check("arrêt d'urgence à 21 h : préavis retiré", pilot._P["notices"] == {} and pilot.pending_notices() == [])
+H[0] = ts(2026, 12, 3, 23, 6)
+tourne([E1])
+check("arrêt d'urgence : rien déposé", AG.appels == [])
+pilot._STOP["mem"] = False
+os.remove(pilot.STOP_FILE)
+STATE.events.clear()
+
+
+def _tonight():
+    return next(c for c in pilot.public()["classes"] if c["id"] == "maj_images").get("tonight")
+
+
+def _abandons():
+    return [m["text"] for m in pilot._P["msgs"] if "n'aura pas lieu" in m["text"]]
+
+
+# M5 : une opposition hors plage libère la soirée (jamais une soirée déjà déposée) ; l'arrêt d'urgence aussi
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+_tok = pilot.pending_notices()[0]["tok"]
+pilot.notice_sent(K1, H[0])
+H[0] = ts(2026, 12, 3, 23, 30)
+check("M5 : préparation, soirée retenue affichée", nuit() is not None and _tonight() is not None)
+check("M5 : opposition à 23 h 30 acceptée", pilot.oppose(_tok)["ok"] is True)
+check("M5 : opposition hors plage : soirée libérée, plus de « cette nuit »", nuit() is None and _tonight() is None)
+check("M6 : opposition (décision de l'utilisateur) : aucun message d'abandon", _abandons() == [])
+soir(20, 5)
+mandat_maj("préavis")
+with pilot._mx:
+    pilot._P["nights"]["2026-12-03"] = {"key": K1, "actions": ["nas:outil"], "slot": T310, "deposited": True, "title": "x"}
+    pilot._P["notices"][K1] = {"tok": "abcdef01", "created": H[0], "sent_t": H[0], "classe": "maj_images", "host": "nas", "name": "",
+                               "title": "x", "slot": T310}
+check("M5 : opposition sur une soirée déjà déposée : soirée gardée", pilot.oppose("abcdef01")["ok"] is True and nuit()["deposited"] is True)
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+check("M5 : préparation arrêt, soirée retenue non déposée", nuit() is not None and nuit()["deposited"] is False)
+pilot.stop("test")
+check("M5 : arrêt d'urgence : soirée non déposée libérée", nuit() is None and _tonight() is None)
+pilot._STOP["mem"] = False
+os.remove(pilot.STOP_FILE)
+soir(20, 5)
+mandat_maj("autonome")
+tourne([E1])
+check("M5 : préparation, soirée déposée", nuit()["deposited"] is True)
+pilot.stop("test")
+check("M5 : arrêt d'urgence : soirée déposée gardée (écriture d'intention)", nuit() is not None and nuit()["deposited"] is True)
+pilot._STOP["mem"] = False
+os.remove(pilot.STOP_FILE)
+STATE.events.clear()
+
+# M6 : un préavis parti puis abandonné donne un message fixe, une seule fois ; rien pour un préavis jamais parti, rien en instance de test
+soir(20, 30)
+mandat_maj("préavis")
+tourne([E020])
+soir(21, 0)
+pilot.notice_sent(K1, H[0])
+H[0] = ts(2026, 12, 4, 0, 0)
+tourne([E020])
+check("M6 : préavis parti, abandonné faute de marge : un message", len(_abandons()) == 1 and AG.appels == [])
+check("M6 : message fixe, sans titre, version, commande ni adresse",
+      _abandons()[0] == pilot.MAJ_ABANDON_TXT and not re.search(r"outil|\d|docker|192", _abandons()[0]))
+for _i in range(3):
+    H[0] += 60
+    tourne([E020])
+check("M6 : une seule fois par préavis", len(_abandons()) == 1)
+soir(20, 5)
+mandat_maj("préavis")
+construire(*_lot2)
+tourne([LOT], ("a1", "a2"))
+check("M6 : préparation, préavis du lot", len(pilot.pending_notices()) == 1)
+pilot.notice_sent(pilot.item_key(LOT), H[0])
+H[0] += 3 * 3600 + 60
+construire(*_lot3)
+tourne([LOT3], ("a1", "a2", "a3"))
+check("M6 : préavis parti, lot changé (élément disparu) : un message", len(_abandons()) == 1 and AG.appels == [])
+un(*MA)
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+pilot.notice_sent(K1, H[0])
+H[0] += 3 * 3600 + 60
+AG.refus = True
+tourne([E1])
+check("M6 : préavis parti, dépôt refusé par l'agenda : un message", len(AG.appels) == 1 and len(_abandons()) == 1)
+AG.refus = False
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+pilot.notice_sent(K1, H[0])
+soir(21, 0)
+tourne([avec(E1, creneau(2026, 12, 4, 4, 10))])
+check("M6 : préavis parti, heure annoncée plus proposée : un message", len(_abandons()) == 1 and pilot._P["notices"] == {})
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+pilot.notice_sent(K1, H[0])
+H[0] += 3 * 3600 + 60
+tourne([E1])
+check("M6 : préavis parti puis déposé : aucun message d'abandon", len(AG.appels) == 1 and _abandons() == [])
+soir(20, 30)
+mandat_maj("préavis")
+tourne([E010])
+soir(21, 0)
+tourne([E010])
+check("M6 : préavis jamais parti, retiré : aucun message", pilot._P["notices"] == {} and _abandons() == [])
+soir(20, 30)
+mandat_maj("préavis")
+tourne([E020])
+soir(21, 0)
+pilot.notice_sent(K1, H[0])
+os.environ["INFRADASH_STAGING"] = "1"
+try:
+    H[0] = ts(2026, 12, 4, 0, 0)
+    tourne([E020])
+finally:
+    os.environ.pop("INFRADASH_STAGING")
+check("M6 : instance de test : aucun message", _abandons() == [])
+
+# instance de test : rien n'est déposé ni envoyé
+for _mode in ("autonome", "préavis"):
+    soir(20, 5)
+    mandat_maj(_mode)
+    os.environ["INFRADASH_STAGING"] = "1"
+    _eff = pilot.effective_mode
+    pilot.effective_mode = lambda c, now=None, _m=_mode: _m
+    try:
+        tourne([E1])
+        H[0] = ts(2026, 12, 3, 23, 30)
+        tourne([E1])
+        _pend = pilot.pending_notices()
+    finally:
+        pilot.effective_mode = _eff
+        os.environ.pop("INFRADASH_STAGING")
+    check(f"instance de test ({_mode}) : aucun appel, aucun préavis", AG.appels == [] and _pend == [] and pilot._P["notices"] == {})
+
+# préavis maj_images non envoyé à 23 h : retiré, jamais envoyé hors plage
+soir(22, 30)
+mandat_maj("préavis")
+E_TARD = avec(E1, creneau(2026, 12, 4, 4, 10))
+tourne([E_TARD])
+check("hors plage : préavis créé à 22 h 30", len(pilot.pending_notices()) == 1)
+H[0] = ts(2026, 12, 3, 23, 0)
+check("hors plage : pending_notices ne rend rien à 23 h", pilot.pending_notices() == [])
+tourne([E_TARD])
+check("hors plage : préavis non envoyé retiré à 23 h, soirée libérée", pilot._P["notices"] == {} and nuit() is None)
+
+# mémoire des soirées : entrées de plus de 7 jours purgées
+soir(20, 5)
+mandat_maj("ombre")
+with pilot._mx:
+    pilot._P["nights"] = {"2026-11-25": {"key": "maj:x", "actions": [], "slot": 1.0, "deposited": True},
+                          "2026-11-27": {"key": "maj:y", "actions": [], "slot": 1.0, "deposited": False}}
+tourne([E1])
+check("nights : entrées de plus de 7 jours purgées, les autres gardées", sorted(pilot._P["nights"]) == ["2026-11-27", "2026-12-03"])
+
+# relevé de santé : conteneur concerné unhealthy ou relevé de santé de plus de 150 s → attendre
+soir(20, 5)
+mandat_maj("autonome")
+tourne([E1], cts=[ct("outil-app-1", "outil", "app", workdir="/mnt/user/appdata/outil", health="unhealthy")])
+check("santé : conteneur concerné unhealthy, attendre, aucun dépôt", AG.appels == [] and lmaj()[-1]["verdict"] == "attendre")
+mandat_maj("autonome")
+monde_maj([E1])
+STATE.set("live", "nas_containers_t", H[0] - 151)
+pilot.run()
+check("santé : relevé de santé de 151 s, attendre", AG.appels == [] and lmaj()[-1]["verdict"] == "attendre")
+mandat_maj("autonome")
+tourne([E1], cts=[ct("outil-app-1", "outil", "app", workdir="/mnt/user/appdata/outil"),
+                  ct("outil-pg", "outil", "base", image="postgres:16", workdir="/mnt/user/appdata/outil")])
+check("projet avec base dans le relevé : écarter, aucun dépôt", AG.appels == [] and lmaj()[-1]["verdict"] == "écarter")
+# NAS déjà occupé cette nuit par un autre créneau (validé à la main) ; un créneau de demain après-midi ne compte pas
+mandat_maj("autonome")
+AG.entries.append({"id": "u1", "item_id": "nas:autre", "host": "nas", "title": "autre", "origin": "choisi", "status": "planifié",
+                   "start": ts(2026, 12, 4, 2, 0), "created": H[0] - J, "actions": ["nas:autre"]})
+tourne([E1])
+check("NAS occupé cette nuit (créneau de l'utilisateur à 02 h) : attendre, aucun dépôt", AG.appels == [] and lmaj()[-1]["verdict"] == "attendre"
+      and "NAS" in lmaj()[-1]["raison"])
+AG.entries[-1]["start"] = ts(2026, 12, 4, 14, 0)
+H[0] += 60
+tourne([E1])
+check("créneau de demain après-midi : la nuit reste libre, déposé", len(AG.appels) == 1)
+# action retenue après un échec (30 jours)
+mandat_maj("autonome")
+with pilot._mx:
+    pilot._P["holds"] = {"nas:outil": {"t": H[0] - 29 * J, "titre": "x"}}
+tourne([E1])
+check("retenue de 29 jours : écarter, aucun dépôt", AG.appels == [] and lmaj()[-1]["verdict"] == "écarter")
+mandat_maj("autonome")
+with pilot._mx:
+    pilot._P["holds"] = {"nas:outil": {"t": H[0] - 31 * J, "titre": "x"}}
+tourne([E1])
+check("retenue de 31 jours : expirée, déposé", len(AG.appels) == 1)
+# un élément que class_of refuse avec le plan (action absente du plan) n'est pas décidé
+mandat_maj("autonome")
+ACTS[:] = []
+tourne([E1])
+check("plan sans l'action : élément hors classe, ni ligne ni dépôt", AG.appels == [] and lmaj() == [])
+un(*MA)
+
+# redemarrage inchangé dans le même passage que maj_images
+soir(20, 5)
+mandat_maj("autonome")
+tourne([E1, item()], cts=releve("outil") + [{"name": "forgejo", "state": "running", "health": "unhealthy"}])
+check("même passage : redemarrage (en ombre) journalisé comme avant, la mise à jour déposée à l'heure annoncée",
+      [(a["item_id"], a["proposed"]) for a in AG.appels] == [(E1["id"], True)]
+      and [(x["item_id"], x["verdict"], x["mode"]) for x in lignes() if x.get("classe") == "redemarrage"]
+      == [("restart:nas:forgejo", "lancer", "ombre")])
+H[0] = time.time()
+STATE.events.clear()
+pilot.take_messages()
+
+# ------------------------------------------------------------------------------------------------ correctif tour 1 de la tâche 5
+un(*MA)
+_deux = construire(maj("nas:outil"), maj("nas:autre"))
+EA, EB = avec(_deux["nas:outil"]), avec(_deux["nas:autre"], creneau(2026, 12, 4, 4, 10))
+KA = pilot.item_key(EA)
+
+
+def tourne_vieux(items, projets):
+    """Un passage où le relevé de santé du NAS a 151 s : « attendre » passager, sans rapport avec l'identité de l'élément."""
+    monde_maj(items, projets)
+    STATE.set("live", "nas_containers_t", H[0] - 151)
+    pilot.run()
+
+
+# 2. un « attendre » passager pendant le préavis ne change ni l'élément retenu ni le préavis
+soir(20, 5)
+mandat_maj("préavis")
+tourne([EA, EB], ("outil", "autre"))
+_tokA = pilot.pending_notices()[0]["tok"]
+pilot.notice_sent(KA, H[0])
+soir(20, 30)
+tourne_vieux([EA, EB], ("outil", "autre"))
+check("constat 2 : relevé de santé ancien pendant le préavis → « attendre » au journal",
+      [x["verdict"] for x in lmaj() if x["key"] == KA][-1] == "attendre")
+check("constat 2 : soirée et préavis gardés", nuit()["key"] == KA and KA in pilot._P["notices"] and pilot._P["notices"][KA]["tok"] == _tokA)
+soir(20, 31)
+tourne([EA, EB], ("outil", "autre"))
+check("constat 2 : passage suivant, pas de deuxième préavis, pas de changement d'élément",
+      pilot.pending_notices() == [] and list(pilot._P["notices"]) == [KA] and pilot._P["notices"][KA]["tok"] == _tokA
+      and nuit()["key"] == KA and AG.appels == [])
+H[0] = ts(2026, 12, 3, 23, 6)
+tourne([EA, EB], ("outil", "autre"))
+check("constat 2 : dépôt à l'échéance, pour l'élément retenu", [a["item_id"] for a in AG.appels] == [EA["id"]])
+# à l'échéance, un « attendre » fait abandonner (pas de dépôt différé)
+soir(20, 5)
+mandat_maj("préavis")
+tourne([EA, EB], ("outil", "autre"))
+pilot.notice_sent(KA, H[0])
+H[0] = ts(2026, 12, 3, 23, 6)
+tourne_vieux([EA, EB], ("outil", "autre"))
+check("constat 2 : « attendre » à l'échéance → abandon, préavis retiré, soirée libérée", AG.appels == [] and pilot._P["notices"] == {}
+      and nuit() is None)
+H[0] += 60
+tourne([EA, EB], ("outil", "autre"))
+check("constat 2 : après 23 h, rien ne repart", AG.appels == [] and pilot._P["notices"] == {})
+# autonome : un « attendre » passager garde la soirée, le dépôt se fait au passage suivant ; jamais d'autre élément
+soir(20, 5)
+mandat_maj("autonome")
+tourne_vieux([EA, EB], ("outil", "autre"))
+check("constat 2 (autonome) : rien retenu sur un premier « attendre »", nuit() is None and AG.appels == [])
+mandat_maj("autonome")
+AG.refus = True
+tourne([EA, EB], ("outil", "autre"))
+H[0] += 60
+tourne([EA, EB], ("outil", "autre"))
+check("constat 2 : report après un approve refusé → soirée libérée (la nuit n'est pas bloquée)",
+      AG.appels[0]["item_id"] == EA["id"] and (nuit() is None or nuit()["key"] != KA))
+# ombre : soirée gardée sur un « attendre » passager ; « écarter » la libère
+soir(20, 5)
+mandat_maj("ombre")
+tourne([EA, EB], ("outil", "autre"))
+soir(20, 6)
+tourne_vieux([EA, EB], ("outil", "autre"))
+check("constat 2 (ombre) : « attendre » passager, soirée gardée", nuit()["key"] == KA)
+soir(20, 7)
+tourne([EA, EB], ("outil", "autre"), cts=releve("outil", "autre") + [ct("outil-pg", "outil", "base", image="postgres:16",
+                                                                         workdir="/mnt/user/appdata/outil")])
+check("constat 2 : « écarter » (base de données) libère la soirée, l'autre élément est retenu", nuit()["key"] == pilot.item_key(EB))
+# élément retenu qui reste « attendre » jusqu'à la fin de la plage : rien déposé
+soir(20, 5)
+mandat_maj("préavis")
+tourne([EA], ("outil",))
+pilot.notice_sent(KA, H[0])
+for _h in (21, 22, 23):
+    H[0] = ts(2026, 12, 3, _h, 10)
+    tourne_vieux([EA], ("outil",))
+check("constat 2 : resté « attendre » jusqu'après l'échéance, rien déposé", AG.appels == [] and pilot._P["notices"] == {})
+
+# 3. ligne d'ombre avec les faits (extrait du contexte, sans Loki)
+soir(20, 5)
+mandat_maj("ombre")
+_appels_loki = []
+_fl = pilot._fetch_logs
+pilot._fetch_logs = lambda n: (_appels_loki.append(n), [])[1]
+tourne([E1])
+pilot._fetch_logs = _fl
+_l = lmaj()[-1]
+check("constat 3 : la ligne « aurait lancé » porte les faits", isinstance(_l.get("faits"), dict)
+      and set(_l["faits"]) == {"slot", "backup_age_h", "parity", "targets_ok", "host_busy_night", "night_taken", "db_project"}
+      and _l["faits"]["slot"] == T310 and _l["faits"]["parity"] == "aucun" and _l["faits"]["targets_ok"] is True
+      and _l["faits"]["db_project"] is False and abs(_l["faits"]["backup_age_h"] - 3.0) < 0.01)
+check("constat 3 : aucun appel à Loki pour une ligne maj_images", _appels_loki == [])
+
+# 4. la raison affiche le créneau retenu, pas slots[0] du moment
+soir(20, 5)
+mandat_maj("ombre")
+tourne([E1])
+soir(20, 6)
+tourne([avec(E1, creneau(2026, 12, 4, 4, 10), creneau(2026, 12, 4, 3, 10))])
+check("constat 4 : slots[0] passé à 04 h 10, la raison garde le créneau retenu (03 h 10)", len(lmaj()) == 1
+      and "03 h 10" in lmaj()[-1]["raison"] and nuit()["slot"] == T310)
+
+# 5. envoi d'un préavis du soir enregistré hors de la plage : refusé et signalé
+soir(22, 50)
+mandat_maj("préavis")
+tourne([E_TARD])
+STATE.events.clear()
+H[0] = ts(2026, 12, 3, 23, 0, 30)
+pilot.notice_sent(K1, H[0])
+check("constat 5 : envoi à 23 h 00 refusé, préavis retiré", pilot._P["notices"] == {})
+check("constat 5 : un événement le signale", len(evenements("préavis")) == 1)
+_msgs = pilot.take_messages()
+check("constat 5 : message Telegram sans adresse ni commande", len(_msgs) == 1 and "trop tard" in _msgs[0]
+      and not re.search(r"\d+\.\d+\.\d+\.\d+|docker|compose", _msgs[0]))
+H[0] += 3 * 3600
+tourne([E_TARD])
+check("constat 5 : rien déposé", AG.appels == [])
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+pilot.notice_sent(K1, H[0])
+check("constat 5 : envoi dans la plage enregistré", pilot._P["notices"][K1]["sent_t"] == H[0])
+
+# 6. accord du message d'abandon
+soir(20, 5)
+mandat_maj("autonome")
+AG.refus = True
+for _i in range(3):
+    tourne([E1])
+    H[0] += 3601
+_ab = [m for m in pilot.take_messages() if "pas pu être" in m]
+check("constat 6 : « une mise à jour d'images du NAS n'a pas pu être traitée »", len(_ab) == 1 and "traitée" in _ab[0]
+      and "mise à jour d'images du NAS" in _ab[0])
+check("constat 6 : événement accordé aussi", any("traitée" in e["title"] for e in evenements("pas pu être")))
+
+# 7. une erreur avant la boucle des éléments ne saute pas le nettoyage final des préavis et du journal
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+with pilot._mx:
+    pilot._P["notices"]["maj:fantome"] = {"tok": "abcdef01", "created": H[0], "sent_t": None, "classe": "maj_images", "host": "nas",
+                                          "name": "", "title": "x", "slot": T310}
+    pilot._P["last"]["maj:fantome"] = ["attendre", "x"]
+_eff = pilot.effective_mode
+pilot.effective_mode = lambda c, now=None: (_ for _ in ()).throw(RuntimeError("panne")) if c == "maj_images" else _eff(c, now)
+STATE.events.clear()
+try:
+    tourne([E1])
+    _ok = True
+finally:
+    pilot.effective_mode = _eff
+check("constat 7 : passage terminé sans « passage interrompu »", _ok and evenements("passage interrompu") == [])
+check("constat 7 : préavis et journal d'un élément absent nettoyés", "maj:fantome" not in pilot._P["notices"]
+      and "maj:fantome" not in pilot._P["last"])
+check("constat 7 : préavis de l'élément présent retiré (jamais déposé à l'aveugle)", K1 not in pilot._P["notices"])
+H[0] = time.time()
+STATE.events.clear()
+pilot.take_messages()
+
+# mineurs de la relecture de la tâche 4
+check("maj_targets : repli sans dossier, projet différent du dossier de l'étape → None",
+      pilot.maj_targets(STEPS, [ct("outil-app-1", "autre", "app")]) is None and pilot.db_project(STEPS, [ct("outil-app-1", "autre", "app")]) is None)
+_st_maj = [{"kind": "pull", "cwd": "/mnt/user/appdata/Mon.Outil", "services": ["app"]}]
+check("maj_targets : repli sans dossier, nom du projet normalisé comme compose (minuscules, [a-z0-9_-])",
+      [c["name"] for c in pilot.maj_targets(_st_maj, [ct("x-app-1", "monoutil", "app")]) or []] == ["x-app-1"]
+      and pilot.maj_targets(_st_maj, [ct("x-app-1", "mon.outil", "app")]) is None
+      and pilot.maj_targets(_st_maj, [ct("x-app-1", "Mon.Outil", "app")]) is None)
+check("maj decide : sauvegarde datée dans le futur (âge négatif), écarter", vmaj(backup_age_h=-0.5) == ("écarter", "contexte incomplet : backup_age_h"))
+check("decide redemarrage : âge de sauvegarde négatif, verdict inchangé", verdict(backup_age_h=-0.5) == verdict())
+remedy.all_actions = _ALL_ACTIONS
+STATE.events.clear()
+
+# ------------------------------------------------------------------------------------------------ état par classe (projet 2, tâche 2)
+# pilot.json au format du projet 1 : seule la classe redemarrage, mandat scellé en préavis, acted sans classe, « pas d'accord » numérique,
+# ni holds ni nights. Il doit se relire sans rien perdre ni réécrire de redemarrage.
+a_neuf("ombre")
+for f in (pilot.FILE, pilot.JOURNAL):
+    if os.path.exists(f):
+        os.remove(f)
+_t = time.time()
+_mp1 = {"id": "mp1", "classe": "redemarrage", "mode": "préavis", "signed": _t - 5 * J, "expires": _t + 85 * J}
+_mp1["mac"] = pilot.mandate_seal(_mp1, pilot.mandate_key())
+_red1 = {"mode": "préavis", "shadow_since": _t - 40 * J, "mode_since": _t - 5 * J, "tripped_at": _t - 60 * J, "mandate": _mp1}
+_p1 = {"classes": {"redemarrage": _red1}, "disagree": {"dp1": _t - 2 * J},
+       "items": {}, "acted": [{"t": H[0] - 3600, "host": "nas", "name": "forgejo", "entry": "e-old", "uncertain": False}],
+       "seen": {"e-old": H[0] - 3600}, "notices": {}, "alerts": {}, "last": {}, "enquetes": [], "msgs": []}
+with open(pilot.FILE, "w") as f:
+    json.dump(_p1, f)
+recharger()
+_s = pilot.class_state("redemarrage")
+check("migration : mode, shadow_since, mode_since, tripped_at et mandat de redemarrage inchangés",
+      _s == _red1 and _s["mandate"] == _mp1)
+check("migration : mandat redemarrage valide après chargement", pilot.mandate_ok("redemarrage", "mp1")[0])
+check("migration : acted sans classe → redemarrage", [(a["name"], a["classe"]) for a in pilot._P["acted"]] == [("forgejo", "redemarrage")])
+check("migration : « pas d'accord » numérique → {t, classe: redemarrage}",
+      pilot._P["disagree"] == {"dp1": {"t": _t - 2 * J, "classe": "redemarrage"}})
+check("migration : holds et nights absents → vides", pilot._P["holds"] == {} and pilot._P["nights"] == {})
+_sm = pilot.class_state("maj_images")
+check("migration : maj_images créée en ombre, shadow_since récent, sans mandat ni disjonction",
+      _sm["mode"] == "ombre" and abs(time.time() - _sm["shadow_since"]) < 60 and _sm["mandate"] is None and _sm["tripped_at"] is None)
+with open(pilot.FILE) as f:
+    _d2 = json.load(f)
+check("migration : redemarrage écrit à l'identique dans pilot.json après sauvegarde", _d2["classes"]["redemarrage"] == _red1)
+check("migration : maj_images écrite dans pilot.json", _d2["classes"]["maj_images"]["mode"] == "ombre")
+check("migration : pilot.json réécrit au nouveau format (classe des acted, pas d'accord, holds, nights)",
+      _d2["acted"][0]["classe"] == "redemarrage" and _d2["disagree"]["dp1"] == {"t": _t - 2 * J, "classe": "redemarrage"}
+      and _d2["holds"] == {} and _d2["nights"] == {})
+recharger()
+check("migration : après relecture du fichier réécrit, mandat redemarrage toujours valide (sceau intact)",
+      pilot.mandate_ok("redemarrage", "mp1")[0] and pilot.class_state("redemarrage") == _red1)
+check("migration : après relecture, shadow_since de maj_images conservé", pilot.class_state("maj_images")["shadow_since"] == _sm["shadow_since"])
+check("migration : _disagreements par classe", pilot._disagreements(time.time(), "redemarrage") == 1
+      and pilot._disagreements(time.time(), "maj_images") == 0)
+
+# « pas d'accord » : bloque la signature de redemarrage, pas celle de maj_images
+pilot.revoke("redemarrage")
+poser(mode="ombre", mandate=None, shadow_since=_t - 20 * J, mode_since=_t - 20 * J, tripped_at=None)
+with pilot._mx:
+    pilot._P["classes"]["maj_images"].update(shadow_since=_t - 20 * J, mode_since=_t - 20 * J)
+    pilot._save()
+with open(remedy.AUDIT_FILE, "w") as f:
+    f.write("\n".join([ligne(), ligne(), ligne(steps=[{"kind": "cd"}, {"kind": "pull"}, {"kind": "up"}]),
+                       ligne(steps=[{"kind": "cd"}, {"kind": "pull"}, {"kind": "up"}])]) + "\n")
+_P2 = {c["id"]: c for c in pilot.public()["classes"]}
+check("public : redemarrage ne peut pas signer (son « pas d'accord »)", _P2["redemarrage"]["can"]["préavis"][0] is False
+      and any("pas d'accord" in x for x in _P2["redemarrage"]["can"]["préavis"][1]))
+check("public : maj_images peut signer (« pas d'accord » d'une autre classe ignoré)", _P2["maj_images"]["can"]["préavis"] == [True, []])
+r = pilot.sign("redemarrage", "préavis", "phrase de test")
+check("pas d'accord de redemarrage : signature de redemarrage refusée", r["ok"] is False and any("pas d'accord" in x for x in r["reasons"]))
+r = pilot.sign("maj_images", "préavis", "phrase de test")
+check("pas d'accord de redemarrage : signature de maj_images acceptée", r["ok"] is True and r["mandate"]["classe"] == "maj_images")
+check("signature de maj_images : redemarrage reste en ombre sans mandat", pilot.class_state("redemarrage")["mandate"] is None)
+pilot.revoke("maj_images")
+
+# disagree() relève la classe de la décision dans le journal
+with open(pilot.JOURNAL, "w") as f:
+    for _l in ({"id": "dmaj", "classe": "maj_images", "mode": "ombre", "verdict": "lancer"},
+               {"id": "dsans", "mode": "ombre", "verdict": "lancer"},
+               {"id": "dred", "classe": "redemarrage", "mode": "ombre", "verdict": "lancer"}):
+        f.write(json.dumps(_l) + "\n")
+with pilot._mx:
+    pilot._P["disagree"] = {}
+check("disagree : décision maj_images notée avec sa classe",
+      pilot.disagree("dmaj")["ok"] is True and pilot._P["disagree"]["dmaj"]["classe"] == "maj_images")
+check("disagree : compte pour maj_images, pas pour redemarrage", pilot._disagreements(time.time(), "maj_images") == 1
+      and pilot._disagreements(time.time(), "redemarrage") == 0)
+check("disagree : décision redemarrage notée avec sa classe",
+      pilot.disagree("dred")["ok"] is True and pilot._P["disagree"]["dred"]["classe"] == "redemarrage")
+check("disagree : décision inconnue toujours refusée", pilot.disagree("absente")["ok"] is False and "absente" not in pilot._P["disagree"])
+pilot.disagree("dmaj", undo=True)
+pilot.disagree("dred", undo=True)
+check("disagree : décision sans classe lisible → compte pour toutes les classes (comme avant : globale)",
+      pilot.disagree("dsans")["ok"] is True and pilot._disagreements(time.time(), "maj_images") == 1
+      and pilot._disagreements(time.time(), "redemarrage") == 1)
+recharger()
+pilot._load()
+check("disagree : classe inconnue conservée au rechargement", pilot._disagreements(time.time(), "redemarrage") == 1
+      and pilot._disagreements(time.time(), "maj_images") == 1)
+with pilot._mx:
+    pilot._P["disagree"] = {"x1": {"t": "pas un nombre", "classe": "redemarrage"}, "x2": [1], "x3": {"t": time.time() - J, "classe": ["l"]},
+                            "x4": {"t": time.time() - 20 * J, "classe": "redemarrage"}, "x5": {"t": time.time() - J}}
+    pilot._save()
+recharger()
+pilot._load()
+check("disagree : forme illisible écartée au chargement, classe illisible ou absente (forme nouvelle) comptée partout",
+      set(pilot._P["disagree"]) == {"x3", "x4", "x5"} and pilot._disagreements(time.time(), "maj_images") == 2
+      and pilot._disagreements(time.time(), "redemarrage") == 2)
+
+# disjonction de maj_images : redemarrage garde son préavis et son mandat
+a_neuf("préavis")
+_mm2 = {"id": "mmaj2", "classe": "maj_images", "mode": "préavis", "signed": H[0], "expires": H[0] + 90 * J}
+_mm2["mac"] = pilot.mandate_seal(_mm2, pilot.mandate_key())
+pilot.class_state("maj_images")
+with pilot._mx:
+    pilot._P["classes"]["maj_images"].update(mode="préavis", mandate=_mm2, tripped_at=None, mode_since=H[0] - J, shadow_since=H[0] - 30 * J)
+    pilot._P["notices"]["restart:nas:forgejo"] = {"tok": "0123abcd", "created": H[0], "sent_t": None, "classe": "redemarrage", "host": "nas",
+                                                  "name": "forgejo", "title": "t"}
+    pilot._save()
+_red_avant = pilot.class_state("redemarrage")
+AG.entries.append({"id": "mx1", "item_id": "lot:nas:app:1", "host": "nas", "title": "lot", "origin": "pilote", "status": "échec",
+                   "mandate": {"id": "mmaj2", "classe": "maj_images"}, "result": {"launched": True, "finished": H[0] - 60}})
+pilot._finished(AG.all_entries(), H[0])
+_annul_maj = list(AG.annul_classes)
+_sm = pilot.class_state("maj_images")
+check("disjonction maj_images : maj_images en ombre, mandat effacé, tripped_at posé",
+      _sm["mode"] == "ombre" and _sm["mandate"] is None and _sm["tripped_at"] == H[0])
+check("disjonction maj_images : redemarrage en préavis avec son mandat, rien changé",
+      pilot.class_state("redemarrage") == _red_avant and pilot.mandate_ok("redemarrage", "mpré")[0])
+check("disjonction maj_images : le préavis de redemarrage reste", "restart:nas:forgejo" in pilot._P["notices"])
+check("disjonction maj_images : l'entrée acted porte la classe maj_images", [a["classe"] for a in pilot._P["acted"]] == ["maj_images"])
+recharger()
+check("disjonction maj_images : relue de pilot.json, redemarrage toujours en préavis valide",
+      pilot.class_state("redemarrage")["mode"] == "préavis" and pilot.mandate_ok("redemarrage", "mpré")[0]
+      and pilot.class_state("maj_images")["tripped_at"] == H[0])
+pilot.take_messages()
+
+# disjonction de redemarrage : maj_images garde son mandat
+a_neuf("préavis")
+pilot.class_state("maj_images")
+with pilot._mx:
+    pilot._P["classes"]["maj_images"].update(mode="préavis", mandate=_mm2, tripped_at=None, mode_since=H[0] - J, shadow_since=H[0] - 30 * J)
+    pilot._save()
+_maj_avant = pilot.class_state("maj_images")
+pilot._trip("redemarrage", "nas", "forgejo", "échec", H[0])
+check("disjonction : l'agenda n'annule que les créneaux de la classe disjonctée (maj_images, puis redemarrage)",
+      _annul_maj == ["maj_images"] and AG.annul_classes == ["redemarrage"])
+check("disjonction redemarrage : maj_images inchangée", pilot.class_state("maj_images") == _maj_avant
+      and pilot.mandate_ok("maj_images", "mmaj2")[0])
+pilot.take_messages()
+
+# budget : une entrée acted de maj_images ne consomme pas celui de redemarrage
+_deux_maj = [{"t": T0 - 60, "host": "nas", "name": "forgejo", "classe": "maj_images"}, {"t": T0 - 120, "host": "nas", "name": "b", "classe": "maj_images"}]
+check("decide : deux entrées maj_images récentes (même conteneur) → lancer", verdict(acted=_deux_maj)[0] == "lancer")
+check("decide : les mêmes sans classe (ancien format) → écarter", verdict(acted=[{k: v for k, v in a.items() if k != "classe"} for a in _deux_maj])[0] == "écarter")
+check("decide : les mêmes de classe redemarrage → écarter", verdict(acted=[dict(a, classe="redemarrage") for a in _deux_maj])[0] == "écarter")
+check("decide : classe inconnue → comptée (le pire)", verdict(acted=[dict(_deux_maj[0], classe="zzz")])[0] == "écarter")
+check("decide : classe non hachable → comptée, sans lever", verdict(acted=[dict(_deux_maj[0], classe=["x"])])[0] == "écarter")
+check("decide : entrée maj_images illisible (sans host) → le pire", verdict(acted=[{"t": T0 - 60, "name": "b", "classe": "maj_images"}])[0] == "écarter")
+a_neuf("autonome")
+with pilot._mx:
+    pilot._P["acted"] = [{"t": H[0] - 60, "host": "nas", "name": "forgejo", "entry": "m1", "uncertain": False, "classe": "maj_images"},
+                         {"t": H[0] - 90, "host": "nas", "name": "?", "entry": "m2", "uncertain": False, "classe": "maj_images"}]
+monde([item()])
+pilot.run()
+check("boucle : deux mises à jour récentes sur le NAS, le redémarrage est quand même déposé", [a["item_id"] for a in AG.appels] == ["restart:nas:forgejo"])
+_P2 = {c["id"]: c for c in pilot.public()["classes"]}
+check("public : deux classes, dans l'ordre de CLASSES", [c["id"] for c in pilot.public()["classes"]] == ["redemarrage", "maj_images"])
+check("public : budget propre à chaque classe (les mises à jour ne comptent pas pour redemarrage)",
+      _P2["redemarrage"]["budget"] == {"nas": 0, "homelab": 0} and _P2["maj_images"]["budget"] == {"nas": 2})
+check("public : forme des classes inchangée", all({"id", "label", "mode", "effective", "mandate_expires", "tripped_at", "shadow_since",
+                                                   "mode_since", "can", "manual_ok", "budget"} <= set(c) for c in _P2.values()))
+AG.finir("fait", launched=True)
+H[0] += 60
+pilot.run()
+check("fait : l'entrée acted du redémarrage porte la classe redemarrage",
+      [a["classe"] for a in pilot._P["acted"] if a["entry"] == "e1"] == ["redemarrage"])
+_P2 = {c["id"]: c for c in pilot.public()["classes"]}
+check("public : après le redémarrage, budget redemarrage du NAS = 1, maj_images toujours 2",
+      _P2["redemarrage"]["budget"] == {"nas": 1, "homelab": 0} and _P2["maj_images"]["budget"] == {"nas": 2})
+
+# fichier tronqué, holds et nights mal formés ou trop grands
+a_neuf("préavis")
+with open(pilot.FILE) as f:
+    _bon = f.read()
+with open(pilot.FILE, "w") as f:
+    f.write(_bon[: len(_bon) // 2])
+recharger()
+try:
+    _s = pilot.class_state("redemarrage")
+    _ok = True
+except Exception:  # noqa
+    _ok = False
+check("pilot.json tronqué : chargé sans lever, ombre, retenues vides", _ok and _s["mode"] == "ombre" and pilot._P["holds"] == {}
+      and pilot._P["nights"] == {})
+_d = json.loads(_bon)
+_d["holds"] = [1, 2]
+_d["nights"] = "x"
+with open(pilot.FILE, "w") as f:
+    json.dump(_d, f)
+recharger()
+check("holds non-dictionnaire : retenues vides, mandat redemarrage gardé", pilot._P["holds"] == {} and pilot._P["nights"] == {}
+      and pilot.class_state("redemarrage")["mode"] == "préavis" and pilot.mandate_ok("redemarrage", "mpré")[0])
+_d["disagree"] = [1]
+_d["acted"] = "x"
+with open(pilot.FILE, "w") as f:
+    json.dump(_d, f)
+recharger()
+check("disagree et acted de forme inattendue : vides, mandat redemarrage gardé", pilot._P["disagree"] == {} and pilot._P["acted"] == []
+      and pilot.mandate_ok("redemarrage", "mpré")[0])
+_d["holds"] = {f"nas:a{i}": {"t": H[0] - i, "titre": "x" * 500} for i in range(500)}
+_d["holds"].update({"mauvais1": 3, "mauvais2": {"t": "x", "titre": "y"}, "mauvais3": {"t": 1.0, "titre": 5}})
+_d["nights"] = {f"2026-11-{i:03d}": {"choix": i} for i in range(100)}
+_d["nights"]["mauvaise"] = [1]
+with open(pilot.FILE, "w") as f:
+    json.dump(_d, f)
+recharger()
+pilot._load()
+check("holds bornées : 200 au plus, les plus récentes", len(pilot._P["holds"]) == pilot.HOLDS_MAX == 200
+      and "nas:a0" in pilot._P["holds"] and "nas:a199" in pilot._P["holds"] and "nas:a200" not in pilot._P["holds"])
+check("holds : entrées mal formées écartées, titre borné", not any(k.startswith("mauvais") for k in pilot._P["holds"])
+      and pilot._P["holds"]["nas:a0"] == {"t": H[0], "titre": "x" * 200})
+check("nights bornées : 30 au plus, valeurs non dictionnaires écartées", len(pilot._P["nights"]) == pilot.NIGHTS_MAX == 30
+      and "mauvaise" not in pilot._P["nights"] and all(isinstance(v, dict) for v in pilot._P["nights"].values()))
+pilot._save()
+recharger()
+pilot._load()
+check("holds et nights : relus après sauvegarde", len(pilot._P["holds"]) == 200 and len(pilot._P["nights"]) == 30)
+STATE.events.clear()
+
+# ------------------------------------------------------------------------------------------------ pilot.json illisible : jamais écrasé (tâche 4)
+# Un fichier présent mais illisible ne doit jamais être remplacé par un état vide : le mandat et l'ancienneté de l'ombre seraient perdus.
+BAD = pilot.FILE + ".bad"
+
+
+def octets(p):
+    with open(p, "rb") as f:
+        return f.read()
+
+
+def illisibles():
+    return [e for e in STATE.recent_events(3000) if "illisible" in e.get("title", "") and e.get("level") == "warn"]
+
+
+a_neuf("préavis")
+for _f in (BAD,):
+    if os.path.exists(_f):
+        os.remove(_f)
+_bon = octets(pilot.FILE)
+check("lecture en échec : point de départ, mandat préavis valide", pilot.mandate_ok("redemarrage", "mpré")[0] and b"maj_images" not in _bon)
+
+
+def _open_refuse(p, *a, **k):   # root lit tout : le refus de lecture est simulé, pour pilot.json seulement
+    if os.path.abspath(str(p)) == os.path.abspath(pilot.FILE):
+        raise PermissionError(13, "Permission non accordée")
+    return open(p, *a, **k)
+
+
+pilot.open = _open_refuse
+try:
+    recharger()
+    STATE.events.clear()
+    _sm = pilot.class_state("maj_images")   # crée une classe en mémoire : avant la correction, _save écrasait le fichier ici
+    _pub = pilot.public()
+    pilot.run()
+    pilot.run()
+    _flag = pilot._FLAGS["lecture_echouee"]
+    _sg = pilot.sign("redemarrage", "préavis", "phrase de test")
+    _rv = pilot.revoke("redemarrage")
+    _rs = pilot.resume("phrase de test")
+    _ds = pilot.disagree("x", undo=True)
+    _modes = {c["id"]: (c["mode"], c["effective"]) for c in pilot.public()["classes"]}
+finally:
+    del pilot.open
+check("lecture refusée : drapeau « lecture échouée » posé", _flag is True)
+check("lecture refusée : pilot.json identique octet pour octet après class_state, public et deux passages", octets(pilot.FILE) == _bon)
+check("lecture refusée : toutes les classes en ombre en mémoire", _modes == {"redemarrage": ("ombre", "ombre"), "maj_images": ("ombre", "ombre")})
+check("lecture refusée : pas de copie .bad (rien n'a pu être lu)", not os.path.exists(BAD))
+check("lecture refusée : un seul événement warn, nom du fichier sans chemin",
+      len(illisibles()) == 1 and "pilot.json" in illisibles()[0]["title"] + illisibles()[0].get("text", "")
+      and TMP not in json.dumps(illisibles()[0], ensure_ascii=False))
+check("lecture refusée : sign refusé, erreur en clair", _sg["ok"] is False and "pilot.json" in _sg["error"] and _sg["pin"] is False)
+check("lecture refusée : revoke refusé", _rv["ok"] is False and bool(_rv["error"]))
+check("lecture refusée : resume refusé", _rs["ok"] is False and bool(_rs["error"]))
+check("lecture refusée : disagree refusé", _ds["ok"] is False and bool(_ds["error"]))
+check("lecture refusée : aucun .tmp laissé", not os.path.exists(pilot.FILE + ".tmp"))
+pilot.run()   # lecture rétablie : nouvel essai au passage suivant
+check("lecture rétablie au passage suivant : drapeau levé, mandat préavis relu",
+      pilot._FLAGS["lecture_echouee"] is False and pilot.class_state("redemarrage")["mode"] == "préavis"
+      and pilot.mandate_ok("redemarrage", "mpré")[0])
+check("lecture rétablie : la classe maj_images est de nouveau écrite", "maj_images" in json.loads(octets(pilot.FILE))["classes"])
+_bon = octets(pilot.FILE)
+
+for _nom, _contenu in (("JSON tronqué", b'{"classes": {"redemarrage"'), ("forme inattendue (liste)", b"[1, 2]"),
+                       ("octets non décodables", b"\xff\xfe\xfa{")):
+    if os.path.exists(BAD):
+        os.remove(BAD)
+    with open(pilot.FILE, "wb") as f:   # nouvel épisode : d'abord une lecture réussie
+        f.write(_bon)
+    recharger()
+    pilot._load()
+    with open(pilot.FILE, "wb") as f:
+        f.write(_contenu)
+    os.chmod(pilot.FILE, 0o640)
+    recharger()
+    STATE.events.clear()
+    pilot.class_state("maj_images")
+    pilot.public()
+    pilot.run()
+    check(f"{_nom} : fichier d'origine intact", octets(pilot.FILE) == _contenu and pilot._FLAGS["lecture_echouee"] is True)
+    check(f"{_nom} : copie .bad écrite, mêmes octets, mêmes droits", os.path.exists(BAD) and octets(BAD) == _contenu
+          and stat.S_IMODE(os.stat(BAD).st_mode) == 0o640)
+    check(f"{_nom} : sign refusé", pilot.sign("redemarrage", "préavis", "phrase de test")["ok"] is False)
+    check(f"{_nom} : un seul événement", len(illisibles()) == 1)
+_copie = octets(BAD)
+with open(pilot.FILE, "wb") as f:
+    f.write(b"{autre contenu illisible")
+recharger()
+pilot.run()
+check("seconde panne : la copie .bad existante n'est jamais écrasée", octets(BAD) == _copie
+      and octets(pilot.FILE) == b"{autre contenu illisible")
+with open(pilot.FILE, "wb") as f:
+    f.write(_bon)
+pilot.run()
+check("fichier réparé : relu au passage suivant, mandat préavis valide", pilot._FLAGS["lecture_echouee"] is False
+      and pilot.mandate_ok("redemarrage", "mpré")[0])
+r = pilot.revoke("redemarrage")
+check("fichier réparé : écriture de nouveau permise (revoke écrit l'ombre)", r["ok"] is True
+      and json.loads(octets(pilot.FILE))["classes"]["redemarrage"]["mode"] == "ombre")
+with open(pilot.FILE, "wb") as f:
+    f.write(b"{casse")
+recharger()
+pilot.class_state("redemarrage")
+os.remove(pilot.FILE)
+pilot.run()
+check("fichier absent : état neuf, drapeau levé, fichier recréé comme avant", pilot._FLAGS["lecture_echouee"] is False
+      and os.path.exists(pilot.FILE) and pilot.class_state("redemarrage")["mode"] == "ombre")
+for _f in (BAD,):
+    if os.path.exists(_f):
+        os.remove(_f)
+STATE.events.clear()
+
+# ------------------------------------------------------------------------------------------------ suites d'une mise à jour (tâche 6)
+# Disjoncteur par classe, retenue de 30 jours, nuits sans lancement, cohabitation avec redemarrage. Horloge, plan de correction,
+# relevé du NAS et agenda écrits à la main, comme pour la boucle du soir ; aucune machine contactée, aucune commande lancée.
+import io  # noqa: E402
+
+import server  # noqa: E402
+
+remedy.all_actions = lambda: list(ACTS)
+E1 = avec(un(*MA))
+K1 = pilot.item_key(E1)
+NUIT_RX = re.compile(r"\d+\.\d+\.\d+\.\d+|outil|ghcr|docker|compose|ssh|:1\b|Mettre à jour")
+
+
+def red_preavis():
+    """redemarrage sous mandat préavis valide : une disjonction de maj_images ne doit pas la toucher."""
+    m = {"id": "mred", "classe": "redemarrage", "mode": "préavis", "signed": H[0], "expires": H[0] + 90 * J}
+    m["mac"] = pilot.mandate_seal(m, pilot.mandate_key())
+    poser(mode="préavis", mandate=m, tripped_at=None, mode_since=H[0] - J, shadow_since=H[0] - 30 * J)
+    return m
+
+
+def rearmer(mode="autonome"):
+    """Réarmement simulé de maj_images (nouveau mandat scellé, mode_since postérieur à la disjonction), sans rien d'autre."""
+    pilot.class_state("maj_images")
+    m = {"id": "mr" + uuid_court(), "classe": "maj_images", "mode": mode, "signed": H[0], "expires": H[0] + 90 * J}
+    m["mac"] = pilot.mandate_seal(m, pilot.mandate_key())
+    with pilot._mx:
+        pilot._P["classes"]["maj_images"].update(mode=mode, mandate=m, mode_since=H[0])
+        pilot._save()
+
+
+_UID = [0]
+
+
+def uuid_court():
+    _UID[0] += 1
+    return f"{_UID[0]:04d}"
+
+
+def item_nuit(jour, it=None):
+    return avec(it or E1, creneau(2026, 12, jour + 1, 3, 10))
+
+
+def depot(jour=3, it=None, projets=("outil",)):
+    """Passage de 20 h 05 du jour `jour` (maj_images en autonome) : dépôt pour 03 h 10 la nuit suivante ; rend la dernière entrée."""
+    soir(20, 5, jour=jour)
+    tourne([item_nuit(jour, it)], projets)
+    return AG.entries[-1]
+
+
+_SANS = object()
+
+
+def fin(e, status, launched=None, undo=None, jour=3, items=None, projets=("outil",), done=_SANS):
+    """L'entrée passe dans un état final (avec un `result` si `launched` n'est pas None), puis un passage à 03 h 40. `done` : commandes
+    réussies (par défaut 0 : la seule commande est celle en échec) ; `None` : champ absent."""
+    e["status"] = status
+    if launched is not None:
+        e["result"] = {"launched": launched, "done": 0 if done is _SANS else done, "total": 1, "finished": _num_start(e) + 20 * 60, "undo": undo}
+        if done is None:
+            del e["result"]["done"]
+    H[0] = _num_start(e) + 30 * 60
+    tourne(items if items is not None else [item_nuit(jour)], projets)
+
+
+def _num_start(e):
+    return e["start"] if isinstance(e.get("start"), (int, float)) else ts(2026, 12, 4, 3, 10)
+
+
+# échec après lancement : maj_images disjonctée seule, actions retenues
+mandat_maj("autonome")
+MRED = red_preavis()
+E = depot()
+check("suites : dépôt de départ", len(AG.appels) == 1 and E["actions"] == ["nas:outil"] and E["status"] == "planifié")
+fin(E, "échec", launched=True, undo="fait")
+_sm, _sr = pilot.class_state("maj_images"), pilot.class_state("redemarrage")
+check("suites : échec lancé → maj_images en ombre, mandat effacé, tripped_at posé",
+      _sm["mode"] == "ombre" and _sm["mandate"] is None and _sm["tripped_at"] == H[0])
+check("suites : redemarrage intacte (mode, mandat valide, pas de disjonction)", _sr["mode"] == "préavis" and _sr["mandate"] == MRED
+      and _sr["tripped_at"] is None and pilot.mandate_ok("redemarrage", "mred")[0])
+check("suites : actions de l'élément retenues", set(pilot._P["holds"]) == {"nas:outil"})
+check("suites : seuls les créneaux de maj_images sont annulés", AG.annul_classes == ["maj_images"])
+_m = pilot.take_messages()
+check("suites : un message de disjonction, qui dit l'ancienne version remise (undo fait)", len(_m) == 1 and "disjonction" in _m[0]
+      and "ancienne version a été remise" in _m[0] and "relue en marche" in _m[0])
+check("suites : message sans adresse IP, sans nom d'image ni de projet, sans version ni commande", not NUIT_RX.search(_m[0]))
+check("suites : jamais « corrigé »", "corrig" not in _m[0])
+_ev = [e for e in evenements("disjoncté") if e["level"] == "crit"]
+check("suites : un événement crit, sans nom d'image", len(_ev) == 1 and not NUIT_RX.search(json.dumps(_ev[0], ensure_ascii=False)))
+_HT = E["result"]["finished"]
+check("public : holds [{action, titre, until}] (30 jours après la fin du créneau)",
+      pilot.public()["holds"] == [{"action": "nas:outil", "titre": E["title"], "until": _HT + 30 * J}])
+passe_ = len(AG.appels)
+tourne([item_nuit(3)])
+check("suites : créneau traité une seule fois (pas de second message)", pilot.take_messages() == [] and len(AG.appels) == passe_)
+recharger()
+pilot._load()
+check("suites : retenue toujours là après un redémarrage du serveur", set(pilot._P["holds"]) == {"nas:outil"}
+      and pilot._P["holds"]["nas:outil"]["t"] == _HT)
+
+# la nuit suivante, après réarmement : un lot de numéro différent qui contient l'action retenue est écarté en entier
+_lot = construire(maj("nas:outil", priority="basse"), maj("nas:a2", priority="basse"))["lot:nas:app:1"]
+LOTH = dict(_lot, id="lot:nas:app:7")
+check("suites : lot de départ dans la classe", pilot.class_of(LOTH, ACTS) == "maj_images" and "nas:outil" in LOTH["actions"])
+soir(20, 5, jour=4)
+rearmer()
+tourne([item_nuit(4, LOTH)], ("outil", "a2"))
+_l = lmaj()[-1]
+check("suites : lot renuméroté avec une action retenue → écarter, rien déposé", len(AG.appels) == 1 and _l["verdict"] == "écarter"
+      and "déjà tentée" in _l["raison"] and _l["item_id"] == "lot:nas:app:7")
+# levée de la retenue dans l'app
+check("release_hold : identifiant inconnu refusé", pilot.release_hold("nas:inconnu")["ok"] is False)
+check("release_hold : valeurs non textuelles refusées sans lever", pilot.release_hold(None)["ok"] is False and pilot.release_hold(["nas:outil"])["ok"] is False
+      and pilot.release_hold({"a": 1})["ok"] is False)
+_sv = pilot._save
+pilot._save = lambda: False
+try:
+    _r = pilot.release_hold("nas:outil")
+finally:
+    pilot._save = _sv
+check("release_hold : écriture impossible → ok False, retenue gardée", _r["ok"] is False and "nas:outil" in pilot._P["holds"])
+pilot._FLAGS["lecture_echouee"] = True
+try:
+    _r = pilot.release_hold("nas:outil")
+finally:
+    pilot._FLAGS["lecture_echouee"] = False
+check("release_hold : pilot.json illisible → ok False, retenue gardée", _r["ok"] is False and "nas:outil" in pilot._P["holds"])
+_r = pilot.release_hold("nas:outil")
+with open(pilot.FILE) as f:
+    _d = json.load(f)
+check("release_hold : retenue levée, écrite dans pilot.json", _r["ok"] is True and pilot._P["holds"] == {} and _d["holds"] == {}
+      and pilot.public()["holds"] == [])
+check("release_hold : ne réarme rien d'autre (mandat inchangé)", pilot.class_state("maj_images")["mode"] == "autonome")
+H[0] += 60
+tourne([item_nuit(4, LOTH)], ("outil", "a2"))
+check("release_hold : le lot est de nouveau candidat (déposé)", len(AG.appels) == 2 and AG.appels[-1]["item_id"] == "lot:nas:app:7")
+un(*MA)
+
+# « à confirmer » sans result : disjonction, état à vérifier ; release_hold ne réarme pas
+mandat_maj("autonome")
+E = depot()
+fin(E, "à confirmer")
+_sm = pilot.class_state("maj_images")
+_m = pilot.take_messages()
+check("suites : « à confirmer » sans result → disjonction et retenue", _sm["mode"] == "ombre" and _sm["mandate"] is None
+      and pilot._tripped(_sm) and set(pilot._P["holds"]) == {"nas:outil"})
+check("suites : « à confirmer » → message « à vérifier dans l'app », jamais « remise »", len(_m) == 1 and "vérifier dans l'app" in _m[0]
+      and "ancienne version" not in _m[0] and not NUIT_RX.search(_m[0]))
+_r = pilot.release_hold("nas:outil")
+_sm = pilot.class_state("maj_images")
+check("release_hold : la classe disjonctée reste disjonctée (ombre, sans mandat)", _r["ok"] is True and _sm["mode"] == "ombre"
+      and _sm["mandate"] is None and pilot._tripped(_sm))
+
+# échec lancé, retour arrière en échec : « état à vérifier », jamais « remise »
+for _undo in ("échec", "non", "à confirmer", None):
+    mandat_maj("autonome")
+    E = depot()
+    fin(E, "échec", launched=True, undo=_undo)
+    _m = pilot.take_messages()
+    check(f"suites : échec lancé, undo={_undo!r} → disjonction, message sans « remise »", pilot.class_state("maj_images")["mode"] == "ombre"
+          and len(_m) == 1 and "ancienne version" not in _m[0] and "vérifier dans l'app" in _m[0] and not NUIT_RX.search(_m[0]))
+
+# entrée sans actions lisibles : actions de l'écriture d'intention de la soirée
+mandat_maj("autonome")
+E = depot()
+del E["actions"]
+fin(E, "échec", launched=True, undo="fait")
+check("suites : entrée sans actions → actions prises dans nights", set(pilot._P["holds"]) == {"nas:outil"}
+      and pilot.class_state("maj_images")["mode"] == "ombre")
+mandat_maj("autonome")
+E = depot()
+E["actions"] = "pas une liste"
+with pilot._mx:
+    pilot._P["nights"] = {}
+fin(E, "échec", launched=True)
+check("suites : rien de lisible (ni actions, ni soirée) → la classe disjoncte quand même, rien retenu",
+      pilot.class_state("maj_images")["mode"] == "ombre" and pilot._tripped(pilot.class_state("maj_images")) and pilot._P["holds"] == {})
+
+# périmé après un premier lancement (lot) : une commande a pu partir → disjonction, comme un échec lancé
+mandat_maj("autonome")
+E = depot()
+fin(E, "périmé", launched=True)
+check("suites : périmé avec lancement → disjonction et retenue (le côté prudent)", pilot.class_state("maj_images")["mode"] == "ombre"
+      and set(pilot._P["holds"]) == {"nas:outil"})
+
+# annulé, simulé : rien
+for _st in ("annulé", "simulé"):
+    mandat_maj("autonome")
+    E = depot()
+    fin(E, _st)
+    check(f"suites : {_st} → ni disjonction, ni retenue, ni nuit sans lancement, ni essai",
+          pilot.class_state("maj_images")["mode"] == "autonome" and pilot._P["holds"] == {} and pilot._P["sans_lancement"] == {}
+          and K1 not in pilot._P["items"] and pilot.take_messages() == [])
+
+# trois nuits de suite sans lancement : une seule alerte, puis « à traiter à la main »
+mandat_maj("autonome")
+for _j, _st, _l in ((3, "reporté", None), (4, "reporté", None), (5, "reporté", None)):
+    E = depot(jour=_j)
+    check(f"nuits : dépôt du {_j}", E["status"] == "planifié" and len(AG.appels) == _j - 2)
+    fin(E, _st, launched=_l, jour=_j)
+    _n = pilot._P["sans_lancement"].get(K1) or {}
+    check(f"nuits : {_st} du {_j} → {_j - 2} nuit(s) sans lancement, pas de disjonction", _n.get("n") == _j - 2
+          and pilot.class_state("maj_images")["mode"] == "autonome" and pilot._P["holds"] == {})
+    check(f"nuits : {_st} du {_j} → essai compté sous la clé de l'élément (pas sous son identifiant)", K1 in pilot._P["items"]
+          and E1["id"] not in pilot._P["items"])
+    if _j < 5:
+        check(f"nuits : pas d'alerte après {_j - 2} nuit(s)", pilot.take_messages() == [])
+_m = pilot.take_messages()
+check("nuits : une seule alerte à la 3e nuit, « à traiter à la main », sans nom ni commande", len(_m) == 1 and "à la main" in _m[0]
+      and "3 nuits" in _m[0] and not NUIT_RX.search(_m[0]))
+check("nuits : un événement de l'app", len([e for e in evenements("nuits sans lancement")]) == 1)
+E = depot(jour=6)
+_l = lmaj()[-1]
+check("nuits : la 4e soirée, écarter, rien déposé", len(AG.appels) == 3 and _l["verdict"] == "écarter" and "3 nuits" in _l["raison"])
+for _i in range(3):
+    H[0] += 60
+    tourne([item_nuit(6)])
+check("nuits : pas de seconde alerte", pilot.take_messages() == [] and len(AG.appels) == 3)
+recharger()
+pilot._load()
+check("nuits : compteur relu de pilot.json", (pilot._P["sans_lancement"].get(K1) or {}).get("n") == 3)
+
+# périmé et échec sans lancement comptent aussi ; un « fait » remet le compteur à zéro
+mandat_maj("autonome")
+E = depot(jour=3)
+fin(E, "périmé", jour=3)
+E = depot(jour=4)
+fin(E, "échec", launched=False, jour=4)
+check("nuits : périmé puis échec sans lancement → 2 nuits", (pilot._P["sans_lancement"].get(K1) or {}).get("n") == 2
+      and pilot.class_state("maj_images")["mode"] == "autonome")
+E = depot(jour=5)
+fin(E, "fait", launched=True, jour=5)
+check("nuits : un « fait » remet le compteur à zéro", K1 not in pilot._P["sans_lancement"] and pilot.take_messages() == [])
+for _j in (6, 7):
+    E = depot(jour=_j)
+    fin(E, "reporté", jour=_j)
+check("nuits : deux reports après le « fait » → 2, pas d'alerte", (pilot._P["sans_lancement"].get(K1) or {}).get("n") == 2
+      and pilot.take_messages() == [])
+E = depot(jour=8)
+check("nuits : toujours candidat (déposé)", len(AG.appels) == 6 and E["status"] == "planifié")
+
+# point 2 : entrée du pilote de classe illisible : comptée pour aucune classe connue, ne remet aucun compteur à zéro
+mandat_maj("autonome")
+for _j in (3, 4):
+    E = depot(jour=_j)
+    fin(E, "reporté", jour=_j)
+AG.entries.append({"id": "ill1", "item_id": E1["id"], "host": "nas", "title": "x", "origin": "pilote", "status": "fait", "start": ts(2026, 12, 6, 3, 10),
+                   "actions": ["nas:outil"], "mandate": {"id": "mmaut", "classe": "bizarre"},
+                   "result": {"launched": True, "finished": ts(2026, 12, 6, 3, 20)}})
+H[0] = ts(2026, 12, 6, 3, 40)
+tourne([item_nuit(5)])
+check("classe illisible : « fait » ne remet pas le compteur à zéro", (pilot._P["sans_lancement"].get(K1) or {}).get("n") == 2)
+check("classe illisible : rangée sous « ? », jamais sous redemarrage", [a["classe"] for a in pilot._P["acted"] if a["entry"] == "ill1"] == ["?"])
+mandat_maj("autonome")
+MRED = red_preavis()
+AG.entries.append({"id": "ill2", "item_id": E1["id"], "host": "nas", "title": "x", "origin": "pilote", "status": "échec",
+                   "actions": ["nas:outil"], "mandate": {"id": "mmaut", "classe": 5}, "result": {"launched": True, "finished": H[0] - 60}})
+H[0] += 60
+tourne([E1])
+check("classe illisible, échec lancé < 24 h : toutes les classes hors ombre disjonctent (le pire), actions retenues",
+      pilot.class_state("maj_images")["mode"] == "ombre" and pilot.class_state("redemarrage")["mode"] == "ombre"
+      and set(pilot._P["holds"]) == {"nas:outil"})
+check("classe illisible : aucune classe fantôme créée", set(pilot._P["classes"]) <= set(pilot.CLASSES))
+
+# point 1 : messages de disjonction de redemarrage inchangés, mot pour mot
+for _st, _l, _att in (("échec", True, "Pilote : disjonction. Le redémarrage de le conteneur forgejo a fini « échec » après lancement. Classe "
+                                        "« Redémarrage d'un conteneur unhealthy » remise en ombre, mandat effacé. Réarmement dans l'app, pas avant 24 h."),
+                      ("à confirmer", None, "Pilote : disjonction. L'exécution d'une action du pilote sur le conteneur forgejo a été interrompue : "
+                                            "état réel inconnu, à vérifier dans l'app. Classe « Redémarrage d'un conteneur unhealthy » remise en ombre, "
+                                            "mandat effacé. Réarmement dans l'app, pas avant 24 h.")):
+    a_neuf("autonome")
+    monde([item()])
+    pilot.run()
+    AG.finir(_st, launched=_l)
+    H[0] += 60
+    pilot.run()
+    _m = pilot.take_messages()
+    check(f"redemarrage : message de disjonction « {_st} » inchangé", _m == [_att])
+
+# point 5 : préavis pas encore parti qui ne peut plus aboutir, retiré pendant un « attendre »
+un(*MA)
+mandat_maj("préavis")
+soir(20, 5)
+_tot, _tard = creneau(2026, 12, 4, 0, 20), creneau(2026, 12, 4, 3, 10)
+tourne([avec(E1, _tot, _tard)])
+check("point 5 : préavis créé pour 00 h 20, pas envoyé", nuit()["key"] == K1 and nuit()["slot"] == _tot["start"]
+      and K1 in pilot._P["notices"] and pilot._P["notices"][K1]["sent_t"] is None)
+soir(21, 0)
+monde_maj([avec(E1, _tard, _tot)])   # slots[0] devient 03 h 10 (encore utilisable), 00 h 20 toujours proposé
+STATE.set("live", "nas_containers_t", H[0] - 151)   # « attendre » passager
+pilot.run()
+check("point 5 : « attendre », préavis qui ne peut plus aboutir retiré, soirée libérée", lmaj()[-1]["verdict"] == "attendre"
+      and pilot._P["notices"] == {} and nuit() is None and AG.appels == [])
+
+# point 6 : arrêt d'urgence, fichier impossible à écrire pendant un épisode « lecture échouée »
+_stop0 = pilot.STOP_FILE
+with open(os.path.join(TMP, "pas-un-dossier"), "w") as f:
+    f.write("x")
+pilot.STOP_FILE = os.path.join(TMP, "pas-un-dossier", "pilot.stop")
+try:
+    _r1 = pilot.stop("test")
+    pilot._FLAGS["lecture_echouee"] = True
+    _r2 = pilot.stop("test")
+finally:
+    pilot._FLAGS["lecture_echouee"] = False
+    pilot.STOP_FILE = _stop0
+    pilot._STOP["mem"] = False
+check("stop : fichier impossible, lecture normale → conseille « Repasser en ombre » (inchangé)", _r1["ok"] is False and "Repasser en ombre" in _r1["error"])
+check("stop : fichier impossible pendant « lecture échouée » → ne conseille pas un retour en ombre refusé", _r2["ok"] is False
+      and "Repasser en ombre" not in _r2["error"] and "pilot.json" in _r2["error"])
+
+# cohabitation : redemarrage attend 30 min après la fin d'une mise à jour sur les conteneurs de cet élément
+mandat_maj("autonome")
+E = depot()
+check("cohabitation : conteneurs concernés notés dans l'écriture d'intention", nuit()["names"] == ["outil-app-1"])
+CTS = [ct("outil-app-1", "outil", "app", workdir="/mnt/user/appdata/outil", health="unhealthy"),
+       ct("autre-app-1", "autre", "app", workdir="/mnt/user/appdata/autre", health="unhealthy")]
+RIT = [item("outil-app-1"), item("autre-app-1")]
+
+
+def red_lignes():
+    out = {}
+    for x in lignes():
+        if x.get("classe") == "redemarrage":
+            out[x["item_id"]] = x
+    return out
+
+
+def cohab(apres_min, status="fait"):
+    E["status"] = status
+    E["result"] = {"launched": True, "done": 1, "total": 1, "finished": T310 + 20 * 60, "undo": None}
+    if status == "en cours":
+        del E["result"]
+    H[0] = T310 + 20 * 60 + apres_min * 60
+    with pilot._mx:
+        pilot._P["last"] = {}
+    monde([item_nuit(3)] + RIT, cts={"nas": CTS, "homelab": []})
+    pilot.run()
+    return red_lignes()
+
+
+_r = cohab(10)
+check("cohabitation : conteneur mis à jour il y a 10 min → attendre", _r["restart:nas:outil-app-1"]["verdict"] == "attendre"
+      and "mise à jour" in _r["restart:nas:outil-app-1"]["raison"])
+check("cohabitation : autre conteneur du NAS → règles normales", _r["restart:nas:autre-app-1"]["verdict"] == "lancer")
+_r = cohab(40)
+check("cohabitation : mis à jour il y a 40 min → règles normales", _r["restart:nas:outil-app-1"]["verdict"] == "lancer")
+_r = cohab(0, status="en cours")
+check("cohabitation : mise à jour en cours → attendre", _r["restart:nas:outil-app-1"]["verdict"] == "attendre")
+with pilot._mx:
+    pilot._P["nights"]["2026-12-03"].pop("names", None)
+_r = cohab(10)
+check("cohabitation : conteneurs concernés inconnus → tous les conteneurs du NAS attendent (le pire)",
+      _r["restart:nas:outil-app-1"]["verdict"] == "attendre" and _r["restart:nas:autre-app-1"]["verdict"] == "attendre")
+check("decide : maj_recent vrai → attendre", verdict(maj_recent=True)[0] == "attendre")
+_c = ctx()
+del _c["maj_recent"]
+check("decide : maj_recent absent → écarter (contexte incomplet)", pilot.decide(elt(), _c) == ("écarter", "contexte incomplet : maj_recent"))
+check("decide : maj_recent non booléen → écarter", verdict(maj_recent="non")[0] == "écarter" and verdict(maj_recent=0)[0] == "écarter")
+check("constante : MAJ_COOL_S", pilot.MAJ_COOL_S == 1800)
+
+# correctif tour 1, constat 1 : « remise » seulement si undo == "fait" ET aucune commande réussie avant (done == 0, entier strict)
+for _done, _remise in ((0, True), (1, False), (None, False), (True, False), ("0", False), (0.0, False)):
+    mandat_maj("autonome")
+    E = depot()
+    fin(E, "échec", launched=True, undo="fait", done=_done)
+    _m = pilot.take_messages()
+    check(f"remise : undo fait, done={_done!r} → « remise » {'dite' if _remise else 'non dite'}", len(_m) == 1
+          and ("ancienne version a été remise" in _m[0]) is _remise and not NUIT_RX.search(_m[0]) and "corrig" not in _m[0])
+    if not _remise:
+        check(f"remise : done={_done!r} → retour arrière de la commande en échec seulement, le reste à vérifier dans l'app",
+              "commande en échec" in _m[0] and "vérifier dans l'app" in _m[0])
+    _ev = [e for e in evenements("disjoncté") if e["level"] == "crit"]
+    check(f"remise : done={_done!r}, événement cohérent", len(_ev) == 1 and ("ancienne version remise" in _ev[0]["detail"]) is _remise)
+
+# correctif tour 1, constat 3 : un start absurde (1e20) ne doit pas empêcher la disjonction
+mandat_maj("autonome")
+E = depot()
+E["start"] = 1e20
+E["status"] = "échec"
+E["result"] = {"launched": True, "done": 0, "total": 1, "finished": H[0], "undo": "fait"}
+H[0] += 60
+tourne([item_nuit(3)])
+check("start absurde : classe disjonctée quand même, actions de l'entrée retenues", pilot.class_state("maj_images")["mode"] == "ombre"
+      and pilot._tripped(pilot.class_state("maj_images")) and set(pilot._P["holds"]) == {"nas:outil"}
+      and not evenements("non traité"))
+mandat_maj("autonome")
+E = depot()
+E.update(status="fait", start=1e20, result={"launched": True, "done": 1, "total": 1, "finished": 1e20})
+H[0] += 60
+monde([item_nuit(3)] + RIT, cts={"nas": CTS, "homelab": []})
+pilot.run()
+check("start et fin absurdes : maj_recent sans lever (le pire : attendre)", red_lignes()["restart:nas:outil-app-1"]["verdict"] == "attendre")
+
+# correctif tour 1, constat 4 : retenues échues purgées par _prune et absentes de public()["holds"]
+mandat_maj("autonome")
+with pilot._mx:
+    pilot._P["holds"] = {"nas:vieille": {"t": H[0] - 30 * J - 1, "titre": "v"}, "nas:jeune": {"t": H[0] - 29 * J, "titre": "j"},
+                         "nas:recente": {"t": H[0] - J, "titre": "r"}}
+check("public : retenue échue filtrée, les autres les plus récentes d'abord",
+      [h["action"] for h in pilot.public()["holds"]] == ["nas:recente", "nas:jeune"]
+      and pilot.public()["holds"][1] == {"action": "nas:jeune", "titre": "j", "until": H[0] + J})
+pilot._prune(H[0])
+check("_prune : retenue échue oubliée, les autres gardées", set(pilot._P["holds"]) == {"nas:jeune", "nas:recente"})
+with pilot._mx:
+    pilot._P["sans_lancement"] = {"maj:a": {"n": 2, "t": H[0] - 31 * J}, "maj:b": {"n": 1, "t": H[0] - J}}
+pilot._prune(H[0])
+check("_prune : compteur de nuits de plus de 30 jours oublié", set(pilot._P["sans_lancement"]) == {"maj:b"})
+
+# instance de test : une disjonction ou une alerte de nuits n'envoie rien
+mandat_maj("autonome")
+E = depot()
+os.environ["INFRADASH_STAGING"] = "1"
+try:
+    fin(E, "échec", launched=True)
+    _m = pilot.take_messages()
+finally:
+    os.environ.pop("INFRADASH_STAGING")
+check("instance de test : disjonction sans message envoyé", _m == [] and pilot.pending_messages() == [])
+
+
+# route POST /api/pilot/release : en-tête X-InfraDash exigé, identifiant d'action seulement
+class _Req(server.Handler):
+    def __init__(self, headers, body):   # requête construite à la main : ni socket, ni serveur
+        self.client_address, self.path = ("127.0.0.1", 50000), "/api/pilot/release"
+        self.headers = dict(headers, **{"Host": "127.0.0.1:7070", "Content-Length": str(len(body))})
+        self.rfile, self.reponses = io.BytesIO(body), []
+
+    def _send(self, code, body, ctype=None, extra=None):
+        self.reponses.append((code, body if isinstance(body, str) else body.decode()))
+
+
+def poster(corps, entete=True):
+    r = _Req({"X-InfraDash": "1"} if entete else {}, json.dumps(corps).encode())
+    r.do_POST()
+    return r.reponses[-1]
+
+
+with pilot._mx:
+    pilot._P["holds"] = {"nas:outil": {"t": H[0], "titre": "x"}}
+_c, _b = poster({"action": "nas:outil"}, entete=False)
+check("route release : sans en-tête X-InfraDash → 403, retenue gardée", _c == 403 and "nas:outil" in pilot._P["holds"])
+_c, _b = poster({"action": "nas:inconnu"})
+check("route release : identifiant inconnu → ok False", _c == 200 and json.loads(_b)["ok"] is False and "nas:outil" in pilot._P["holds"])
+_c, _b = poster({"action": "nas:outil"})
+check("route release : avec l'en-tête, retenue levée", _c == 200 and json.loads(_b)["ok"] is True and pilot._P["holds"] == {})
+_SRC = open(server.__file__).read()
+check("route release : reliée à release_hold, sans via ni exécution", "pilot.release_hold(" in _SRC and "via=" not in _SRC
+      and "execute_approved" not in _SRC and "undo_approved" not in _SRC)
+remedy.all_actions = _ALL_ACTIONS
 STATE.events.clear()
 
 print(f"\n{N[0]} contrôles réussis")

@@ -189,3 +189,8 @@ a.pill:hover { color: var(--text); border-color: var(--border-hi); }
 .pi-btns { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; flex: 1 1 auto; }
 .pi-btn { display: flex; flex-direction: column; gap: 4px; max-width: 340px; }
 .pi-why { margin: 0; }
+.pi-nuit { color: var(--text2); }
+.pi-rappel { border-left: 2px solid var(--hair); padding-left: 10px; }
+.pi-faits { margin-top: 6px; }
+.pi-hold { flex-wrap: wrap; }
+.pi-hold .pi-err { flex-basis: 100%; }

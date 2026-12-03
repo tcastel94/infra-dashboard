@@ -217,4 +217,74 @@ check("Pilote : échec sans lancement ≠ échec après lancement", "non lancée
 check("Pilote : runs absent (None) = aucune phrase d'action", night.pilot_lines([], [], T0, T1, None) == [])
 check("Pilote : entrées de forme inattendue ignorées sans lever", night.pilot_lines([None, {"t": "x", "verdict": "lancer"}, {"t": True, "verdict": "lancer"}], [None, 3, {}], T0, T1) == [])
 
+# Tâche 8 : créneaux maj_images (mises à jour d'images du NAS) : phrases fixes, ni titre, ni version, ni adresse IP, ni commande
+def maj(status, **kw):
+    return dict({"id": "m", "title": "Mettre à jour plex:1.40.2.8395 sur 192.168.2.3", "classe": "maj_images", "status": status, "start": T0 + 2000,
+                 "finished": T0 + 2100, "launched": True}, **kw)
+def ml(r):
+    return night.pilot_lines([], [], T0, T1, [r])
+check("Pilote maj : créneau fait = « mise à jour faite »", len(ml(maj("fait", done=2, total=2))) == 1 and "mise à jour faite" in ml(maj("fait", done=2, total=2))[0])
+check("Pilote maj : échec, retour arrière fait et done == 0 = « défaite, à voir »",
+      "mise à jour défaite, à voir" in ml(maj("échec", undo="fait", done=0, total=1))[0])
+check("Pilote maj : retour arrière fait mais done = 1 = partiel, jamais « défaite »",
+      "défaite" not in ml(maj("échec", undo="fait", done=1, total=2))[0] and "partiel" in ml(maj("échec", undo="fait", done=1, total=2))[0]
+      and "à voir dans l'app" in ml(maj("échec", undo="fait", done=1, total=2))[0])
+check("Pilote maj : done illisible (None, False, 0.0, « 0 ») = partiel, jamais « défaite »",
+      all("défaite" not in ml(maj("échec", undo="fait", done=v, total=1))[0] and "partiel" in ml(maj("échec", undo="fait", done=v, total=1))[0]
+          for v in (None, False, 0.0, "0")))
+check("Pilote maj : échec sans retour arrière fait (non relu) = à confirmer, jamais « corrigé » ni « défaite »",
+      all("défaite" not in ml(maj("échec", undo=u, done=0, total=1))[0] and "à confirmer" in ml(maj("échec", undo=u, done=0, total=1))[0]
+          for u in (None, "échec", "à confirmer")) and "corrigé" not in ml(maj("échec", done=0))[0])
+check("Pilote maj : « à confirmer » dit tel quel", "à confirmer" in ml(maj("à confirmer"))[0] and "faite" not in ml(maj("à confirmer"))[0])
+check("Pilote maj : échec sans lancement = non lancée", "non lancée" in ml(maj("échec", launched=False))[0])
+check("Pilote maj : décompte fait/total dit quand un lot est lancé en partie", "1/2" in ml(maj("échec", undo="fait", done=1, total=2))[0])
+check("Pilote maj : aucune adresse IP, version ni titre dans les phrases",
+      not any(re.search(r"\d{1,3}(\.\d{1,3}){3}|1\.40|plex|docker", x, re.I) for st in ("fait", "échec", "à confirmer", "annulé")
+              for x in ml(maj(st, undo="fait", done=0, total=1))))
+MD = [{"t": T0 + 900, "id": "d1", "title": "Mettre à jour plex:1.40.2.8395 (NAS 192.168.2.3)", "classe": "maj_images", "mode": "ombre", "verdict": "lancer"}]
+check("Pilote maj : décision d'ombre sans titre ni version", "aurait lancé" in night.pilot_lines(MD, [], T0, T1)[0]
+      and "plex" not in night.pilot_lines(MD, [], T0, T1)[0] and "192" not in night.pilot_lines(MD, [], T0, T1)[0])
+check("Pilote : un créneau redémarrage garde son titre", "forgejo" in RL[0])
+
+# I4 : les décisions maj_images (prises de 20 h à 23 h) entrent dans le rapport du matin, depuis 20 h la veille au soir
+from datetime import datetime  # noqa: E402
+_W0, _W1 = night.window(datetime(2026, 12, 4, 7, 0, tzinfo=night.TZ).timestamp())
+
+
+def _h(h, m=0, s=0, jour=3):
+    return datetime(2026, 12, jour, h, m, s, tzinfo=night.TZ).timestamp()
+
+
+_DM = [{"t": _h(19, 59, 59), "id": "x0", "classe": "maj_images", "mode": "ombre", "verdict": "lancer", "title": "Mettre à jour a"},
+       {"t": _h(20, 0, 0), "id": "x1", "classe": "maj_images", "mode": "ombre", "verdict": "lancer", "title": "Mettre à jour b"},
+       {"t": _h(20, 0, 30), "id": "x2", "classe": "maj_images", "mode": "préavis", "verdict": "lancer", "title": "Mettre à jour c"}]
+_DR = [{"t": _h(20, 30), "id": "r1", "classe": "redemarrage", "mode": "autonome", "verdict": "lancer", "title": "Redémarrer forgejo", "name": "forgejo"},
+       {"t": _h(22, 30), "id": "r2", "classe": "redemarrage", "mode": "autonome", "verdict": "lancer", "title": "Redémarrer sonarr", "name": "sonarr"}]
+_PLM = night.pilot_lines(_DM + _DR, [], _W0, _W1)
+check("I4 : fenêtre du rapport toujours depuis 22 h la veille", datetime.fromtimestamp(_W0, night.TZ).strftime("%d %H:%M") == "03 22:00")
+check("I4 : décision maj_images d'ombre à 20 h 00 dans le rapport du matin (« aurait lancé »)",
+      any(x.startswith("À 20:00, le pilote aurait lancé « une mise à jour d'images »") for x in _PLM))
+check("I4 : décision maj_images à 20 h 00 min 30 s dans le rapport", any(x.startswith("À 20:00, le pilote a décidé de lancer") for x in _PLM))
+check("I4 : décision maj_images à 19 h 59 exclue", not any(x.startswith("À 19:59") for x in _PLM))
+check("I4 : redemarrage inchangé : décision de 20 h 30 hors fenêtre, celle de 22 h 30 dedans",
+      not any("forgejo" in x for x in _PLM) and any("sonarr" in x for x in _PLM) and len(_PLM) == 3)
+check("I4 : enquêtes et créneaux gardent la fenêtre de 22 h",
+      night.pilot_lines([], [dict(ENQ, t=_h(21, 0))], _W0, _W1) == []
+      and night.pilot_lines([], [], _W0, _W1, [maj("fait", start=_h(21, 0), finished=_h(21, 5))]) == [])
+
+# M2 : créneau reporté ou périmé alors qu'une commande est partie : jamais « non lancée »
+check("M2 : maj reporté ou périmé après lancement → « interrompue après lancement, à confirmer »",
+      all("interrompue après lancement, à confirmer" in ml(maj(st, launched=True))[0] and "non lancée" not in ml(maj(st, launched=True))[0]
+          for st in ("reporté", "périmé")))
+check("M2 : maj reporté ou périmé sans lancement : « non lancée » inchangé",
+      "non lancée (reporté)" in ml(maj("reporté", launched=False))[0] and "non lancée (périmé)" in ml(maj("périmé", launched=False))[0])
+
+# T1 : done ou total absent avec retour arrière fait : partiel, sans décompte
+check("T1 : retour arrière fait, done absent → partiel, sans décompte", "partiel" in ml({k: v for k, v in maj("échec", undo="fait", total=2).items()})[0]
+      and "/2" not in ml(maj("échec", undo="fait", total=2))[0] and "défaite" not in ml(maj("échec", undo="fait", total=2))[0])
+check("T1 : retour arrière fait, total absent → partiel, sans décompte", "partiel" in ml(maj("échec", undo="fait", done=1))[0]
+      and "1/" not in ml(maj("échec", undo="fait", done=1))[0])
+check("T1 : retour arrière fait, done 0 mais total absent → défaite (sans décompte)", "défaite" in ml(maj("échec", undo="fait", done=0))[0]
+      and "/" not in ml(maj("échec", undo="fait", done=0))[0].split(":", 1)[1])
+
 print(f"\n{N[0]} tests passés.")

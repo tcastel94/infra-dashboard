@@ -270,7 +270,7 @@ class Handler(BaseHTTPRequestHandler):
         """Actions possibles : analyses IA locale (diagnostic, question, architecte), revérification des vulnérabilités, acquittement
         d'alertes, réglages des notifications, scan du réseau local et fiche des appareils (nom, icône…), les actions du catalogue
         infradash/actions.py (diagnostics en lecture seule, pause / reprise de la parité), le pilote (infradash/pilot.py : signer ou révoquer un
-        mandat, arrêt d'urgence et reprise, désaccord sur une décision — jamais d'exécution directe, le pilote passe par l'agenda) et — désactivé par défaut, phrase secrète
+        mandat, arrêt d'urgence et reprise, désaccord sur une décision, levée d'une retenue — jamais d'exécution directe, le pilote passe par l'agenda) et — désactivé par défaut, phrase secrète
         obligatoire — l'exécution des commandes du plan de correction après validation par infradash/remedy.py (aucune commande
         n'est jamais lue dans la requête : seulement un identifiant d'action, un numéro et l'empreinte du plan affiché)."""
         if not self._allowed() or not self._host_ok():
@@ -332,6 +332,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(pilot.stop(f"depuis {self.client_address[0]}"), default=str, ensure_ascii=False))
             if p == "/api/pilot/resume":   # lève l'arrêt d'urgence ; phrase secrète exigée
                 return self._send(200, json.dumps(pilot.resume(body.get("pin"), self.client_address[0]), default=str, ensure_ascii=False))
+            if p == "/api/pilot/release":   # lève la retenue d'une action après un échec de mise à jour ; sans phrase secrète : ne lance rien
+                return self._send(200, json.dumps(pilot.release_hold(str(body.get("action") or "")[:200]), default=str, ensure_ascii=False))
             if p == "/api/pilot/disagree":   # désaccord sur une décision du pilote (undo : le retire)
                 return self._send(200, json.dumps(pilot.disagree(str(body.get("decision") or "")[:40], undo=body.get("undo") is True), default=str, ensure_ascii=False))
             if p == "/api/remedy/plan":

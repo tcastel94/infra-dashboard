@@ -15,7 +15,8 @@ Ce qu'il envoie
   avec 3 créneaux en boutons, « Maintenant », « Autres créneaux », « Refuser 7 jours ». Une action n'est pas reproposée avant 3 jours.
 - La liste des actions qui se valident seulement dans l'app (phrase secrète) : bases de données, images maison, actions manuelles.
 - Le compte rendu de chaque créneau : lancé, fait, échec, à confirmer, reporté, périmé, rappel « c'est l'heure ».
-- Pilote (pilot.py) : chaque préavis (« le pilote lancera cette action à HH:MM, sauf opposition ») avec un bouton « S'opposer » ;
+- Pilote (pilot.py) : chaque préavis (« le pilote lancera cette action à HH:MM, sauf opposition ») avec un bouton « S'opposer »
+  (mises à jour d'images : « prévue cette nuit à HH:MM, sans opposition avant HH:MM, elle sera planifiée ») ;
   ses alertes (abandon, disjoncteur, mandat invalide), passées par `clean`. Les créneaux du pilote reportés, périmés ou en échec
   sans lancement ne sont pas répétés ici : c'est le pilote qui annonce l'abandon.
 - Commandes : /creneaux (propositions maintenant), /agenda (créneaux validés), /stop (arrêt d'urgence du pilote, sans phrase secrète),
@@ -181,11 +182,53 @@ def app_only(items):
     return "\n".join(lines)
 
 
+def _maj_pilote(e):
+    """Vrai pour un créneau du pilote qui n'est pas de la classe redemarrage : classe maj_images, ou illisible (mandat absent, pas un
+    dictionnaire, classe inconnue). Classe absente d'un mandat lisible : redemarrage (format du projet 1), texte inchangé."""
+    if e.get("origin") != "pilote":
+        return False
+    m = e.get("mandate")
+    return not (isinstance(m, dict) and m.get("classe") in (None, "redemarrage"))
+
+
+def _maj_phrase(e):
+    """Phrase FIXE du compte rendu d'un créneau maj_images du pilote : selon l'état et `result` (done, total, undo, launched) seulement,
+    jamais le détail de l'agenda (ni commande, ni sortie, ni nom d'image, ni version). « remise » seulement si le retour arrière est
+    `fait` ET que `done` vaut exactement l'entier 0 (même règle que pilot._retour_maj et night._maj_etat) ; sinon partiel ou à confirmer."""
+    st = e.get("status")
+    r = e.get("result") if isinstance(e.get("result"), dict) else {}
+    done, total = r.get("done"), r.get("total")
+    ok = lambda v: type(v) is int and v >= 0   # noqa: E731
+    compte = f" ({done}/{total} lancée(s))" if ok(done) and ok(total) and total > 0 else ""
+    if st == "fait":
+        if ok(done) and ok(total) and done < total:
+            return f"Fait — mise à jour partielle{compte}, le reste revient au plan : à voir dans l'app."
+        return f"Fait — mise à jour faite{compte}."
+    if st == "échec":
+        if r.get("launched") is not True:
+            return "Échec — non lancée (échec avant lancement)."
+        if r.get("undo") == "fait":
+            if type(done) is int and done == 0:
+                return "Échec — retour arrière fait : images remises, à voir dans l'app."
+            return f"Échec — retour arrière partiel{compte}, état à confirmer dans l'app."
+        return f"Échec après lancement{compte} — état à confirmer dans l'app."
+    if st == "à confirmer":
+        return f"À confirmer — une commande a pu partir{compte}, état à vérifier dans l'app."
+    if r.get("launched") is True:
+        return f"{str(st).capitalize()} — interrompue après lancement, à confirmer dans l'app."
+    return f"{str(st).capitalize()} — non lancée."
+
+
 def entry_text(e):
-    """Compte rendu d'un créneau de l'agenda → texte HTML. Fonction pure."""
+    """Compte rendu d'un créneau de l'agenda → texte HTML. Fonction pure. Créneau maj_images du pilote (ou de classe illisible) :
+    titre par `maj_title`, phrase fixe par `_maj_phrase` ; les autres créneaux (utilisateur, redemarrage) gardent leur texte."""
     st = e["status"]
-    head = f"{_ICON.get(st, 'ℹ️')} <b>{html.escape(e['title'])}</b>" + (" <i>(pilote)</i>" if e.get("origin") == "pilote" else "") + "\n"
+    maj = _maj_pilote(e)
+    titre = maj_title(e.get("title")) if maj else e["title"]
+    head = f"{_ICON.get(st, 'ℹ️')} <b>{html.escape(titre)}</b>" + (" <i>(pilote)</i>" if e.get("origin") == "pilote" else "") + "\n"
     when = _short(e["start"])
+    if maj and st not in ("planifié", "en cours"):
+        return head + _maj_phrase(e)
     if st == "planifié":
         return head + (f"Exécution prévue {when}." if e.get("auto") else f"Rappel posé pour {when} (action manuelle).")
     if st == "en cours":
@@ -202,12 +245,16 @@ def agenda_text(entries, now):
     if not act and not done:
         return "Aucun créneau validé, aucune exécution cette semaine."
     lines = []
+
+    def titre(e):   # créneau maj_images du pilote : titre sans version (comme ses comptes rendus)
+        return html.escape(maj_title(e.get("title")) if _maj_pilote(e) else e["title"])
+
     if act:
         lines.append("<b>Validés</b>")
-        lines += [f"{_ICON.get(e['status'], '')} {_short(e['start'])} — {html.escape(e['title'])}" for e in sorted(act, key=lambda e: e["start"])]
+        lines += [f"{_ICON.get(e['status'], '')} {_short(e['start'])} — {titre(e)}" for e in sorted(act, key=lambda e: e["start"])]
     if done:
         lines.append("<b>Cette semaine</b>")
-        lines += [f"{_ICON.get(e['status'], '')} {_short(e['start'])} — {html.escape(e['title'])} ({e['status']})" for e in sorted(done, key=lambda e: -e["start"])[:10]]
+        lines += [f"{_ICON.get(e['status'], '')} {_short(e['start'])} — {titre(e)} ({e['status']})" for e in sorted(done, key=lambda e: -e["start"])[:10]]
     return "\n".join(lines)
 
 
@@ -217,11 +264,50 @@ def parse_callback(data):
     return (m.group(1), m.group(2), int(m.group(3))) if m else None
 
 
+def _hhmm(ts):
+    """Heure locale « HH:MM » d'un horodatage, ou None s'il est illisible."""
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+        return None
+    try:
+        return datetime.fromtimestamp(ts, TZ).strftime("%H:%M")
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+MAJ_TITRE_FIXE = "Mise à jour d'images"
+
+
+def maj_title(title):
+    """Titre d'un élément maj_images → titre sans version, sans tag ni empreinte d'image. Fonction pure, appliquée après `clean` et avant
+    l'échappement HTML : coupé à la première parenthèse ouvrante, flèche (→ -> =>), ou mot
+    contenant un chiffre, « : », « @ », « CVE- » ou « GHSA- » (toute casse). Le nombre d'un « Lot de N … » (un
+    nombre d'éléments) est simplement retiré. Trop court : libellé fixe."""
+    t = re.sub(r"^(Lot de) \d+ ", r"\1 ", clean(title))
+    m = re.search(r"\(|→|->|=>", t)
+    if m:
+        t = t[:m.start()]
+    mots = []
+    for w in t.split():
+        if re.search(r"\d", w) or re.search(r"(?i)cve-|ghsa-", w) or ":" in w or "@" in w:
+            break
+        mots.append(w)
+    t = " ".join(mots).strip(" \t.,;:-–—/")
+    return t if len(t) >= 3 else MAJ_TITRE_FIXE
+
+
 def notice_text(n):
-    """Préavis du pilote → (texte HTML, clavier). Fonction pure : le titre vient du plan de maintenance, il est nettoyé puis échappé."""
+    """Préavis du pilote → (texte HTML, clavier). Fonction pure : le titre vient du plan de maintenance, il est nettoyé puis échappé.
+    maj_images : `at` est l'échéance de l'opposition, `slot` l'heure du créneau de nuit. Classe absente ou inconnue : texte du redémarrage."""
+    clavier = {"inline_keyboard": [[{"text": "✋ S'opposer", "callback_data": f"x:{n['tok']}:0"}]]}
+    if n.get("classe") == "maj_images":
+        if not (_hhmm(n.get("slot")) and _hhmm(n.get("at"))):
+            return None, None   # heure illisible : rien ne part (le texte du redémarrage serait faux)
+        text = (f"🤖 <b>{html.escape(maj_title(n['title']))}</b>\nMise à jour prévue cette nuit à {_hhmm(n['slot'])}. "
+                f"Sans opposition avant {_hhmm(n['at'])}, elle sera planifiée.")
+        return text, clavier
+    titre = html.escape(clean(n["title"]))
     hhmm = datetime.fromtimestamp(n["at"], TZ).strftime("%H:%M")
-    text = f"🤖 <b>{html.escape(clean(n['title']))}</b>\nLe pilote lancera cette action à {hhmm}, sauf opposition."
-    return text, {"inline_keyboard": [[{"text": "✋ S'opposer", "callback_data": f"x:{n['tok']}:0"}]]}
+    return f"🤖 <b>{titre}</b>\nLe pilote lancera cette action à {hhmm}, sauf opposition.", clavier
 
 
 def pilot_text(state):
@@ -233,6 +319,9 @@ def pilot_text(state):
             ligne += f" · mandat jusqu'au {datetime.fromtimestamp(c['mandate_expires'], TZ).strftime('%d/%m/%Y')}"
         if c.get("tripped_at"):
             ligne += " · disjoncté"
+        nuit = c.get("tonight")
+        if isinstance(nuit, dict) and _hhmm(nuit.get("slot")):
+            ligne += f" · cette nuit : {html.escape(maj_title(nuit.get('title')))} à {_hhmm(nuit['slot'])}" + (" (planifiée)" if nuit.get("deposited") else "")
         lines.append(ligne)
     lines.append("Pour armer ou relancer le pilote : dans l'app, avec la phrase secrète.")
     return "\n".join(lines)
@@ -336,7 +425,10 @@ def on_callback(cq, cfg, now):
         r = pilot.oppose(tok)
         _answer(cq["id"], "Opposition enregistrée." if r["ok"] else clean(r.get("error")), not r["ok"])
         if r["ok"]:
-            _edit(msg_id, "🚫 Opposition enregistrée : rien ne sera lancé pour cette action pendant 24 h.")
+            if r.get("classe") == "maj_images":
+                _edit(msg_id, "🚫 Opposition enregistrée : noté, le pilote n'y touche plus pendant 7 jours.")
+            else:
+                _edit(msg_id, "🚫 Opposition enregistrée : rien ne sera lancé pour cette action pendant 24 h.")
         return
     if act == "c":   # annuler un créneau validé : le jeton est l'identifiant du créneau
         r = agenda.cancel(tok, "telegram")
@@ -461,6 +553,8 @@ def _notify_pilot():
     for n in pilot.pending_notices():
         try:
             text, kb = notice_text(n)
+            if text is None:
+                continue   # préavis du soir à l'heure illisible : ni envoi ni notice_sent
             _send(text, kb)
         except RuntimeError:
             continue

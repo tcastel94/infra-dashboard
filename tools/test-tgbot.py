@@ -11,6 +11,7 @@ Sortie :  une ligne par test, code retour 1 au premier échec.
 """
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -378,6 +379,131 @@ check("créneau du pilote en échec sans lancement : aucun message", tgbot.chang
 check("créneau du pilote en échec après lancement : message", len(tgbot.changes([dict(PIL, status="échec", result={"launched": True})], {})) == 1)
 check("créneau du pilote fait : message avec « (pilote) »", len(tgbot.changes([dict(PIL, status="fait")], {})) == 1 and "<i>(pilote)</i>" in tgbot.entry_text(dict(PIL, status="fait")).split("\n")[0])
 check("créneau manuel reporté : message comme avant", len(tgbot.changes([dict(PIL, origin="maintenant")], {})) == 1 and "(pilote)" not in tgbot.entry_text(dict(PIL, origin="maintenant")))
+
+# ------------------------------------------------------------------ préavis du soir (maj_images)
+SLOT = NOW + 5 * 3600
+ECH = NOW + 3 * 3600
+H_SLOT = datetime.fromtimestamp(SLOT, tgbot.TZ).strftime("%H:%M")
+H_ECH = datetime.fromtimestamp(ECH, tgbot.TZ).strftime("%H:%M")
+SOIR = {"item_id": "maj:nas:immich", "tok": "1a2b3c4d", "title": "Mettre à jour <b>immich</b> sur 192.168.2.3", "host": "nas",
+        "classe": "maj_images", "at": ECH, "slot": SLOT}
+t_soir, kb_soir = tgbot.notice_text(SOIR)
+check("préavis du soir : titre en gras, heure du créneau, échéance, planification",
+      t_soir.startswith("🤖 <b>") and f"\nMise à jour prévue cette nuit à {H_SLOT}. Sans opposition avant {H_ECH}, elle sera planifiée." in t_soir)
+check("préavis du soir : même bouton « S'opposer »", kb_soir == {"inline_keyboard": [[{"text": "✋ S'opposer", "callback_data": "x:1a2b3c4d:0"}]]})
+check("préavis du soir : titre nettoyé et échappé, sans IP, sans identifiant d'action, sans version",
+      "192.168" not in t_soir and "<b>immich" not in t_soir and "maj:nas" not in t_soir and "item_id" not in t_soir and "&lt;b&gt;" in t_soir)
+check("préavis du soir : ne dit pas « lancera cette action »", "lancera" not in t_soir)
+t_old, _ = tgbot.notice_text(PREV)
+check("préavis redemarrage : texte inchangé mot pour mot",
+      t_old == f"🤖 <b>Redémarrer &lt;immich&gt; sur [adresse]</b>\nLe pilote lancera cette action à {HHMM}, sauf opposition.")
+check("préavis sans classe ou classe inconnue : texte du redémarrage",
+      tgbot.notice_text(dict(PREV, classe="inconnue"))[0] == t_old and tgbot.notice_text(dict(SOIR, classe=None))[0].endswith("sauf opposition."))
+check("préavis du soir sans heure lisible : aucun texte (jamais le texte du redémarrage)",
+      tgbot.notice_text(dict(SOIR, slot=None)) == (None, None) and tgbot.notice_text(dict(SOIR, at="x")) == (None, None))
+PI.notices, PI.appels = [dict(SOIR, slot=None)], []
+CALLS.clear()
+try:
+    tgbot.notify()
+    leve = False
+except Exception:  # noqa
+    leve = True
+check("préavis du soir sans heure lisible : pas d'envoi, notice_sent non appelé, aucune exception",
+      not leve and [m for m, p in CALLS if m == "sendMessage"] == [] and PI.appels == [])
+# titres de maj_images : sans version, sans tag, sans empreinte
+TM = tgbot.maj_title
+check("titre maj : version courante et cible retirées", TM("Mettre à jour immich 1.2.3 → 1.3.0") == "Mettre à jour immich")
+check("titre maj : parenthèse coupée", TM("Mettre à jour l'image X (PostgreSQL 14 → 16)") == "Mettre à jour l'image X")
+check("titre maj : v4.0.1 retiré", TM("Mettre à jour sonarr v4.0.1") == "Mettre à jour sonarr")
+check("titre maj : flèches -> et =>", TM("Mettre à jour a -> b") == "Mettre à jour a" and TM("Mettre à jour a => b") == "Mettre à jour a")
+check("titre maj : tag ou empreinte d'image coupés", not re.search(r"\d|:", TM("Mettre à jour ghcr.io/x/y:1.2")) and "@" not in TM("Mettre à jour x@sha256:abcdef0123456789"))
+check("titre maj : lot lisible sans le nombre", TM("Lot de 3 mises à jour d'applications (nas)") == "Lot de mises à jour d'applications")
+check("titre maj : « 1.2.3 » seul ou vide → libellé fixe", TM("1.2.3") == "Mise à jour d'images" and TM("") == "Mise à jour d'images" and TM(None) == "Mise à jour d'images")
+check("titre maj : trop court → libellé fixe", TM("ab 1.2") == "Mise à jour d'images")
+check("I2 titre maj : mot contenant un chiffre coupé (redis7, grafana-11.2.0, nginx1.25, rc1.2)",
+      TM("Mettre à jour redis7") == "Mettre à jour" and TM("Mettre à jour grafana-11.2.0") == "Mettre à jour"
+      and TM("Mettre à jour nginx1.25") == "Mettre à jour" and TM("Mettre à jour app rc1.2") == "Mettre à jour app")
+check("I2 titre maj : coupé à CVE- et GHSA-, toute casse", TM("Corriger GHSA-abcd-efgh dans x") == "Corriger" and TM("Corriger cve-xxxx") == "Corriger"
+      and TM("Corriger Cve-2024-1234") == "Corriger" and TM("Mettre à jour x ghsa-wxyz") == "Mettre à jour x")
+check("I2 titre maj : lot toujours lisible", TM("Lot de 12 mises à jour d'applications") == "Lot de mises à jour d'applications")
+check("I2 titre maj : adresse IP retirée", TM("Mettre à jour x sur 192.168.2.3").startswith("Mettre à jour x") and "192" not in TM("Mettre à jour x sur 192.168.2.3"))
+# I2 : comptes rendus d'un créneau maj_images du pilote : titre sans version, phrase fixe, rien du détail de l'agenda
+PMAJ = {"id": "pm1", "title": "Mettre à jour nginx 1.25.3 → 1.27.0", "status": "en cours", "start": NOW, "auto": True, "origin": "pilote",
+        "mandate": {"id": "m", "classe": "maj_images"}, "n_units": 1,
+        "detail": "a échoué à l'étape « docker compose up -d nginx » : Error response from daemon sur 192.168.2.3. "
+                  "Pour revenir en arrière : images actuelles nginx:1.25.3",
+        "result": {"launched": True, "done": 0, "total": 1, "undo": None}}
+
+
+def tmaj(**kw):
+    r = dict(PMAJ["result"], **kw.pop("result", {}))
+    return tgbot.entry_text(dict(PMAJ, result=r, **kw))
+
+
+def propre(t):
+    return not re.search(r"\d+\.\d+|nginx:|docker|daemon|192\.168|revenir en arrière|images actuelles", t)
+
+
+check("I2 compte rendu maj : titre sans version, « (pilote) »", tmaj().split("\n")[0] == "▶️ <b>Mettre à jour nginx</b> <i>(pilote)</i>" and propre(tmaj()))
+check("I2 compte rendu maj : échec après lancement sans retour arrière → à confirmer, sans commande ni image ni sortie",
+      propre(tmaj(status="échec")) and "à confirmer" in tmaj(status="échec") and "remise" not in tmaj(status="échec"))
+check("I2 compte rendu maj : retour arrière fait et done 0 → remise", "remise" in tmaj(status="échec", result={"undo": "fait", "done": 0})
+      and propre(tmaj(status="échec", result={"undo": "fait", "done": 0})))
+check("I2 compte rendu maj : retour arrière fait, done 1 / « 0 » / faux / absent → partiel, jamais « remise »",
+      all("remise" not in t and "partiel" in t and propre(t) for t in (tmaj(status="échec", result={"undo": "fait", "done": 1, "total": 2}),
+                                                                        tmaj(status="échec", result={"undo": "fait", "done": "0"}),
+                                                                        tmaj(status="échec", result={"undo": "fait", "done": False}),
+                                                                        tmaj(status="échec", result={"undo": "fait", "done": None}))))
+check("I2 compte rendu maj : fait complet / partiel", "faite (2/2" in tmaj(status="fait", result={"done": 2, "total": 2})
+      and "partielle (1/2" in tmaj(status="fait", result={"done": 1, "total": 2}) and propre(tmaj(status="fait", result={"done": 1, "total": 2})))
+check("I2 compte rendu maj : à confirmer, machine non relue", "à confirmer" in tmaj(status="à confirmer").lower() and propre(tmaj(status="à confirmer")))
+check("I2 compte rendu maj : reporté ou périmé après lancement → interrompue, à confirmer",
+      "interrompue après lancement, à confirmer" in tmaj(status="reporté") and propre(tmaj(status="périmé")))
+check("I2 compte rendu maj : classe illisible (mandat absent ou classe inconnue) → phrase fixe aussi",
+      propre(tgbot.entry_text(dict(PMAJ, status="échec", mandate=None))) and propre(tgbot.entry_text(dict(PMAJ, status="échec", mandate={"classe": "zz"}))))
+check("I2 compte rendu redemarrage du pilote : inchangé mot pour mot",
+      tgbot.entry_text(dict(PIL, status="échec", detail="d", mandate={"id": "m"})) == "❌ <b>Redémarrer immich</b> <i>(pilote)</i>\nÉchec — d"
+      and tgbot.entry_text(dict(PIL, status="échec", detail="d", mandate={"id": "m", "classe": "redemarrage"})) == "❌ <b>Redémarrer immich</b> <i>(pilote)</i>\nÉchec — d")
+check("I2 compte rendu d'un créneau de l'utilisateur : inchangé (détail gardé)",
+      tgbot.entry_text(dict(PMAJ, origin="proposé", status="échec", detail="d 1.2")) == "❌ <b>Mettre à jour nginx 1.25.3 → 1.27.0</b>\nÉchec — d 1.2")
+_AT = tgbot.agenda_text([dict(PMAJ, status="planifié"), dict(PMAJ, id="pm2", status="fait"),
+                         dict(PMAJ, id="u1", origin="proposé", status="planifié", title="Mettre à jour x 1.2")], NOW)
+check("I2 /agenda : créneau maj_images du pilote sans version, créneau de l'utilisateur inchangé",
+      _AT.count("Mettre à jour nginx") == 2 and "1.25" not in _AT and "Mettre à jour x 1.2" in _AT)
+SV = dict(SOIR, title="Mettre à jour immich 1.2.3 → 1.3.0")
+check("préavis du soir : aucune version dans le message complet", "Mettre à jour immich</b>" in tgbot.notice_text(SV)[0] and not re.search(r"\d+\.\d+", tgbot.notice_text(SV)[0]))
+PI.etat = {"stopped": False, "staging": False, "classes": [{"id": "maj_images", "label": "Mise à jour d'images", "effective": "préavis", "mandate_expires": None, "tripped_at": None,
+    "tonight": {"title": "Mettre à jour immich 1.2.3 → 1.3.0", "slot": SLOT, "deposited": False}}]}
+say("/pilote")
+check("/pilote : « cette nuit » sans version", "cette nuit : Mettre à jour immich à" in last("sendMessage")["text"] and not re.search(r"\d+\.\d+", last("sendMessage")["text"]))
+PI.notices, PI.appels = [SOIR], []
+CALLS.clear()
+tgbot.notify()
+env = [p for m, p in CALLS if m == "sendMessage"]
+check("préavis du soir : envoyé une fois puis notice_sent avec la clé de l'élément",
+      len(env) == 1 and env[0]["text"] == t_soir and PI.appels == [("notice_sent", "maj:nas:immich")])
+PI.oppose = lambda tok: {"ok": True, "title": "x", "classe": "maj_images"}
+seq = press("x:1a2b3c4d:0")
+check("opposition (maj_images) : « noté, le pilote n'y touche plus pendant 7 jours »",
+      seq == ["answerCallbackQuery", "editMessageText"] and "noté, le pilote n'y touche plus pendant 7 jours" in last("editMessageText")["text"]
+      and "24 h" not in last("editMessageText")["text"])
+del PI.oppose
+seq = press("x:0a1b2c3d:0")
+check("opposition (redemarrage) : texte 24 h inchangé", last("editMessageText")["text"] == "🚫 Opposition enregistrée : rien ne sera lancé pour cette action pendant 24 h.")
+PI.etat = {"stopped": False, "staging": False, "classes": [
+    {"id": "redemarrage", "label": "Redémarrage de conteneur", "effective": "préavis", "mandate_expires": None, "tripped_at": None},
+    {"id": "maj_images", "label": "Mise à jour d'images", "effective": "préavis", "mandate_expires": None, "tripped_at": None,
+     "tonight": {"title": "Mettre à jour immich sur 192.168.2.3", "slot": SLOT, "deposited": False}}]}
+say("/pilote")
+T = last("sendMessage")["text"]
+check("/pilote : deux classes, « cette nuit » avec heure du créneau, sans IP",
+      T.count("•") == 2 and f"cette nuit : " in T and H_SLOT in T and "192.168" not in T and "immich" in T)
+PI.etat["classes"][1]["tonight"] = None
+say("/pilote")
+check("/pilote : pas de « cette nuit » sans élément retenu", "cette nuit" not in last("sendMessage")["text"])
+PI.etat["classes"][1]["tonight"] = {"title": "<i>x</i>", "slot": "pas un nombre", "deposited": True}
+say("/pilote")
+check("/pilote : tonight au créneau illisible ou titre HTML : échappé, sans exception", "<i>" not in last("sendMessage")["text"])
 
 # ------------------------------------------------------------------------------------------------- écoute, jeton
 tgbot._S["offset"] = 0

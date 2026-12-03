@@ -402,6 +402,56 @@ async function piLoad(force) {
   PI.t = Date.now(); PI.busy = false;
   renderPilot();
 }
+function piHeure(t) { return typeof t === "number" && isFinite(t) ? new Date(t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : ""; }
+/* Faits relevés au moment d'une décision maj_images (P.decisions[].faits) : lisibles tels quels, « inconnu » quand une valeur manque. */
+function piFaits(f) {
+  if (!f || typeof f !== "object") return "";
+  const yn = (v, oui, non) => v === true ? oui : v === false ? non : "inconnu";
+  const age = typeof f.backup_age_h === "number" && isFinite(f.backup_age_h) ? (f.backup_age_h < 1 ? "moins d'1 h" : Math.round(f.backup_age_h) + " h") : "inconnue";
+  const rows = [["Créneau retenu", f.slot != null && piHeure(f.slot) ? piHeure(f.slot) : "aucun"], ["Sauvegarde Appdata", "âge " + age],
+    ["Parité", f.parity != null ? String(f.parity) : "inconnue"], ["Conteneurs cibles relus", yn(f.targets_ok, "oui", "non")],
+    ["Machine occupée cette nuit", yn(f.host_busy_night, "oui", "non")], ["Nuit déjà prise", yn(f.night_taken, "oui", "non")],
+    ["Projet avec base de données", yn(f.db_project, "oui", "non")]];
+  return `<div class="tags pi-faits">${rows.map((r) => `<span class="tag mute">${esc(r[0])} : ${esc(r[1])}</span>`).join(" ")}</div>`;
+}
+/* Retour arrière d'un créneau maj_images : « défaite » seulement si l'agenda l'a fait ET que done vaut exactement 0 (comme pilot._retour_maj).
+   Lot fait en partie (done < total) : « fait · partiel », en orange. Reporté ou périmé après une première commande partie : jamais « non lancé ». */
+function piRunTag(r) {
+  const n = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0;
+  if (r.classe === "maj_images" && r.status === "fait" && n(r.done) && n(r.total) && r.done < r.total) return [`fait · partiel ${r.done}/${r.total}`, "warn"];
+  if (r.classe === "maj_images" && (r.status === "reporté" || r.status === "périmé") && r.launched) return ["interrompue après lancement, à confirmer", "warn"];
+  if (r.classe === "maj_images" && r.status === "échec" && r.launched) {
+    if (r.undo === "fait") return r.done === 0 ? ["mise à jour défaite · à voir", "warn"] : ["retour arrière partiel · à voir", "warn"];
+    return ["échec après lancement · à confirmer", "crit"];
+  }
+  return null;
+}
+function piCompte(r) {
+  const n = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0;
+  return r.classe === "maj_images" && n(r.done) && n(r.total) && r.total > 0 && r.launched ? `<span class="tag mute">${r.done}/${r.total} lancée(s)</span>` : "";
+}
+const PI_RAPPEL = "Le retour arrière remet l'image, pas les données : en cas de migration interne d'une application, le seul recours est la sauvegarde Appdata, restaurée à la main."
+  + " Une application dont la base tourne dans un autre projet n'est pas reconnue : ne la laissez pas au pilote.";
+/* Ligne « cette nuit » de maj_images. Classe disjonctée ou pilote arrêté : pas de « prochaine décision » (il n'y en aura pas).
+   Mode effectif ombre : rien ne sera déposé, on le dit au lieu de « pas encore déposé ». */
+function piNuit(c, tripped, stopped) {
+  if (c.id !== "maj_images") return "";
+  const n = c.tonight;
+  if (!n) return tripped || stopped ? "" : '<p class="mt-p pi-nuit">Prochaine décision ce soir à 20 h</p>';
+  const h = piHeure(n.slot);
+  const etat = n.deposited ? " · créneau déposé à l'agenda" : c.effective === "ombre" ? " · ombre : rien ne sera déposé" : " · pas encore déposé";
+  return `<p class="mt-p pi-nuit">Cette nuit : ${esc(n.title)} à ${h ? esc(h) : "une heure à confirmer"}${etat}</p>`;
+}
+function piHolds(P) {
+  const h = Array.isArray(P.holds) ? P.holds : [];
+  if (!h.length) return "";
+  return `<h3 class="pi-h">Retenues</h3><div class="pi-holds">` + h.map((x) => {
+    const maj = !String(x.action || "").startsWith("restart:");
+    return `<div class="mt-item pi-hold" data-action="${esc(x.action)}"><span class="mt-when">jusqu'au ${esc(piWhen(x.until))}</span>`
+      + `<span class="mt-title">${esc(x.titre)}</span><span class="mt-tags"><span class="tag warn">${maj ? "retenue après échec" : "retenue"}</span>`
+      + `<button class="btn small ghost" data-pi="release">Lever</button></span><span class="mt-err pi-err">${esc(PI.msg["h:" + x.action] || "")}</span></div>`;
+  }).join("") + `<p class="mt-p">Lever une retenue ne lance rien : l'élément pourra de nouveau être proposé.</p></div>`;
+}
 function piEnquete(e) {
   if (!e) return '<p class="mt-p">Pas d\'enquête enregistrée pour cette décision.</p>';
   const rows = [["État", e.state], ["Santé", e.health], ["Redémarrages", e.restarts], ["Image", e.image]].filter((r) => r[1] != null && r[1] !== "")
@@ -410,7 +460,7 @@ function piEnquete(e) {
     + ((e.contexte || []).length ? `<ul class="pi-ctx">${e.contexte.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : "")
     + ((e.logs || []).length ? `<pre class="mt-out">${esc(e.logs.join("\n"))}</pre>` : '<p class="mt-p">Aucune ligne de log relevée.</p>');
 }
-function piClass(c, now) {
+function piClass(c, now, stopped) {
   const mode = c.mode, tripped = c.tripped_at && c.tripped_at >= (c.mode_since || 0);
   const exp = c.mandate_expires, expired = exp && exp < now;
   const eff = c.effective !== mode ? `<span class="tag warn" title="Le mandat signé est ${esc(mode)}, mais le pilote agit en ${esc(c.effective)} (instance de test, mandat invalide ou bot Telegram absent)">effectif : ${esc(c.effective)}</span>` : "";
@@ -430,8 +480,10 @@ function piClass(c, now) {
   }
   return `<div class="pi-box" data-classe="${esc(c.id)}"><div class="pi-head"><b>${esc(c.label)}</b><span class="tag ${PI_MODE[mode] || "mute"}">${esc(mode)}</span>${eff}`
     + (tripped ? `<span class="tag crit">disjoncté le ${esc(piWhen(c.tripped_at))}</span>` : "") + (expired ? '<span class="tag warn">mandat expiré</span>' : "") + `</div>`
-    + `<p class="mt-p">${exp ? `Mandat ${expired ? "expiré le" : "jusqu'au"} ${esc(piWhen(exp))}` : "Aucun mandat en vigueur"} · redémarrages sur 24 h : ${budget || "–"} · réussites manuelles : ${+c.manual_ok || 0}</p>`
-    + `<div class="mt-act"><input class="mt-pin" type="password" autocomplete="off" placeholder="Phrase secrète"><div class="pi-btns">${btns}</div><span class="mt-err pi-err">${esc(PI.msg[c.id] || "")}</span></div></div>`;
+    + `<p class="mt-p">${exp ? `Mandat ${expired ? "expiré le" : "jusqu'au"} ${esc(piWhen(exp))}` : "Aucun mandat en vigueur"} · ${c.id === "maj_images" ? "lancements" : "redémarrages"} sur 24 h : ${budget || "–"} · réussites manuelles : ${+c.manual_ok || 0}</p>`
+    + piNuit(c, tripped, stopped)
+    + `<div class="mt-act"><input class="mt-pin" type="password" autocomplete="off" placeholder="Phrase secrète"><div class="pi-btns">${btns}</div><span class="mt-err pi-err">${esc(PI.msg[c.id] || "")}</span></div>`
+    + (c.id === "maj_images" ? `<p class="mt-p pi-rappel">${esc(PI_RAPPEL)}</p>` : "") + `</div>`;
 }
 function renderPilot() {
   const el = $("#pi-body");
@@ -457,28 +509,29 @@ function renderPilot() {
     : `<div class="mt-act"><button class="btn small danger" data-pi="stop">Arrêter le pilote</button><span class="mt-err pi-err">${esc(PI.msg.stop || "")}</span></div>`;
   /* Le journal ne dit que des décisions : « décidé », jamais « lancé ». Ce qui a réellement été lancé vient des créneaux du pilote dans
      l'agenda (P.runs : état et result.launched). */
+  const lab = Object.fromEntries((P.classes || []).map((c) => [c.id, c.label]));
   const dec = (P.decisions || []).map((d) => {
     const shadow = d.mode === "ombre" && d.verdict === "lancer";
     const tag = d.verdict === "lancer" ? (shadow ? ["aurait lancé", "info"] : [d.mode === "préavis" ? "décidé · préavis" : "décidé", "info"])
       : d.verdict === "attendre" ? ["attend", "warn"] : ["écarté", "mute"];
     const dis = PI.dis.has(d.id);
     return `<details class="mt-item pi-dec" data-id="${esc(d.id)}"${open.has(d.id) ? " open" : ""}><summary><span class="mt-when">${esc(piWhen(d.t))}</span>`
-      + `<span class="mt-title">${esc(d.title)}</span><span class="mt-tags"><span class="tag ${tag[1]}">${esc(tag[0])}</span>`
+      + `<span class="mt-title">${esc(d.title)}</span><span class="mt-tags">${d.classe ? `<span class="tag mute">${esc(lab[d.classe] || d.classe)}</span>` : ""}<span class="tag ${tag[1]}">${esc(tag[0])}</span>`
       + (shadow ? `<button class="btn small ghost" data-pi="disagree" data-decision="${esc(d.id)}"${dis ? ' data-undo="1"' : ""}>${dis ? "Retirer" : "Pas d'accord"}</button>` : "")
-      + `</span></summary><p class="mt-p">${esc(d.raison)}</p>${piEnquete(d.enquete)}<span class="mt-err pi-err">${esc(PI.msg[d.id] || "")}</span></details>`;
+      + `</span></summary><p class="mt-p">${esc(d.raison)}</p>${d.faits ? piFaits(d.faits) : ""}${d.enquete || !d.faits ? piEnquete(d.enquete) : ""}<span class="mt-err pi-err">${esc(PI.msg[d.id] || "")}</span></details>`;
   }).join("") || '<div class="empty">Aucune décision enregistrée</div>';
   const runTag = (r) => r.status === "fait" ? ["fait", "ok"] : r.status === "échec" ? (r.launched ? ["échec après lancement", "crit"] : ["échec · non lancé", "mute"])
     : r.status === "à confirmer" ? ["à confirmer", "warn"] : r.status === "en cours" || r.status === "planifié" ? [r.status, "info"]
     : ["annulé", "reporté", "périmé", "simulé"].includes(r.status) ? [r.status + " · non lancé", "mute"] : ["à confirmer", "warn"];
   const runs = P.runs == null ? '<div class="empty">Créneaux du pilote illisibles dans l\'agenda : état à confirmer</div>'
-    : P.runs.map((r) => { const t = runTag(r); return `<div class="mt-item"><span class="mt-when">${esc(piWhen(r.finished || r.start))}</span>`
-      + `<span class="mt-title">${esc(r.title)} · ${esc(MT_HOST[r.host] || r.host)}</span><span class="mt-tags"><span class="tag ${t[1]}">${esc(t[0])}</span></span></div>`; }).join("")
+    : P.runs.map((r) => { const t = piRunTag(r) || runTag(r); return `<div class="mt-item"><span class="mt-when">${esc(piWhen(r.finished || r.start))}</span>`
+      + `<span class="mt-title">${esc(r.title)} · ${esc(MT_HOST[r.host] || r.host)}</span><span class="mt-tags">${piCompte(r)}<span class="tag ${t[1]}">${esc(t[0])}</span></span></div>`; }).join("")
       || '<div class="empty">Aucun créneau déposé par le pilote</div>';
   const enq = (P.enquetes || []).map((e, i) => `<details class="mt-item" data-id="enq${i}"${open.has("enq" + i) ? " open" : ""}><summary><span class="mt-when">${esc(piWhen(e.t))}</span>`
     + `<span class="mt-title">${esc(e.name)} · ${esc(MT_HOST[e.host] || e.host)}</span><span class="mt-tags"><span class="tag warn">boucle de redémarrages</span></span></summary>${piEnquete(e)}</details>`).join("");
   setHTML(el, (PI.err ? `<p class="mt-err">${esc(PI.err)} Affichage de la dernière lecture réussie.</p>` : "")
     + (P.staging ? '<p class="mt-p">Instance de test : le pilote reste en ombre et n\'exécute rien.</p>' : "") + banner
-    + (P.classes || []).map((c) => piClass(c, now)).join("")
+    + (P.classes || []).map((c) => piClass(c, now, !!P.stopped)).join("") + piHolds(P)
     + `<h3 class="pi-h">Actions du pilote (agenda)</h3>${runs}`
     + `<h3 class="pi-h">Dernières décisions</h3>${dec}<h3 class="pi-h">Enquêtes</h3>${enq || '<div class="empty">Aucune boucle de redémarrages relevée</div>'}`);
   for (const i of el.querySelectorAll("input.mt-pin")) {
@@ -489,8 +542,9 @@ function renderPilot() {
   $("#pi-sub").textContent = P.stopped ? "arrêté" : `${(P.classes || []).length} classe${(P.classes || []).length > 1 ? "s" : ""}`;
 }
 async function piAct(btn) {
-  const kind = btn.dataset.pi, box = btn.closest(".pi-box, .pi-stop, details, .mt-act"), cls = btn.closest(".pi-box");
-  const key = kind === "disagree" ? btn.dataset.decision : kind === "stop" || kind === "resume" ? "stop" : cls.dataset.classe;
+  const kind = btn.dataset.pi, box = btn.closest(".pi-box, .pi-stop, details, .pi-hold, .mt-act"), cls = btn.closest(".pi-box");
+  const hold = kind === "release" ? btn.closest(".pi-hold") : null;
+  const key = kind === "release" ? "h:" + (hold ? hold.dataset.action : "") : kind === "disagree" ? btn.dataset.decision : kind === "stop" || kind === "resume" ? "stop" : cls.dataset.classe;
   const pinEl = box ? box.querySelector(".mt-pin") : null;
   const say = (t) => { PI.msg[key] = t; const e = (cls || box || document).querySelector(".pi-err"); if (e) e.textContent = t; };
   let path, body = {};
@@ -502,6 +556,7 @@ async function piAct(btn) {
   else if (kind === "revoke") { path = "/api/pilot/revoke"; body.classe = cls.dataset.classe; }
   else if (kind === "stop") path = "/api/pilot/stop";
   else if (kind === "resume") path = "/api/pilot/resume";
+  else if (kind === "release") { path = "/api/pilot/release"; body.action = hold ? hold.dataset.action : ""; }   // sans phrase secrète : ne lance rien
   else if (kind === "disagree") { path = "/api/pilot/disagree"; body.decision = btn.dataset.decision; body.undo = btn.dataset.undo === "1"; }
   else return;
   say(""); btn.disabled = true;
