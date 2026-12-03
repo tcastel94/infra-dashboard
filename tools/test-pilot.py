@@ -2273,6 +2273,165 @@ H[0] = time.time()
 STATE.events.clear()
 pilot.take_messages()
 
+# ------------------------------------------------------------------------------------------------ correctif tour 1 de la tâche 5
+un(*MA)
+_deux = construire(maj("nas:outil"), maj("nas:autre"))
+EA, EB = avec(_deux["nas:outil"]), avec(_deux["nas:autre"], creneau(2026, 12, 4, 4, 10))
+KA = pilot.item_key(EA)
+
+
+def tourne_vieux(items, projets):
+    """Un passage où le relevé de santé du NAS a 151 s : « attendre » passager, sans rapport avec l'identité de l'élément."""
+    monde_maj(items, projets)
+    STATE.set("live", "nas_containers_t", H[0] - 151)
+    pilot.run()
+
+
+# 2. un « attendre » passager pendant le préavis ne change ni l'élément retenu ni le préavis
+soir(20, 5)
+mandat_maj("préavis")
+tourne([EA, EB], ("outil", "autre"))
+_tokA = pilot.pending_notices()[0]["tok"]
+pilot.notice_sent(KA, H[0])
+soir(20, 30)
+tourne_vieux([EA, EB], ("outil", "autre"))
+check("constat 2 : relevé de santé ancien pendant le préavis → « attendre » au journal",
+      [x["verdict"] for x in lmaj() if x["key"] == KA][-1] == "attendre")
+check("constat 2 : soirée et préavis gardés", nuit()["key"] == KA and KA in pilot._P["notices"] and pilot._P["notices"][KA]["tok"] == _tokA)
+soir(20, 31)
+tourne([EA, EB], ("outil", "autre"))
+check("constat 2 : passage suivant, pas de deuxième préavis, pas de changement d'élément",
+      pilot.pending_notices() == [] and list(pilot._P["notices"]) == [KA] and pilot._P["notices"][KA]["tok"] == _tokA
+      and nuit()["key"] == KA and AG.appels == [])
+H[0] = ts(2026, 12, 3, 23, 6)
+tourne([EA, EB], ("outil", "autre"))
+check("constat 2 : dépôt à l'échéance, pour l'élément retenu", [a["item_id"] for a in AG.appels] == [EA["id"]])
+# à l'échéance, un « attendre » fait abandonner (pas de dépôt différé)
+soir(20, 5)
+mandat_maj("préavis")
+tourne([EA, EB], ("outil", "autre"))
+pilot.notice_sent(KA, H[0])
+H[0] = ts(2026, 12, 3, 23, 6)
+tourne_vieux([EA, EB], ("outil", "autre"))
+check("constat 2 : « attendre » à l'échéance → abandon, préavis retiré, soirée libérée", AG.appels == [] and pilot._P["notices"] == {}
+      and nuit() is None)
+H[0] += 60
+tourne([EA, EB], ("outil", "autre"))
+check("constat 2 : après 23 h, rien ne repart", AG.appels == [] and pilot._P["notices"] == {})
+# autonome : un « attendre » passager garde la soirée, le dépôt se fait au passage suivant ; jamais d'autre élément
+soir(20, 5)
+mandat_maj("autonome")
+tourne_vieux([EA, EB], ("outil", "autre"))
+check("constat 2 (autonome) : rien retenu sur un premier « attendre »", nuit() is None and AG.appels == [])
+mandat_maj("autonome")
+AG.refus = True
+tourne([EA, EB], ("outil", "autre"))
+H[0] += 60
+tourne([EA, EB], ("outil", "autre"))
+check("constat 2 : report après un approve refusé → soirée libérée (la nuit n'est pas bloquée)",
+      AG.appels[0]["item_id"] == EA["id"] and (nuit() is None or nuit()["key"] != KA))
+# ombre : soirée gardée sur un « attendre » passager ; « écarter » la libère
+soir(20, 5)
+mandat_maj("ombre")
+tourne([EA, EB], ("outil", "autre"))
+soir(20, 6)
+tourne_vieux([EA, EB], ("outil", "autre"))
+check("constat 2 (ombre) : « attendre » passager, soirée gardée", nuit()["key"] == KA)
+soir(20, 7)
+tourne([EA, EB], ("outil", "autre"), cts=releve("outil", "autre") + [ct("outil-pg", "outil", "base", image="postgres:16",
+                                                                         workdir="/mnt/user/appdata/outil")])
+check("constat 2 : « écarter » (base de données) libère la soirée, l'autre élément est retenu", nuit()["key"] == pilot.item_key(EB))
+# élément retenu qui reste « attendre » jusqu'à la fin de la plage : rien déposé
+soir(20, 5)
+mandat_maj("préavis")
+tourne([EA], ("outil",))
+pilot.notice_sent(KA, H[0])
+for _h in (21, 22, 23):
+    H[0] = ts(2026, 12, 3, _h, 10)
+    tourne_vieux([EA], ("outil",))
+check("constat 2 : resté « attendre » jusqu'après l'échéance, rien déposé", AG.appels == [] and pilot._P["notices"] == {})
+
+# 3. ligne d'ombre avec les faits (extrait du contexte, sans Loki)
+soir(20, 5)
+mandat_maj("ombre")
+_appels_loki = []
+_fl = pilot._fetch_logs
+pilot._fetch_logs = lambda n: (_appels_loki.append(n), [])[1]
+tourne([E1])
+pilot._fetch_logs = _fl
+_l = lmaj()[-1]
+check("constat 3 : la ligne « aurait lancé » porte les faits", isinstance(_l.get("faits"), dict)
+      and set(_l["faits"]) == {"slot", "backup_age_h", "parity", "targets_ok", "host_busy_night", "night_taken", "db_project"}
+      and _l["faits"]["slot"] == T310 and _l["faits"]["parity"] == "aucun" and _l["faits"]["targets_ok"] is True
+      and _l["faits"]["db_project"] is False and abs(_l["faits"]["backup_age_h"] - 3.0) < 0.01)
+check("constat 3 : aucun appel à Loki pour une ligne maj_images", _appels_loki == [])
+
+# 4. la raison affiche le créneau retenu, pas slots[0] du moment
+soir(20, 5)
+mandat_maj("ombre")
+tourne([E1])
+soir(20, 6)
+tourne([avec(E1, creneau(2026, 12, 4, 4, 10), creneau(2026, 12, 4, 3, 10))])
+check("constat 4 : slots[0] passé à 04 h 10, la raison garde le créneau retenu (03 h 10)", len(lmaj()) == 1
+      and "03 h 10" in lmaj()[-1]["raison"] and nuit()["slot"] == T310)
+
+# 5. envoi d'un préavis du soir enregistré hors de la plage : refusé et signalé
+soir(22, 50)
+mandat_maj("préavis")
+tourne([E_TARD])
+STATE.events.clear()
+H[0] = ts(2026, 12, 3, 23, 0, 30)
+pilot.notice_sent(K1, H[0])
+check("constat 5 : envoi à 23 h 00 refusé, préavis retiré", pilot._P["notices"] == {})
+check("constat 5 : un événement le signale", len(evenements("préavis")) == 1)
+_msgs = pilot.take_messages()
+check("constat 5 : message Telegram sans adresse ni commande", len(_msgs) == 1 and "trop tard" in _msgs[0]
+      and not re.search(r"\d+\.\d+\.\d+\.\d+|docker|compose", _msgs[0]))
+H[0] += 3 * 3600
+tourne([E_TARD])
+check("constat 5 : rien déposé", AG.appels == [])
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+pilot.notice_sent(K1, H[0])
+check("constat 5 : envoi dans la plage enregistré", pilot._P["notices"][K1]["sent_t"] == H[0])
+
+# 6. accord du message d'abandon
+soir(20, 5)
+mandat_maj("autonome")
+AG.refus = True
+for _i in range(3):
+    tourne([E1])
+    H[0] += 3601
+_ab = [m for m in pilot.take_messages() if "pas pu être" in m]
+check("constat 6 : « une mise à jour d'images du NAS n'a pas pu être traitée »", len(_ab) == 1 and "traitée" in _ab[0]
+      and "mise à jour d'images du NAS" in _ab[0])
+check("constat 6 : événement accordé aussi", any("traitée" in e["title"] for e in evenements("pas pu être")))
+
+# 7. une erreur avant la boucle des éléments ne saute pas le nettoyage final des préavis et du journal
+soir(20, 5)
+mandat_maj("préavis")
+tourne([E1])
+with pilot._mx:
+    pilot._P["notices"]["maj:fantome"] = {"tok": "abcdef01", "created": H[0], "sent_t": None, "classe": "maj_images", "host": "nas",
+                                          "name": "", "title": "x", "slot": T310}
+    pilot._P["last"]["maj:fantome"] = ["attendre", "x"]
+_eff = pilot.effective_mode
+pilot.effective_mode = lambda c, now=None: (_ for _ in ()).throw(RuntimeError("panne")) if c == "maj_images" else _eff(c, now)
+STATE.events.clear()
+try:
+    tourne([E1])
+    _ok = True
+finally:
+    pilot.effective_mode = _eff
+check("constat 7 : passage terminé sans « passage interrompu »", _ok and evenements("passage interrompu") == [])
+check("constat 7 : préavis et journal d'un élément absent nettoyés", "maj:fantome" not in pilot._P["notices"]
+      and "maj:fantome" not in pilot._P["last"])
+check("constat 7 : préavis de l'élément présent retiré (jamais déposé à l'aveugle)", K1 not in pilot._P["notices"])
+H[0] = time.time()
+STATE.events.clear()
+pilot.take_messages()
+
 # mineurs de la relecture de la tâche 4
 check("maj_targets : repli sans dossier, projet différent du dossier de l'étape → None",
       pilot.maj_targets(STEPS, [ct("outil-app-1", "autre", "app")]) is None and pilot.db_project(STEPS, [ct("outil-app-1", "autre", "app")]) is None)

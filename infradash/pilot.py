@@ -1252,10 +1252,11 @@ def _try_failed(item_id, host, name, why, now, quoi=None):
         if first:
             _P["alerts"][key] = now
     if first:
+        traite = "traitée" if quoi == MAJ_QUOI else "traité"   # « une mise à jour … traitée » ; texte du redémarrage inchangé
         quoi = quoi or _label(name)
-        STATE.event("warn", host, f"Pilote : {quoi} n'a pas pu être traité",
+        STATE.event("warn", host, f"Pilote : {quoi} n'a pas pu être {traite}",
                     f"{MAX_TRIES} essais en 24 h sans lancement ({why}) : abandon pour 24 h, à traiter à la main.", "maint")
-        _say(f"Pilote : {quoi} n'a pas pu être traité : {why}. Abandon pour 24 h, à traiter à la main dans l'app.")
+        _say(f"Pilote : {quoi} n'a pas pu être {traite} : {why}. Abandon pour 24 h, à traiter à la main dans l'app.")
 
 
 _WHY = {"reporté": "créneau reporté par l'agenda (activité ou machine injoignable)", "périmé": "créneau périmé (plan ou mandat changé)",
@@ -1409,10 +1410,13 @@ def _enquete(host, name, now, ctx):
         return None
 
 
+_FAITS_MAJ = ("slot", "backup_age_h", "parity", "targets_ok", "host_busy_night", "night_taken", "db_project")
+
+
 def _journal(item, classe, name, mode, verdict, raison, now, ctx=None, cle=None):
     """Règle 3 : une ligne seulement si le couple (verdict, raison) de l'élément a changé, avec l'enquête du moment (§ 5.6).
     Écriture ratée : réessayée au passage suivant. `cle` (maj_images) : identité de l'élément (item_key) ; la ligne la porte en
-    `key`, sans enquête (pas de conteneur unique à relever)."""
+    `key`, sans enquête (pas de conteneur unique à relever) mais avec `faits`, extrait du contexte (_FAITS_MAJ)."""
     if mode == "ombre" and verdict == "lancer":
         raison = f"aurait lancé (mode ombre) : {raison}"
     k = cle or item["id"]
@@ -1422,8 +1426,9 @@ def _journal(item, classe, name, mode, verdict, raison, now, ctx=None, cle=None)
     enq = None if cle else _enquete(item["host"], name, now, ctx)   # hors verrou : Loki peut être lent
     line = {"id": uuid.uuid4().hex[:12], "t": now, "classe": classe, "item_id": item["id"], "host": item["host"], "name": name,
             "title": str(item.get("title") or "")[:200], "mode": mode, "verdict": verdict, "raison": raison, "enquete": enq}
-    if cle:
+    if cle:   # les faits de la décision, relus du contexte (aucun appel à Loki, aucune commande)
         line["key"] = cle
+        line["faits"] = {k: (ctx or {}).get(k) for k in _FAITS_MAJ}
     try:
         os.makedirs(os.path.dirname(JOURNAL), exist_ok=True)
         fd = os.open(JOURNAL, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -1747,18 +1752,30 @@ def _maj_item(item, key, plan, entries, events, now, soiree, in_range, mode):
     lead = MAJ_MIN_LEAD_S + (CLASSES[classe]["preavis_s"] if mode == "préavis" and sent is None else 0)
     ctx = _ctx_maj(item, key, steps, mode, now, hour, lead, entries, events, soiree)
     verdict, raison = decide(item, ctx)
-    if verdict == "lancer":
-        raison = f"{raison}, créneau de {_hhmm(ctx['slot'])}"
+    with _mx:
+        night = _P["nights"].get(soiree)
+        retenu = isinstance(night, dict) and night.get("key") == key and _nombre(night.get("slot"))
+    if verdict == "lancer":   # créneau affiché : celui retenu pour la soirée s'il est à cet élément, sinon slots[0] du moment
+        raison = f"{raison}, créneau de {_hhmm(night['slot'] if retenu else ctx['slot'])}"
     if in_range:
         _journal(item, classe, "", mode, verdict, raison, now, ctx, cle=key)
     with _mx:
-        if verdict != "lancer":
-            _P["notices"].pop(key, None)
-            if not ctx["active_entry"]:   # créneau déposé encore actif : la soirée garde son écriture d'intention
-                _free_night(soiree, key)
-            return
         if mode != "préavis":
             _P["notices"].pop(key, None)
+        if verdict != "lancer":
+            # « attendre » passager (relevé, santé, sauvegarde, parité, panne de masse, NAS occupé) : rien ce passage, mais soirée et
+            # préavis gardés (§ 5.3 : pas de changement d'avis à chaque passage). Retirés seulement sur « écarter », opposition ou
+            # report (après un dépôt refusé : la nuit ne reste pas bloquée), arrêt d'urgence, plus de créneau utilisable, heure
+            # retenue plus proposée — ou si l'échéance du préavis est arrivée sans « lancer » (abandon, jamais de dépôt différé).
+            n = _P["notices"].get(key)
+            echu = isinstance(n, dict) and n.get("sent_t") is not None and now - n["sent_t"] >= CLASSES[classe]["preavis_s"]
+            libere = (verdict == "écarter" or ctx["stopped"] or ctx["skip_until"] > now or ctx["slot"] is None
+                      or (retenu and not _start_in(item, night["slot"])))
+            if libere or echu:
+                _P["notices"].pop(key, None)
+                if not ctx["active_entry"]:   # créneau déposé encore actif : la soirée garde son écriture d'intention
+                    _free_night(soiree, key)
+            return
         night = _P["nights"].get(soiree)
         if night is None:   # premier « lancer » de la soirée, dans l'ordre du plan : retenu pour la nuit
             _P["nights"][soiree] = {"key": key, "actions": list(item["actions"]), "slot": ctx["slot"], "deposited": False,
@@ -1781,21 +1798,27 @@ def _decisions_maj(items, plan, entries, events, now, present):
     Ombre : journal seulement. Autonome : dépôt dès la décision, à l'heure annoncée. Préavis : annonce, puis dépôt preavis_s après
     l'envoi réel, en redemandant `decide` avec l'heure d'envoi et tout le reste frais. Hors plage : ni décision ni ligne de journal ;
     un préavis déjà parti suit sa règle de délai. Tout ce qui est mémorisé l'est sous item_key(item)."""
-    soiree = _soiree(now)
-    in_range = MAJ_FROM_H <= _local(now).hour < MAJ_TO_H
     keys = {}
     for item in items:
         k = item_key(item)
         if k and k not in keys:
             keys[k] = item
     present.update(keys)
-    with _mx:   # élément retenu disparu du plan (contenu du lot changé…) : soirée libérée s'il n'a rien déposé
-        night = _P["nights"].get(soiree)
-        if isinstance(night, dict) and night.get("key") not in keys:
-            _free_night(soiree, night.get("key"))
-    if not keys:
+    try:
+        soiree = _soiree(now)
+        in_range = MAJ_FROM_H <= _local(now).hour < MAJ_TO_H
+        with _mx:   # élément retenu disparu du plan (contenu du lot changé…) : soirée libérée s'il n'a rien déposé
+            night = _P["nights"].get(soiree)
+            if isinstance(night, dict) and night.get("key") not in keys:
+                _free_night(soiree, night.get("key"))
+        mode = effective_mode("maj_images", now) if keys else "ombre"
+    except Exception as ex:  # noqa — rien n'est décidé ce passage ; les préavis de la classe sont retirés (filtrage final), jamais
+        present.difference_update(keys)   # déposés à l'aveugle, et le reste du passage (nettoyage, alertes) se fait
+        if "maj_images:passage" not in _FLAGS["item_error"]:
+            _FLAGS["item_error"].add("maj_images:passage")
+            STATE.event("warn", "dashboard", "Pilote : mises à jour non décidées", f"{type(ex).__name__} : aucune décision ce passage.", "maint")
         return
-    mode = effective_mode("maj_images", now)
+    _FLAGS["item_error"].discard("maj_images:passage")
     for k, item in keys.items():
         try:
             _maj_item(item, k, plan, entries, events, now, soiree, in_range, mode)
@@ -1963,14 +1986,29 @@ def pending_notices():
 
 
 def notice_sent(item_id, now):
-    """Le préavis est parti : le délai de PREAVIS_S court à partir d'ici. `now` est ignoré (gardé pour l'interface) : l'heure est
-    celle du pilote, pour qu'aucun appelant ne puisse raccourcir le délai."""
+    """Le préavis est parti : le délai de préavis de sa classe court à partir d'ici. Un préavis du soir (maj_images) enregistré
+    hors de la plage 20 h – 23 h est refusé : retiré, soirée libérée, un événement et un message le disent. `now` est ignoré
+    (gardé pour l'interface) : l'heure est celle du pilote, pour qu'aucun appelant ne puisse raccourcir le délai."""
     _load()
+    trop_tard = False
     with _mx:
         n = _P["notices"].get(item_id)
         if n is None or n.get("sent_t") is not None:
             return
-        n["sent_t"] = _now()
+        t = _now()
+        if n.get("classe") == "maj_images" and not MAJ_FROM_H <= _local(t).hour < MAJ_TO_H:
+            # préavis du soir parti hors de la plage : non compté, retiré, et on le dit (le message a pu être lu)
+            del _P["notices"][item_id]
+            _free_night(_soiree(t), item_id)
+            trop_tard = True
+        else:
+            n["sent_t"] = t
+        _persist()
+    if trop_tard:
+        STATE.event("warn", n["host"], "Pilote : préavis de mise à jour envoyé trop tard",
+                    f"Envoyé après {MAJ_TO_H} h : non compté, rien ne sera déposé cette nuit pour « {n['title']} ».", "maint")
+        _say("Pilote : le préavis de mise à jour de ce soir est parti trop tard. Rien ne sera planifié cette nuit ; "
+             "le pilote reprendra demain soir.")
         _persist()
 
 
