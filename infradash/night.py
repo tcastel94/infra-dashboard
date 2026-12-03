@@ -527,6 +527,7 @@ def kiosk_lines(rep):
     return lines
 
 
+MAJ_FROM_H = 20   # début de la plage de décision de maj_images (même valeur que pilot.MAJ_FROM_H, que night n'importe pas au chargement)
 _RUN_TXT = {"fait": "fait", "en cours": "en cours d'exécution", "planifié": "planifiée, pas encore lancée", "à confirmer": "à confirmer (une commande a pu partir)",
             "annulé": "non lancée (annulé)", "reporté": "non lancée (reporté)", "périmé": "non lancée (périmé)",
             "simulé": "non lancée (instance de test)"}
@@ -552,6 +553,8 @@ def _maj_etat(r):
         return "échec après lancement, état à confirmer" + compte
     if st == "à confirmer":
         return "à confirmer (une commande a pu partir)" + compte
+    if st in ("reporté", "périmé") and launched:   # une commande d'un lot est partie avant l'arrêt : jamais « non lancée »
+        return "interrompue après lancement, à confirmer" + compte
     return _RUN_TXT.get(st, "état à confirmer")
 
 
@@ -559,7 +562,8 @@ def pilot_lines(decisions, enquetes, t0, t1, runs=None):
     """Phrases du pilote pour la fenêtre [t0, t1] : une par décision de lancer (journal : « a décidé de lancer », jamais « a lancé »),
     par « aurait lancé » d'ombre, par créneau du pilote de l'agenda (`runs` : seule source de « fait », « échec », « à confirmer »)
     et par enquête. Fonction pure : reçoit des listes, ne contacte rien. Les phrases viennent des titres, du mode et de l'état du
-    créneau seulement : jamais d'adresse IP, de ligne de log ni de commande. Une entrée de forme inattendue est ignorée."""
+    créneau seulement : jamais d'adresse IP, de ligne de log ni de commande. Une entrée de forme inattendue est ignorée.
+    Exception à la fenêtre : une décision maj_images compte depuis MAJ_FROM_H h le soir du début de la fenêtre (décisions de 20 h)."""
     ip = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 
     def clean(v, n=80):
@@ -571,9 +575,19 @@ def pilot_lines(decisions, enquetes, t0, t1, runs=None):
     def dans(e):
         return isinstance(e, dict) and isinstance(e.get("t"), (int, float)) and not isinstance(e.get("t"), bool) and t0 <= e["t"] <= t1
 
+    # I4 : les décisions maj_images se prennent de MAJ_FROM_H h à 23 h (pilot.MAJ_FROM_H) : pour elles seules, la fenêtre commence à
+    # MAJ_FROM_H h (heure locale) le soir du début de la fenêtre, sans jamais la raccourcir ; le reste garde [t0, t1].
+    try:
+        t0_maj = min(t0, datetime.fromtimestamp(t0, TZ).replace(hour=MAJ_FROM_H, minute=0, second=0, microsecond=0).timestamp())
+    except (OverflowError, OSError, ValueError, TypeError):
+        t0_maj = t0
+
+    def dans_maj(e):
+        return isinstance(e, dict) and isinstance(e.get("t"), (int, float)) and not isinstance(e.get("t"), bool) and t0_maj <= e["t"] <= t1
+
     rows = []
     for d in decisions or []:
-        if not dans(d) or d.get("verdict") != "lancer":
+        if not (dans_maj(d) if isinstance(d, dict) and d.get("classe") == "maj_images" else dans(d)) or d.get("verdict") != "lancer":
             continue
         titre = "une mise à jour d'images" if d.get("classe") == "maj_images" else clean(d.get("title") or d.get("name") or "une action")   # maj : ni image ni version
         if d.get("mode") == "ombre":

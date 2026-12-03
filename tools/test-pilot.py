@@ -1037,6 +1037,19 @@ R = pilot.public()["runs"]
 check("public : créneau fait, launched vrai", R[0]["status"] == "fait" and R[0]["launched"] is True and R[0]["finished"] == H[0])
 AG.entries.append({"id": "hm", "item_id": "a1", "title": "manuel", "host": "nas", "origin": "choisi", "status": "fait"})
 check("public : un créneau validé à la main n'est pas une action du pilote", [r["id"] for r in pilot.public()["runs"]] == ["e1"])
+# T1 : _runs() transmet tels quels classe, done, total et undo (night et la carte les valident)
+AG.entries.append({"id": "t1m", "item_id": "lot:nas:app:1", "title": "Lot", "host": "nas", "origin": "pilote", "status": "échec", "start": H[0],
+                   "mandate": {"id": "m", "classe": "maj_images"}, "result": {"launched": True, "done": 1, "total": 2, "undo": "fait", "finished": H[0]}})
+AG.entries.append({"id": "t1s", "item_id": "x", "title": "Sans résultat", "host": "nas", "origin": "pilote", "status": "planifié", "start": H[0],
+                   "mandate": {"id": "m", "classe": "redemarrage"}})
+_RT = {r["id"]: r for r in pilot._runs()}
+check("T1 : _runs() transmet classe, done, total et undo d'un créneau maj_images",
+      (_RT["t1m"]["classe"], _RT["t1m"]["done"], _RT["t1m"]["total"], _RT["t1m"]["undo"], _RT["t1m"]["launched"]) == ("maj_images", 1, 2, "fait", True))
+check("T1 : _runs() sans résultat : done, total, undo None ; classe redemarrage", (_RT["t1s"]["classe"], _RT["t1s"]["done"], _RT["t1s"]["total"],
+      _RT["t1s"]["undo"], _RT["t1s"]["launched"]) == ("redemarrage", None, None, None, False))
+from infradash import night as _night  # noqa: E402
+check("I4 : night et pilote : même heure de début des décisions maj_images", _night.MAJ_FROM_H == pilot.MAJ_FROM_H)
+AG.entries[:] = [e for e in AG.entries if e["id"] not in ("t1m", "t1s")]
 _pub0 = AG.public
 AG.public = lambda: (_ for _ in ()).throw(RuntimeError("agenda illisible"))
 check("public : agenda illisible → runs None (à confirmer), jamais une liste vide", pilot.public()["runs"] is None)
