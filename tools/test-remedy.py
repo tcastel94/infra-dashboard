@@ -177,6 +177,69 @@ check("Telegram : apt jamais validable à distance, même en priorité haute", I
 STATE.set("derived", "ops_actions", A)
 check("moteur : les redémarrages proposés sont dans le catalogue, exécutables", remedy.catalog()["actions"]["restart:nas:jellyfin"][0]["executable"] is True)
 
+# ------------------------------------------------------------------- préparation : champ `projet_base` (relecture finale, F1)
+# Vrai remedy.plan, lectures de la machine remplacées par des sorties écrites à la main (aucune commande lancée, aucune machine
+# contactée) : True si le projet reconstruit contient une base (motif large de maint), False seulement si tout a été relu sans en
+# trouver, None si la préparation n'a pas pu l'établir. Jamais False sur un projet illisible.
+from infradash import actions  # noqa: E402
+
+_C_PB = "cd /mnt/user/appdata/maison && docker compose build --pull app && docker compose up -d app"
+STATE.set("slow", "vulns", {"actions": [{"id": "nas:maison", "host": "nas", "kind": "nas-custom", "title": "Reconstruire maison",
+                                         "ssh": "ssh root@192.168.2.3", "commands": ["ssh root@192.168.2.3", _C_PB]}]})
+_RO, _PARITE = remedy._ro, actions._parity_state
+actions._parity_state = lambda md=None: ("aucun", None)
+_IID = "sha256:" + "a" * 64
+
+
+def lectures(services="app\n", images="maison-app:latest\n", rc_svc=0, rc_img=0, compose=True, joignable=True):
+    """Sorties des lectures de la préparation, selon la commande (ordre des tests : le plus précis d'abord)."""
+    def ro(host, cmd, t=25):
+        if cmd == "true":
+            return (0, "") if joignable else (255, "")
+        if "config --services" in cmd:
+            return rc_svc, services
+        if "config --images" in cmd:
+            return rc_img, images
+        if "ps -q" in cmd:
+            return 0, f"/maison-app-1 maison-app:latest {_IID}\n"
+        if "test -d" in cmd:
+            return (0, "docker-compose.yml\n") if compose else (1, "")
+        if "/var/lib/docker" in cmd:
+            return 0, f"{20 * 1048576}\n"
+        return 1, ""
+    return ro
+
+
+def pb(**kw):
+    remedy._ro = lectures(**kw)
+    remedy._PLAN_T[0] = 0.0
+    return remedy.plan("nas:maison", 1, "test")
+
+
+_p = pb()
+check("projet_base : projet relu, sans base → exactement False", _p.get("ok") is True and _p.get("projet_base") is False)
+check("projet_base : … et le retour arrière reste annoncé", isinstance(_p.get("undo"), list) and bool(_p["undo"]))
+_p = pb(services="app\ndb\n", images="maison-app:latest\npostgres:16\n")
+check("projet_base : postgres dans le projet (dossier dans db_dirs) → True", _p.get("projet_base") is True)
+check("projet_base : … alors que le retour arrière d'une reconstruction pure y reste annoncé (c'est pourquoi le champ existe)",
+      isinstance(_p.get("undo"), list) and bool(_p["undo"]))
+_p = pb(services="app\nredis\n", images="maison-app:latest\nredis:7\n")
+check("projet_base : service et image redis (absents de _DB_IMG) → True", _p.get("projet_base") is True)
+_p = pb(services="app\ncache\n", images="maison-app:latest\nvalkey/valkey:8\n")
+check("projet_base : image valkey seule → True", _p.get("projet_base") is True)
+_p = pb(services="app\nredis\n", images="maison-app:latest\nghcr.io/x/cache:1\n")
+check("projet_base : nom de service redis seul → True", _p.get("projet_base") is True)
+_p = pb(rc_img=1, images="erreur")
+check("projet_base : images du projet illisibles → True (illisible = on suppose une base)", _p.get("projet_base") is True)
+_p = pb(rc_svc=1, services="erreur")
+check("projet_base : services du projet illisibles → None, jamais False", _p.get("projet_base") is None)
+_p = pb(compose=False)
+check("projet_base : fichier compose introuvable → None, jamais False", _p.get("projet_base") is None)
+_p = pb(joignable=False)
+check("projet_base : NAS injoignable → None, jamais False", _p.get("projet_base") is None)
+remedy._ro, actions._parity_state = _RO, _PARITE
+STATE.set("slow", "vulns", {})
+
 # ------------------------------------------------------------------------------- agenda : enchaînement avec retour arrière
 agenda.VERIFY_WAIT_S = 0
 LOG = []

@@ -225,8 +225,8 @@ agenda.VERIFY_WAIT_S = 0
 LOG = []
 
 
-def engine(fp_ok=True, preflight=True, launch=True, fail_at=None, sans_undo=()):
-    """`sans_undo` : rangs (à partir de 1) des préparations qui n'annoncent aucun retour arrière automatique."""
+def engine(fp_ok=True, preflight=True, launch=True, fail_at=None, sans_undo=(), why="projet avec base de données"):
+    """`sans_undo` : rangs (à partir de 1) des préparations qui n'annoncent aucun retour arrière automatique, avec la raison `why`."""
     LOG.clear()
 
     def plan(aid, idx, ip=""):
@@ -237,7 +237,7 @@ def engine(fp_ok=True, preflight=True, launch=True, fail_at=None, sans_undo=()):
                 "checks": [{"ok": preflight, "text": "Dossier présent"}], "before": [{"line": f"/svc-{aid}-{idx} image:1 sha256:abc"}],
                 "rollback": [f"images actuelles : /svc-{aid}-{idx} image:1"],
                 "undo": [] if rang in sans_undo else [f"remettre l'image d'avant de svc-{aid}-{idx}"],
-                "undo_why": "projet avec base de données" if rang in sans_undo else None}
+                "undo_why": why if rang in sans_undo else None}
 
     def execute_approved(plan_id, fingerprint, origin):
         LOG.append(("run", plan_id))
@@ -717,6 +717,163 @@ check("créneau validé par l'utilisateur sans retour arrière : lancé comme av
 ENT = entree_maj("redemarrage"); engine(sans_undo=(1, 2)); agenda._reading = reading(); REAL_EXECUTE(ENT)
 check("créneau redemarrage du pilote sans retour arrière : lancé comme avant", ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
 check("le verrou « en cours » est rendu après un refus faute de retour arrière", agenda._running["id"] is None)
+
+# ----------------------------------- projet 3a, tâche 2 : contrôles du pilote étendus à la classe maj_maison (reconstruction maison)
+C_MAISON = "cd /mnt/user/appdata/maison && docker compose build --pull app && docker compose up -d app"
+MA_ACTION = {"id": "nas:maison", "host": "nas", "kind": "nas-custom", "title": "Reconstruire maison", "priority": "moyenne",
+             "ssh": SSH, "commands": [SSH, C_MAISON]}
+MA_ITEM = {"id": "nas:maison", "kind": "nas-custom", "title": "Reconstruire maison", "titles": ["Reconstruire maison"], "host": "nas",
+           "auto": True, "remote_ok": False, "duration_min": 16, "actions": ["nas:maison"], "notes": [],
+           "slots": [{"start": SLOT_M, "end": SLOT_M + 960}]}
+STATE.set("slow", "vulns", {"actions": ACTIONS + [M_ACTION, MA_ACTION]})
+plan_maint(M_ITEM, R_ITEM_P, MA_ITEM)
+check("maj_maison, préparation : élément de reconstruction maison reconnu par le pilote", pilot.class_of(MA_ITEM) == "maj_maison")
+check("maj_maison, préparation : mandat maj_images valide, aucun mandat maj_maison",
+      pilot.mandate_ok("maj_images", "mmaj0000001")[0] and not pilot.mandate_ok("maj_maison")[0])
+r = agenda.approve("nas:maison", start=SLOT_M, via="pilote", proposed=True, actions=["nas:maison"])
+check("maj_maison, dépôt avec le seul mandat maj_images : refusé, rien ajouté", not r["ok"] and "mandat" in r["error"].lower() and not pilotes_actifs())
+_mmai = {"id": "mmais000001", "classe": "maj_maison", "mode": "préavis", "signed": time.time(), "expires": time.time() + 90 * J}
+_mmai["mac"] = pilot.mandate_seal(_mmai, pilot.mandate_key())
+pilot.class_state("maj_maison")
+with pilot._mx:
+    pilot._P["classes"]["maj_maison"].update(mode="préavis", mandate=_mmai, tripped_at=None, mode_since=time.time() - J, shadow_since=time.time() - 30 * J)
+    pilot._save()
+check("maj_maison, préparation : mandat maj_maison valide", pilot.mandate_ok("maj_maison", "mmais000001")[0])
+r = agenda.approve("nas:maison", start=time.time(), via="pilote")
+check("maj_maison, dépôt à l'instant sans proposed : refusé, rien ajouté", not r["ok"] and not pilotes_actifs())
+r = agenda.approve("nas:maison", start=time.time(), via="pilote", actions=["nas:maison"])
+check("maj_maison, dépôt à l'instant sans proposed, mêmes actions : refusé, rien ajouté", not r["ok"] and not pilotes_actifs())
+r = agenda.approve("nas:maison", start=SLOT_M, via="pilote")
+check("maj_maison, dépôt à l'heure proposée mais sans proposed : refusé", not r["ok"] and not pilotes_actifs())
+r = agenda.approve("nas:maison", now=True, via="pilote", proposed=True)
+check("maj_maison, dépôt « maintenant » annoncé comme proposé : refusé", not r["ok"] and not pilotes_actifs())
+r = agenda.approve("nas:maison", start=SLOT_M, via="pilote", proposed=True, actions=["nas:autre"])
+check("maj_maison, actions annoncées différentes de l'élément relu : refusé, rien ajouté", not r["ok"] and "contenu" in r["error"] and not pilotes_actifs())
+r = agenda.approve("nas:maison", start=SLOT_M, via="pilote", proposed=True, actions=["nas:maison"])
+check("maj_maison, dépôt à l'heure proposée, mêmes actions, mandat de la classe : accepté, mandat maj_maison scellé",
+      r["ok"] and r["entry"]["origin"] == "pilote" and r["entry"]["start"] == SLOT_M
+      and r["entry"]["mandate"] == {"id": "mmais000001", "classe": "maj_maison"} and agenda.seal_ok(entree(r["entry"]["id"]), KEY))
+agenda.cancel(r["entry"]["id"])
+r = agenda.approve("nas:outil", start=time.time(), via="pilote")
+check("maj_maison signée : maj_images à l'instant sans proposed toujours refusé", not r["ok"] and not pilotes_actifs())
+with pilot._mx:
+    pilot._P["classes"]["maj_maison"].update(mode="ombre", mandate=None)
+    pilot._save()
+STATE.set("slow", "vulns", {"actions": ACTIONS + [M_ACTION]})
+plan_maint(M_ITEM, R_ITEM_P)
+
+# remedy : le contrôle d'espace Docker de la préparation porte un identifiant stable (le libellé, lui, peut changer)
+_ro = remedy._ro
+for _libre, _quoi in ((1048576, "1 Go"), (20 * 1048576, "20 Go")):
+    remedy._ro = lambda host, cmd, t=10, _l=_libre: (0, f"{_l}\n") if "/var/lib/docker" in cmd else (0, "")
+    _chk, _okp, _w, _b = remedy.preflight("nas", [{"kind": "build", "services": ["app"], "text": "docker compose build --pull app"}])
+    _esp = [c for c in _chk if c.get("id") == remedy.CHECK_DOCKER_SPACE]
+    check(f"remedy, espace Docker {_quoi} : un seul contrôle identifié, seuil et niveau inchangés",
+          len(_esp) == 1 and _esp[0]["ok"] is (_libre > 3 * 1048576) and _esp[0]["level"] == ("ok" if _libre > 3 * 1048576 else "warn") and _okp is True)
+remedy._ro = lambda host, cmd, t=10: (1, "") if "/var/lib/docker" in cmd else (0, "")
+_chk, _okp, _w, _b = remedy.preflight("nas", [{"kind": "build", "services": ["app"], "text": "docker compose build --pull app"}])
+check("remedy, espace Docker illisible : aucun contrôle identifié (comme avant)", not any(c.get("id") == remedy.CHECK_DOCKER_SPACE for c in _chk))
+remedy._ro = _ro
+
+
+# exécution : pour maj_maison seulement, un espace Docker jugé insuffisant par la préparation empêche le lancement
+ABSENT = object()
+
+
+def engine_docker(espace=None, illisible=(), base=None, **kw):
+    """Moteur factice d'`engine`, dont les préparations portent le contrôle d'espace Docker de remedy. `espace` : {rang: ok} ; rang
+    absent → contrôle présent et bon. `illisible` : rangs dont la préparation n'a pas ce contrôle (relevé df illisible). `base` :
+    {rang: valeur de `projet_base`} (ABSENT : champ retiré) ; rang absent → `projet_base` exactement False (projet relu, sans base)."""
+    engine(**kw)
+    _plan = remedy.plan
+
+    def plan(aid, idx, ip=""):
+        p = _plan(aid, idx, ip)
+        rang = len([x for x in LOG if x[0] == "plan"])
+        b = (base or {}).get(rang, False)
+        if b is not ABSENT:
+            p["projet_base"] = b
+        if rang not in illisible:
+            ok = (espace or {}).get(rang, True)
+            p["checks"] = p["checks"] + [{"ok": ok, "text": f"Espace libre pour Docker : {20 if ok else 2} Go", "level": "ok" if ok else "warn",
+                                          "id": remedy.CHECK_DOCKER_SPACE}]
+        return p
+    remedy.plan = plan
+
+
+def engine_echec_build():
+    """Première commande en erreur à l'étape `build` (étiquette peut-être déjà déplacée)."""
+    engine_docker(fail_at=1)
+    _pub = remedy._public
+
+    def public():
+        r = _pub()
+        for s in r.get("steps") or []:
+            s["text"] = "docker compose build --pull app"
+        return r
+    remedy._public = public
+
+
+_NON_RELEVEES = "images d'avant non relevées (conteneur arrêté ou image épinglée par empreinte)"   # raison réelle de remedy.undo_steps
+ENT = entree_maj("maj_maison"); engine_docker(sans_undo=(1,), why=_NON_RELEVEES); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, pas de retour arrière à la 1re commande : reporté, rien de lancé, launched faux",
+      ENT["status"] == "reporté" and not any(x[0] == "run" for x in LOG) and ENT["result"]["launched"] is False and _NON_RELEVEES in ENT["detail"])
+# F1 (relecture finale) : projet avec base de données, contrôlé au lancement par le champ `projet_base` de la préparation
+_BASE_TXT = "projet avec base de données, ou non relu par la préparation"
+for _val, _quoi in ((True, "True"), (None, "None"), (ABSENT, "absent"), ("non", "non booléen"), (0, "0"), (1, "1")):
+    ENT = entree_maj("maj_maison"); engine_docker(base={1: _val}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+    check(f"maj_maison, projet_base {_quoi} à la 1re : reporté, rien de lancé, launched faux, raison fixe",
+          ENT["status"] == "reporté" and not any(x[0] == "run" for x in LOG) and ENT["result"]["launched"] is False and ENT["result"]["done"] == 0
+          and _BASE_TXT in ENT["detail"] and "Rien n'a été lancé" in ENT["detail"] and ENT["unit_status"][0]["status"] == "refusée")
+ENT = entree_maj("maj_maison"); engine_docker(base={1: True}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, projet_base True : ni image ni chemin dans la raison", "/mnt" not in ENT["detail"] and "image:1" not in ENT["detail"])
+ENT = entree_maj("maj_maison"); engine_docker(base={1: False, 2: False}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, projet_base exactement False partout : lancé", ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
+ENT = entree_maj("maj_maison"); engine_docker(base={2: True}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, projet_base True à la 2e : 1re lancée et vérifiée, 2e jamais lancée, décompte dit",
+      [x[0] for x in LOG] == ["plan", "run", "plan"] and ENT["status"] == "fait" and ENT["result"]["done"] == 1 and ENT["result"]["launched"] is True
+      and "1/2 commande(s) lancée(s)" in ENT["detail"] and "« Immich » non lancée" in ENT["detail"] and _BASE_TXT in ENT["detail"])
+for _classe in ("maj_images", "redemarrage", None):
+    ENT = entree_maj(_classe); engine_docker(base={1: True, 2: True}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+    check(f"{_classe or 'créneau de l’utilisateur'}, projet_base True : lancé comme aujourd'hui",
+          ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
+ENT = entree_maj("maj_maison"); engine_docker(espace={1: False}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, espace Docker insuffisant à la 1re préparation : reporté, rien de lancé, launched faux",
+      ENT["status"] == "reporté" and not any(x[0] == "run" for x in LOG) and ENT["result"]["launched"] is False and ENT["result"]["done"] == 0
+      and "espace" in ENT["detail"].lower() and "Rien n'a été lancé" in ENT["detail"])
+check("maj_maison, espace insuffisant : la commande est marquée non lancée", ENT["unit_status"][0]["status"] == "refusée")
+ENT = entree_maj("maj_maison"); engine_docker(illisible=(1,)); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, contrôle d'espace Docker absent de la préparation (illisible) : reporté, rien de lancé",
+      ENT["status"] == "reporté" and not any(x[0] == "run" for x in LOG) and ENT["result"]["launched"] is False)
+for _forme, _quoi in (("x", "pas une liste"), (["x"], "contrôle pas un dictionnaire"), (None, "absente")):
+    ENT = entree_maj("maj_maison"); engine_docker(); agenda._reading = reading()
+    _plan_ok = remedy.plan
+    remedy.plan = lambda aid, idx, ip="", _f=_forme: dict(_plan_ok(aid, idx, ip), checks=_f)
+    REAL_EXECUTE(ENT)
+    check(f"maj_maison, liste des contrôles {_quoi} : jamais lancé", not any(x[0] == "run" for x in LOG) and ENT["status"] != "fait"
+          and ENT["result"]["launched"] is False)
+ENT = entree_maj("maj_maison"); engine_docker(espace={1: "oui"}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, contrôle d'espace au résultat non booléen : reporté, rien de lancé", ENT["status"] == "reporté" and not any(x[0] == "run" for x in LOG))
+ENT = entree_maj("maj_maison"); engine_docker(espace={2: False}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, espace insuffisant à la 2e : 1re lancée et vérifiée, 2e jamais lancée, décompte dit",
+      [x[0] for x in LOG] == ["plan", "run", "plan"] and ENT["status"] == "fait" and ENT["result"]["done"] == 1 and ENT["result"]["launched"] is True
+      and "1/2 commande(s) lancée(s)" in ENT["detail"] and "« Immich » non lancée" in ENT["detail"])
+ENT = entree_maj("maj_maison"); engine_docker(); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, retour arrière annoncé et espace suffisant partout : lancé", ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
+ENT = entree_maj("maj_images"); engine_docker(espace={1: False, 2: False}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_images, espace Docker insuffisant à la préparation : lancé comme aujourd'hui",
+      ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
+ENT = entree_maj("maj_images"); engine_docker(illisible=(1, 2)); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_images, contrôle d'espace Docker absent : lancé comme aujourd'hui", ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
+ENT = entree_maj("redemarrage"); engine_docker(espace={1: False, 2: False}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("redemarrage du pilote, espace Docker insuffisant : lancé comme aujourd'hui", ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
+ENT = entree_maj(None); engine_docker(espace={1: False, 2: False}); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("créneau de l'utilisateur, espace Docker insuffisant : lancé comme aujourd'hui", ENT["status"] == "fait" and [x[0] for x in LOG] == ["plan", "run", "plan", "run"])
+ENT = entree_maj("maj_maison"); engine_echec_build(); agenda._reading = reading(); REAL_EXECUTE(ENT)
+check("maj_maison, échec à l'étape build : échec, launched vrai (compte comme un échec après lancement)",
+      ENT["status"] == "échec" and ENT["result"]["launched"] is True and len([x for x in LOG if x[0] == "run"]) == 1
+      and "build --pull" in ENT["detail"] and "Rien n'a été lancé" not in ENT["detail"])
+check("le verrou « en cours » est rendu après les cas maj_maison", agenda._running["id"] is None)
 
 # cancel_pilot par classe (disjonction) ; sans classe, tous (arrêt d'urgence)
 def pose_pilotes():

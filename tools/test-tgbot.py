@@ -227,6 +227,7 @@ check("… et pas de répétition au passage suivant", len(CALLS) == 1)
 # ----------------------------------------------------------------------------------------------------------- pilote
 class FauxPilote:
     """Témoin du pilote : note les appels, rend ce qu'on lui a préparé. Rien n'est lu ni écrit."""
+    MAJ_CLASSES, CLASSES = pilot.MAJ_CLASSES, pilot.CLASSES   # tables fixes du vrai pilote, lues par tgbot (phrases et durées par classe)
 
     def __init__(self):
         self.notices, self.msgs, self.appels, self.stop_ok, self.oppose_ok = [], [], [], True, True
@@ -504,6 +505,81 @@ check("/pilote : pas de « cette nuit » sans élément retenu", "cette nuit" no
 PI.etat["classes"][1]["tonight"] = {"title": "<i>x</i>", "slot": "pas un nombre", "deposited": True}
 say("/pilote")
 check("/pilote : tonight au créneau illisible ou titre HTML : échappé, sans exception", "<i>" not in last("sendMessage")["text"])
+
+# ------------------------------------------------------------------ reconstructions d'images maison (maj_maison)
+MAISON = dict(SOIR, item_id="maison:nas:app", title="Reconstruire <b>mon-app</b> 1.2.3 (CVE-2026-1234) sur 192.168.2.3 : docker compose build", classe="maj_maison")
+t_mai, kb_mai = tgbot.notice_text(MAISON)
+check("maj_maison préavis : texte exact, heure du créneau et échéance",
+      t_mai == f"🤖 <b>Reconstruire &lt;b&gt;mon-app&lt;/b&gt;</b>\nReconstruction prévue cette nuit à {H_SLOT}. Sans opposition avant {H_ECH}, elle sera planifiée.")
+check("maj_maison préavis : même bouton « S'opposer »", kb_mai == kb_soir)
+check("maj_maison préavis : ni version, ni tag, ni CVE, ni HTML, ni adresse, ni commande",
+      not re.search(r"\d+\.\d+|CVE|192|<b>mon|docker|build|:nas", t_mai) and "lancera" not in t_mai)
+check("maj_maison préavis : titre échappé, jamais de HTML brut",
+      "&lt;i&gt;" in tgbot.notice_text(dict(MAISON, title="<i>x</i> app"))[0] and "<i>" not in tgbot.notice_text(dict(MAISON, title="<i>x</i> app"))[0])
+check("maj_maison préavis sans heure lisible : aucun texte",
+      tgbot.notice_text(dict(MAISON, slot=None)) == (None, None) and tgbot.notice_text(dict(MAISON, at="x")) == (None, None)
+      and tgbot.notice_text(dict(MAISON, at=True)) == (None, None))
+check("préavis maj_images et redemarrage : inchangés mot pour mot",
+      t_soir.endswith(f"Mise à jour prévue cette nuit à {H_SLOT}. Sans opposition avant {H_ECH}, elle sera planifiée.") and tgbot.notice_text(PREV)[0] == t_old)
+PI.notices, PI.appels = [dict(MAISON, slot=None)], []
+CALLS.clear()
+tgbot.notify()
+check("maj_maison préavis sans heure lisible : pas d'envoi, notice_sent non appelé", [m for m, p in CALLS if m == "sendMessage"] == [] and PI.appels == [])
+PI.notices, PI.appels = [MAISON], []
+CALLS.clear()
+tgbot.notify()
+env = [p for m, p in CALLS if m == "sendMessage"]
+check("maj_maison préavis : envoyé une fois, notice_sent avec la clé de l'élément",
+      len(env) == 1 and env[0]["text"] == t_mai and PI.appels == [("notice_sent", "maison:nas:app")])
+PI.oppose = lambda tok: {"ok": True, "title": "x", "classe": "maj_maison"}
+press("x:1a2b3c4d:0")
+check("maj_maison opposition : « 7 jours », jamais « 24 h »",
+      last("editMessageText")["text"] == "🚫 Opposition enregistrée : noté, le pilote n'y touche plus pendant 7 jours.")
+PI.oppose = lambda tok: {"ok": True, "title": "x", "classe": "maj_images"}
+press("x:1a2b3c4d:0")
+check("maj_images opposition : texte inchangé", last("editMessageText")["text"] == "🚫 Opposition enregistrée : noté, le pilote n'y touche plus pendant 7 jours.")
+del PI.oppose
+MAIS = dict(PMAJ, id="mm1", title="Reconstruire mon-app 1.2.3 → 1.2.4", mandate={"id": "m", "classe": "maj_maison"})
+
+
+def tmai(**kw):
+    r = dict(PMAJ["result"], **kw.pop("result", {}))
+    return tgbot.entry_text(dict(MAIS, result=r, **kw))
+
+
+check("maj_maison compte rendu : titre sans version, « (pilote) »", tmai().split("\n")[0] == "▶️ <b>Reconstruire mon-app</b> <i>(pilote)</i>" and propre(tmai()))
+check("maj_maison compte rendu : fait complet et partiel avec « reconstruction »",
+      tmai(status="fait", result={"done": 2, "total": 2}).endswith("Fait — reconstruction faite (2/2 lancée(s)).")
+      and "reconstruction partielle (1/2" in tmai(status="fait", result={"done": 1, "total": 2}))
+check("maj_maison compte rendu : échec dont le détail a une commande et une adresse → phrase fixe seule",
+      tmai(status="échec") == "❌ <b>Reconstruire mon-app</b> <i>(pilote)</i>\nÉchec après lancement (0/1 lancée(s)) — état à confirmer dans l'app."
+      and propre(tmai(status="échec")) and "compose" not in tmai(status="échec"))
+check("maj_maison compte rendu : non lancée, remise, partiel, à confirmer, interrompue",
+      tmai(status="échec", result={"launched": False}).endswith("Échec — non lancée (échec avant lancement).")
+      and "image remise" in tmai(status="échec", result={"undo": "fait", "done": 0}) and "mise à jour" not in tmai(status="échec", result={"undo": "fait", "done": 0})
+      and "remise" not in tmai(status="échec", result={"undo": "fait", "done": 1, "total": 2}) and "partiel" in tmai(status="échec", result={"undo": "fait", "done": 1, "total": 2})
+      and "À confirmer — une commande a pu partir" in tmai(status="à confirmer")
+      and "interrompue après lancement, à confirmer" in tmai(status="reporté"))
+check("maj_maison compte rendu : aucune phrase ne parle de mise à jour, aucune suite chiffre.chiffre",
+      all("mise à jour" not in tmai(status=st, result={"done": 1, "total": 2}) and propre(tmai(status=st, result={"done": 1, "total": 2}))
+          for st in ("fait", "échec", "à confirmer", "reporté", "périmé")))
+check("maj_images compte rendu : mots « mise à jour » inchangés", "mise à jour faite" in tmaj(status="fait", result={"done": 2, "total": 2}))
+_AM = tgbot.agenda_text([dict(MAIS, status="planifié"), dict(MAIS, id="mm2", status="fait")], NOW)
+check("maj_maison /agenda : titre sans version", _AM.count("Reconstruire mon-app") == 2 and "1.2" not in _AM)
+PI.etat = {"stopped": False, "staging": False, "classes": [
+    {"id": "redemarrage", "label": "Redémarrage de conteneur", "effective": "préavis", "mandate_expires": None, "tripped_at": None},
+    {"id": "maj_images", "label": "Mise à jour d'images", "effective": "préavis", "mandate_expires": None, "tripped_at": None,
+     "tonight": {"title": "Mettre à jour immich sur 192.168.2.3", "slot": SLOT, "deposited": False}},
+    {"id": "maj_maison", "label": "Reconstruction d'images maison", "effective": "ombre", "mandate_expires": None, "tripped_at": None,
+     "tonight": {"title": "Reconstruire mon-app 1.2.3 sur 192.168.2.3", "slot": SLOT, "deposited": True}}]}
+say("/pilote")
+T = last("sendMessage")["text"]
+check("/pilote : trois classes, une ligne chacune, titre de la nuit sans version ni adresse",
+      T.count("•") == 3 and "• Reconstruction d&#x27;images maison : ombre · cette nuit : Reconstruire mon-app à " + H_SLOT + " (planifiée)" in T
+      and "192.168" not in T and not re.search(r"\d+\.\d+", T))
+check("aide : les images maison que le pilote ne reconstruit pas se valident dans l'app",
+      "Les bases de données, les redémarrages de machine et les images maison que le pilote ne reconstruit pas se valident dans l'app." in tgbot.HELP
+      and "/stop : arrêt d'urgence du pilote" in tgbot.HELP)
 
 # ------------------------------------------------------------------------------------------------- écoute, jeton
 tgbot._S["offset"] = 0

@@ -287,4 +287,38 @@ check("T1 : retour arrière fait, total absent → partiel, sans décompte", "pa
 check("T1 : retour arrière fait, done 0 mais total absent → défaite (sans décompte)", "défaite" in ml(maj("échec", undo="fait", done=0))[0]
       and "/" not in ml(maj("échec", undo="fait", done=0))[0].split(":", 1)[1])
 
+# Projet 3a, tâche 6 : créneaux et décisions maj_maison (reconstructions d'images maison du NAS) : mêmes états, mot « reconstruction »
+def mai(status, **kw):
+    return maj(status, classe="maj_maison", title="Reconstruire mon-app 1.2.3 sur 192.168.2.3", **kw)
+def propre_mai(t):
+    return not re.search(r"\d+\.\d+|\d{1,3}(\.\d{1,3}){3}|mon-app|docker|compose|build", t, re.I) and "mise à jour" not in t
+check("maj_maison : créneau fait = phrase fixe avec « reconstruction »",
+      ml(mai("fait", done=1, total=1)) == [f"À {night.datetime.fromtimestamp(T0 + 2100, night.TZ).strftime('%H:%M')}, reconstruction d'image maison du NAS par le pilote : reconstruction faite (1/1 lancée(s))"])
+check("maj_maison : retour arrière fait et done == 0 = « reconstruction défaite, à voir »", "reconstruction défaite, à voir" in ml(mai("échec", undo="fait", done=0, total=1))[0])
+check("maj_maison : retour arrière fait mais done = 1 / illisible = partiel, jamais « défaite »",
+      all("défaite" not in ml(mai("échec", undo="fait", done=v, total=2))[0] and "partiel" in ml(mai("échec", undo="fait", done=v, total=2))[0]
+          for v in (1, None, False, "0", 0.0)))
+check("maj_maison : échec sans retour arrière fait = à confirmer ; sans lancement = non lancée ; reporté après lancement = interrompue",
+      "échec après lancement, état à confirmer" in ml(mai("échec", done=0, total=1))[0] and "non lancée (échec avant lancement)" in ml(mai("échec", launched=False))[0]
+      and "interrompue après lancement, à confirmer" in ml(mai("reporté"))[0] and "à confirmer (une commande a pu partir)" in ml(mai("à confirmer"))[0])
+check("maj_maison : aucune adresse, version, nom d'image ni commande ; jamais « mise à jour » ; jamais de « corrigé »",
+      all(propre_mai(x) and "corrigé" not in x for st in ("fait", "échec", "à confirmer", "annulé", "reporté", "périmé", "planifié", "en cours")
+          for x in ml(mai(st, undo="fait", done=0, total=1))))
+check("maj_images : créneau inchangé (« mise à jour d'images du NAS par le pilote : mise à jour faite »)",
+      ml(maj("fait", done=2, total=2))[0].endswith(", mise à jour d'images du NAS par le pilote : mise à jour faite (2/2 lancée(s))"))
+_MM = [{"t": _h(19, 59, 59), "id": "y0", "classe": "maj_maison", "mode": "ombre", "verdict": "lancer", "title": "Reconstruire mon-app 1.2.3 (192.168.2.3)"},
+       {"t": _h(20, 0, 0), "id": "y1", "classe": "maj_maison", "mode": "ombre", "verdict": "lancer", "title": "Reconstruire mon-app 1.2.3 (192.168.2.3)"},
+       {"t": _h(20, 5, 0), "id": "y2", "classe": "maj_maison", "mode": "préavis", "verdict": "lancer", "title": "Reconstruire mon-app"},
+       {"t": _h(20, 6, 0), "id": "y3", "classe": "maj_maison", "mode": "autonome", "verdict": "attendre", "title": "Reconstruire x"}]
+_PLX = night.pilot_lines(_MM, [], _W0, _W1)
+check("maj_maison : décision à 20 h 00 incluse (« aurait lancé », titre fixe), à 19 h 59 exclue, « attendre » ignoré",
+      _PLX[0] == "À 20:00, le pilote aurait lancé « une reconstruction d'image maison » (mode ombre : rien n'a été fait)"
+      and _PLX[1] == "À 20:05, le pilote a décidé de lancer « une reconstruction d'image maison » après préavis" and len(_PLX) == 2)
+check("maj_maison : décisions sans titre, version, nom d'image ni adresse", all(propre_mai(x) for x in _PLX))
+check("maj_maison : même fenêtre de 22 h pour les créneaux et les enquêtes que maj_images",
+      night.pilot_lines([], [], _W0, _W1, [mai("fait", start=_h(21, 0), finished=_h(21, 5))]) == [])
+from infradash import pilot  # noqa: E402
+check("maj_maison : désignation fixe identique à celle du pilote, classes suivies = celles du pilote",
+      night.MAISON_QUOI == pilot.MAISON_QUOI and tuple(night.MAJ_TEXTES) == pilot.MAJ_CLASSES and night.MAJ_FROM_H == pilot.MAJ_FROM_H)
+
 print(f"\n{N[0]} tests passés.")

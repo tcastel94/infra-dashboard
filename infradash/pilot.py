@@ -29,7 +29,9 @@ Garde-fous :
    conteneur en marche et « unhealthy ». Le journal dit des décisions ; ce qui a été lancé se lit dans l'agenda (public()["runs"]).
    Mises à jour d'images (`maj_images`, `_decisions_maj`) : décidées de 20 h à 23 h pour la nuit qui vient, un seul élément retenu par
    soirée (`nights`, écrit sur disque avant tout dépôt), dépôt à l'heure annoncée seulement (`proposed=True`), au moins 30 min avant ;
-   préavis de 3 h envoyé dans la plage seulement, opposition de 7 jours.
+   préavis de 3 h envoyé dans la plage seulement, opposition de 7 jours. Reconstructions d'images maison (`maj_maison`, projet 3a) :
+   même boucle, après maj_images dans un même passage ; les deux classes se partagent un seul dépôt par nuit (premier retenu, premier
+   servi), et une classe en ombre tient son élément du soir à part (`ombres`), sans jamais prendre la nuit commune.
 7. Enquête (`pilot_enquete.py`, § 5.6) : chaque nouvelle ligne de journal d'une classe connue reçoit un relevé du conteneur, ses lignes d'erreur
    Loki expurgées et le contexte de la décision ; chaque boucle de redémarrages du NAS reçoit une enquête seule (une par conteneur et par 6 h,
    30 gardées), sans décision ni dépôt. Lecture seule, aucune commande sur une machine, jamais dans un message Telegram.
@@ -52,6 +54,8 @@ from .config import DATA_DIR
 from .state import STATE
 
 MAJ_STEP_KINDS = ("cd", "pull", "up")   # seuls genres d'étapes admis dans une mise à jour d'images confiée au pilote (§ 5.2 point 5)
+MAISON_STEP_KINDS = ("cd", "build", "up")   # seuls genres d'étapes admis dans une reconstruction d'image maison (projet 3a, § 5.2 point 5)
+MAJ_CLASSES = ("maj_images", "maj_maison")   # classes de mise à jour nocturne, dans l'ordre où elles sont traitées
 MAJ_MAX_CMDS = 5                         # commandes à lancer au plus pour un élément de la classe (limite des lots, § 5.2 point 9)
 MAJ_FROM_H = 20                          # plage de décision de maj_images : de 20 h (compris) à 23 h (exclu), heure locale de maint (§ 5.3)
 MAJ_TO_H = 23
@@ -60,12 +64,40 @@ MAJ_HOLD_DAYS = 30                       # retenue d'une action après un échec
 MAJ_MAX_NIGHTS = 3                       # nuits sans lancement pour un élément : abandon, à traiter à la main
 MAJ_MIN_LEAD_S = 1800                    # un dépôt de maj_images se fait au moins 30 min avant le début du créneau, sinon abandon pour la nuit
 MAJ_COOL_S = 1800                        # redemarrage attend 30 min après la fin d'un créneau maj_images sur les conteneurs concernés (§ 5.7)
+MAISON_DOCKER_MIN = 10 * 2**30           # maj_maison : octets libres exigés sur le disque Docker du NAS (10 Gio pile passe, § 5.5 du projet 3a)
+MAISON_DOCKER_AGE_S = 900                # maj_maison : âge maximal du relevé de cet espace (15 min pile passe)
+MAISON_WORST_CMD_S = 3000                # maj_maison : durée au pire d'une étape build et de son up (40 min + 10 min accordées par l'agenda)
 # preavis_s : délai entre l'envoi réel du préavis et le dépôt ; oppose_s : durée d'une opposition (§ 5.4)
+# Classes de MAJ_CLASSES, réglages d'appartenance (class_of, item_key) : step_kinds (étapes admises), action_kind (genre de l'élément
+# seul et de chaque action du plan), lot_what (lots `lot:<machine>:<lot_what>:N` de maint), key_prefix (préfixe de item_key),
+# remote_ok (True : `remote_ok` strictement vrai exigé ; False : non exigé). Réglage de décision (decide) : reconstruction (True : espace
+# Docker du NAS et durée au pire exigés en plus des règles de maj_images, clés `docker_free`, `docker_age_s` et `worst_end_ok`).
+# Réglages des suites (_trip, _try_failed, _nuit_sans_lancement, _preavis_abandonne) : quoi (désignation fixe dans les alertes, au
+# féminin), ancienne (ce que le retour arrière remet, au féminin), abandon_txt (préavis du soir parti puis abandonné), objet (nom
+# commun au féminin, sans article : retenue de decide, dépôt abandonné, préavis trop tard, 3e nuit sans lancement). Phrases fixes :
+# ni titre, ni image, ni version, ni commande, ni adresse.
+MAJ_QUOI = "une mise à jour d'images du NAS"
+MAISON_QUOI = "une reconstruction d'image maison"
+MAJ_ABANDON_TXT = ("Pilote : la mise à jour annoncée ce soir n'aura pas lieu cette nuit (conditions plus réunies au moment de la "
+                   "planifier). Rien n'a été planifié.")
+MAISON_ABANDON_TXT = ("Pilote : la reconstruction annoncée ce soir n'aura pas lieu cette nuit (conditions plus réunies au moment de la "
+                      "planifier). Rien n'a été planifié.")
 CLASSES = {"redemarrage": {"label": "Redémarrage d'un conteneur unhealthy", "kinds": ("restart",), "hosts": ("nas", "homelab"),
                            "audit_kinds": ("restart",), "preavis_s": 900, "oppose_s": 86400},
            # Projet 2 : décidée le soir (20 h – 23 h) pour la nuit qui vient, un seul dépôt par nuit, à l'heure annoncée (_decisions_maj).
            "maj_images": {"label": "Mise à jour d'images hors base de données", "kinds": ("nas-compose", "lot"), "hosts": ("nas",),
-                          "audit_kinds": MAJ_STEP_KINDS, "preavis_s": 10800, "oppose_s": 604800}}
+                          "audit_kinds": MAJ_STEP_KINDS, "preavis_s": 10800, "oppose_s": 604800,
+                          "step_kinds": MAJ_STEP_KINDS, "action_kind": "nas-compose", "lot_what": "app", "key_prefix": "maj:",
+                          "remote_ok": True, "reconstruction": False,
+                          "quoi": MAJ_QUOI, "ancienne": "ancienne version", "abandon_txt": MAJ_ABANDON_TXT, "objet": "mise à jour"},
+           # Projet 3a : reconstruction pure d'images maison du NAS (build --pull puis up des mêmes services, projet sans base).
+           # remote_ok non exigé : maint ne le rend vrai, pour une image maison, que si la priorité est haute (§ 5.2 point 3).
+           "maj_maison": {"label": "Reconstruction d'images maison", "kinds": ("nas-custom", "lot"), "hosts": ("nas",),
+                          "audit_kinds": MAISON_STEP_KINDS, "preavis_s": 10800, "oppose_s": 604800,
+                          "step_kinds": MAISON_STEP_KINDS, "action_kind": "nas-custom", "lot_what": "build", "key_prefix": "maison:",
+                          "remote_ok": False, "reconstruction": True,
+                          "quoi": MAISON_QUOI, "ancienne": "ancienne image", "abandon_txt": MAISON_ABANDON_TXT,
+                          "objet": "reconstruction"}}
 FILE = os.path.join(DATA_DIR, "pilot.json")
 STOP_FILE = os.environ.get("INFRADASH_PILOT_STOP_FILE", os.path.expanduser("~/.config/infradash/pilot.stop"))
 MODES = ("ombre", "préavis", "autonome")
@@ -113,15 +145,20 @@ _mx = threading.RLock()
 #   enquetes [{"t", "host", "name", "state", "health", "restarts", "image", "since", "logs", "contexte"}]   enquêtes de boucle, 30 dernières
 #   msgs     [{"id", "t", "text"}]                          alertes pour Telegram, retirées seulement une fois l'envoi accepté
 #   holds    {action_id: {"t", "titre"}}                    actions retenues après un échec de mise à jour (projet 2, § 5.7), HOLDS_MAX au plus
-#   nights   {"AAAA-MM-JJ": {"key", "actions", "slot", "deposited", "title"[, "names"]}}   élément de maj_images retenu pour la soirée de
-#            cette date locale (projet 2, § 5.3), écrit sur disque avant tout dépôt ; plus de 7 jours : purgé ; NIGHTS_MAX au plus ;
-#            `names` : conteneurs concernés relevés à la décision (cohabitation avec redemarrage, § 5.7)
+#   nights   {"AAAA-MM-JJ": {"key", "actions", "slot", "deposited", "title", "classe"[, "names"]}}   nuit commune des classes de
+#            MAJ_CLASSES : l'élément retenu pour la soirée de cette date locale (projet 2, § 5.3 ; projet 3a, § 5.4), écrit sur disque avant
+#            tout dépôt, par une classe dont le mode effectif est préavis ou autonome seulement ; un seul par soirée, toutes classes
+#            confondues. `classe` absente (pilot.json d'avant le projet 3a) : maj_images ; illisible : CLASSE_ILLISIBLE (prend la nuit).
+#            Plus de 7 jours : purgé ; NIGHTS_MAX au plus ; `names` : conteneurs concernés relevés à la décision (cohabitation, § 5.7)
+#   ombres   {"AAAA-MM-JJ": {classe: {même forme que nights, "deposited" toujours faux}}}   élément du soir d'une classe de MAJ_CLASSES
+#            en ombre (projet 3a, § 5.4) : son journal « aurait lancé », un élément par soir et par classe, sans jamais prendre la nuit
+#            commune ni bloquer l'autre classe ; absent d'un ancien pilot.json : vide ; purgé et borné comme nights
 #   sans_lancement {item_key: {"n", "t"}}                   nuits de suite sans lancement d'un élément de maj_images (§ 5.7) : remis à
 #            zéro par un « fait », oublié 30 jours après la dernière nuit comptée ; HOLDS_MAX au plus
 #   items, last : pour maj_images, rattachés à item_key(item) (un lot renuméroté garde son identité)
 # Hors boucle : classes {classe: {mode, shadow_since, mode_since, tripped_at, mandate}} et disagree {decision_id: {"t", "classe"}}
 # (une valeur numérique, format du projet 1, vaut {"t": valeur, "classe": "redemarrage"}).
-_LOOP = ("items", "acted", "seen", "notices", "alerts", "last", "enquetes", "msgs", "holds", "nights", "sans_lancement")
+_LOOP = ("items", "acted", "seen", "notices", "alerts", "last", "enquetes", "msgs", "holds", "nights", "sans_lancement", "ombres")
 _P = {"loaded": False, "classes": {}, "disagree": {}, **{k: ([] if k in ("acted", "enquetes", "msgs") else {}) for k in _LOOP}}
 MSGS_MAX = 20                 # alertes en attente gardées au plus (bot absent ou Telegram muet) : les plus récentes
 MSGS_KEEP_S = 7 * 86400       # une alerte jamais acceptée par Telegram est oubliée après 7 jours (l'événement de l'app reste)
@@ -197,9 +234,28 @@ def _load_holds(v):
     return dict(sorted(out.items(), key=lambda kv: kv[1]["t"], reverse=True)[:HOLDS_MAX])
 
 
+def _classe_nuit(n):
+    """Classe d'une écriture d'intention de la soirée (nights) : absente (pilot.json d'avant le projet 3a, écrit par maj_images) →
+    maj_images ; de MAJ_CLASSES → elle-même ; toute autre valeur → CLASSE_ILLISIBLE (elle prend la nuit : le doute). Ne lève jamais."""
+    c = n.get("classe", "maj_images") if isinstance(n, dict) else None
+    return c if isinstance(c, str) and c in MAJ_CLASSES else CLASSE_ILLISIBLE
+
+
 def _load_nights(v):
-    """Choix de soirée relus (forme définie par la tâche 5) : valeurs dictionnaires seulement, les NIGHTS_MAX dernières clés."""
-    out = {str(k): n for k, n in _dict(v).items() if isinstance(n, dict)}
+    """Choix de soirée relus (forme définie par la tâche 5) : valeurs dictionnaires seulement, les NIGHTS_MAX dernières clés ; chacune
+    reçoit sa classe (`_classe_nuit` : absente → maj_images), rien d'autre n'est changé. Relire puis réécrire donne le même état."""
+    out = {str(k): dict(n, classe=_classe_nuit(n)) for k, n in _dict(v).items() if isinstance(n, dict)}
+    return {k: out[k] for k in sorted(out)[-NIGHTS_MAX:]}
+
+
+def _load_ombres(v):
+    """Éléments du soir des classes en ombre relus : {soirée: {classe de MAJ_CLASSES: dictionnaire}}, classe et « jamais déposé »
+    reposés ; tout le reste écarté ; les NIGHTS_MAX dernières soirées. Absent (ancien pilot.json) : vide."""
+    out = {}
+    for d, par in _dict(v).items():
+        lus = {c: dict(n, classe=c, deposited=False) for c, n in _dict(par).items() if c in MAJ_CLASSES and isinstance(n, dict)}
+        if lus:
+            out[str(d)] = lus
     return {k: out[k] for k in sorted(out)[-NIGHTS_MAX:]}
 
 
@@ -240,10 +296,10 @@ def _load_loop(d):
         if (isinstance(n, dict) and isinstance(n.get("tok"), str) and re.fullmatch(r"[0-9a-f]{8}", n["tok"]) and _num(n.get("created")) is not None
                 and (n.get("sent_t") is None or _num(n.get("sent_t")) is not None) and n.get("classe") in CLASSES
                 and all(isinstance(n.get(x), str) for x in ("host", "name", "title"))):
-            if n["classe"] == "maj_images" and _num(n.get("slot")) is None:   # heure annoncée illisible : préavis écarté, jamais déposé
+            if n["classe"] in MAJ_CLASSES and _num(n.get("slot")) is None:   # heure annoncée illisible : préavis écarté, jamais déposé
                 continue
             notices[str(k)] = {x: n[x] for x in ("tok", "created", "sent_t", "classe", "host", "name", "title")}
-            if n["classe"] == "maj_images":
+            if n["classe"] in MAJ_CLASSES:
                 notices[str(k)]["slot"] = _num(n["slot"])
     last = {str(k): [v[0], v[1]] for k, v in _dict(d.get("last")).items()
             if isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v)}
@@ -255,7 +311,7 @@ def _load_loop(d):
             "seen": {str(k): _num(v) for k, v in _dict(d.get("seen")).items() if _num(v) is not None},
             "alerts": {str(k): _num(v) for k, v in _dict(d.get("alerts")).items() if _num(v) is not None},
             "holds": _load_holds(d.get("holds")), "nights": _load_nights(d.get("nights")),
-            "sans_lancement": _load_sans_lancement(d.get("sans_lancement"))}
+            "sans_lancement": _load_sans_lancement(d.get("sans_lancement")), "ombres": _load_ombres(d.get("ombres"))}
 
 
 LECTURE_KO = ("pilot.json n'a pas pu être relu : rien ne peut être enregistré tant qu'il n'est pas lisible (le pilote reste en ombre). "
@@ -482,8 +538,11 @@ def _renew(tripped, now):
 
 def manual_ok_count(classe, now=None):
     """Exécutions manuelles réussies de cette classe sur 90 jours, d'après le journal d'audit. Absent ou ligne illisible : ce qui se lit.
-    « Manuelle » = décidée par un humain : un créneau validé dans l'app ou par Telegram compte aussi (origine autre que le pilote)."""
+    « Manuelle » = décidée par un humain : un créneau validé dans l'app ou par Telegram compte aussi (origine autre que le pilote).
+    Classe dont les genres comptent `build` (maj_maison, § 5.8 du projet 3a) : seule une exécution qui contient une étape `build` compte
+    (un `cd` + `up` seul n'est pas une reconstruction)."""
     kinds = CLASSES.get(classe, {}).get("audit_kinds", ())
+    reconstruit = "build" in kinds
     limit = (now or time.time()) - AUDIT_DAYS * DAY
     n = 0
     try:
@@ -496,7 +555,8 @@ def manual_ok_count(classe, now=None):
             r = json.loads(line)
             steps = r.get("steps")
             if (not isinstance(r, dict) or r.get("ok") is not True or float(r.get("t") or 0) < limit or not isinstance(steps, list) or not steps
-                    or str(r.get("origin") or "").startswith("pilote") or any(not isinstance(s, dict) or s.get("kind") not in kinds for s in steps)):
+                    or str(r.get("origin") or "").startswith("pilote") or any(not isinstance(s, dict) or s.get("kind") not in kinds for s in steps)
+                    or (reconstruit and not any(s.get("kind") == "build" for s in steps))):
                 continue
         except (ValueError, TypeError, AttributeError):
             continue
@@ -592,15 +652,17 @@ def class_of(item, actions=None):
     reconnue à son image n'est visible qu'à travers `remote_ok`, que maint calcule avec le titre, l'image et les commandes.
     `remote_ok` absent ou autre que True : hors de la classe.
 
-    Mise à jour d'images : conditions 1 à 6, 8 et 9 du § 5.2 (`_maj_images`). `actions` : plan de correction où relire les commandes
-    de l'élément ; None → `remedy.all_actions()` (lecture de l'état, aucune machine contactée)."""
+    Mise à jour d'images (`maj_images`) et reconstruction d'images maison (`maj_maison`) : la classe visée se lit au genre de
+    l'élément (`_classe_visee`), puis ses conditions du § 5.2 (`_maj_images`, réglages lus dans CLASSES[classe]). `actions` : plan de
+    correction où relire les commandes de l'élément ; None → `remedy.all_actions()` (lecture de l'état, aucune machine contactée)."""
     try:
         if not isinstance(item, dict):
             return None
         if item.get("kind") in CLASSES["redemarrage"]["kinds"]:
             return _redemarrage(item)
-        if item.get("kind") in CLASSES["maj_images"]["kinds"]:
-            return "maj_images" if _maj_images(item, actions) else None
+        classe = _classe_visee(item)
+        if classe is not None:
+            return classe if _maj_images(item, actions, classe) else None
     except Exception:  # noqa — dans le doute, hors de toute classe
         return None
     return None
@@ -617,7 +679,20 @@ def _redemarrage(item):
     return "redemarrage"
 
 
-_LOT_APP_RX = re.compile(r"lot:nas:app:[1-9][0-9]{0,3}")   # lot « applications » du NAS (jamais :db: ni :build:)
+_LOT_RX = re.compile(r"lot:([^:]+):([a-z]+):[1-9][0-9]{0,3}")   # lot de maint : machine, genre (db, build, app), numéro
+
+
+def _classe_visee(item):
+    """Classe de mise à jour visée par le genre de l'élément (rien n'est dit de l'appartenance) : l'`action_kind` d'une classe de
+    MAJ_CLASSES, ou un lot dont le genre est son `lot_what`. Tout autre lot (`db`, identifiant illisible ou absent) : `maj_images`,
+    comme avant le projet 3a (sa clé reste `maj:` ; class_of le refuse ensuite). Autre genre : None."""
+    kind = item.get("kind")
+    m = _LOT_RX.fullmatch(item["id"]) if kind == "lot" and isinstance(item.get("id"), str) else None
+    for classe in MAJ_CLASSES:
+        spec = CLASSES[classe]
+        if kind == spec["action_kind"] or (m is not None and m.group(2) == spec["lot_what"]):
+            return classe
+    return "maj_images" if kind == "lot" else None
 
 
 def _ids_actions(item):
@@ -688,30 +763,32 @@ def _textes(v):
     return [json.dumps(v, ensure_ascii=False, default=str)]
 
 
-def _forme_maj(item):
-    """Conditions du § 5.2 qui se lisent sur l'élément seul, sans le plan de correction : machine, genre et identifiant, `auto` et
-    `remote_ok` strictement vrais, titres présents, aucune base de données dans l'identifiant, le titre, les titres des membres ni
-    l'image, aucune trace de projet retiré. Pure ; toute condition illisible → False."""
+def _forme_maj(item, classe="maj_images"):
+    """Conditions du § 5.2 qui se lisent sur l'élément seul, sans le plan de correction, pour une classe de MAJ_CLASSES : machine,
+    genre et identifiant, `auto` strictement vrai (et `remote_ok` strictement vrai si la classe l'exige), titres présents, aucune base
+    de données dans l'identifiant, le titre, les titres des membres ni l'image, aucune trace de projet retiré. Pure ; toute condition
+    illisible → False."""
     from . import maint
-    spec = CLASSES["maj_images"]
+    spec = CLASSES[classe]
     if not isinstance(item, dict):
         return False
-    # 1. machine ; 2. genre et identifiant
+    # 1. machine ; 2. genre et identifiant : une action seule sous son propre identifiant, ou un lot `lot:<machine>:<lot_what>:N`
     if item.get("host") not in spec["hosts"] or not isinstance(item.get("id"), str):
         return False
     ids = _ids_actions(item)
     if ids is None:
         return False
-    if item.get("kind") == "nas-compose":
+    if item.get("kind") == spec["action_kind"]:
         if len(ids) != 1 or item["id"] != ids[0] or item["id"].startswith("lot:"):
             return False
     elif item.get("kind") == "lot":
-        if not _LOT_APP_RX.fullmatch(item["id"]):
+        m = _LOT_RX.fullmatch(item["id"])
+        if m is None or m.group(1) != item["host"] or m.group(2) != spec["lot_what"]:
             return False
     else:
         return False
-    # 3. exécutable et validable à distance (strictement True)
-    if item.get("auto") is not True or item.get("remote_ok") is not True:
+    # 3. exécutable (strictement True) ; validable à distance (strictement True) si la classe l'exige
+    if item.get("auto") is not True or (spec["remote_ok"] and item.get("remote_ok") is not True):
         return False
     # 4. (partie élément) aucune trace de base de données : identifiant, titre, titres des membres, image
     titles = item.get("titles")
@@ -729,19 +806,25 @@ def _forme_maj(item):
     return True
 
 
-def _maj_images(item, actions):
-    """Conditions 1 à 6, 8 et 9 du § 5.2 ; la condition 7 (projet sans base, d'après le relevé) se contrôle à la décision
-    (`db_project`) et à l'exécution. Toute condition illisible → False."""
+def _maj_images(item, actions, classe="maj_images"):
+    """Appartenance à une classe de MAJ_CLASSES, réglages lus dans CLASSES[classe]. `maj_images` : conditions 1 à 6, 8 et 9 du § 5.2
+    de son design ; la condition 7 (projet sans base, d'après le relevé) se contrôle à la décision (`db_project`) et à l'exécution
+    (pas de lancement sans retour arrière automatique, que remedy refuse à un téléchargement dans un projet avec base).
+    `maj_maison` : conditions 1 à 8 du § 5.2 du projet 3a (la 9, projet sans base, se contrôle à la décision par `db_project`, et
+    au lancement par l'agenda sur le champ `projet_base` de la préparation de remedy) ; une classe dont les étapes admises comptent
+    `build` exige en plus la reconstruction pure (`maison_images`) et jamais deux fois la même image dans l'élément. Toute condition
+    illisible → False."""
     from . import maint
     from .config import is_retired
-    if not _forme_maj(item):   # 1, 2, 3, et 4 et 8 pour ce qui se lit sur l'élément
+    spec = CLASSES[classe]
+    if not _forme_maj(item, classe):   # 1, 2, 3, et 4 et 8 pour ce qui se lit sur l'élément
         return False
     # 4. aucune trace de base de données dans chaque action du plan (titre, image, conteneurs, composant, toutes ses commandes) ;
     #    remote_ok ne suffit pas (une priorité haute est remote_ok même pour une base)
     acts = _actions_de(item, actions)
     if acts is None:
         return False
-    if any(a.get("kind") != "nas-compose" for a in acts):   # genre de chaque action du plan : nas-custom (build) ou absent → hors classe
+    if any(a.get("kind") != spec["action_kind"] for a in acts):   # genre de chaque action du plan : autre genre ou absent → hors classe
         return False
     textes = []
     for a in acts:
@@ -753,12 +836,12 @@ def _maj_images(item, actions):
     # 8. pas de projet retiré : motif des chemins dans les actions, nom de conteneur retiré (service ou dossier du projet)
     if any(maint._RETIRED_RX.search(t) for t in textes):
         return False
-    # 5. étapes cd, pull, up seulement ; 6. services nommés pour pull et up
+    # 5. étapes admises par la classe seulement (cd, pull, up ; ou cd, build, up) ; 6. services nommés pour pull, build et up
     steps = item_steps(item, acts)
     if not steps:
         return False
     for s in steps:
-        if s["kind"] not in MAJ_STEP_KINDS:
+        if s["kind"] not in spec["step_kinds"]:
             return False
         if s["kind"] != "cd" and not s["services"]:
             return False
@@ -769,23 +852,79 @@ def _maj_images(item, actions):
     # 9. au plus MAJ_MAX_CMDS commandes à lancer
     if len({(s["aid"], s["idx"]) for s in steps}) > MAJ_MAX_CMDS:
         return False
+    # reconstruction : chaque commande reconstruit puis relance exactement les mêmes services d'un même dossier, et deux commandes
+    # de l'élément ne reconstruisent pas la même image (le retour arrière de la seconde relèverait une image déjà changée)
+    if "build" in spec["step_kinds"]:
+        images = maison_images(steps)
+        if images is None:
+            return False
+        tout = [c for cmd in images for c in cmd]
+        if len(set(tout)) != len(tout):
+            return False
     return True
 
 
+def maison_images(steps):
+    """Couples (dossier, service) reconstruits par chaque commande des étapes `steps` (forme de `item_steps`), dans l'ordre des
+    commandes : [[(dossier, service), …], …]. Une commande ne se lit que comme une suite de paires `build --pull S` puis `up -d S`
+    dans le même dossier, avec le même ensemble S de services nommés (ordre indifférent, sans doublon), `cd` admis entre elles ; aucun
+    autre genre d'étape. None si une commande ne se lit pas ainsi (aucun `build`, `build` sans `up`, `up` sans `build` qui le
+    précède, services différents, dossiers différents), ou si `steps` est illisible. Dossier rendu comparable par `_dossier` (normalisé ;
+    /mnt/cache/appdata lu comme /mnt/user/appdata, même dossier sur le NAS) ; chemin non absolu → None.
+    Pure ; ne lève jamais."""
+    try:
+        if not isinstance(steps, list) or not steps:
+            return None
+        cmds = {}
+        for s in steps:
+            cmds.setdefault((s["aid"], s["idx"]), []).append(s)   # dict : ordre d'apparition des commandes conservé
+        out = []
+        for etapes in cmds.values():
+            attente, couples = None, []   # attente : (dossier, services) du `build` pas encore relancé
+            for s in etapes:
+                if s["kind"] == "cd":
+                    continue
+                sv, cwd = s["services"], s["cwd"]
+                if (s["kind"] not in ("build", "up") or not isinstance(cwd, str) or not cwd or not isinstance(sv, list) or not sv
+                        or not all(isinstance(x, str) and x for x in sv) or len(set(sv)) != len(sv)):
+                    return None
+                cle = (_dossier(cwd), frozenset(sv))
+                if cle[0] is None:
+                    return None
+                if s["kind"] == "build":
+                    if attente is not None:   # deux `build` de suite : le premier n'est pas relancé tout de suite
+                        return None
+                    attente = cle
+                    couples += [(cle[0], x) for x in sv]
+                elif attente != cle:   # `up` sans `build` qui le précède, autre dossier ou autres services
+                    return None
+                else:
+                    attente = None
+            if attente is not None or not couples:
+                return None
+            out.append(couples)
+        return out
+    except Exception:  # noqa — étapes mal formées : illisible
+        return None
+
+
 def item_key(item):
-    """Identité de l'élément pour tout ce que le pilote mémorise. `maj_images` (genres `nas-compose`, `lot`) : "maj:" + 16 hexadécimaux
-    du sha256 de la liste triée des identifiants d'actions (un lot renuméroté garde sa clé) ; `redemarrage` : l'identifiant de
-    l'élément. "" si illisible ou d'un autre genre. Ne lève jamais ; ne dit rien de l'appartenance à la classe (voir class_of)."""
+    """Identité de l'élément pour tout ce que le pilote mémorise. Classes de MAJ_CLASSES : `key_prefix` de la classe visée par le
+    genre de l'élément (`_classe_visee` : `nas-compose` et lot `app` → "maj:", `nas-custom` et lot `build` → "maison:", tout autre lot
+    → "maj:") + 16 hexadécimaux du sha256 de la liste triée des identifiants d'actions (un lot renuméroté garde sa clé) ;
+    `redemarrage` : l'identifiant de l'élément. "" si illisible ou d'un autre genre. Ne lève jamais ; ne dit rien de l'appartenance à
+    la classe (voir class_of)."""
     try:
         if not isinstance(item, dict):
             return ""
         if item.get("kind") in CLASSES["redemarrage"]["kinds"]:
             return item["id"] if isinstance(item.get("id"), str) and item["id"] else ""
-        if item.get("kind") in CLASSES["maj_images"]["kinds"]:
+        classe = _classe_visee(item)
+        if classe is not None:
             ids = _ids_actions(item)
             if ids is None:
                 return ""
-            return "maj:" + hashlib.sha256(json.dumps(sorted(ids), ensure_ascii=False).encode()).hexdigest()[:16]
+            return CLASSES[classe]["key_prefix"] + hashlib.sha256(json.dumps(sorted(ids), ensure_ascii=False).encode()).hexdigest()[:16]
     except Exception:  # noqa
         return ""
     return ""
@@ -831,8 +970,10 @@ def _entier(v):
 
 
 def _contexte_maj(ctx):
-    """Clés de la classe maj_images (toutes obligatoires ; `slot`, `backup_age_h` et `db_project` peuvent valoir None) : nom de la
-    première absente ou mal formée, ou None."""
+    """Clés d'une classe de MAJ_CLASSES (toutes obligatoires ; `slot`, `backup_age_h` et `db_project` peuvent valoir None) : nom de la
+    première absente ou mal formée, ou None. Classe de `reconstruction` (maj_maison) : en plus `docker_free` et `docker_age_s`
+    (présence seule ici : leur valeur est jugée par _decide_maj, toute valeur douteuse donne « attendre ») et `worst_end_ok`
+    (booléen strict)."""
     for k in _BOOLS_MAJ:
         if not isinstance(ctx.get(k), bool):
             return k
@@ -850,6 +991,13 @@ def _contexte_maj(ctx):
         return "parity"
     if "backup_age_h" not in ctx or not (ctx["backup_age_h"] is None or (_nombre(ctx["backup_age_h"]) and ctx["backup_age_h"] >= 0)):
         return "backup_age_h"   # âge négatif : sauvegarde datée dans le futur (horloge du NAS fausse) → rien n'est cru
+    if CLASSES[ctx["classe"]]["reconstruction"]:
+        # présence seulement pour l'espace Docker : None ou une valeur douteuse est un fait (« non relevé »), jugé par _decide_maj
+        for k in ("docker_free", "docker_age_s"):
+            if k not in ctx:
+                return k
+        if not isinstance(ctx.get("worst_end_ok"), bool):
+            return "worst_end_ok"
     return None
 
 
@@ -862,7 +1010,7 @@ def _contexte_incomplet(ctx):
         return "now"
     if not isinstance(ctx.get("classe"), str) or not ctx["classe"]:
         return "classe"
-    if ctx["classe"] == "maj_images":
+    if ctx["classe"] in MAJ_CLASSES:
         return _contexte_maj(ctx)
     for k in _BOOLS:
         if not isinstance(ctx.get(k), bool):
@@ -887,12 +1035,12 @@ def decide(item, ctx):
     dans l'ordre du § 5.5. Budget et anti-acharnement : seules comptent les entrées de `acted` de la classe `redemarrage`, sans
     classe (projet 1) ou de classe illisible (le pire).
 
-    `ctx["classe"]` (obligatoire) choisit les règles : `redemarrage` (ci-dessous, inchangées) ou `maj_images` (`_decide_maj`) ; toute
-    autre classe est écartée, et un élément dont la forme contredit la classe annoncée aussi."""
+    `ctx["classe"]` (obligatoire) choisit les règles : `redemarrage` (ci-dessous, inchangées), `maj_images` ou `maj_maison`
+    (`_decide_maj`) ; toute autre classe est écartée, et un élément dont la forme contredit la classe annoncée aussi."""
     manque = _contexte_incomplet(ctx)
     if manque:
         return "écarter", f"contexte incomplet : {manque}"
-    if ctx["classe"] == "maj_images":
+    if ctx["classe"] in MAJ_CLASSES:
         try:
             return _decide_maj(item, ctx)
         except Exception:  # noqa — jamais lever, jamais « lancer » dans le doute
@@ -955,12 +1103,15 @@ def decide(item, ctx):
 
 
 def _decide_maj(item, ctx):
-    """Règles de maj_images (§ 5.5), contexte déjà vérifié complet. Tronc commun (machine, arrêt d'urgence, disjoncteur de la classe,
-    `auto`, forme de l'élément, projet retiré, créneau actif, opposition, relevé frais), puis : projet avec base ou introuvable,
-    plage horaire, retenue, nuits sans lancement, créneau de la nuit, nuit déjà prise, NAS déjà occupé, sauvegarde, parité, panne
-    de masse, conteneurs concernés. Les deux règles « à traiter à la main » passent avant les règles « attendre » : le journal dit
-    la vraie raison."""
-    if not isinstance(item, dict) or item.get("host") not in CLASSES["maj_images"]["hosts"]:
+    """Règles d'une classe de MAJ_CLASSES (§ 5.5), contexte déjà vérifié complet, réglages lus dans CLASSES[ctx["classe"]]. Tronc
+    commun (machine, arrêt d'urgence, disjoncteur de la classe, `auto`, forme de l'élément pour la classe annoncée, projet retiré,
+    créneau actif, opposition, relevé frais), puis : projet avec base ou introuvable, plage horaire, retenue, nuits sans lancement,
+    créneau de la nuit, nuit déjà prise, NAS déjà occupé, sauvegarde, parité, panne de masse, conteneurs concernés. Les deux règles
+    « à traiter à la main » passent avant les règles « attendre » : le journal dit la vraie raison. Classe de `reconstruction`
+    (`maj_maison`, § 5.5 du projet 3a) : en dernier, après toutes ces règles (leurs « écarter » et « attendre » gardent le pas),
+    espace Docker du NAS puis durée au pire ; « lancer » n'est rendu que si ces deux règles passent aussi."""
+    spec = CLASSES[ctx["classe"]]
+    if not isinstance(item, dict) or item.get("host") not in spec["hosts"]:
         return "écarter", "machine inconnue : hors de la classe d'action"
     now = ctx["now"]
     if ctx["stopped"]:
@@ -970,7 +1121,7 @@ def _decide_maj(item, ctx):
     if not item.get("auto"):
         return "écarter", "action non exécutable automatiquement"
     # Ce qui se lit sur l'élément seul (decide reste pure : le plan de correction n'est pas lu ici, class_of l'a fait en amont)
-    if not _forme_maj(item):
+    if not _forme_maj(item, ctx["classe"]):
         return "écarter", "hors de la classe d'action (base de données, lot non admis ou action à valider dans l'app)"
     if ctx["retired"]:
         return "écarter", "projet déclaré retiré"
@@ -986,7 +1137,7 @@ def _decide_maj(item, ctx):
     if not MAJ_FROM_H <= ctx["hour"] < MAJ_TO_H:
         return "attendre", f"hors de la plage de décision ({MAJ_FROM_H} h – {MAJ_TO_H} h)"
     if ctx["held"]:
-        return "écarter", "mise à jour déjà tentée et défaite : à traiter à la main"
+        return "écarter", f"{spec['objet']} déjà tentée et défaite : à traiter à la main"
     if ctx["nights_failed"] >= MAJ_MAX_NIGHTS:
         return "écarter", f"{MAJ_MAX_NIGHTS} nuits sans lancement : à traiter à la main"
     if ctx["slot"] is None or ctx["slot"] <= now:
@@ -1004,7 +1155,41 @@ def _decide_maj(item, ctx):
         return "attendre", "panne de masse en cours : pas de mise à jour"
     if not ctx["targets_ok"]:
         return "attendre", "conteneurs concernés pas tous relevés en marche et sains à l'instant : état à confirmer"
+    if spec["reconstruction"]:
+        # Espace libre du disque Docker du NAS (octets, entier) et âge de son relevé (secondes) : None (non relevé), valeur mal typée,
+        # booléenne, non finie ou négative, ou hors seuil → attendre (clé absente : contexte incomplet, plus haut)
+        libre, age_d = ctx["docker_free"], ctx["docker_age_s"]
+        if not (_entier(libre) and libre >= MAISON_DOCKER_MIN and _nombre(age_d) and 0 <= age_d <= MAISON_DOCKER_AGE_S):
+            return "attendre", "espace Docker du NAS insuffisant ou non relevé"
+        if ctx["worst_end_ok"] is not True:
+            return "attendre", "le créneau ne finirait pas avant 8 h au pire"
     return "lancer", "toutes les conditions sont réunies"
+
+
+def worst_end_ok(slot, n_etapes, now_local):
+    """Vrai si le créneau commençant à `slot` (epoch, comme le rend night_slot), allongé de `n_etapes` × MAISON_WORST_CMD_S secondes
+    réelles, finit strictement avant le prochain MAJ_MORNING_H h local qui suit `slot`, ce matin-là étant celui de la nuit visée depuis
+    `now_local` (même convention que night_slot : datetime avec fuseau, ramenée au fuseau de maint ; avant MAJ_MORNING_H h, le matin
+    même, sinon le lendemain). Un créneau qui n'est pas après `now_local` et avant ce matin-là donne faux. Durées en secondes réelles :
+    les nuits du changement d'heure sont comptées juste. `n_etapes` : nombre d'étapes `build` de l'élément (au moins une par
+    commande), entier ≥ 1. Le temps d'attente, de vérification et de retour arrière de l'agenda n'y est pas compté. Pure ; ne lève
+    jamais ; tout doute → faux."""
+    from datetime import datetime, timedelta
+    from . import maint
+    try:
+        if not _nombre(slot) or not (_entier(n_etapes) and n_etapes >= 1):
+            return False
+        if not isinstance(now_local, datetime) or now_local.utcoffset() is None:
+            return False
+        now_local = now_local.astimezone(maint.TZ)
+        jour = now_local.date() + timedelta(days=0 if now_local.hour < MAJ_MORNING_H else 1)
+        matin = datetime(jour.year, jour.month, jour.day, MAJ_MORNING_H, tzinfo=maint.TZ).timestamp()
+        start = float(slot)
+        if not now_local.timestamp() < start < matin:
+            return False
+        return start + n_etapes * MAISON_WORST_CMD_S < matin
+    except Exception:  # noqa — date hors limites, fuseau étrange : faux
+        return False
 
 
 def night_slot(item, now_local):
@@ -1054,7 +1239,8 @@ def _nom_compose(dossier):
 
 
 def maj_targets(steps, containers):
-    """Conteneurs du relevé du NAS concernés par les étapes `pull` et `up` (§ 5.5 point 9) : pour chaque service nommé, exactement
+    """Conteneurs du relevé du NAS concernés par les étapes `pull`, `build` et `up` (§ 5.5 point 9 ; `build` : reconstruction de
+    maj_maison, lue comme `pull`) : pour chaque service nommé, exactement
     un conteneur dont le service compose (`service`) est ce nom et dont le dossier du projet compose (`workdir`, étiquette
     com.docker.compose.project.working_dir) est le dossier de l'étape. Si aucun conteneur de ce service n'a de dossier dans le relevé,
     le nom de service doit être unique dans tout le relevé et son projet compose doit être le nom du dossier de l'étape, normalisé
@@ -1068,7 +1254,7 @@ def maj_targets(steps, containers):
         for s in steps:
             if not isinstance(s, dict):
                 return None
-            if s.get("kind") not in ("pull", "up"):
+            if s.get("kind") not in ("pull", "build", "up"):
                 continue
             d, sv = _dossier(s.get("cwd")), s.get("services")
             if d is None or not isinstance(sv, list) or not sv or not all(isinstance(x, str) and x for x in sv):
@@ -1223,9 +1409,10 @@ def _trip(classe, host, name, status, now, retour=None):
     disjonctée (le côté prudent) et un événement le dit. Créneaux du pilote de cette classe encore planifiés (et ceux de classe
     illisible) : annulés ; l'arrêt d'urgence, lui, les annule tous.
     `à confirmer` : exécution interrompue, état réel inconnu (une commande a pu partir) ; le message ne dit pas que le redémarrage
-    a échoué, il demande une vérification dans l'app. Textes selon la classe : maj_images (§ 5.7) ne nomme ni image, ni version, ni
-    commande, et ne dit « remise » que si `retour == "remise"` (voir `_retour_maj`) ; `retour == "partiel"` : seule la commande en
-    échec a été défaite et relue, le reste est à vérifier ; textes de redemarrage inchangés."""
+    a échoué, il demande une vérification dans l'app. Textes selon la classe : une classe de MAJ_CLASSES (§ 5.7) est désignée par sa
+    phrase fixe (`quoi` de CLASSES), ne nomme ni image, ni version, ni commande, et ne dit « remise » que si `retour == "remise"` (voir
+    `_retour_maj`) ; `retour == "partiel"` : seule la commande en échec a été défaite et relue, le reste est à vérifier ; textes de
+    redemarrage inchangés."""
     class_state(classe)
     with _mx:
         cur = _P["classes"][classe]
@@ -1233,13 +1420,15 @@ def _trip(classe, host, name, status, now, retour=None):
         _P["notices"] = {k: v for k, v in _P["notices"].items() if v.get("classe") != classe}
         ok = _save()
     label = CLASSES[classe]["label"]
-    if classe == "maj_images":
+    maj = classe in MAJ_CLASSES
+    if maj:
+        designe, ancienne = CLASSES[classe]["quoi"], CLASSES[classe]["ancienne"]
         if status == "à confirmer":
-            quoi = f"Exécution d'{MAJ_QUOI} par le pilote interrompue, état réel inconnu (une commande a pu partir)"
+            quoi = f"Exécution d'{designe} par le pilote interrompue, état réel inconnu (une commande a pu partir)"
         else:
-            quoi = f"Créneau du pilote « {status} » pour {MAJ_QUOI} après lancement"
+            quoi = f"Créneau du pilote « {status} » pour {designe} après lancement"
         if retour == "remise" and status != "à confirmer":
-            quoi += " ; ancienne version remise et relue en marche"
+            quoi += f" ; {ancienne} remise et relue en marche"
         elif retour == "partiel" and status != "à confirmer":
             quoi += " ; retour arrière fait pour la commande en échec seulement, le reste est à vérifier dans l'app"
         else:
@@ -1259,13 +1448,13 @@ def _trip(classe, host, name, status, now, retour=None):
         _agenda().cancel_pilot("disjonction du pilote", classe=classe)   # seulement les créneaux de la classe disjonctée
     except Exception:  # noqa — l'agenda revérifie de toute façon le mandat, désormais effacé
         pass
-    if classe == "maj_images":   # texte fixe : ni nom d'image, ni version, ni commande, ni adresse
+    if maj:   # texte fixe : ni nom d'image, ni version, ni commande, ni adresse
         if status == "à confirmer":
-            debut = f"L'exécution d'{MAJ_QUOI} par le pilote a été interrompue : état réel inconnu"
+            debut = f"L'exécution d'{designe} par le pilote a été interrompue : état réel inconnu"
         else:
-            debut = f"{MAJ_QUOI[0].upper()}{MAJ_QUOI[1:]} lancée par le pilote a fini « {status} »"
+            debut = f"{designe[0].upper()}{designe[1:]} lancée par le pilote a fini « {status} »"
         if retour == "remise" and status != "à confirmer":
-            etat = "L'ancienne version a été remise et relue en marche."
+            etat = f"L'{ancienne} a été remise et relue en marche."
         elif retour == "partiel" and status != "à confirmer":
             etat = "Retour arrière fait pour la commande en échec seulement : le reste est à vérifier dans l'app."
         else:
@@ -1295,7 +1484,8 @@ def _try_failed(item_id, host, name, why, now, quoi=None):
         if first:
             _P["alerts"][key] = now
     if first:
-        traite = "traitée" if quoi == MAJ_QUOI else "traité"   # « une mise à jour … traitée » ; texte du redémarrage inchangé
+        # « une mise à jour … traitée », « une reconstruction … traitée » ; texte du redémarrage inchangé
+        traite = "traitée" if quoi is not None and quoi in [CLASSES[c]["quoi"] for c in MAJ_CLASSES] else "traité"
         quoi = quoi or _label(name)
         STATE.event("warn", host, f"Pilote : {quoi} n'a pas pu être {traite}",
                     f"{MAX_TRIES} essais en 24 h sans lancement ({why}) : abandon pour 24 h, à traiter à la main.", "maint")
@@ -1325,7 +1515,8 @@ def _finished(entries, now):
     marqué traité sans effet, sauf qu'un `fait` ou un `à confirmer`/lancé de moins de 24 h entre encore dans `acted`, et que
     `à confirmer` ou `échec` lancé de moins de 24 h fait disjoncter la classe si elle n'est pas déjà en ombre (mandat absent compris).
 
-    maj_images : voir `_finished_maj` (disjonction de la classe seule, retenue des actions, nuits sans lancement)."""
+    Classes de MAJ_CLASSES (maj_images, maj_maison) : voir `_finished_maj`, pour la classe du mandat de l'entrée (disjonction de cette
+    classe seule, retenue des actions, commune à toutes les classes, nuits sans lancement)."""
     for e in entries:
         eid = None
         try:
@@ -1348,8 +1539,8 @@ def _finished(entries, now):
             fin = _num((res or {}).get("finished"))
             fin = fin if fin is not None else _num(e.get("start"))
             t = fin if fin is not None and fin <= now else now
-            if classe == "maj_images":
-                _finished_maj(e, eid, status, host, launched, res, m, t, now)
+            if classe in MAJ_CLASSES:
+                _finished_maj(e, eid, status, host, launched, res, m, t, now, classe)
                 continue
             if classe == CLASSE_ILLISIBLE:
                 _finished_illisible(e, eid, status, host, name, launched, t, now)
@@ -1381,8 +1572,8 @@ def _finished(entries, now):
 
 
 def _possible_maj(status, launched):
-    """Une commande d'un créneau maj_images a pu partir : `à confirmer` (quoi que dise `launched`), ou un état d'échec, de report
-    ou de péremption avec `launched` vrai (un lot peut être périmé à sa 2e commande, après la 1re). `fait` est à part."""
+    """Une commande d'un créneau d'une classe de MAJ_CLASSES a pu partir : `à confirmer` (quoi que dise `launched`), ou un état
+    d'échec, de report ou de péremption avec `launched` vrai (un lot peut être périmé à sa 2e commande, après la 1re). `fait` est à part."""
     return status == "à confirmer" or (launched and status in ("échec", "reporté", "périmé"))
 
 
@@ -1429,8 +1620,8 @@ def _hold(actions, titre, t):
 
 
 def _nuit_de(e):
-    """Écriture d'intention (`nights`) de la soirée d'un créneau maj_images, retrouvée par son heure de début (à 1 s près) ; None
-    sinon. Appelé hors `_mx`."""
+    """Écriture d'intention (`nights`) de la soirée d'un créneau d'une classe de MAJ_CLASSES, retrouvée par son heure de début (à 1 s
+    près) ; None sinon. Appelé hors `_mx`."""
     start = _num(e.get("start"))
     if start is None:
         return None
@@ -1446,17 +1637,24 @@ def _nuit_de(e):
 
 
 def _cle_entree(e, night):
-    """Clé de l'élément d'un créneau maj_images : celle de l'écriture d'intention de sa soirée ; à défaut, recalculée sur ses actions
-    (même calcul que item_key) ; "" si rien n'est lisible."""
-    if isinstance(night, dict) and isinstance(night.get("key"), str) and night["key"].startswith("maj:"):
+    """Clé de l'élément d'un créneau du pilote d'une classe de MAJ_CLASSES, lue au mandat de l'entrée (absent ou illisible : maj_images,
+    comme avant le projet 3a) : celle de l'écriture d'intention de sa soirée si elle est de cette classe et porte son préfixe ; à
+    défaut, recalculée sur ses actions avec le préfixe de la classe (même calcul que item_key) ; "" si rien n'est lisible."""
+    m = e.get("mandate") if isinstance(e, dict) and isinstance(e.get("mandate"), dict) else {}
+    classe = _classe_lue(m.get("classe") or ())
+    classe = classe if classe in MAJ_CLASSES else "maj_images"
+    spec = CLASSES[classe]
+    if (isinstance(night, dict) and _classe_nuit(night) == classe and isinstance(night.get("key"), str)
+            and night["key"].startswith(spec["key_prefix"])):
         return night["key"]
-    return item_key({"kind": "lot", "actions": _actions_entree(e)}) if _actions_entree(e) else ""
+    acts = _actions_entree(e)
+    return item_key({"kind": spec["action_kind"], "actions": acts}) if acts else ""
 
 
 def _retour_maj(res):
-    """Ce que le message peut dire du retour arrière d'un créneau maj_images : "remise" seulement si l'agenda l'a fait et relu en
-    marche (`undo == "fait"`) ET qu'aucune commande n'avait réussi avant (`done == 0`, entier strict : l'agenda ne défait que la
-    commande en échec, les précédentes restent sur la nouvelle version, non relues) ; "partiel" si le retour arrière est fait mais
+    """Ce que le message peut dire du retour arrière d'un créneau d'une classe de MAJ_CLASSES : "remise" seulement si l'agenda l'a
+    fait et relu en marche (`undo == "fait"`) ET qu'aucune commande n'avait réussi avant (`done == 0`, entier strict : l'agenda ne
+    défait que la commande en échec, les précédentes restent sur la nouvelle version, non relues) ; "partiel" si le retour arrière est fait mais
     que `done` n'est pas 0 ou ne se lit pas ; None sinon (état à vérifier)."""
     res = res if isinstance(res, dict) else {}
     if res.get("undo") != "fait":
@@ -1465,18 +1663,18 @@ def _retour_maj(res):
     return "remise" if type(done) is int and done == 0 else "partiel"
 
 
-def _finished_maj(e, eid, status, host, launched, res, m, t, now):
-    """Suites d'un créneau maj_images du pilote (§ 5.7) :
-    - `fait` → compté (`acted`), nuits sans lancement remises à zéro ;
-    - une commande a pu partir sans « fait » (`_possible_maj`) → disjonction de maj_images seule, et retenue MAJ_HOLD_DAYS jours de
+def _finished_maj(e, eid, status, host, launched, res, m, t, now, classe="maj_images"):
+    """Suites d'un créneau du pilote de la classe `classe` de MAJ_CLASSES (§ 5.7 ; projet 3a, § 5.7 pour maj_maison) :
+    - `fait` → compté (`acted`, sous cette classe), nuits sans lancement de l'élément remises à zéro ;
+    - une commande a pu partir sans « fait » (`_possible_maj` ; pour maj_maison, un `build` en échec arrive `échec` avec `launched`
+      vrai) → disjonction de cette classe seule (mandat, mode et compteurs des autres classes intacts), et retenue MAJ_HOLD_DAYS jours de
       chaque action de l'entrée (à défaut, celles de l'écriture d'intention de la soirée ; si rien n'est lisible, la classe
       disjoncte quand même) ; le message dit « remise » seulement si `_retour_maj` le permet ;
     - `reporté`, `périmé`, `échec` sans lancement → un essai compté sous la clé de l'élément, et une nuit sans lancement de plus ;
-      à la MAJ_MAX_NIGHTS-ième, une alerte unique « à traiter à la main » ;
+      à la MAJ_MAX_NIGHTS-ième, une alerte unique « à traiter à la main » (phrases fixes : `quoi` de CLASSES[classe]) ;
     - `annulé`, `simulé` : rien.
     Mandat autre que le courant : comme redemarrage (sans effet, sauf une commande partie il y a moins de 24 h : `acted`, retenue,
     disjonction si la classe n'est pas en ombre)."""
-    classe = "maj_images"
     night = _nuit_de(e)
     key = _cle_entree(e, night)
     retour = _retour_maj(res)
@@ -1503,11 +1701,11 @@ def _finished_maj(e, eid, status, host, launched, res, m, t, now):
         _trip(classe, host, "", status, now, retour)
         return
     if status in _WHY and key:
-        _try_failed(key, host, "", _WHY[status], now, quoi=MAJ_QUOI)
-        _nuit_sans_lancement(key, host, now)
+        _try_failed(key, host, "", _WHY[status], now, quoi=CLASSES[classe]["quoi"])
+        _nuit_sans_lancement(key, host, now, CLASSES[classe]["quoi"], CLASSES[classe]["objet"])
 
 
-def _nuit_sans_lancement(key, host, now):
+def _nuit_sans_lancement(key, host, now, quoi=MAJ_QUOI, objet="mise à jour"):
     """Une nuit sans lancement de plus pour l'élément `key` ; à la MAJ_MAX_NIGHTS-ième, une alerte unique « à traiter à la main »
     (decide l'écarte ensuite). Texte fixe : ni titre, ni image, ni version, ni commande."""
     with _mx:
@@ -1516,10 +1714,10 @@ def _nuit_sans_lancement(key, host, now):
         _P["sans_lancement"][key] = {"n": n, "t": now}
     if n != MAJ_MAX_NIGHTS:
         return
-    STATE.event("warn", host or "nas", f"Pilote : {MAJ_MAX_NIGHTS} nuits sans lancement pour {MAJ_QUOI}",
-                f"Créneau reporté, périmé ou en échec avant lancement {MAJ_MAX_NIGHTS} nuits de suite : le pilote laisse cette mise à jour, "
+    STATE.event("warn", host or "nas", f"Pilote : {MAJ_MAX_NIGHTS} nuits sans lancement pour {quoi}",
+                f"Créneau reporté, périmé ou en échec avant lancement {MAJ_MAX_NIGHTS} nuits de suite : le pilote laisse cette {objet}, "
                 "à traiter à la main.", "maint")
-    _say(f"Pilote : {MAJ_QUOI} n'a pas pu être lancée {MAJ_MAX_NIGHTS} nuits de suite (créneau reporté, périmé ou en échec avant "
+    _say(f"Pilote : {quoi} n'a pas pu être lancée {MAJ_MAX_NIGHTS} nuits de suite (créneau reporté, périmé ou en échec avant "
          "lancement). Le pilote la laisse : à traiter à la main dans l'app.")
 
 
@@ -1585,8 +1783,8 @@ def _ctx(item, classe, name, mode, now, entries, events, jobs, deposited=()):
 
 
 def _noms_nuit(e):
-    """Conteneurs concernés par un créneau maj_images, relus dans l'écriture d'intention de sa soirée (même heure de début) ; None si
-    on ne sait pas (soirée oubliée, autre heure, noms absents ou mal formés)."""
+    """Conteneurs concernés par un créneau d'une classe de MAJ_CLASSES, relus dans l'écriture d'intention de sa soirée (même heure de
+    début) ; None si on ne sait pas (soirée oubliée, autre heure, noms absents ou mal formés)."""
     start = _num(e.get("start"))
     if start is None:
         return None
@@ -1603,15 +1801,15 @@ def _noms_nuit(e):
 
 
 def _maj_recent(host, name, entries, now):
-    """Vrai si un créneau maj_images du pilote sur cette machine (ou de machine illisible) est en cours, ou fini depuis moins de
-    MAJ_COOL_S après qu'une commande a pu partir, et concerne ce conteneur. Conteneurs concernés inconnus ou fin illisible : vrai (le
-    pire, tous les conteneurs de la machine attendent). Ne lève jamais."""
+    """Vrai si un créneau du pilote d'une classe de MAJ_CLASSES (maj_images, maj_maison : projet 3a, § 5.4) sur cette machine (ou de
+    machine illisible) est en cours, ou fini depuis moins de MAJ_COOL_S après qu'une commande a pu partir, et concerne ce conteneur.
+    Conteneurs concernés inconnus ou fin illisible : vrai (le pire, tous les conteneurs de la machine attendent). Ne lève jamais."""
     try:
         for e in entries or []:
             if not isinstance(e, dict) or e.get("origin") != "pilote":   # comme _ctx : une entrée non dictionnaire n'est pas un créneau
                 continue
             m = e.get("mandate") if isinstance(e.get("mandate"), dict) else {}
-            if m.get("classe") != "maj_images":   # classe illisible non comptée ici : comportement de redemarrage inchangé (voir rapport)
+            if m.get("classe") not in MAJ_CLASSES:   # classe illisible non comptée ici : comportement de redemarrage inchangé (voir rapport)
                 continue
             if isinstance(e.get("host"), str) and e["host"] != host:
                 continue
@@ -1658,12 +1856,14 @@ def _enquete(host, name, now, ctx):
 
 
 _FAITS_MAJ = ("slot", "backup_age_h", "parity", "targets_ok", "host_busy_night", "night_taken", "db_project")
+_FAITS_RECONSTRUCTION = ("docker_free", "worst_end_ok")   # en plus, pour une classe de `reconstruction` (maj_maison)
 
 
 def _journal(item, classe, name, mode, verdict, raison, now, ctx=None, cle=None):
     """Règle 3 : une ligne seulement si le couple (verdict, raison) de l'élément a changé, avec l'enquête du moment (§ 5.6).
-    Écriture ratée : réessayée au passage suivant. `cle` (maj_images) : identité de l'élément (item_key) ; la ligne la porte en
-    `key`, sans enquête (pas de conteneur unique à relever) mais avec `faits`, extrait du contexte (_FAITS_MAJ)."""
+    Écriture ratée : réessayée au passage suivant. `cle` (classes de MAJ_CLASSES) : identité de l'élément (item_key) ; la ligne la porte
+    en `key`, sans enquête (pas de conteneur unique à relever) mais avec `faits`, extrait du contexte (_FAITS_MAJ, plus
+    _FAITS_RECONSTRUCTION pour maj_maison)."""
     if mode == "ombre" and verdict == "lancer":
         raison = f"aurait lancé (mode ombre) : {raison}"
     k = cle or item["id"]
@@ -1675,7 +1875,8 @@ def _journal(item, classe, name, mode, verdict, raison, now, ctx=None, cle=None)
             "title": str(item.get("title") or "")[:200], "mode": mode, "verdict": verdict, "raison": raison, "enquete": enq}
     if cle:   # les faits de la décision, relus du contexte (aucun appel à Loki, aucune commande)
         line["key"] = cle
-        line["faits"] = {k: (ctx or {}).get(k) for k in _FAITS_MAJ}
+        faits = _FAITS_MAJ + (_FAITS_RECONSTRUCTION if CLASSES.get(classe, {}).get("reconstruction") else ())
+        line["faits"] = {k: (ctx or {}).get(k) for k in faits}
     try:
         os.makedirs(os.path.dirname(JOURNAL), exist_ok=True)
         fd = os.open(JOURNAL, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -1750,8 +1951,8 @@ def _decisions(items, jobs, entries, now, maint_t=None):
             if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"] or not isinstance(item.get("host"), str):
                 continue
             classe = class_of(item, plan)
-            if classe == "maj_images":   # boucle du soir, après les redémarrages (_decisions_maj), dans l'ordre du plan
-                majs.append(item)
+            if classe in MAJ_CLASSES:   # boucle du soir partagée, après les redémarrages (_decisions_maj), dans l'ordre du plan
+                majs.append((classe, item))
                 continue
             if classe != "redemarrage":
                 continue
@@ -1790,7 +1991,6 @@ def _decisions(items, jobs, entries, now, maint_t=None):
 
 
 # -------------------------------------------------------------------- boucle du soir de maj_images (§ 5.3, § 5.4)
-MAJ_QUOI = "une mise à jour d'images du NAS"   # désignation dans les alertes : ni titre, ni image, ni version, ni commande
 _ACTIFS = ("planifié", "en cours")
 _DATE_RX = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -1835,34 +2035,109 @@ def _start_in(item, t):
 
 
 def _free_night(soiree, key):
-    """Soirée libérée si l'élément retenu est `key` et que rien n'a été déposé. Appelé sous `_mx`."""
+    """Soirée libérée si l'élément retenu est `key` et que rien n'a été déposé : nuit commune (nights), et élément d'ombre de même clé
+    (ombres). Une soirée libérée l'est pour les deux classes de MAJ_CLASSES ; une soirée déposée ne l'est jamais. Appelé sous `_mx`."""
     night = _P["nights"].get(soiree)
     if isinstance(night, dict) and night.get("key") == key and night.get("deposited") is not True:
         del _P["nights"][soiree]
+    par = _P["ombres"].get(soiree)
+    if isinstance(par, dict):
+        for c in [c for c, o in par.items() if isinstance(o, dict) and o.get("key") == key]:
+            del par[c]
+        if not par:
+            del _P["ombres"][soiree]
 
 
-MAJ_ABANDON_TXT = ("Pilote : la mise à jour annoncée ce soir n'aura pas lieu cette nuit (conditions plus réunies au moment de la "
-                   "planifier). Rien n'a été planifié.")
+def _prend_la_nuit(night, modes):
+    """Vrai si l'écriture d'intention `night` prend la nuit commune (§ 5.4 du projet 3a) : déposée, de classe illisible (le doute), ou
+    d'une classe qui peut déposer aujourd'hui (`modes[classe]`, mode effectif, autre que l'ombre ; classe absente de `modes` : le
+    doute, prise). Une entrée non déposée d'une classe aujourd'hui en ombre (ancien pilot.json, mandat retiré) ne la prend pas."""
+    if not isinstance(night, dict):
+        return False
+    if night.get("deposited") is True:
+        return True
+    c = _classe_nuit(night)
+    return c == CLASSE_ILLISIBLE or modes.get(c) != "ombre"
+
+
+def _retenue(soiree, classe, mode):
+    """Élément du soir de `classe` (appelé sous `_mx`) : en ombre, son élément d'ombre ; sinon l'écriture d'intention de la nuit
+    commune si elle est de cette classe. None sinon."""
+    if mode == "ombre":
+        par = _P["ombres"].get(soiree)
+        o = par.get(classe) if isinstance(par, dict) else None
+        return o if isinstance(o, dict) else None
+    night = _P["nights"].get(soiree)
+    return night if isinstance(night, dict) and _classe_nuit(night) == classe else None
+
+
+def _oublier(soiree, classe, mode):
+    """Retire l'élément du soir de `classe` (voir `_retenue`), jamais une soirée déposée. Appelé sous `_mx`."""
+    if mode == "ombre":
+        par = _P["ombres"].get(soiree)
+        if isinstance(par, dict):
+            par.pop(classe, None)
+            if not par:
+                del _P["ombres"][soiree]
+        return
+    night = _P["nights"].get(soiree)
+    if isinstance(night, dict) and _classe_nuit(night) == classe and night.get("deposited") is not True:
+        del _P["nights"][soiree]
 
 
 def _preavis_abandonne(n):
-    """Préavis maj_images retiré sans dépôt : s'il était parti (l'utilisateur a pu le lire), un message FIXE le dit — ni titre, ni
-    version, ni commande, ni adresse —, une seule fois par préavis (marque `dit`). Rien pour un préavis jamais parti, rien en instance
-    de test (`_say`). Pas appelé pour une opposition ni un arrêt d'urgence : c'est l'utilisateur qui l'a demandé."""
+    """Préavis du soir (classe de MAJ_CLASSES) retiré sans dépôt : s'il était parti (l'utilisateur a pu le lire), un message FIXE le
+    dit — ni titre, ni version, ni commande, ni adresse —, une seule fois par préavis (marque `dit`). Rien pour un préavis jamais parti,
+    rien en instance de test (`_say`). Pas appelé pour une opposition ni un arrêt d'urgence : c'est l'utilisateur qui l'a demandé."""
     with _mx:
-        if not isinstance(n, dict) or n.get("classe") != "maj_images" or n.get("sent_t") is None or n.get("dit"):
+        if not isinstance(n, dict) or n.get("classe") not in MAJ_CLASSES or n.get("sent_t") is None or n.get("dit"):
             return
         n["dit"] = True
-    _say(MAJ_ABANDON_TXT)
+    _say(CLASSES[n["classe"]]["abandon_txt"])
 
 
-def _ctx_maj(item, key, steps, mode, now, hour, lead, entries, events, soiree):
-    """Contexte de `decide` pour un élément maj_images (clés de `_contexte_maj`), mêmes faits que `_ctx` (fraîcheur, sauvegarde Appdata,
-    parité). `hour` : heure locale de décision (celle de l'envoi du préavis s'il est parti) ; `lead` : marge exigée entre maintenant et
-    le début du créneau pour qu'il soit utilisable (30 min, plus le préavis s'il reste à envoyer). Tout doute penche vers « pas lancer »."""
+DOCKER_MOUNT = "/var/lib/docker"   # point de montage du disque Docker du NAS (docker.img), relevé par nas.py (`df`)
+
+
+def _docker_nas(now):
+    """(octets libres, âge du relevé en secondes) du disque Docker du NAS, lus dans le relevé lent (`nas_sched` : `df` et sa date `t`) :
+    l'entrée unique dont le point de montage est DOCKER_MOUNT. Octets : entier exact ≥ 0 (pas un booléen ; un réel, même entier, donne
+    None), sinon None ; âge : maintenant − `t`, ou None. Relevé absent, sans date, `df` illisible, aucune entrée (Docker en dossier) ou
+    plusieurs : (None, None). La décision fait attendre sur None (jamais « lancer »). Ne lève jamais."""
+    try:
+        sched = STATE.get("slow", "nas_sched")
+        if not isinstance(sched, dict) or not isinstance(sched.get("df"), list):
+            return None, None
+        t = _num(sched.get("t"))
+        ent = [d for d in sched["df"] if isinstance(d, dict) and d.get("target") == DOCKER_MOUNT]
+        if t is None or len(ent) != 1:
+            return None, None
+        v = ent[0].get("avail")
+        # entier exact seulement (nas.py écrit int(...)) : un réel, même entier, est une anomalie → non relevé (échec fermé)
+        libre = v if _entier(v) and v >= 0 else None   # booléen, réel, texte, NaN, négatif : non relevé
+        return libre, now - t
+    except Exception:  # noqa — relevé illisible : non relevé
+        return None, None
+
+
+def _ctx_maj(item, key, steps, mode, now, hour, lead, entries, events, soiree, classe="maj_images", modes=None):
+    """Contexte de `decide` pour un élément d'une classe de MAJ_CLASSES (clés de `_contexte_maj`), mêmes faits que `_ctx` (fraîcheur,
+    sauvegarde Appdata, parité). `hour` : heure locale de décision (celle de l'envoi du préavis s'il est parti) ; `lead` : marge exigée
+    entre maintenant et le début du créneau pour qu'il soit utilisable (30 min, plus le préavis s'il reste à envoyer). `modes` : mode
+    effectif de chaque classe de MAJ_CLASSES ce passage (None : aucun connu, toute soirée retenue non déposée compte comme prise).
+
+    Nuit déjà prise (§ 5.4 du projet 3a) : écriture d'intention d'une autre clé qui prend la nuit (`_prend_la_nuit`), soirée déposée,
+    ou créneau du pilote d'une classe de MAJ_CLASSES (ou de classe illisible) créé dans la soirée, même annulé. Classe en ombre : en
+    plus, son propre élément d'ombre d'une autre clé (un élément par soir) ; l'élément d'ombre d'une classe n'est jamais lu pour
+    l'autre (une classe en ombre ne bloque rien).
+    Classe de `reconstruction` (maj_maison) : `docker_free`, `docker_age_s` (None sans relevé) et `worst_end_ok` (booléen strict, nombre
+    d'étapes `build` de l'élément, au moins une par commande, créneau retenu pour la soirée s'il est à lui, sinon slots[0]) toujours
+    posés. Tout doute penche vers « pas lancer »."""
     from . import actions as act_mod
     from . import maint
     from .config import is_retired
+    spec = CLASSES[classe]
+    modes = modes if isinstance(modes, dict) else {}
     host = item["host"]
     live = STATE.get("live", host) or {}
     t_live = _num(live.get("t")) if isinstance(live, dict) else None
@@ -1899,13 +2174,20 @@ def _ctx_maj(item, key, steps, mode, now, hour, lead, entries, events, soiree):
                 st_e = _num(e.get("start"))
                 busy = busy or e.get("status") == "en cours" or st_e is None or st_e < fin
         m = e.get("mandate") if isinstance(e.get("mandate"), dict) else {}
-        if e.get("origin") == "pilote" and _classe_lue(m.get("classe") or ()) in ("maj_images", CLASSE_ILLISIBLE):
+        c_e = _classe_lue(m.get("classe") or ())
+        if e.get("origin") == "pilote" and (c_e in MAJ_CLASSES or c_e == CLASSE_ILLISIBLE):
             t_ref = _num(e.get("created"))
             t_ref = t_ref if t_ref is not None else _num(e.get("start"))
-            taken = taken or t_ref is None or debut <= t_ref < fin   # un dépôt de la classe cette nuit (même annulé depuis)
+            taken = taken or t_ref is None or debut <= t_ref < fin   # un dépôt de mise à jour cette nuit (même annulé depuis)
     with _mx:
         night = _P["nights"].get(soiree)
-        taken = taken or (isinstance(night, dict) and (night.get("key") != key or night.get("deposited") is True))
+        taken = taken or (isinstance(night, dict) and (((night.get("key") != key or _classe_nuit(night) != classe)
+                                                        and _prend_la_nuit(night, modes)) or night.get("deposited") is True))
+        if mode == "ombre":   # un élément d'ombre par soir et par classe (jamais celui de l'autre classe)
+            o = _retenue(soiree, classe, mode)
+            taken = taken or (o is not None and o.get("key") != key)
+        propre = _retenue(soiree, classe, mode)
+        slot_retenu = propre.get("slot") if isinstance(propre, dict) and propre.get("key") == key and _nombre(propre.get("slot")) else None
         held = any(isinstance(_P["holds"].get(a), dict) and now - _P["holds"][a]["t"] < MAJ_HOLD_DAYS * DAY for a in ids)
         st = _P["items"].get(key) or {}
         sl = _P["sans_lancement"].get(key)
@@ -1917,24 +2199,31 @@ def _ctx_maj(item, key, steps, mode, now, hour, lead, entries, events, soiree):
     slot = night_slot(item, _local(now))
     if slot is not None and slot - now < lead:   # le dépôt ne pourrait plus se faire à temps : pas utilisable cette nuit
         slot = None
-    return {"now": now, "classe": "maj_images", "mode": mode, "stopped": stopped(), "tripped": _tripped(class_state("maj_images")),
-            "retired": bool(retired), "active_entry": active, "host_fresh": fresh, "mass": mass_episode(events, host, now),
-            "held": held, "night_taken": bool(taken), "host_busy_night": busy, "targets_ok": targets_ok,
-            "skip_until": st.get("skip_until", 0.0), "hour": hour, "slot": slot,
-            "db_project": db_project(steps, cts) if cts is not None and steps else None,
-            "nights_failed": nights_failed,   # nuits de suite sans lancement, comptées par les suites d'un créneau (_finished)
-            "parity": parity, "backup_age_h": (now - last) / 3600 if last is not None else None,
-            "cibles": sorted({c["name"] for c in cibles if isinstance(c.get("name"), str) and c["name"]}) if cibles else None}
+    ctx = {"now": now, "classe": classe, "mode": mode, "stopped": stopped(), "tripped": _tripped(class_state(classe)),
+           "retired": bool(retired), "active_entry": active, "host_fresh": fresh, "mass": mass_episode(events, host, now),
+           "held": held, "night_taken": bool(taken), "host_busy_night": busy, "targets_ok": targets_ok,
+           "skip_until": st.get("skip_until", 0.0), "hour": hour, "slot": slot,
+           "db_project": db_project(steps, cts) if cts is not None and steps else None,
+           "nights_failed": nights_failed,   # nuits de suite sans lancement, comptées par les suites d'un créneau (_finished)
+           "parity": parity, "backup_age_h": (now - last) / 3600 if last is not None else None,
+           "cibles": sorted({c["name"] for c in cibles if isinstance(c.get("name"), str) and c["name"]}) if cibles else None}
+    if spec["reconstruction"]:   # les trois clés toujours posées : une clé absente ferait « écarter », None fait « attendre »
+        ctx["docker_free"], ctx["docker_age_s"] = _docker_nas(now)
+        # durée au pire comptée par étape `build` (une commande peut en avoir plusieurs, chacune avec ses délais de l'agenda : 40 min
+        # de build et 10 min d'up), jamais moins d'une par commande
+        n_etapes = max(sum(1 for s in steps if s["kind"] == "build"), len({(s["aid"], s["idx"]) for s in steps})) if steps else 0
+        vise = slot_retenu if slot_retenu is not None else slot
+        ctx["worst_end_ok"] = worst_end_ok(vise, n_etapes, _local(now)) is True if vise is not None else False
+    return ctx
 
 
-def _deposit_maj(item, key, soiree, now, mode, annonce=None):
+def _deposit_maj(item, key, soiree, now, mode, annonce=None, classe="maj_images"):
     """Dépôt à l'heure annoncée de la soirée, par `agenda.approve(via="pilote", proposed=True)` seulement. Vérifié juste avant :
-    mandat (`_may_deposit`), élément retenu = cette clé et pas encore déposé, heure annoncée toujours proposée, au moins
+    mandat de la classe (`_may_deposit`), élément retenu = cette clé et pas encore déposé, heure annoncée toujours proposée, au moins
     MAJ_MIN_LEAD_S avant son début ; sinon préavis retiré et soirée libérée. L'agenda reçoit les actions de l'élément décidé et refuse
     si l'élément relu ne les a plus toutes, exactement. Écriture d'intention (`nights`, avec les actions) sur
     disque AVANT l'appel : si elle échoue, rien n'est déposé. Refus ou exception de l'agenda : un essai compté sous la clé.
     `annonce` : le préavis parti (mode préavis) ; s'il n'aboutit pas à un dépôt, `_preavis_abandonne` le dit."""
-    classe = "maj_images"
     depose = False
     try:
         depose = _deposit_maj_(item, key, soiree, now, mode, classe)
@@ -1950,7 +2239,7 @@ def _deposit_maj_(item, key, soiree, now, mode, classe):
     abandon, sur_disque = False, False
     with _mx:
         night = _P["nights"].get(soiree)
-        if not isinstance(night, dict) or night.get("key") != key or night.get("deposited") is True:
+        if not isinstance(night, dict) or night.get("key") != key or night.get("deposited") is True or _classe_nuit(night) != classe:
             return False
         t_slot = night.get("slot")
         if not _start_in(item, t_slot) or t_slot - _now() < MAJ_MIN_LEAD_S:   # heure relue : l'enquête d'un autre élément a pu durer
@@ -1961,7 +2250,7 @@ def _deposit_maj_(item, key, soiree, now, mode, classe):
             night["actions"] = list(item["actions"])
             sur_disque = _persist()
     if abandon:
-        STATE.event("info", item["host"], "Pilote : mise à jour non déposée",
+        STATE.event("info", item["host"], f"Pilote : {CLASSES[classe]['objet']} non déposée",
                     "Heure annoncée plus proposée, ou moins de 30 min avant le créneau : rien n'est déposé, la décision repart de zéro.", "maint")
         return False
     if not sur_disque:   # l'écriture d'intention doit précéder le dépôt
@@ -1978,15 +2267,14 @@ def _deposit_maj_(item, key, soiree, now, mode, classe):
                 n["deposited"] = True
             _persist()
         return True
-    _try_failed(key, item["host"], "", "dépôt refusé par l'agenda", now, quoi=MAJ_QUOI)
+    _try_failed(key, item["host"], "", "dépôt refusé par l'agenda", now, quoi=CLASSES[classe]["quoi"])
     return False
 
 
-def _notice_maj(item, key, soiree, now, in_range):
-    """Mode préavis de maj_images : préavis créé seulement dans la plage 20 h – 23 h, s'il peut encore aboutir (heure annoncée à plus
-    de preavis_s + MAJ_MIN_LEAD_S) ; un préavis pas encore parti qui ne peut plus aboutir est retiré ; dépôt quand preavis_s s'est
-    écoulé depuis l'envoi réel, pour l'heure annoncée dans le préavis."""
-    classe = "maj_images"
+def _notice_maj(item, key, soiree, now, in_range, classe="maj_images"):
+    """Mode préavis d'une classe de MAJ_CLASSES : préavis créé seulement dans la plage 20 h – 23 h, s'il peut encore aboutir (heure
+    annoncée à plus de preavis_s + MAJ_MIN_LEAD_S) ; un préavis pas encore parti qui ne peut plus aboutir est retiré ; dépôt quand
+    preavis_s s'est écoulé depuis l'envoi réel, pour l'heure annoncée dans le préavis."""
     preavis = CLASSES[classe]["preavis_s"]
     with _mx:
         night = _P["nights"].get(soiree)
@@ -2014,12 +2302,15 @@ def _notice_maj(item, key, soiree, now, in_range):
         if now - sent < preavis:
             return
         del _P["notices"][key]   # retiré avant le dépôt : une opposition qui arrive après trouve « trop tard »
-    _deposit_maj(item, key, soiree, now, "préavis", annonce=n)
+    _deposit_maj(item, key, soiree, now, "préavis", annonce=n, classe=classe)
 
 
-def _maj_item(item, key, plan, entries, events, now, soiree, in_range, mode):
-    """Un élément maj_images, dans un passage de la boucle (voir `_decisions_maj`)."""
-    classe = "maj_images"
+def _maj_item(item, key, plan, entries, events, now, soiree, in_range, mode, classe="maj_images", modes=None):
+    """Un élément d'une classe de MAJ_CLASSES, dans un passage de la boucle (voir `_decisions_maj`). `modes` : mode effectif de chaque
+    classe ce passage (nuit commune, § 5.4 du projet 3a). Le premier « lancer » de la soirée est retenu : dans la nuit commune
+    (`nights`, avec sa classe) si la classe peut déposer et que la nuit n'est pas prise, dans `ombres` si elle est en ombre."""
+    modes = modes if isinstance(modes, dict) else {classe: mode}
+    spec = CLASSES[classe]
     with _mx:
         n = _P["notices"].get(key)
         sent = n.get("sent_t") if isinstance(n, dict) else None
@@ -2032,11 +2323,11 @@ def _maj_item(item, key, plan, entries, events, now, soiree, in_range, mode):
         return
     steps = item_steps(item, plan)
     hour = _local(sent).hour if sent is not None else _local(now).hour   # préavis parti : décision à l'heure de l'envoi (après 23 h)
-    lead = MAJ_MIN_LEAD_S + (CLASSES[classe]["preavis_s"] if mode == "préavis" and sent is None else 0)
-    ctx = _ctx_maj(item, key, steps, mode, now, hour, lead, entries, events, soiree)
+    lead = MAJ_MIN_LEAD_S + (spec["preavis_s"] if mode == "préavis" and sent is None else 0)
+    ctx = _ctx_maj(item, key, steps, mode, now, hour, lead, entries, events, soiree, classe, modes)
     verdict, raison = decide(item, ctx)
     with _mx:
-        night = _P["nights"].get(soiree)
+        night = _retenue(soiree, classe, mode)
         retenu = isinstance(night, dict) and night.get("key") == key and _nombre(night.get("slot"))
     if verdict == "lancer":   # créneau affiché : celui retenu pour la soirée s'il est à cet élément, sinon slots[0] du moment
         raison = f"{raison}, créneau de {_hhmm(night['slot'] if retenu else ctx['slot'])}"
@@ -2053,8 +2344,8 @@ def _maj_item(item, key, plan, entries, events, now, soiree, in_range, mode):
             # report (après un dépôt refusé : la nuit ne reste pas bloquée), arrêt d'urgence, plus de créneau utilisable, heure
             # retenue plus proposée — ou si l'échéance du préavis est arrivée sans « lancer » (abandon, jamais de dépôt différé).
             n = _P["notices"].get(key)
-            echu = isinstance(n, dict) and n.get("sent_t") is not None and now - n["sent_t"] >= CLASSES[classe]["preavis_s"]
-            preavis = CLASSES[classe]["preavis_s"]
+            echu = isinstance(n, dict) and n.get("sent_t") is not None and now - n["sent_t"] >= spec["preavis_s"]
+            preavis = spec["preavis_s"]
             libere = (verdict == "écarter" or ctx["stopped"] or ctx["skip_until"] > now or ctx["slot"] is None
                       or (retenu and not _start_in(item, night["slot"]))
                       # préavis pas encore parti qui ne peut plus aboutir (heure retenue trop proche)
@@ -2064,35 +2355,45 @@ def _maj_item(item, key, plan, entries, events, now, soiree, in_range, mode):
                 if not ctx["active_entry"]:   # créneau déposé encore actif : la soirée garde son écriture d'intention
                     _free_night(soiree, key)
             return
-        night = _P["nights"].get(soiree)
-        if night is None:   # premier « lancer » de la soirée, dans l'ordre du plan : retenu pour la nuit
-            _P["nights"][soiree] = {"key": key, "actions": list(item["actions"]), "slot": ctx["slot"], "deposited": False,
-                                    "title": str(item.get("title") or "")[:TITRE_MAX]}
+        night = _retenue(soiree, classe, mode)
+        if night is None:   # premier « lancer » de la soirée pour cette classe, dans l'ordre du plan : retenu pour la nuit
+            if mode != "ombre" and _prend_la_nuit(_P["nights"].get(soiree), modes):
+                return   # nuit commune prise par l'autre classe (decide l'a vu) : jamais délogée
+            entree = {"key": key, "actions": list(item["actions"]), "slot": ctx["slot"], "deposited": False,
+                      "title": str(item.get("title") or "")[:TITRE_MAX], "classe": classe}
             if ctx.get("cibles"):   # conteneurs concernés, pour la cohabitation avec redemarrage (§ 5.7)
-                _P["nights"][soiree]["names"] = list(ctx["cibles"])
-        elif not isinstance(night, dict) or night.get("key") != key or night.get("deposited") is True:
+                entree["names"] = list(ctx["cibles"])
+            if mode == "ombre":   # une classe en ombre ne prend jamais la nuit commune : son élément du soir est tenu à part
+                _P["ombres"].setdefault(soiree, {})[classe] = entree
+            else:
+                _P["nights"][soiree] = entree
+        elif night.get("key") != key or night.get("deposited") is True:
             return   # decide l'a déjà vu (night_taken) : jamais atteint
         elif not _start_in(item, night.get("slot")):   # heure retenue plus proposée : préavis retiré, la décision repart de zéro
             _preavis_abandonne(_P["notices"].pop(key, None))
-            del _P["nights"][soiree]
+            _oublier(soiree, classe, mode)
             return
     if mode == "autonome":
-        _deposit_maj(item, key, soiree, now, mode)
+        _deposit_maj(item, key, soiree, now, mode, classe=classe)
     elif mode == "préavis":
-        _notice_maj(item, key, soiree, now, in_range)
+        _notice_maj(item, key, soiree, now, in_range, classe=classe)
 
 
 def _decisions_maj(items, plan, entries, events, now, present):
-    """Boucle du soir de maj_images (§ 5.3, § 5.4). De MAJ_FROM_H h à MAJ_TO_H h (heure locale de maint), chaque élément de la classe,
-    dans l'ordre du plan, reçoit une décision ; le premier « lancer » est retenu pour la soirée (`nights`), les autres attendent.
-    Ombre : journal seulement. Autonome : dépôt dès la décision, à l'heure annoncée. Préavis : annonce, puis dépôt preavis_s après
+    """Boucle du soir des classes de MAJ_CLASSES (§ 5.3, § 5.4 ; projet 3a, § 5.4 : nuit partagée). `items` : [(classe, élément)].
+    De MAJ_FROM_H h à MAJ_TO_H h (heure locale de maint), chaque élément reçoit une décision ; classes dans l'ordre de MAJ_CLASSES
+    (maj_images, puis maj_maison), éléments dans l'ordre du plan. Un seul dépôt par nuit, toutes classes confondues : le premier
+    « lancer » d'une classe qui peut déposer (préavis ou autonome) retient la nuit commune (`nights`), les autres attendent ; aucune
+    classe ne déloge une soirée retenue par l'autre. Une classe en ombre tient son élément du soir à part (`ombres`), journal seulement,
+    sans effet sur l'autre classe. Autonome : dépôt dès la décision, à l'heure annoncée. Préavis : annonce, puis dépôt preavis_s après
     l'envoi réel, en redemandant `decide` avec l'heure d'envoi et tout le reste frais. Hors plage : ni décision ni ligne de journal ;
     un préavis déjà parti suit sa règle de délai. Tout ce qui est mémorisé l'est sous item_key(item)."""
-    keys = {}
-    for item in items:
+    par_classe = {c: {} for c in MAJ_CLASSES}
+    for classe, item in items:
         k = item_key(item)
-        if k and k not in keys:
-            keys[k] = item
+        if k and classe in par_classe and not any(k in v for v in par_classe.values()):
+            par_classe[classe][k] = item
+    keys = {k for v in par_classe.values() for k in v}
     present.update(keys)
     try:
         soiree = _soiree(now)
@@ -2101,25 +2402,30 @@ def _decisions_maj(items, plan, entries, events, now, present):
             night = _P["nights"].get(soiree)
             if isinstance(night, dict) and night.get("key") not in keys:
                 _free_night(soiree, night.get("key"))
-        mode = effective_mode("maj_images", now) if keys else "ombre"
-    except Exception as ex:  # noqa — rien n'est décidé ce passage ; les préavis de la classe sont retirés (filtrage final), jamais
+            par = _P["ombres"].get(soiree)
+            for o in list(par.values()) if isinstance(par, dict) else []:
+                if isinstance(o, dict) and o.get("key") not in keys:
+                    _free_night(soiree, o.get("key"))
+        modes = {c: effective_mode(c, now) for c in MAJ_CLASSES} if keys else {c: "ombre" for c in MAJ_CLASSES}
+    except Exception as ex:  # noqa — rien n'est décidé ce passage ; les préavis des classes sont retirés (filtrage final), jamais
         present.difference_update(keys)   # déposés à l'aveugle, et le reste du passage (nettoyage, alertes) se fait
         if "maj_images:passage" not in _FLAGS["item_error"]:
             _FLAGS["item_error"].add("maj_images:passage")
             STATE.event("warn", "dashboard", "Pilote : mises à jour non décidées", f"{type(ex).__name__} : aucune décision ce passage.", "maint")
         return
     _FLAGS["item_error"].discard("maj_images:passage")
-    for k, item in keys.items():
-        try:
-            _maj_item(item, k, plan, entries, events, now, soiree, in_range, mode)
-            _FLAGS["item_error"].discard(k)
-        except Exception as ex:  # noqa — signalé une fois par élément ; son préavis est retiré, jamais déposé à l'aveugle
-            present.discard(k)
-            with _mx:
-                _free_night(soiree, k)
-            if k not in _FLAGS["item_error"]:
-                _FLAGS["item_error"].add(k)
-                STATE.event("warn", "dashboard", "Pilote : élément de maintenance illisible", f"{type(ex).__name__} : élément ignoré.", "maint")
+    for classe in MAJ_CLASSES:
+        for k, item in par_classe[classe].items():
+            try:
+                _maj_item(item, k, plan, entries, events, now, soiree, in_range, modes[classe], classe, modes)
+                _FLAGS["item_error"].discard(k)
+            except Exception as ex:  # noqa — signalé une fois par élément ; son préavis est retiré, jamais déposé à l'aveugle
+                present.discard(k)
+                with _mx:
+                    _free_night(soiree, k)
+                if k not in _FLAGS["item_error"]:
+                    _FLAGS["item_error"].add(k)
+                    STATE.event("warn", "dashboard", "Pilote : élément de maintenance illisible", f"{type(ex).__name__} : élément ignoré.", "maint")
 
 
 # -------------------------------------------------------------------- règles 6 et 7 : alertes envoyées une fois
@@ -2196,13 +2502,14 @@ def _prune(now):
         _P["msgs"] = [m for m in _P["msgs"] if now - m["t"] < MSGS_KEEP_S][-MSGS_MAX:]
         for k in [k for k, v in _P["items"].items() if v["skip_until"] <= now and not any(now - t < DAY for t in v["tries"])]:
             del _P["items"][k]
-        try:   # soirées de maj_images : 7 jours gardés
+        try:   # soirées des classes de mise à jour (nuit commune et éléments d'ombre) : 7 jours gardées
             from datetime import timedelta
             limite = (_local(now).date() - timedelta(days=7)).isoformat()
         except Exception:  # noqa
             limite = None
         if limite:
             _P["nights"] = {k: v for k, v in _P["nights"].items() if _DATE_RX.fullmatch(k) and k >= limite}
+            _P["ombres"] = {k: v for k, v in _P["ombres"].items() if _DATE_RX.fullmatch(k) and k >= limite}
         _P["holds"] = {k: h for k, h in _P["holds"].items() if now - h["t"] < MAJ_HOLD_DAYS * DAY}   # retenues échues : oubliées
         _P["sans_lancement"] = {k: x for k, x in _P["sans_lancement"].items() if now - x["t"] < MAJ_HOLD_DAYS * DAY}
 
@@ -2256,8 +2563,8 @@ def run():
 # -------------------------------------------------------------------- préavis, opposition, arrêt d'urgence
 def pending_notices():
     """Préavis à envoyer : [{"item_id", "tok", "title", "host", "at"}] ; `at` = heure prévue du dépôt s'il part maintenant.
-    maj_images : en plus `classe` et `slot` (heure annoncée du créneau), `item_id` = item_key(item) ; rendus seulement de 20 h à 23 h
-    (un préavis du soir ne part jamais hors de la plage)."""
+    Classes de MAJ_CLASSES (maj_images, maj_maison) : en plus `classe` et `slot` (heure annoncée du créneau), `item_id` = item_key(item),
+    `at` = maintenant + preavis_s de la classe ; rendus seulement de 20 h à 23 h (un préavis du soir ne part jamais hors de la plage)."""
     _load()
     if _staging():
         return []
@@ -2268,17 +2575,17 @@ def pending_notices():
         for k, n in _P["notices"].items():
             if n.get("sent_t") is not None:
                 continue
-            if n.get("classe") == "maj_images":
+            if n.get("classe") in MAJ_CLASSES:
                 if soir:
-                    out.append({"item_id": k, "tok": n["tok"], "title": n["title"], "host": n["host"], "classe": "maj_images",
-                                "at": now + CLASSES["maj_images"]["preavis_s"], "slot": n["slot"]})
+                    out.append({"item_id": k, "tok": n["tok"], "title": n["title"], "host": n["host"], "classe": n["classe"],
+                                "at": now + CLASSES[n["classe"]]["preavis_s"], "slot": n["slot"]})
             else:
                 out.append({"item_id": k, "tok": n["tok"], "title": n["title"], "host": n["host"], "at": now + PREAVIS_S})
     return out
 
 
 def notice_sent(item_id, now):
-    """Le préavis est parti : le délai de préavis de sa classe court à partir d'ici. Un préavis du soir (maj_images) enregistré
+    """Le préavis est parti : le délai de préavis de sa classe court à partir d'ici. Un préavis du soir (MAJ_CLASSES) enregistré
     hors de la plage 20 h – 23 h est refusé : retiré, soirée libérée, un événement et un message le disent. `now` est ignoré
     (gardé pour l'interface) : l'heure est celle du pilote, pour qu'aucun appelant ne puisse raccourcir le délai."""
     _load()
@@ -2288,7 +2595,7 @@ def notice_sent(item_id, now):
         if n is None or n.get("sent_t") is not None:
             return
         t = _now()
-        if n.get("classe") == "maj_images" and not MAJ_FROM_H <= _local(t).hour < MAJ_TO_H:
+        if n.get("classe") in MAJ_CLASSES and not MAJ_FROM_H <= _local(t).hour < MAJ_TO_H:
             # préavis du soir parti hors de la plage : non compté, retiré, et on le dit (le message a pu être lu)
             del _P["notices"][item_id]
             _free_night(_soiree(t), item_id)
@@ -2297,9 +2604,10 @@ def notice_sent(item_id, now):
             n["sent_t"] = t
         _persist()
     if trop_tard:
-        STATE.event("warn", n["host"], "Pilote : préavis de mise à jour envoyé trop tard",
+        objet = CLASSES[n["classe"]]["objet"]   # classe de MAJ_CLASSES : seul cas où trop_tard est vrai
+        STATE.event("warn", n["host"], f"Pilote : préavis de {objet} envoyé trop tard",
                     f"Envoyé après {MAJ_TO_H} h : non compté, rien ne sera déposé cette nuit pour « {n['title']} ».", "maint")
-        _say("Pilote : le préavis de mise à jour de ce soir est parti trop tard. Rien ne sera planifié cette nuit ; "
+        _say(f"Pilote : le préavis de {objet} de ce soir est parti trop tard. Rien ne sera planifié cette nuit ; "
              "le pilote reprendra demain soir.")
         _persist()
 
@@ -2318,7 +2626,8 @@ def oppose(tok):
         duree = CLASSES.get(n.get("classe"), {}).get("oppose_s", OPPOSE_S)
         st = _item_state(k)
         st["skip_until"] = max(st["skip_until"], now + duree)
-        if n.get("classe") == "maj_images":   # M5 : la soirée est libérée tout de suite, même hors plage (jamais une soirée déposée)
+        if n.get("classe") in MAJ_CLASSES:   # M5 : la soirée est libérée tout de suite, pour les deux classes, même hors plage
+            # (jamais une soirée déposée)
             _free_night(_soiree(now), k)
         _persist()   # en cas d'échec, l'opposition tient en mémoire (le côté prudent)
     texte = f"{duree // DAY} jours" if duree >= 2 * DAY and duree % DAY == 0 else f"{duree // 3600} h"
@@ -2374,6 +2683,7 @@ def stop(origin):
         _P["notices"] = {}
         # M5 : soirées retenues mais pas déposées libérées (plus de « Cette nuit ») ; une soirée déposée garde son écriture d'intention
         _P["nights"] = {d: v for d, v in _P["nights"].items() if not isinstance(v, dict) or v.get("deposited") is True}
+        _P["ombres"] = {}   # éléments du soir des classes en ombre : jamais déposés, tous libérés
         _persist()
     try:
         n = _agenda().cancel_pilot(f"arrêt d'urgence ({origin})")
@@ -2483,14 +2793,18 @@ def public():
         with _mx:
             dis = _disagreements(now, classe)
             budget = {h: len([a for a in _P["acted"] if a["host"] == h and now - a["t"] < DAY and _compte_pour(a, classe)]) for h in spec["hosts"]}
-        classes.append({"id": classe, "label": spec["label"], "mode": st["mode"], "effective": effective_mode(classe, now),
+        eff = effective_mode(classe, now)
+        classes.append({"id": classe, "label": spec["label"], "mode": st["mode"], "effective": eff,
                         "mandate_expires": (st.get("mandate") or {}).get("expires") if isinstance(st.get("mandate"), dict) else None,
                         "tripped_at": st["tripped_at"], "shadow_since": st["shadow_since"], "mode_since": st["mode_since"],
                         "can": {m: list(can_sign(st, m, now, mok, dis)) for m in ("préavis", "autonome")},
                         "manual_ok": mok, "budget": budget})
-        if classe == "maj_images":   # élément retenu pour la soirée en cours (§ 5.10), ou None
-            with _mx:
-                n = _P["nights"].get(_soiree(now))
+        if classe in MAJ_CLASSES:   # élément retenu pour la soirée en cours (§ 5.10), ou None : la nuit commune si elle est à cette
+            with _mx:              # classe (déposée, ou classe hors ombre), sinon, en ombre, son élément d'ombre
+                s = _soiree(now)
+                n = _P["nights"].get(s)
+                if not (isinstance(n, dict) and _classe_nuit(n) == classe and (n.get("deposited") is True or eff != "ombre")):
+                    n = (_P["ombres"].get(s) or {}).get(classe) if eff == "ombre" else None
             classes[-1]["tonight"] = ({"title": str(n.get("title") or ""), "slot": _num(n.get("slot")), "deposited": n.get("deposited") is True}
                                       if isinstance(n, dict) else None)
     with _mx:

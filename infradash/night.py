@@ -527,14 +527,19 @@ def kiosk_lines(rep):
     return lines
 
 
-MAJ_FROM_H = 20   # début de la plage de décision de maj_images (même valeur que pilot.MAJ_FROM_H, que night n'importe pas au chargement)
+MAJ_FROM_H = 20   # début de la plage de décision des classes de mise à jour (même valeur que pilot.MAJ_FROM_H, que night n'importe pas au chargement)
+MAISON_QUOI = "une reconstruction d'image maison"   # même texte que pilot.MAISON_QUOI (vérifié par tools/test-night.py)
+# Classes de mise à jour du pilote (mêmes noms et même ordre que pilot.MAJ_CLASSES) : (nom de l'opération, désignation dans une décision,
+# désignation dans la phrase d'un créneau). Phrases fixes : ni image, ni version, ni commande, ni adresse.
+MAJ_TEXTES = {"maj_images": ("mise à jour", "une mise à jour d'images", "mise à jour d'images du NAS"),
+              "maj_maison": ("reconstruction", MAISON_QUOI, "reconstruction d'image maison du NAS")}
 _RUN_TXT = {"fait": "fait", "en cours": "en cours d'exécution", "planifié": "planifiée, pas encore lancée", "à confirmer": "à confirmer (une commande a pu partir)",
             "annulé": "non lancée (annulé)", "reporté": "non lancée (reporté)", "périmé": "non lancée (périmé)",
             "simulé": "non lancée (instance de test)"}
 
 
-def _maj_etat(r):
-    """Phrase fixe d'un créneau maj_images (ni titre, ni version, ni adresse, ni commande). « défaite » seulement si le retour arrière est
+def _maj_etat(r, nom="mise à jour"):
+    """Phrase fixe d'un créneau d'une classe de mise à jour, `nom` : « mise à jour » ou « reconstruction » (ni titre, ni version, ni adresse, ni commande). « défaite » seulement si le retour arrière est
     `fait` ET que `done` vaut exactement l'entier 0 (même règle que pilot._retour_maj) ; un retour arrière fait avec `done` autre :
     partiel, à voir dans l'app ; machine non relue : à confirmer, jamais « corrigé »."""
     st, launched = r.get("status"), r.get("launched") is True
@@ -542,13 +547,13 @@ def _maj_etat(r):
     ok = lambda v: type(v) is int and v >= 0   # noqa: E731
     compte = f" ({done}/{total} lancée(s))" if ok(done) and ok(total) and total > 0 else ""
     if st == "fait":
-        return "mise à jour faite" + compte
+        return f"{nom} faite" + compte
     if st == "échec":
         if not launched:
             return "non lancée (échec avant lancement)"
         if r.get("undo") == "fait":
             if type(done) is int and done == 0:
-                return "mise à jour défaite, à voir"
+                return f"{nom} défaite, à voir"
             return "retour arrière partiel, à voir dans l'app" + compte
         return "échec après lancement, état à confirmer" + compte
     if st == "à confirmer":
@@ -563,7 +568,7 @@ def pilot_lines(decisions, enquetes, t0, t1, runs=None):
     par « aurait lancé » d'ombre, par créneau du pilote de l'agenda (`runs` : seule source de « fait », « échec », « à confirmer »)
     et par enquête. Fonction pure : reçoit des listes, ne contacte rien. Les phrases viennent des titres, du mode et de l'état du
     créneau seulement : jamais d'adresse IP, de ligne de log ni de commande. Une entrée de forme inattendue est ignorée.
-    Exception à la fenêtre : une décision maj_images compte depuis MAJ_FROM_H h le soir du début de la fenêtre (décisions de 20 h)."""
+    Exception à la fenêtre : une décision d'une classe de MAJ_TEXTES (maj_images, maj_maison) compte depuis MAJ_FROM_H h le soir du début de la fenêtre (décisions de 20 h)."""
     ip = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 
     def clean(v, n=80):
@@ -575,7 +580,7 @@ def pilot_lines(decisions, enquetes, t0, t1, runs=None):
     def dans(e):
         return isinstance(e, dict) and isinstance(e.get("t"), (int, float)) and not isinstance(e.get("t"), bool) and t0 <= e["t"] <= t1
 
-    # I4 : les décisions maj_images se prennent de MAJ_FROM_H h à 23 h (pilot.MAJ_FROM_H) : pour elles seules, la fenêtre commence à
+    # I4 : les décisions des classes de mise à jour se prennent de MAJ_FROM_H h à 23 h (pilot.MAJ_FROM_H) : pour elles seules, la fenêtre commence à
     # MAJ_FROM_H h (heure locale) le soir du début de la fenêtre, sans jamais la raccourcir ; le reste garde [t0, t1].
     try:
         t0_maj = min(t0, datetime.fromtimestamp(t0, TZ).replace(hour=MAJ_FROM_H, minute=0, second=0, microsecond=0).timestamp())
@@ -587,9 +592,10 @@ def pilot_lines(decisions, enquetes, t0, t1, runs=None):
 
     rows = []
     for d in decisions or []:
-        if not (dans_maj(d) if isinstance(d, dict) and d.get("classe") == "maj_images" else dans(d)) or d.get("verdict") != "lancer":
+        maj_d = isinstance(d, dict) and isinstance(d.get("classe"), str) and d["classe"] in MAJ_TEXTES
+        if not (dans_maj(d) if maj_d else dans(d)) or d.get("verdict") != "lancer":
             continue
-        titre = "une mise à jour d'images" if d.get("classe") == "maj_images" else clean(d.get("title") or d.get("name") or "une action")   # maj : ni image ni version
+        titre = MAJ_TEXTES[d["classe"]][1] if maj_d else clean(d.get("title") or d.get("name") or "une action")   # maj : ni image ni version
         if d.get("mode") == "ombre":
             rows.append((d["t"], f"À {at(d['t'])}, le pilote aurait lancé « {titre} » (mode ombre : rien n'a été fait)"))
         elif d.get("mode") == "préavis":
@@ -604,8 +610,9 @@ def pilot_lines(decisions, enquetes, t0, t1, runs=None):
         if not dans({"t": t}):
             continue
         st = r["status"]
-        if r.get("classe") == "maj_images":
-            rows.append((t, f"À {at(t)}, mise à jour d'images du NAS par le pilote : {_maj_etat(r)}"))
+        if isinstance(r.get("classe"), str) and r["classe"] in MAJ_TEXTES:
+            nom, _, phrase = MAJ_TEXTES[r["classe"]]
+            rows.append((t, f"À {at(t)}, {phrase} par le pilote : {_maj_etat(r, nom)}"))
             continue
         etat = (("échec après lancement" if r.get("launched") is True else "non lancée (échec avant lancement)") if st == "échec"
                 else _RUN_TXT.get(st, "état à confirmer"))
