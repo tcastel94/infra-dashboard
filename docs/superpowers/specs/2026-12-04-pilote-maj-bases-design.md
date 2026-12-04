@@ -102,18 +102,46 @@ retenu premier servi) sont celles du projet 3a, inchangées.
 `vulns.py` produit aujourd'hui, pour un service d'un projet avec base, `cd D && docker compose pull S && docker compose up
 -d S`. Il produira à la place une séquence complète, **pour le pilote comme pour une validation à la main** :
 
-- cas 1 : `cd D` · `docker compose stop` · `tar -czf <archive> …` · `docker compose pull S` (ou `build --pull S`) ·
-  `docker compose start` · `docker compose up -d --no-deps S`
-- cas 2 : `cd D` · `docker compose stop` · `tar -czf <archive> …` · `docker compose pull B` ·
-  `docker compose up -d --no-deps B` · `docker compose start`
+- cas 1 : `cd D` · `docker compose pull S` (ou `build --pull S`) · `docker compose stop` · `tar -czf <archive> …` ·
+  `docker compose start <autres services>` · `docker compose up -d --no-deps S`
+- cas 2 : `cd D` · `docker compose pull B` · `docker compose stop` · `tar -czf <archive> …` ·
+  `docker compose up -d --no-deps B` · `docker compose start <autres services>`
 
-Pourquoi cet ordre : `stop` sans service arrête tout le projet (copie cohérente) ; `start` relance les conteneurs existants
-**sans jamais en recréer** (la base du cas 1 repart telle quelle) ; `up -d --no-deps S` ne recrée que le service nommé, sans
-toucher à ses dépendances. Dans le cas 2 le moteur est recréé d'abord, le reste repart ensuite.
+Pourquoi cet ordre :
+- le téléchargement (ou la construction) passe **en premier, projet en marche** : il ne modifie rien, et une panne de
+  réseau ou de registre s'arrête là, sans coupure ni restauration ;
+- `stop` sans service arrête tout le projet (copie cohérente) ;
+- `start` relance des conteneurs existants **sans jamais en recréer** : la base du cas 1 repart telle quelle ;
+- `up -d --no-deps S` ne recrée que le service nommé, sans toucher à ses dépendances.
 
-L'archive couvre le dossier du projet et tous les montages en écriture situés hors de ce dossier (même construction que
-l'archive existante de `vulns._backup_cmd`). Son nom suit un motif fixe qui identifie le projet et l'instant
-(`<projet>-pilote-<date>-<heure>.tar.gz` dans `/mnt/user/backups`).
+`<autres services>` est la liste nommée des services du projet **dont le conteneur tournait** au moment où la commande est
+construite, hors service mis à jour. Un service arrêté exprès, ou une tâche ponctuelle déjà terminée (migration,
+initialisation), n'est ni relancé ni attendu à la vérification.
+
+**L'archive** couvre le dossier du projet et **tous les montages en écriture de tous les conteneurs du projet** situés hors
+de ce dossier. C'est plus large que l'archive existante de `vulns._backup_cmd`, qui ne regarde qu'un conteneur : la collecte
+des montages doit être étendue au projet entier et garder le **type** de montage (dossier ou volume Docker), ce qu'elle
+jette aujourd'hui. Un même dossier vu sous `/mnt/user/…` et `/mnt/cache/…` n'est archivé et renommé qu'une fois.
+
+**Nom de l'archive** : il doit rester le même entre la validation (le soir) et l'exécution (la nuit), sinon l'empreinte qui
+scelle le créneau ne correspond plus et le créneau tombe en « périmé ». Le motif actuel `$(date +%F)` a déjà ce défaut au
+passage de minuit. Exigences : nom stable au sens de l'empreinte, unique par créneau, à motif fixe reconnaissable
+(`<projet>-pilote-…tar.gz`), connu de la restauration et de la purge. La façon de l'obtenir est laissée à qui construit.
+
+**Une archive n'est tenue pour faite** que si la commande `tar` s'est terminée d'elle-même avec succès **et** qu'un contrôle
+d'intégrité en lecture seule de l'archive passe (étape construite par le code). Un délai dépassé n'est pas un échec propre :
+le `tar` peut encore tourner sur le NAS ; l'état est alors « à confirmer » et plus aucune étape automatique n'est lancée.
+
+**Exécution seulement par un créneau de l'agenda.** Aujourd'hui une commande du plan de correction peut aussi être lancée
+directement (phrase secrète, sans agenda) : ce chemin s'arrête à la première erreur et n'a aucune restauration. Pour une
+commande avec archive il est donc **refusé**, avec un texte qui renvoie à la planification d'un créneau.
+
+**Deux mises à jour dans le même projet** (l'appli et son moteur le même jour) : une seule commande combinée est proposée,
+avec la même archive ; elle n'entre dans aucune des deux classes et reste à valider à la main.
+
+**Plus de lots pour les projets avec base** : `maint.py` regroupe aujourd'hui les mises à jour de bases en lots de plusieurs
+projets. Chaque projet avec base devient un élément à part (une archive, une restauration, un créneau), sinon presque rien
+n'entrerait dans les classes.
 
 Cette séquence n'est produite que si le projet est **archivable** (§ 5.3, conditions 5 à 7). Sinon la commande actuelle est
 gardée, l'élément reste hors classe et à valider à la main, comme aujourd'hui.
@@ -123,6 +151,7 @@ gardée, l'élément reste hors classe et à valider à la main, comme aujourd'h
 Conditions communes :
 1. Machine NAS ; élément proposé par `maint.py`, `auto` vrai ; **une seule action, une seule commande** (pas de lot).
 2. Commande exactement de la forme du § 5.2 pour la classe ; rien d'autre (`sed`, `docker pull`, `rm`, `sleep`, `logs`…).
+   La liste `<autres services>` correspond aux conteneurs du projet relevés en marche.
 3. Services nommés ; pas de projet retiré.
 4. Le projet contient une base, **relue** (relevé des conteneurs du même projet compose, motif large `maint._DB_RX`). Un
    projet sans base relève des classes existantes ; un projet illisible n'entre nulle part.
@@ -130,7 +159,8 @@ Conditions communes :
    `/mnt/cache/appdata/`. Un volume Docker nommé ou anonyme, ou un chemin ailleurs, met le projet hors classe : l'archive
    ne le couvrirait pas.
 6. Taille du projet (dossier + montages archivés) connue et sous le plafond (§ 5.5).
-7. Aucun conteneur du projet partagé avec un autre projet compose.
+7. Aucun chemin archivé n'est monté par un conteneur **hors du projet**, n'est le parent du dossier d'un autre projet, ni
+   une racine d'`appdata` : le renommer à la restauration casserait un service étranger au créneau.
 
 Propres au cas 1 (`maj_avec_base`) :
 8. Aucun des services visés n'est lui-même une base (motif large).
@@ -151,13 +181,18 @@ Propres au cas 2 (`maj_moteur`) :
 
 ### 5.4 Prérequis : lire vraiment la santé des conteneurs
 
-À la lecture du code, la santé d'un conteneur du NAS (`health`) est lue dans une clé `HealthStatus` de `docker ps` qui,
-à ma connaissance, n'existe pas, et le champ prévu dans `docker inspect` est laissé vide dans la chaîne de collecte
-(`nas.py`). Si c'est bien le cas, `health` est toujours vide sur le NAS : aucun conteneur n'y est jamais vu « unhealthy »,
-ce qui touche aussi la classe `redemarrage` et la vérification d'après lancement de toutes les classes.
+Constat vérifié dans le code : la santé d'un conteneur du NAS (`health`) est lue dans une clé `HealthStatus` de `docker ps`
+qui n'existe pas (la santé n'y apparaît que dans le texte d'état, « Up 2 hours (healthy) »), et le champ prévu dans
+`docker inspect` est laissé vide dans la chaîne de collecte (`nas.py`). `health` est donc **toujours vide** sur le NAS :
+aucun conteneur n'y est jamais vu « unhealthy ». Cela touche déjà la classe `redemarrage` (elle ne propose rien sur le NAS)
+et la vérification d'après lancement de toutes les classes (un conteneur « unhealthy » passe pour bon).
 
-À confirmer sur le homelab (commande au § 7). Le projet 3b corrige la collecte en tête de plan (le champ vide de
-l'`inspect` reçoit l'état de santé ; chaîne fixe, lecture seule) : toute sa détection d'échec en dépend.
+Le projet 3b corrige la collecte en tête de plan (le champ vide de l'`inspect` reçoit l'état de santé ; chaîne fixe, lecture
+seule) : toute sa détection d'échec en dépend. La commande du § 7 permet de le constater sur le homelab.
+
+**Effet de bord à décider** (question posée à l'utilisateur) : le jour où la correction arrive, des conteneurs « unhealthy »
+de longue date deviennent visibles d'un coup — alertes, propositions de redémarrage, et redémarrages automatiques si la
+classe `redemarrage` est en mode autonome.
 
 ### 5.5 Décision du soir
 
@@ -188,16 +223,17 @@ Avant tout lancement, pour ces deux classes, la préparation doit établir, sino
 - la restauration peut être construite (image d'avant relevée pour chaque service recréé, chemins archivés connus).
 
 Pendant le déroulé :
-- l'étape `tar` doit réussir et l'archive exister avec une taille non nulle ; sinon la suite n'est pas lancée, le projet est
-  relancé tel quel (`start`) et le créneau finit en `échec` « rien n'a été modifié » — après relecture, sinon
-  « à confirmer » ;
+- un échec du téléchargement ou de la construction (avant `stop`) : rien n'a été modifié, `échec` sans coupure ;
+- un échec entre `stop` et la fin de l'archive : la suite n'est pas lancée, les services qui tournaient sont relancés tels
+  quels (`start`) et le créneau finit en `échec` « rien n'a été modifié » — après relecture, sinon « à confirmer » ;
+- la restauration complète (§ 5.7) ne se déclenche qu'**après une archive tenue pour faite** (§ 5.2) ;
 - la règle actuelle « une commande qui contient un `tar` n'a pas de retour arrière automatique » ne vaut plus pour une
   archive de cette forme : c'est elle qui rend la restauration possible.
 
 ### 5.7 Vérification et restauration
 
-**Vérification** : après la dernière étape, **tous** les conteneurs du projet sont relus (pas seulement ceux visés). Chacun
-doit tourner, sans redémarrage en boucle ; un conteneur qui déclare un contrôle de santé doit être exactement `healthy`
+**Vérification** : après la dernière étape, **tous** les conteneurs du projet qui tournaient avant sont relus (pas
+seulement ceux visés). Chacun doit tourner, sans redémarrage en boucle ; un conteneur qui déclare un contrôle de santé doit être exactement `healthy`
 dans un délai borné (`starting` ne suffit pas). Relevé absent ou trop vieux : « à confirmer », jamais « fait ».
 
 **Restauration** (échec d'une étape après l'archive, ou vérification mauvaise), étapes construites par le code à partir de
@@ -206,7 +242,7 @@ ce que le créneau a lui-même relevé et créé :
 2. chaque chemin archivé est renommé en `<chemin>.echec-<horodatage>` (rien n'est supprimé) ;
 3. l'archive du créneau est extraite à la place ;
 4. l'image d'avant est remise sur son étiquette pour chaque service recréé ;
-5. `docker compose up -d --no-deps` des services recréés, puis `docker compose start` ;
+5. `docker compose up -d --no-deps` des services recréés, puis `docker compose start` des autres services qui tournaient ;
 6. nouvelle vérification de tous les conteneurs du projet.
 
 Issues possibles, et seulement celles-ci :
@@ -241,6 +277,9 @@ du matin et la carte les signalent tant qu'ils existent.
 ## 6. Limites connues
 
 - **Coupure** : tout le projet est arrêté le temps de l'archive, puis de nouveau en cas de restauration.
+- **Arrêt des bases** : `docker compose stop` laisse à chaque conteneur son délai d'arrêt (10 s par défaut) avant de le
+  tuer. Une grosse base tuée en cours d'arrêt donne une copie « comme après une coupure de courant » : récupérable par le
+  moteur, mais pas propre (question posée à l'utilisateur : délai d'arrêt allongé).
 - **Base d'un autre projet compose** : une appli du projet A qui utilise la base du projet B n'est pas reconnue comme
   « avec base » ; elle reste aux classes existantes, sans archive. Limite déjà présente, non levée ici.
 - **Volumes Docker nommés** : projet hors classe, à la main.
@@ -286,3 +325,10 @@ du matin et la carte les signalent tant qu'ils existent.
 7. Tout échec après l'archive, même restauré, déclenche le disjoncteur et retient l'action 30 jours.
 8. Les dossiers `.echec-…` ne sont jamais purgés par le pilote.
 9. Correction de la lecture de la santé incluse dans ce projet, parce que sa détection d'échec en dépend.
+10. Téléchargement ou construction **avant** l'arrêt du projet ; restauration complète seulement après une archive faite.
+11. `start` limité aux services qui tournaient ; les tâches ponctuelles et services arrêtés ne sont ni relancés ni attendus.
+12. Exécution directe (hors agenda) refusée pour une commande avec archive.
+13. Plus de lots pour les projets avec base : un élément par projet.
+14. Appli et moteur à mettre à jour le même jour : commande combinée, à la main, hors des deux classes.
+15. Archive contrôlée (fin propre de `tar` + intégrité) avant toute modification ; délai dépassé = « à confirmer ».
+16. Un chemin archivé partagé avec un autre projet met le projet hors classe.
