@@ -53,6 +53,18 @@ async function flowsReady(page) {
 const stats = (page) => page.evaluate(() => FLOW_CIRCUIT.stats());
 const shot = (page, name) => page.screenshot({ path: path.join(OUT, name + ".png") });
 
+/* « en attente de mesures » : une seule fois (bandeau) quand la carte est en attente, jamais sinon ; ni dans le texte ni dans un ::before */
+async function assertWaitingOnce(page, waiting) {
+  const n = await page.evaluate(() => {
+    const els = [...document.querySelectorAll("#fl-stage, #fl-stage *, #fl-rail, #fl-rail *")];
+    const txt = (document.querySelector("#fl-stage").textContent + document.querySelector("#fl-rail").textContent).split("en attente de mesures").length - 1;
+    const css = els.filter((e) => ["::before", "::after"].some((q) => getComputedStyle(e, q).content.includes("en attente de mesures"))).length;
+    return { txt, css };
+  });
+  assert(n.css === 0, "un pseudo-élément CSS écrit « en attente de mesures »");
+  assert(n.txt === (waiting ? 1 : 0), `« en attente de mesures » apparaît ${n.txt} fois (attendu ${waiting ? 1 : 0})`);
+}
+
 async function check(name, fn) {
   errors.length = 0;
   try {
@@ -122,6 +134,20 @@ async function check(name, fn) {
     for (const m of ["Direct", "Fibre utilisée par les serveurs", "Débit total"]) assert(hud.includes(m), `#fl-hud sans « ${m} » : ${hud}`);
     assert((hud.match(/≈/g) || []).length >= 2, `#fl-hud : moins de deux « ≈ » : ${hud}`);
     assert(!/NaN|null|undefined/.test(hud + rank.join() + links.join()), "valeur absente écrite à l'écran");
+    await assertWaitingOnce(page, false);
+    const e = await page.evaluate(() => {
+      const fm = JSON.parse(JSON.stringify(flowsData())), li = () => document.querySelector("#fl-rank li:first-child").textContent;
+      fm.rank[0].rate = 100; fm.rank[0].est = true; flowsRail(fm);
+      const faible = li();
+      fm.rank = []; fm.protos = []; flowsRail(fm);
+      const vide = { rows: document.querySelectorAll("#fl-rank li").length, none: document.querySelector("#fl-rank-none").textContent, hid: document.querySelector("#fl-rank-none").hidden, pro: document.querySelector("#fl-protos").textContent };
+      flowsRail(flowsData());
+      return { faible, vide, apres: document.querySelector("#fl-rank-none").hidden && document.querySelectorAll("#fl-rank li").length === 6 };
+    });
+    assert(e.faible.includes("≈") && !e.faible.includes("au repos"), `ligne faible estimée : ${e.faible}`);
+    assert(e.vide.rows === 0 && !e.vide.hid && e.vide.none.includes("aucun flux mesuré") && e.vide.pro.includes("aucun flux mesuré"), "liste réellement vide : message absent");
+    assert(e.apres, "le message de liste vide reste à côté de vraies lignes");
+    assert(!rank.some((t) => t.includes("au repos")), "une ligne du classement dit « au repos »");
     await page.waitForTimeout(1500);
   });
 
@@ -176,6 +202,7 @@ async function check(name, fn) {
     assert(!/NaN|null|undefined/.test((await texts(page, "#fl-rail"))[0] + (await texts(page, "#fl-hud"))[0]), "valeur absente écrite à l'écran");
     const [hud, links] = [(await texts(page, "#fl-hud"))[0], (await texts(page, "#fl-links"))[0]];
     if (hud.includes("en attente de mesures")) assert(!/Débit total|Fibre utilisée|Appareils présents/.test(hud) && !/fluide|chargé|saturé/.test(links), `carte en attente : des chiffres s'affichent quand même (${hud} | ${links})`);
+    await assertWaitingOnce(page, hud.includes("en attente de mesures"));
     await shot(page, "sans-demo-1500");
   });
 

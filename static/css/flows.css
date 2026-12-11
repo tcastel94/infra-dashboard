@@ -29,9 +29,10 @@
 .fl-hk small { display: block; font-size: 9.5px; line-height: 1.25; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .fl-hk b { display: block; font: 600 13.5px var(--mono, ui-monospace, monospace); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-/* carte en attente : seul le bandeau le dit (texte lisible par un lecteur d'écran) */
+/* carte en attente : seul le bandeau le dit (texte HTML, lisible par un lecteur d'écran) ; les listes du panneau restent vides */
 .fl-hk-wait b { font: 600 12.5px var(--font, system-ui, sans-serif); color: var(--text2); }
-.fl-rows:empty::before, .fl-lks:empty::before, #fl-protos:empty::before { content: "en attente de mesures"; display: block; padding: 4px 8px; color: var(--muted); font-size: 12px; }
+.fl-none { margin: 0; padding: 4px 8px; color: var(--muted); font-size: 12px; }
+.fl-none[hidden] { display: none; }
 
 /* le bandeau se règle sur la largeur de la scène : en dessous de 1000 px il ne garde que le débit total et la fibre, en dessous de
    520 px seul le message d'attente reste ; il ne doit jamais recouvrir une machine, ses barres ou une étiquette */

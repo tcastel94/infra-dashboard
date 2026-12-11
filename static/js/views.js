@@ -59,6 +59,9 @@ const flProto = (p) => PROTO[p] || PROTO.tcp;
 /* nom d'une entrée du classement ou d'un contributeur : l'application sans « binhex- », sinon le libellé du protocole */
 const flName = (x) => (x && x.name ? String(x.name).replace(/^binhex-/, "") : flProto(x && x.proto)[1]);
 const flNodeLabel = (fm, id) => (((fm || {}).nodes || {})[id] || {}).label || (FL_NODES.find((n) => n[0] === id) || [])[1] || id;
+/* débit sous lequel circuit.js ne dessine plus de brin (strandW) : la ligne du classement est alors seulement atténuée */
+const FL_IDLE_RATE = 300;
+const FL_NONE = "aucun flux mesuré en ce moment";
 const flFin = (v) => typeof v === "number" && isFinite(v);
 
 /* liste à clés : les lignes existantes sont réutilisées et glissent à leur nouveau rang */
@@ -90,12 +93,12 @@ function flRowUpd(li, r, fm) {
   li._r = r;
   const pr = flProto(r.proto), a = flNodeLabel(fm, r.a);
   const sub = (r.b ? `${a} → ${flNodeLabel(fm, r.b)} · ${pr[1]}` : `${a} → destinataire non mesuré`) + (r.inner ? " · échanges entre conteneurs compris" : "");
-  const idle = flFin(r.rate) && r.rate < 300;
+  const idle = flFin(r.rate) && r.rate < FL_IDLE_RATE;
   li.style.setProperty("--c", pr[0]); li.classList.toggle("fl-idle", idle);
   li.querySelector(".fl-mg").textContent = flName(r).slice(0, 2).toUpperCase();
   li.querySelector(".fl-nm b").textContent = flName(r);
   li.querySelector(".fl-nm small").textContent = sub; li.title = sub;
-  li.querySelector(".fl-rt b").textContent = !flFin(r.rate) ? "non mesuré" : idle ? "au repos" : flRate(r.rate, r.est);
+  li.querySelector(".fl-rt b").textContent = !flFin(r.rate) ? "non mesuré" : flRate(r.rate, r.est);
   li.querySelector(".fl-meter u").style.width = Math.round(CX.clamp(CX.inten(flFin(r.rate) ? r.rate : 0) / 5.2, 0.02, 1) * 100) + "%";
 }
 /* « Liens les plus chargés » : les trois ports les plus chargés ; sans mesure, en dernier et sans jauge */
@@ -108,7 +111,7 @@ function flLinks(fm) {
     const top = p.top ? `<span class="fl-top">surtout ${esc(flName(p.top))}</span>` : "<span></span>";
     if (!flFin(p.load)) {
       return `<li class="fl-lk"><div class="fl-l1"><span>${esc(FL_PORT[id])}</span></div>
-        <div class="fl-l2"><span>${id === "fibre" ? "pas de test de débit récent" : "non mesuré"}</span>${top}</div></li>`;
+        <div class="fl-l2"><span>${id === "fibre" && !fm.waiting ? "pas de test de débit récent" : "non mesuré"}</span>${top}</div></li>`;
     }
     const pct = p.load * 100, shown = pct < 1 ? "moins de 1" : String(Math.min(100, Math.round(pct)));
     const col = FL_STATE_COL[p.state] || FL_STATE_COL.ok, word = FL_STATE[p.state];
@@ -122,12 +125,14 @@ function flProtos(fm) {
   const ps = ((fm && !fm.waiting && fm.protos) || []).filter((x) => flFin(x.rate) && x.rate > 0);
   ps.sort((x, y) => (x.proto === "na") - (y.proto === "na"));
   const tot = ps.reduce((a, x) => a + x.rate, 0);
-  if (!ps.length) return "";
+  if (!ps.length) return fm && !fm.waiting ? `<p class="fl-none">${FL_NONE}</p>` : "";
   return `<div class="fl-stack">${ps.map((x) => `<i style="--c:${flProto(x.proto)[0]};flex-grow:${Math.max(x.rate / tot, 0.012).toFixed(4)}" title="${esc(flProto(x.proto)[1])}"></i>`).join("")}</div>
     <div class="fl-chips">${ps.map((x) => `<span class="fl-pc" style="--c:${flProto(x.proto)[0]}"><i></i>${esc(flProto(x.proto)[1])} <b>${flRate(x.rate, x.est)}</b></span>`).join("")}</div>`;
 }
 function flowsRail(fm) {
-  syncList($("#fl-rank"), fm && !fm.waiting && fm.rank ? fm.rank.slice(0, 6) : [], (r) => r.id, flRowMake, (li, r) => flRowUpd(li, r, fm));
+  const rank = fm && !fm.waiting && fm.rank ? fm.rank.slice(0, 6) : [], none = $("#fl-rank-none");
+  syncList($("#fl-rank"), rank, (r) => r.id, flRowMake, (li, r) => flRowUpd(li, r, fm));
+  none.textContent = fm && !fm.waiting && !rank.length ? FL_NONE : ""; none.hidden = !none.textContent;   // hors de la liste : jamais prise pour une ligne
   setHTML($("#fl-links"), flLinks(fm));
   setHTML($("#fl-protos"), flProtos(fm));
   setHTML($("#fl-nodes"), FL_NODES.map(([id, , col]) => `<button type="button" class="fl-pc" data-id="${id}" style="--c:${col}"><i></i>${esc(flNodeLabel(fm, id))}</button>`).join(""));
