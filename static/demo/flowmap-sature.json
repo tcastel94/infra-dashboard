@@ -480,7 +480,7 @@
    "label": "clawhost",
    "loss": 0,
    "ms": 0.5,
-   "rate": 400000,
+   "rate": null,
    "up": false
   },
   "ha": {
@@ -549,18 +549,11 @@
   "clawhost": {
    "cap": 125000000,
    "est": false,
-   "load": 0.0024,
-   "rx": 300000,
-   "state": "ok",
-   "top": {
-    "est": false,
-    "host": null,
-    "kind": "proto",
-    "name": null,
-    "proto": "smb",
-    "rate": 300000
-   },
-   "tx": 100000
+   "load": null,
+   "rx": null,
+   "state": null,
+   "top": null,
+   "tx": null
   },
   "fibre": {
    "cap_rx": 5000000.0,
@@ -656,7 +649,7 @@
   {
    "est": false,
    "proto": "na",
-   "rate": 10695000
+   "rate": 10597000
   }
  ],
  "rank": [
@@ -808,7 +801,7 @@
  "t": 0,
  "total": {
   "est": true,
-  "rate": 119073500
+  "rate": 118975500
  },
  "tracks": [
   {
@@ -899,9 +892,9 @@
    "ba": 0,
    "est": false,
    "id": "box-clawhost",
-   "load": 0.0024,
+   "load": null,
    "rate": 0,
-   "state": "ok",
+   "state": null,
    "strands": []
   },
   {
@@ -1076,7 +1069,7 @@
   }
  ],
  "unattributed": {
-  "clawhost": 98000,
+  "clawhost": null,
   "homelab": 3551500,
   "nas": 7045500
  },

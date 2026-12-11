@@ -22,7 +22,7 @@ def _line(metric, value, labels):
         return None
     try:
         v = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not labels:
         return f"infradash_{metric} {v}"
@@ -31,20 +31,26 @@ def _line(metric, value, labels):
 
 
 def _num(x):
-    """Nombre fini, ou None (les booléens n'en sont pas)."""
-    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+    """Nombre fini, ou None (les booléens n'en sont pas, ni un entier trop grand pour un flottant)."""
+    try:
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+            return None
+    except OverflowError:
         return None
     return x
 
 
 def flowmap_series(fm):
-    """Séries de la carte des flux [(métrique, valeur, étiquettes)] ; fonction pure, [] si la carte est absente ou vide."""
+    """Séries de la carte des flux [(métrique, valeur, étiquettes)] ; fonction pure, [] si la carte est absente ou vide.
+    Une valeur absente (serveur injoignable, port sans mesure) n'est pas écrite : jamais de zéro à sa place."""
     if not isinstance(fm, dict) or not fm:
         return []
     out = []
     d = lambda x: x if isinstance(x, dict) else {}   # noqa: E731
     l = lambda x: x if isinstance(x, list) else []   # noqa: E731
-    out.append(("fm_total_bytes", _num(d(fm.get("total")).get("rate")) or 0, {}))
+    total = _num(d(fm.get("total")).get("rate"))
+    if total is not None:
+        out.append(("fm_total_bytes", total, {}))
     for port, p in d(fm.get("ports")).items():
         load = _num(d(p).get("load"))
         if load is not None:
@@ -72,7 +78,9 @@ def flowmap_series(fm):
             if v is not None:
                 out.append(("fm_app_peer_bytes", v, {"host": a.get("host"), "app": a.get("name"), "peer": p.get("node"), "proto": p.get("proto")}))
     for host, v in d(fm.get("unattributed")).items():
-        out.append(("fm_unattributed_bytes", _num(v) or 0, {"host": host}))
+        v = _num(v)
+        if v is not None:
+            out.append(("fm_unattributed_bytes", v, {"host": host}))
     return out
 
 
@@ -152,9 +160,16 @@ def push():
     for e in (STATE.get("derived", "topology") or {}).get("edges", []):
         g("flow_bytes", e["ab"] + e["ba"], src=e["from"], dst=e["to"], proto=e["proto"])
     fm = STATE.get("derived", "flowmap")
-    if isinstance(fm, dict) and 0 <= time.time() - (_num(fm.get("t")) or 0) < 30:   # carte récente seulement
-        for metric, value, labels in flowmap_series(fm):
-            g(metric, value, **labels)
+    try:   # une erreur dans les séries de la carte ne doit pas faire perdre les autres séries de l'envoi
+        fm_lines = []
+        if isinstance(fm, dict) and 0 <= time.time() - (_num(fm.get("t")) or 0) < 30:   # carte récente seulement
+            for metric, value, labels in flowmap_series(fm):
+                line = _line(metric, value, labels)
+                if line is not None:
+                    fm_lines.append(line)
+        lines.extend(fm_lines)   # toutes les séries de la carte, ou aucune
+    except Exception:   # noqa: BLE001
+        pass
     if not lines:
         return
     req = urllib.request.Request(f"{VM_URL}/api/v1/import/prometheus", data=("\n".join(lines) + "\n").encode(), method="POST")

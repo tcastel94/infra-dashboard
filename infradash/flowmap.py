@@ -16,7 +16,11 @@ l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_d
 - Pistes : les 12 conversations dessinées ; chacune additionne, par protocole (« brins »), les flux qui l'empruntent,
   et hérite de la charge de ses bouts.
 - Synthèses : non attribué par serveur, débit total, répartition par protocole, classement (12 au plus) et plus gros
-  contributeur de chaque port. Un port sans mesure compte pour 0 dans les sommes.
+  contributeur de chaque port. Un port sans mesure n'a ni non attribué ni contributeur, et le total ne le couvre pas.
+- Serveur injoignable : ses relevés restés en mémoire (conteneurs, pairs, `conntrack`) et les arêtes qui partent de lui
+  sont ignorés ; son port et son nœud n'ont aucun chiffre. Les flux que les autres serveurs mesurent vers lui restent.
+- Un échange d'application avec un serveur dont les sockets sont relevés (homelab, NAS) n'est pas dessiné : il l'est déjà
+  comme flux hôte. Le pair reste listé dans l'application.
 
 `inputs()` est la seule fonction du module qui lit `STATE` et l'horloge : elle rassemble les relevés déjà collectés.
 """
@@ -45,15 +49,21 @@ _SEGMENTS = set(TRACKS) | {(b, a) for a, b in TRACKS}
 
 # --------------------------------------------------------------------------- lectures tolérantes
 def _num(x):
-    """Nombre fini et positif, ou 0."""
-    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+    """Nombre fini et positif, ou 0 (un entier trop grand pour un flottant compte pour 0)."""
+    try:
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+            return 0
+    except OverflowError:
         return 0
     return max(0, x)
 
 
 def _numornone(x):
-    """Nombre fini, ou None."""
-    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+    """Nombre fini, ou None (un entier trop grand pour un flottant n'en est pas un)."""
+    try:
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+            return None
+    except OverflowError:
         return None
     return x
 
@@ -146,6 +156,8 @@ def _by_proto(pairs, into):
 
 # --------------------------------------------------------------------------- applications (conteneurs)
 _NO_TRACK = ("voisins", "autre", "ha")     # pairs d'application qui ne donnent aucun flux dessiné
+# serveurs dont les sockets sont relevés : un échange d'application avec l'un d'eux est déjà un flux hôte (pas de double compte)
+_SOCKETS = ("homelab", "nas")
 
 
 def _running(conts):
@@ -218,11 +230,13 @@ def _whole(app, node, proto, aflows):
     aflows.append((app["host"], app["name"], node, proto, app["tx"], app["rx"], True))
 
 
-def _apps(inp):
-    """Applications du NAS puis du homelab, et leurs flux [(machine, application, pair, protocole, ab, ba, estimé)]."""
+def _apps(inp, ups):
+    """Applications du NAS puis du homelab, et leurs flux [(machine, application, pair, protocole, ab, ba, estimé)].
+
+    Un serveur injoignable n'a aucune application : ses conteneurs et ses connexions restés en mémoire sont périmés."""
     apps, aflows = [], []
-    nas_c = _running(inp.get("nas_containers"))
-    conns = _nas_conns(nas_c, inp.get("conntrack"))
+    nas_c = _running(inp.get("nas_containers")) if ups["nas"] else []
+    conns = _nas_conns(nas_c, inp.get("conntrack") if ups["nas"] else None)
     for c in nas_c:
         app = _app("nas", c, bool(c.get("net_measured")))
         app["url"] = _app_url(c, inp.get("links"))
@@ -234,17 +248,25 @@ def _apps(inp):
             tot = sum(keys.values())
             est = len(keys) > 1
             for (node, proto), n in keys.items():
-                fab, fba = round(app["tx"] * n / tot), round(app["rx"] * n / tot)
+                try:
+                    fab, fba = round(app["tx"] * n / tot), round(app["rx"] * n / tot)
+                except (OverflowError, ValueError):   # grandeurs absurdes (infini, NaN) : part inconnue, comptée pour 0
+                    fab = fba = 0
                 app["peers"].append({"node": node, "proto": proto, "rate": fab + fba, "est": est})
-                if node not in _NO_TRACK:
+                # pair homelab : la conversation est déjà comptée par les sockets du homelab (le pair reste listé)
+                if node not in _NO_TRACK and node not in _SOCKETS:
                     aflows.append(("nas", c["name"], node, proto, fab, fba, est))
-            near = sum(n for (node, _), n in keys.items() if node == "voisins") / tot
-            app["out"], app["est"] = round(app["rate"] * (1 - near)), est
+            try:
+                near = sum(n for (node, _), n in keys.items() if node == "voisins") / tot
+                app["out"] = round(app["rate"] * (1 - near))
+            except (OverflowError, ValueError):   # grandeurs absurdes : ce qui quitte la machine est inconnu
+                app["out"] = None
+            app["est"] = est
         elif "vpn" in c["name"]:
             _whole(app, "internet", "tcp", aflows)
         apps.append(app)
     wan = _dict(FLOW_WAN_APPS.get("homelab"))
-    for c in _running(inp.get("homelab_containers")):
+    for c in (_running(inp.get("homelab_containers")) if ups["homelab"] else []):
         # le collecteur du homelab mesure tous ses conteneurs : seul un « non mesuré » explicite compte
         app = _app("homelab", c, c.get("net_measured", True))
         if app["state"] != "unmeasured":
@@ -262,14 +284,24 @@ def _port_rate(port):
     return _num(port.get("rx")) + _num(port.get("tx"))
 
 
+def _measured(port):
+    """Vrai si le port a un débit relevé (un port sans arête montante ou d'un serveur injoignable n'en a pas)."""
+    return port.get("rx") is not None
+
+
 def _unattributed(ports, flows):
-    """{serveur: débit du port que les flux dessinés n'expliquent pas}, jamais négatif."""
-    return {h: int(max(0, _port_rate(ports[h]) - sum(f["rate"] for f in flows if h in f["path"]))) for h in SERVERS}
+    """{serveur: débit du port que les flux dessinés n'expliquent pas}, jamais négatif ; None pour un port sans mesure."""
+    return {h: int(max(0, _port_rate(ports[h]) - sum(f["rate"] for f in flows if h in f["path"]))) if _measured(ports[h]) else None
+            for h in SERVERS}
 
 
 def _total(ports, flows):
-    """Débit total : somme des trois ports, moins les échanges entre serveurs (vus par les deux ports), jamais négatif."""
-    inner = sum(f["rate"] for f in flows if f["a"] in SERVERS and f["b"] in SERVERS)
+    """Débit total : somme des ports mesurés, moins les échanges entre deux serveurs dont les deux ports sont mesurés (seuls
+    ceux-là sont comptés deux fois), jamais négatif. Sans aucun port mesuré, pas de total (None). Un port sans mesure n'est pas
+    couvert : le total ne le compte pas."""
+    if not any(_measured(ports[h]) for h in SERVERS):
+        return {"rate": None, "est": True}
+    inner = sum(f["rate"] for f in flows if f["a"] in SERVERS and f["b"] in SERVERS and _measured(ports[f["a"]]) and _measured(ports[f["b"]]))
     return {"rate": int(max(0, sum(_port_rate(ports[h]) for h in SERVERS) - inner)), "est": True}
 
 
@@ -281,7 +313,7 @@ def _protos(flows, unattr):
         cur[0] += f["rate"]
         cur[1] = cur[1] or f["est"]
     out = [{"proto": p, "rate": r, "est": e} for p, (r, e) in sorted(acc.items(), key=lambda kv: (-kv[1][0], kv[0]))]
-    na = sum(unattr.values())
+    na = sum(v for v in unattr.values() if v)
     if na > 0:
         out.append({"proto": "na", "rate": na, "est": False})
     return out
@@ -348,23 +380,32 @@ def build(inp):
     """Carte des flux à partir des relevés (toutes les clés de `inp` sont facultatives). Voir l'en-tête du module."""
     inp = _dict(inp)
     topo = _dict(inp.get("topology"))
-    edges = [e for e in _list(topo.get("edges")) if isinstance(e, dict)]
     live = {h: _dict(inp.get(h)) for h in SERVERS}
+    hl, nas, claw = live["homelab"], live["nas"], live["clawhost"]
+    vps_up = _dict(_dict(topo.get("nodes")).get("vps")).get("up")
+    ups = {"homelab": bool(hl) and not hl.get("down"), "nas": bool(nas) and not nas.get("down"),
+           "clawhost": claw.get("up") is True, "vps": vps_up if isinstance(vps_up, bool) else None}
+    off = {h for h in SERVERS if ups[h] is False}
+    # un serveur injoignable : ses relevés restés en mémoire sont ignorés, ainsi que les arêtes qui partent de lui
+    edges = [e for e in _list(topo.get("edges")) if isinstance(e, dict) and e.get("from") not in off]
 
     # ports des serveurs
     ports = {}
     for h in SERVERS:
         e = next((e for e in edges if e.get("from") == "box" and e.get("to") == h and e.get("kind") == "uplink"), None)
-        if e is None:
+        if e is None or h in off:
             ports[h] = {"rx": None, "tx": None, "cap": PORT_CAPACITY, "load": None, "state": None, "est": False}
             continue
         rx, tx = round(_num(e.get("ab"))), round(_num(e.get("ba")))
-        load = max(rx, tx) / PORT_CAPACITY
+        try:
+            load = max(rx, tx) / PORT_CAPACITY
+        except OverflowError:
+            load = None
         ports[h] = {"rx": rx, "tx": tx, "cap": PORT_CAPACITY, "load": load, "state": load_state(load), "est": bool(e.get("estimated"))}
 
     # flux des sockets hôte : {(a, b): {proto: [ab, ba]}}
     acc = {}
-    peers = {h: _dict(inp.get(h + "_peers")) for h in ("homelab", "nas")}
+    peers = {h: _dict(inp.get(h + "_peers")) for h in ("homelab", "nas") if h not in off}
     h_nas = n_hl = None
     for host, plist in peers.items():
         for ip, peer in plist.items():
@@ -421,7 +462,7 @@ def build(inp):
     for (a, b, proto), (fab, fba, est) in links.items():
         add("lien", a, b, proto, fab, fba, est)
     # applications : flux estimés des conteneurs
-    apps, aflows = _apps(inp)
+    apps, aflows = _apps(inp, ups)
     for host, app, b, proto, fab, fba, est in aflows:
         add("app", host, b, proto, fab, fba, est, app)
     flows.sort(key=lambda f: f["id"])
@@ -438,7 +479,7 @@ def build(inp):
         fibre["state"] = load_state(fibre["load"])
     ports["fibre"] = fibre
     for h in SERVERS:
-        ports[h]["top"] = _top([f for f in flows if h in f["path"]])
+        ports[h]["top"] = _top([f for f in flows if h in f["path"]]) if _measured(ports[h]) else None
     fibre["top"] = _top([f for f in flows if f["b"] == "internet"])
     unattr = _unattributed(ports, flows)
 
@@ -472,10 +513,6 @@ def build(inp):
                        "est": any(s["est"] for s in sl), "load": load, "state": load_state(load), "strands": sl})
 
     # nœuds
-    hl, nas, claw = live["homelab"], live["nas"], live["clawhost"]
-    vps_up = _dict(_dict(topo.get("nodes")).get("vps")).get("up")
-    ups = {"homelab": bool(hl) and not hl.get("down"), "nas": bool(nas) and not nas.get("down"),
-           "clawhost": claw.get("up") is True, "vps": vps_up if isinstance(vps_up, bool) else None}
     latency = _dict(inp.get("latency"))
     nodes = {}
     for nid in NODES:
@@ -488,17 +525,17 @@ def build(inp):
             through = [f for f in flows if nid in f["path"]]
             n["rate"] = sum(f["rate"] for f in through)
             n["est"] = any(f["est"] for f in through)
-        if nid in SERVERS:
+        if nid in SERVERS and nid not in off:   # injoignable : ni processeur, ni mémoire, ni température, ni conteneurs
             src = live[nid] if nid != "clawhost" else _dict(claw.get("metrics"))
             for k in ("cpu", "mem"):
                 v = _numornone(src.get(k))
                 if v is not None:
                     n[k] = v
-        if nid == "homelab":
+        if nid == "homelab" and nid not in off:
             temp = _numornone(_dict(hl.get("temps")).get("cpu"))
             if temp is not None and temp > 0:
                 n["temp"] = temp
-        if nid in ("homelab", "nas"):
+        if nid in ("homelab", "nas") and nid not in off:
             conts = [c for c in _list(inp.get(nid + "_containers")) if isinstance(c, dict)]
             if conts:
                 n["containers"] = sum(1 for c in conts if c.get("state") == "running")
