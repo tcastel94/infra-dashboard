@@ -312,7 +312,7 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/lan/scan":
                 return self._send(200, json.dumps(lan.request_scan(bool(body.get("deep", True))), default=str, ensure_ascii=False))
             if p == "/api/lan/device":
-                fields = {k: body[k] for k in ("name", "icon", "cat", "note", "trusted", "conn") if k in body}
+                fields = {k: body[k] for k in ("name", "icon", "cat", "note", "trusted", "conn", "room") if k in body}
                 return self._send(200, json.dumps(lan.set_meta(body.get("mac"), fields), default=str, ensure_ascii=False))
             if p == "/api/architect/run":
                 return self._send(200, json.dumps(architect.request_run(), default=str, ensure_ascii=False))

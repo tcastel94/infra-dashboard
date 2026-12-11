@@ -82,6 +82,14 @@ def _clean(s, n):
     return _CTRL.sub(" ", str(s or "")).strip()[:n]
 
 
+ROOM_MAX = 32   # longueur d'un nom de pièce
+
+
+def clean_room(s):
+    """Nom de pièce nettoyé comme un nom d'appareil (texte libre, 32 caractères au plus). Vide = sans pièce."""
+    return _clean(s, ROOM_MAX)
+
+
 def set_meta(mac, fields):
     """Modifie le nom, l'icône, la famille, la note, la confiance, la liaison forcée d'un appareil connu. Toutes les entrées sont validées."""
     mac = str(mac or "").lower()
@@ -101,6 +109,8 @@ def set_meta(mac, fields):
             if fields["cat"] not in CATS + [""]:
                 return {"ok": False, "error": "famille inconnue"}
             r["cat"] = fields["cat"]
+        if "room" in fields:
+            r["room"] = clean_room(fields["room"])
         if "note" in fields:
             r["note"] = _clean(fields["note"], 300)
         if "trusted" in fields:
@@ -494,12 +504,44 @@ def publish():
             "services": d.get("services") or [], "ports": ri, "banners": {str(k): v for k, v in ban.items()}, "ports_t": h.get("deep_t"),
             "rtt": h.get("rtt"), "link": link, "ns_conn": d.get("ns_conn"), "ns_mbps": d.get("ns_mbps"), "switch_port": d.get("switch_port"),
             "random_mac": _random_mac(mac), "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen"), "ips": r.get("ips") or [],
-            "note": r.get("note") or "", "is_new": is_new, "flags": flags, "ns_ip": d.get("ns_ip"), "in_ns": d.get("in_ns"), "ns_id": d.get("ns_id"),
+            "note": r.get("note") or "", "room": clean_room(r.get("room")), "is_new": is_new, "flags": flags, "ns_ip": d.get("ns_ip"), "in_ns": d.get("in_ns"), "ns_id": d.get("ns_id"),
             "state": h.get("state")})
     out.sort(key=lambda x: (not x["alive"], not x["is_new"], x["cat"], str(x["name"]).lower()))
     STATE.set("slow", "lan_inventory", {"t": time.time(), "devices": out, "scan_t": scan_t, "new": sum(1 for x in out if x["is_new"] and x["alive"]),
                                         "link_counts": {k: sum(1 for x in out if x["alive"] and x["link"]["type"] == k) for k in ("wired", "wifi", "unknown")}})
     STATE.set("slow", "lan_scan", scan_state)
+
+
+def _roster(inventory, reg):
+    """Appareils à ranger dans des pièces : ceux de l'inventaire, plus ceux du registre rangés dans une pièce mais absents de l'inventaire
+    (éteints depuis longtemps). Fonction pure, tolérante aux données abîmées. Un élément par appareil, trié par adresse MAC."""
+    out = {}
+    for d in inventory if isinstance(inventory, list) else []:
+        if not isinstance(d, dict) or not d.get("mac"):
+            continue
+        link, rtt = d.get("link"), d.get("rtt")
+        conn = link.get("type") if isinstance(link, dict) else ""
+        avg = rtt.get("avg") if isinstance(rtt, dict) else None
+        out[str(d["mac"])] = {"mac": str(d["mac"]), "ip": d.get("ip"), "name": str(d.get("name") or "Appareil inconnu"), "icon": str(d.get("icon") or "unknown"),
+                              "cat": str(d.get("cat") or "Autres"), "room": clean_room(d.get("room")), "alive": bool(d.get("alive")), "infra": d.get("infra"),
+                              "conn": conn if conn in ("wired", "wifi") else "",
+                              "ms": float(avg) if isinstance(avg, (int, float)) and not isinstance(avg, bool) else None,
+                              "last_seen": d.get("last_seen")}
+    for mac, r in (reg.items() if isinstance(reg, dict) else []):
+        if mac in out or not isinstance(r, dict) or not clean_room(r.get("room")):
+            continue
+        conn = r.get("conn")
+        out[mac] = {"mac": str(mac), "ip": None, "name": str(r.get("name") or r.get("hostname") or "Appareil inconnu"), "icon": str(r.get("icon") or "unknown"),
+                    "cat": str(r.get("cat") or "Autres"), "room": clean_room(r.get("room")), "alive": False, "infra": None,
+                    "conn": conn if conn in ("wired", "wifi") else "", "ms": None, "last_seen": r.get("last_seen")}
+    return [out[k] for k in sorted(out)]
+
+
+def roster():
+    """Liste des appareils à ranger (voir _roster), d'après l'inventaire publié et le registre."""
+    with _lock:
+        reg = {k: dict(v) for k, v in _REG.items()}
+    return _roster((STATE.get("slow", "lan_inventory") or {}).get("devices"), reg)
 
 
 def ports_of(mac_or_ip):

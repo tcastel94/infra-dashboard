@@ -141,12 +141,14 @@
     const dg = ((SL().netscan || {}).digest || {}).active || [];
     const cves = dg.filter((g) => g.mac === mac);
     const rtt = d.rtt || {};
+    const rooms = [...new Set(inv().map((x) => x.room).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
     const dr = $("#drawer");
     dr.innerHTML = `<div class="dr-head">${devIcon(d)}<div><h2>${esc(d.name)}</h2><div class="cell-sub mono">${esc(d.ip || "—")} · ${d.alive ? "en ligne" : "hors ligne"}</div></div><button class="dr-x" data-close aria-label="Fermer">×</button></div>
     <h3>Identité</h3>
     <div class="fld"><label for="dv-name">Nom</label><input type="text" id="dv-name" maxlength="48" value="${esc(d.custom_name ? d.name : "")}" placeholder="${esc(d.auto_name || d.name)}"></div>
     <div class="fld"><label>Icône</label><div class="icon-pick" id="dv-icons">${ICONS.map((i) => `<button type="button" data-icon="${i}" class="${i === d.icon ? "on" : ""}" title="${esc(ICON_LBL[i])}" aria-label="${esc(ICON_LBL[i])}">${icon(i)}</button>`).join("")}</div></div>
     <div class="fld"><label for="dv-cat">Famille</label><select id="dv-cat">${CATS.map((c) => `<option ${c === d.cat ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
+    <div class="fld"><label for="dv-room">Pièce</label><input type="text" id="dv-room" maxlength="32" list="dv-rooms" value="${esc(d.room || "")}" placeholder="Salon, Bureau…" autocomplete="off"><datalist id="dv-rooms">${rooms.map((r) => `<option value="${esc(r)}">`).join("")}</datalist><div class="hint">Range l'appareil dans une pièce : elle apparaît dans Flux live. Vide = sans pièce.</div></div>
     <div class="fld"><label for="dv-conn">Type de liaison</label><select id="dv-conn"><option value="">Automatique (${esc(LINK[lk.type] || "?")})</option><option value="wired">Ethernet (forcé)</option><option value="wifi">Wi-Fi (forcé)</option></select></div>
     <div class="fld"><label for="dv-note">Note</label><textarea id="dv-note" maxlength="300" placeholder="Emplacement, propriétaire, usage…">${esc(d.note || "")}</textarea></div>
     <label class="chk"><input type="checkbox" id="dv-trust" ${d.trusted ? "checked" : ""}> Appareil de confiance (reconnu, il ne remonte plus comme « à identifier »)</label>
@@ -182,7 +184,7 @@
   async function saveDevice(reset) {
     const mac = LU.sel; if (!mac) return;
     const msg = $("#dv-msg");
-    const body = { mac, name: reset ? "" : $("#dv-name").value, icon: LU.icon, cat: $("#dv-cat").value, note: $("#dv-note").value, trusted: $("#dv-trust").checked, conn: $("#dv-conn").value };
+    const body = { mac, name: reset ? "" : $("#dv-name").value, icon: LU.icon, cat: $("#dv-cat").value, room: $("#dv-room").value, note: $("#dv-note").value, trusted: $("#dv-trust").checked, conn: $("#dv-conn").value };
     toast(msg, "Enregistrement…");
     try {
       const r = await postJSON("/api/lan/device", body);

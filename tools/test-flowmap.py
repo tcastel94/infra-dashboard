@@ -629,6 +629,30 @@ try:
 finally:
     vm.urllib.request.urlopen, vm.flowmap_series = vm_urlopen, vm_series
 
+# ---------------------------------------------------------------------------------------- registre : pièce
+# (fonctions pures seulement : set_meta écrit dans data/, elle n'est jamais appelée ici)
+from infradash import lan  # noqa: E402
+
+check("pièce : espaces et tabulation retirés", lan.clean_room("  Salon\t") == "Salon")
+check("pièce : None donne une chaîne vide", lan.clean_room(None) == "")
+check("pièce : un nombre devient du texte", lan.clean_room(12) == "12")
+check("pièce : 32 caractères au plus", len(lan.clean_room("x" * 40)) == 32 and lan.ROOM_MAX == 32)
+check("pièce : pas de chevrons", "<" not in lan.clean_room('a<b>&"c') and ">" not in lan.clean_room('a<b>&"c'))
+inv_ex = [{"mac": "ex-02", "ip": "ip-2", "name": "Prise", "icon": "plug", "cat": "Maison connectée", "room": "Salon", "alive": True, "infra": None,
+           "link": {"type": "unknown"}, "rtt": None, "last_seen": 10.0},
+          {"mac": "ex-01", "ip": "ip-1", "name": "Télé", "icon": "tv", "cat": "Multimédia", "room": "Salon", "alive": True, "infra": None,
+           "link": {"type": "wifi"}, "rtt": {"avg": 4.2}, "last_seen": 20.0}]
+reg_ex = {"ex-01": {"name": "Télé"}, "ex-02": {"name": "Prise"},
+          "ex-03": {"name": "Congélateur", "room": "Cave", "last_seen": 500.0}, "ex-04": {"name": "Sans pièce"}}
+ro = lan._roster(inv_ex, reg_ex)
+check("pièce : trois éléments, le registre sans pièce est absent", len(ro) == 3 and [r["mac"] for r in ro] == ["ex-01", "ex-02", "ex-03"])
+check("pièce : liaison wifi et temps de réponse recopiés", ro[0]["conn"] == "wifi" and ro[0]["ms"] == 4.2)
+check("pièce : liaison inconnue donne une chaîne vide, pas de temps", ro[1]["conn"] == "" and ro[1]["ms"] is None)
+check("pièce : appareil absent de l'inventaire, hors ligne", ro[2]["alive"] is False and ro[2]["ip"] is None and ro[2]["room"] == "Cave")
+check("pièce : appareil absent, nom et dernière vue du registre", ro[2]["name"] == "Congélateur" and ro[2]["last_seen"] == 500.0)
+check("pièce : registre vide", lan._roster([], {}) == [] and lan._roster(None, None) == [])
+check("pièce : entrées abîmées ignorées", isinstance(lan._roster(["x", {"mac": "aa"}], {"bb": "y"}), list))
+
 # jeux d'exemple figés (générés par le code, jamais écrits à la main)
 DEMO_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "demo")
 
