@@ -410,10 +410,12 @@ def _top(through):
 
 # --------------------------------------------------------------------------- lecture de l'état
 def inputs():
-    """Relevés déjà collectés, dans la forme attendue par `build` (seule lecture de `STATE` et de l'horloge du module)."""
+    """Relevés déjà collectés, dans la forme attendue par `build` (seule lecture de `STATE` et de l'horloge du module).
+    La clé `devices` (appareils à ranger, `lan.roster()`) est toujours fournie : la carte publiée a toujours ses îlots."""
+    from . import lan   # importé ici : le module reste pur à l'import (`lan` lit le registre des appareils en se chargeant)
     live = lambda k: STATE.get("live", k)   # noqa: E731
     devices = _list(_dict(STATE.get("slow", "lan_inventory")).get("devices"))
-    return {"t": time.time(), "homelab": live("homelab"), "nas": live("nas"), "clawhost": live("clawhost"),
+    return {"t": time.time(), "devices": lan.roster(), "homelab": live("homelab"), "nas": live("nas"), "clawhost": live("clawhost"),
             "homelab_peers": live("homelab_peers"), "nas_peers": live("nas_peers"),
             "homelab_containers": live("homelab_containers"), "nas_containers": live("nas_containers"),
             "conntrack": live("nas_conntrack"), "latency": live("latency"),

@@ -9,7 +9,7 @@
    "peers": [
     {
      "est": true,
-     "node": "lan",
+     "node": "lan1",
      "proto": "media",
      "rate": 6150000
     },
@@ -55,7 +55,7 @@
    "peers": [
     {
      "est": true,
-     "node": "lan",
+     "node": "lan1",
      "proto": "tcp",
      "rate": 300000
     },
@@ -186,6 +186,172 @@
   }
  ],
  "demo": "sature",
+ "devices": [
+  {
+   "cat": "Multimédia",
+   "conn": "wired",
+   "est": true,
+   "icon": "tv",
+   "id": "ex-h-tele",
+   "islet": "lan1",
+   "links": [
+    {
+     "ab": 6000000,
+     "app": "jellyfin",
+     "ba": 150000,
+     "est": true,
+     "host": "nas",
+     "proto": "media",
+     "rate": 6150000
+    },
+    {
+     "ab": 225000,
+     "app": "immich",
+     "ba": 75000,
+     "est": true,
+     "host": "nas",
+     "proto": "tcp",
+     "rate": 300000
+    },
+    {
+     "ab": 200000,
+     "app": null,
+     "ba": 10000,
+     "est": false,
+     "host": "homelab",
+     "proto": "https",
+     "rate": 210000
+    }
+   ],
+   "ms": 0.8,
+   "name": "<i>x</i>",
+   "present": true,
+   "rate": 6660000,
+   "room": "a<b>&\"c"
+  },
+  {
+   "cat": "Multimédia",
+   "conn": "wifi",
+   "est": false,
+   "icon": "speaker",
+   "id": "ex-h-enceinte",
+   "islet": "lan1",
+   "links": [],
+   "ms": null,
+   "name": "Enceinte",
+   "present": false,
+   "rate": 0,
+   "room": "a<b>&\"c"
+  },
+  {
+   "cat": "Maison connectée",
+   "conn": "wifi",
+   "est": false,
+   "icon": "bulb",
+   "id": "ex-s-ampoule",
+   "islet": "lan2",
+   "links": [],
+   "ms": 9.0,
+   "name": "Ampoule",
+   "present": true,
+   "rate": 0,
+   "room": "Salon"
+  },
+  {
+   "cat": "Ordinateurs & serveurs",
+   "conn": "wifi",
+   "est": false,
+   "icon": "laptop",
+   "id": "ex-s-portable",
+   "islet": "lan2",
+   "links": [
+    {
+     "ab": 90000000,
+     "app": null,
+     "ba": 100000,
+     "est": false,
+     "host": "nas",
+     "proto": "smb",
+     "rate": 90100000
+    }
+   ],
+   "ms": 14.0,
+   "name": "Ordinateur portable",
+   "present": true,
+   "rate": 90100000,
+   "room": "Salon"
+  },
+  {
+   "cat": "Réseau",
+   "conn": "wired",
+   "est": false,
+   "icon": "wifi",
+   "id": "ex-sp-borne",
+   "islet": "lan3",
+   "links": [],
+   "ms": 0.5,
+   "name": "Borne Wi-Fi",
+   "present": true,
+   "rate": 0,
+   "room": ""
+  },
+  {
+   "cat": "Multimédia",
+   "conn": "wired",
+   "est": false,
+   "icon": "gamepad",
+   "id": "ex-sp-console",
+   "islet": "lan3",
+   "links": [],
+   "ms": 0.7,
+   "name": "Console",
+   "present": true,
+   "rate": 0,
+   "room": ""
+  },
+  {
+   "cat": "Ordinateurs & serveurs",
+   "conn": "wired",
+   "est": false,
+   "icon": "server",
+   "id": "ex-sp-serveur",
+   "islet": "lan3",
+   "links": [],
+   "ms": null,
+   "name": "Mini-serveur",
+   "present": false,
+   "rate": 0,
+   "room": ""
+  },
+  {
+   "cat": "Maison connectée",
+   "conn": "wifi",
+   "est": false,
+   "icon": "plug",
+   "id": "ex-sp-prise",
+   "islet": "lan3",
+   "links": [],
+   "ms": 8.0,
+   "name": "Prise",
+   "present": true,
+   "rate": 0,
+   "room": ""
+  },
+  {
+   "cat": "Mobiles",
+   "conn": "wifi",
+   "est": false,
+   "icon": "phone",
+   "id": "ex-sp-tel",
+   "islet": "lan3",
+   "links": [],
+   "ms": 6.5,
+   "name": "Téléphone",
+   "present": true,
+   "rate": 0,
+   "room": ""
+  }
+ ],
  "flows": [
   {
    "a": "homelab",
@@ -244,15 +410,15 @@
    "a": "nas",
    "ab": 225000,
    "app": "immich",
-   "b": "lan",
+   "b": "lan1",
    "ba": 75000,
    "est": true,
    "host": "nas",
-   "id": "a:nas:immich>lan:tcp",
+   "id": "a:nas:immich>lan1:tcp",
    "kind": "app",
    "path": [
     "nas",
-    "lan"
+    "lan1"
    ],
    "proto": "tcp",
    "rate": 300000
@@ -279,15 +445,15 @@
    "a": "nas",
    "ab": 6000000,
    "app": "jellyfin",
-   "b": "lan",
+   "b": "lan1",
    "ba": 150000,
    "est": true,
    "host": "nas",
-   "id": "a:nas:jellyfin>lan:media",
+   "id": "a:nas:jellyfin>lan1:media",
    "kind": "app",
    "path": [
     "nas",
-    "lan"
+    "lan1"
    ],
    "proto": "media",
    "rate": 6150000
@@ -331,15 +497,15 @@
    "a": "homelab",
    "ab": 200000,
    "app": null,
-   "b": "lan",
+   "b": "lan1",
    "ba": 10000,
    "est": false,
    "host": null,
-   "id": "h:homelab>lan:https",
+   "id": "h:homelab>lan1:https",
    "kind": "hote",
    "path": [
     "homelab",
-    "lan"
+    "lan1"
    ],
    "proto": "https",
    "rate": 210000
@@ -399,15 +565,15 @@
    "a": "nas",
    "ab": 90000000,
    "app": null,
-   "b": "lan",
+   "b": "lan2",
    "ba": 100000,
    "est": false,
    "host": null,
-   "id": "h:nas>lan:smb",
+   "id": "h:nas>lan2:smb",
    "kind": "hote",
    "path": [
     "nas",
-    "lan"
+    "lan2"
    ],
    "proto": "smb",
    "rate": 90100000
@@ -510,12 +676,34 @@
    "rate": 7102000,
    "up": null
   },
-  "lan": {
+  "lan1": {
    "est": true,
+   "group": "room",
    "kind": "islet",
-   "label": "Appareils du réseau local",
-   "present": 23,
-   "rate": 96760000,
+   "label": "a<b>&\"c",
+   "present": 1,
+   "rate": 6660000,
+   "total": 2,
+   "up": null
+  },
+  "lan2": {
+   "est": false,
+   "group": "room",
+   "kind": "islet",
+   "label": "Salon",
+   "present": 2,
+   "rate": 90100000,
+   "total": 2,
+   "up": null
+  },
+  "lan3": {
+   "est": false,
+   "group": "none",
+   "kind": "islet",
+   "label": "Sans pièce",
+   "present": 4,
+   "rate": 0,
+   "total": 5,
    "up": null
   },
   "mobile": {
@@ -605,6 +793,7 @@
    "tx": 110000000
   }
  },
+ "present": 7,
  "protos": [
   {
    "est": false,
@@ -655,10 +844,10 @@
  "rank": [
   {
    "a": "nas",
-   "b": "lan",
+   "b": "lan2",
    "est": false,
    "host": null,
-   "id": "h:nas>lan:smb",
+   "id": "h:nas>lan2:smb",
    "inner": false,
    "kind": "flux",
    "name": null,
@@ -667,7 +856,7 @@
   },
   {
    "a": "nas",
-   "b": "lan",
+   "b": "lan1",
    "est": true,
    "host": "nas",
    "id": "nas:jellyfin",
@@ -703,7 +892,7 @@
   },
   {
    "a": "nas",
-   "b": "lan",
+   "b": "lan1",
    "est": true,
    "host": "nas",
    "id": "nas:immich",
@@ -715,10 +904,10 @@
   },
   {
    "a": "homelab",
-   "b": "lan",
+   "b": "lan1",
    "est": false,
    "host": null,
-   "id": "h:homelab>lan:https",
+   "id": "h:homelab>lan1:https",
    "inner": false,
    "kind": "flux",
    "name": null,
@@ -1020,10 +1209,10 @@
   {
    "a": "homelab",
    "ab": 200000,
-   "b": "lan",
+   "b": "lan1",
    "ba": 10000,
    "est": false,
-   "id": "homelab-lan",
+   "id": "homelab-lan1",
    "load": 0.048,
    "rate": 210000,
    "state": "ok",
@@ -1038,21 +1227,15 @@
   },
   {
    "a": "nas",
-   "ab": 96225000,
-   "b": "lan",
-   "ba": 325000,
+   "ab": 6225000,
+   "b": "lan1",
+   "ba": 225000,
    "est": true,
-   "id": "nas-lan",
+   "id": "nas-lan1",
    "load": 0.88,
-   "rate": 96550000,
+   "rate": 6450000,
    "state": "sat",
    "strands": [
-    {
-     "ab": 90000000,
-     "ba": 100000,
-     "est": false,
-     "proto": "smb"
-    },
     {
      "ab": 6000000,
      "ba": 150000,
@@ -1066,6 +1249,61 @@
      "proto": "tcp"
     }
    ]
+  },
+  {
+   "a": "homelab",
+   "ab": 0,
+   "b": "lan2",
+   "ba": 0,
+   "est": false,
+   "id": "homelab-lan2",
+   "load": 0.048,
+   "rate": 0,
+   "state": "ok",
+   "strands": []
+  },
+  {
+   "a": "nas",
+   "ab": 90000000,
+   "b": "lan2",
+   "ba": 100000,
+   "est": false,
+   "id": "nas-lan2",
+   "load": 0.88,
+   "rate": 90100000,
+   "state": "sat",
+   "strands": [
+    {
+     "ab": 90000000,
+     "ba": 100000,
+     "est": false,
+     "proto": "smb"
+    }
+   ]
+  },
+  {
+   "a": "homelab",
+   "ab": 0,
+   "b": "lan3",
+   "ba": 0,
+   "est": false,
+   "id": "homelab-lan3",
+   "load": 0.048,
+   "rate": 0,
+   "state": "ok",
+   "strands": []
+  },
+  {
+   "a": "nas",
+   "ab": 0,
+   "b": "lan3",
+   "ba": 0,
+   "est": false,
+   "id": "nas-lan3",
+   "load": 0.88,
+   "rate": 0,
+   "state": "sat",
+   "strands": []
   }
  ],
  "unattributed": {

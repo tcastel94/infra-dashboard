@@ -522,8 +522,22 @@ def sature():
 
 
 # lecture de l'état (en mémoire : aucun fichier écrit)
+# inputs() fournit toujours la clé `devices` (lan.roster()) : la carte publiée a la forme « îlots ». `lan` lit le registre réel
+# (data/devices.json) en se chargeant : rien n'y est écrit, et les contrôles ci-dessous ne dépendent pas de son contenu
+# (8 machines, 10 pistes fixes, deux pistes par îlot, quel que soit le nombre d'îlots).
+MACHINES8 = [n for n in flowmap.NODES if n != "lan"]
+
+
+def forme_ilots(fm):
+    nb = len(fm["nodes"]) - 8
+    return (list(fm["nodes"])[:8] == MACHINES8 and list(fm["nodes"])[8:] == [f"lan{i}" for i in range(1, nb + 1)] and nb <= 6
+            and len(fm["tracks"]) == 10 + 2 * nb and isinstance(fm["devices"], list) and isinstance(fm["present"], int))
+
+
 fm0 = flowmap.build(flowmap.inputs())
-check("état vide : carte sans exception, en attente, 12 pistes", fm0["waiting"] is True and len(fm0["tracks"]) == 12)
+check("état vide : carte sans exception, en attente, forme « îlots » (8 machines, 10 pistes fixes, 2 par îlot)",
+      fm0["waiting"] is True and forme_ilots(fm0))
+check("inputs() fournit la liste des appareils à ranger", isinstance(flowmap.inputs().get("devices"), list))
 STATE.set("live", "nas_peers", base()["nas_peers"])
 check("inputs() relit les pairs du NAS publiés dans l'état", flowmap.inputs()["nas_peers"] == base()["nas_peers"])
 STATE.set("live", "nas_conntrack", base()["conntrack"])
@@ -538,16 +552,31 @@ for sec, key, val in (("slow", "lan_inventory", {"devices": "x"}), ("slow", "hom
     STATE.set(sec, key, val)
 try:
     e = flowmap.build(flowmap.inputs())
-    ok = len(e["nodes"]) == 9 and len(e["tracks"]) == 12 and e["waiting"] is True
+    ok = forme_ilots(e) and e["waiting"] is True
 except Exception:   # noqa: BLE001 — le contrôle porte justement sur l'absence d'exception
     ok = False
 check("inputs() sur un état abîmé : aucune exception, build(inputs()) rend une carte", ok)
 STATE.set("slow", "lan_inventory", [None, 3])
 try:
-    ok = flowmap.inputs()["lan_present"] == 0
+    ok = flowmap.inputs()["lan_present"] == 0 and isinstance(flowmap.inputs()["devices"], list) and forme_ilots(flowmap.build(flowmap.inputs()))
 except Exception:   # noqa: BLE001
     ok = False
-check("inputs() : inventaire du réseau local qui n'est pas un dictionnaire, zéro présent", ok)
+check("inputs() : inventaire du réseau local qui n'est pas un dictionnaire, zéro présent, carte sans exception", ok)
+# un appareil de l'inventaire publié arrive dans la carte, rangé dans un îlot, sans son adresse
+STATE.set("slow", "lan_inventory", {"devices": [
+    {"mac": "ex-inv-1", "ip": D1, "name": "Télé d'essai", "icon": "tv", "cat": "Multimédia", "room": "Pièce d'essai", "alive": True, "infra": None,
+     "link": {"type": "wifi"}, "rtt": {"avg": 4.2}, "last_seen": 20.0},
+    {"mac": "ex-inv-2", "ip": N, "name": "NAS", "icon": "nas", "cat": "Ordinateurs & serveurs", "room": "", "alive": True, "infra": "nas"}, None, "x"]})
+inp = flowmap.inputs()
+one = [d for d in inp["devices"] if isinstance(d, dict) and d.get("mac") == "ex-inv-1"]
+check("inputs() : l'appareil de l'inventaire est dans la liste, au format de lan.roster()",
+      len(one) == 1 and one[0]["room"] == "Pièce d'essai" and one[0]["conn"] == "wifi" and one[0]["ms"] == 4.2 and one[0]["alive"] is True)
+e = flowmap.build(inp)
+got = {d["id"]: d for d in e["devices"]}
+check("inputs() : l'appareil est dans la carte, présent, dans un îlot ; la machine déjà dessinée n'y est pas",
+      forme_ilots(e) and "ex-inv-1" in got and got["ex-inv-1"]["present"] is True and got["ex-inv-1"]["islet"] in e["nodes"]
+      and got["ex-inv-1"]["name"] == "Télé d'essai" and "ex-inv-2" not in got and D1 not in json.dumps(e))
+STATE.set("slow", "lan_inventory", None)
 
 # lignes de métriques
 check("_line : nombre sans étiquette", vm._line("fm_total_bytes", 5, {}) == "infradash_fm_total_bytes 5.0")
@@ -960,6 +989,120 @@ fm = flowmap.build(maison(clawhost={"up": False}, nas_containers=SY, conntrack=[
 r = {r["id"]: r for r in fm["rank"]}.get("nas:sync")
 check("classement : seul pair injoignable, la ligne reste sans destinataire", r is not None and r["b"] is None and r["proto"] is None)
 
+# --------------------------------------------------------------------------- jeux d'exemple : une maison inventée, en îlots
+MM, MC, MOB, ORDI = "Multimédia", "Maison connectée", "Mobiles", "Ordinateurs & serveurs"
+D5, D6 = "192.168.2.54", "192.168.2.55"
+
+
+def maison_calme():
+    """base() et 29 appareils inventés, en six îlots : quatre pièces (Bureau, Chambre, Salle de cinéma, Salon) et deux familles
+    d'appareils sans pièce (Maison connectée, Mobiles). Le Salon compte 11 appareils ; la Chambre est entièrement hors ligne.
+    Les adresses ne servent qu'en entrée (attribuer un échange à un appareil) : la carte n'en contient aucune."""
+    x = base()
+    x["devices"] = [
+        # Bureau : le PC fixe (Tailscale avec le homelab, partage du NAS) et ses voisins
+        dev("ex-bureau-borne", "Borne Wi-Fi", "Bureau", "Réseau", icon="wifi", conn="wired", ms=0.5),
+        dev("ex-bureau-imprimante", "Imprimante", "Bureau", "Autres", icon="printer", conn="wifi", ms=6.0),
+        dev("ex-bureau-pc", "PC fixe", "Bureau", ORDI, D3, icon="pc", infra="pc", conn="wired", ms=0.4),
+        dev("ex-bureau-portable", "Portable du bureau", "Bureau", ORDI, icon="laptop", conn="wifi", ms=3.1),
+        # Chambre : tout est éteint
+        dev("ex-chambre-liseuse", "Liseuse", "Chambre", MOB, alive=False, icon="tablet", conn="wifi"),
+        dev("ex-chambre-reveil", "Réveil connecté", "Chambre", MM, alive=False, icon="speaker", conn="wifi"),
+        dev("ex-chambre-tele", "Télé de la chambre", "Chambre", MM, alive=False, icon="tv", conn="wifi"),
+        # Salle de cinéma : le lecteur regarde un film de jellyfin
+        dev("ex-cine-ampli", "Ampli", "Salle de cinéma", MM, icon="speaker", conn="wired", ms=0.6),
+        dev("ex-cine-console", "Console de jeux", "Salle de cinéma", MM, icon="gamepad", conn="wired", ms=0.7),
+        dev("ex-cine-lecteur", "Lecteur multimédia", "Salle de cinéma", MM, D5, conn="wired", ms=0.5),
+        dev("ex-cine-projecteur", "Vidéoprojecteur", "Salle de cinéma", MM, icon="tv", conn="wifi", ms=4.4),
+        # Salon : 11 appareils dont 3 prises et 2 ampoules ; la console est éteinte ; la télé (jellyfin, immich) et le portable
+        # (partage du NAS) échangent avec le NAS
+        dev("ex-salon-ampoule-1", "Ampoule d'angle", "Salon", MC, icon="bulb", conn="wifi", ms=9.0),
+        dev("ex-salon-ampoule-2", "Ampoule du plafond", "Salon", MC, icon="bulb", conn="wifi", ms=11.0),
+        dev("ex-salon-console", "Console", "Salon", MM, alive=False, icon="gamepad", conn="wired"),
+        dev("ex-salon-enceinte", "Enceinte", "Salon", MM, icon="speaker", conn="wifi", ms=5.2),
+        dev("ex-salon-tele", "Grande télé", "Salon", MM, D1, icon="tv", conn="wired", ms=0.6),
+        dev("ex-salon-portable", "Ordinateur portable", "Salon", ORDI, D2, icon="laptop", conn="wifi", ms=3.4),
+        dev("ex-salon-prise-1", "Prise de la lampe", "Salon", MC, icon="plug", conn="wifi", ms=8.0),
+        dev("ex-salon-prise-2", "Prise de la télé", "Salon", MC, icon="plug", conn="wifi", ms=7.5),
+        dev("ex-salon-prise-3", "Prise du sapin", "Salon", MC, icon="plug", conn="wifi", ms=12.0),
+        dev("ex-salon-tablette", "Tablette", "Salon", MOB, icon="tablet", conn="wifi", ms=4.8),
+        dev("ex-salon-thermostat", "Thermostat", "Salon", MC, icon="thermo", conn="wifi", ms=10.0),
+        # sans pièce, famille « Maison connectée » : la prise du garage est éteinte, mais vue il y a moins de 24 h
+        dev("ex-camera", "Caméra du jardin", "", MC, icon="camera", conn="wifi", ms=15.0),
+        dev("ex-pont", "Pont domotique", "", MC, icon="home", conn="wired", ms=0.8),
+        dev("ex-prise-garage", "Prise du garage", "", MC, alive=False, icon="plug", conn="wifi", last_seen=400.0),
+        dev("ex-serrure", "Serrure de l'entrée", "", MC, icon="lock", conn="wifi", ms=20.0),
+        # sans pièce, famille « Mobiles » : un téléphone consulte un service du homelab
+        dev("ex-montre", "Montre", "", MOB, icon="watch", conn="wifi", ms=18.0),
+        dev("ex-tel-1", "Téléphone d'Alex", "", MOB, D6, icon="phone", conn="wifi", ms=6.5),
+        dev("ex-tel-2", "Téléphone de Camille", "", MOB, icon="phone", conn="wifi", ms=7.0)]
+    x["topology"]["edges"].append(ts("pc", 60_000, 20_000))
+    x["nas_peers"][D3] = peer({445: [900_000, 30_000]})
+    x["homelab_peers"][D6] = peer({443: [50_000, 4_000]})
+    x["conntrack"].append(ct(2, D5, N, 8096, "172.18.0.2"))
+    return x
+
+
+def maison_sature():
+    """sature() et 9 appareils inventés, en trois îlots : deux pièces (dont une au nom hostile, comme un appareil) et cinq
+    familles d'appareils sans pièce, qui ne tiennent pas dans les emplacements restants : une seule dalle « Sans pièce »."""
+    x = sature()
+    x["devices"] = [
+        dev("ex-h-tele", "<i>x</i>", 'a<b>&"c', MM, D1, icon="tv", conn="wired", ms=0.8),
+        dev("ex-h-enceinte", "Enceinte", 'a<b>&"c', MM, alive=False, icon="speaker", conn="wifi"),
+        dev("ex-s-portable", "Ordinateur portable", "Salon", ORDI, D2, icon="laptop", conn="wifi", ms=14.0),
+        dev("ex-s-ampoule", "Ampoule", "Salon", MC, icon="bulb", conn="wifi", ms=9.0),
+        dev("ex-sp-borne", "Borne Wi-Fi", "", "Réseau", icon="wifi", conn="wired", ms=0.5),
+        dev("ex-sp-console", "Console", "", MM, icon="gamepad", conn="wired", ms=0.7),
+        dev("ex-sp-prise", "Prise", "", MC, icon="plug", conn="wifi", ms=8.0),
+        dev("ex-sp-tel", "Téléphone", "", MOB, icon="phone", conn="wifi", ms=6.5),
+        dev("ex-sp-serveur", "Mini-serveur", "", ORDI, alive=False, icon="server", conn="wired", last_seen=900.0)]
+    return x
+
+
+IP_RE, MAC_RE = r"\d+\.\d+\.\d+\.\d+", r"([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}"
+fmc = flowmap.build(maison_calme())
+ILO = {k: n for k, n in fmc["nodes"].items() if n["kind"] == "islet"}
+check("jeu « calme » : six îlots, quatre pièces puis deux familles",
+      len(flowmap.islets(maison_calme()["devices"], maison_calme()["t"])) == 6
+      and [(k, n["label"], n["group"]) for k, n in ILO.items()] ==
+      [("lan1", "Bureau", "room"), ("lan2", "Chambre", "room"), ("lan3", "Salle de cinéma", "room"), ("lan4", "Salon", "room"),
+       ("lan5", "Maison connectée", "family"), ("lan6", "Mobiles", "family")])
+check("jeu « calme » : 8 machines, 6 îlots, 22 pistes", len(fmc["nodes"]) == 14 and len(fmc["tracks"]) == 22)
+salon = [d for d in fmc["devices"] if d["islet"] == "lan4"]
+check("jeu « calme » : le Salon compte 11 appareils dont 3 prises et 2 ampoules, un seul hors ligne",
+      len(salon) == 11 and sum(d["icon"] == "plug" for d in salon) == 3 and sum(d["icon"] == "bulb" for d in salon) == 2
+      and [d["id"] for d in salon if not d["present"]] == ["ex-salon-console"] and ILO["lan4"]["present"] == 10 and ILO["lan4"]["total"] == 11)
+check("jeu « calme » : deux appareils du Salon échangent avec le NAS, l'un vu par ses sockets, l'autre par conntrack",
+      DV(fmc)["ex-salon-portable"]["links"] == [link_of("nas", "smb", None, 30_000_000, 100_000, False)]
+      and [(k["host"], k["app"], k["est"]) for k in DV(fmc)["ex-salon-tele"]["links"]] ==
+      [("nas", "jellyfin", True), ("nas", "immich", True), ("homelab", None, False)])
+check("jeu « calme » : la Chambre est entièrement hors ligne",
+      ILO["lan2"]["present"] == 0 and ILO["lan2"]["total"] == 3 and ILO["lan2"]["rate"] == 0
+      and not any(d["present"] for d in fmc["devices"] if d["islet"] == "lan2"))
+check("jeu « calme » : le PC fixe est dans le Bureau, avec son lien Tailscale",
+      DV(fmc)["ex-bureau-pc"]["islet"] == "lan1" and link_of("homelab", "tailscale", None, 60_000, 20_000, False) in DV(fmc)["ex-bureau-pc"]["links"])
+check("jeu « calme » : îlot mesuré sans « ≈ » (Bureau), îlot estimé (Salon), îlot sans échange (Maison connectée)",
+      ILO["lan1"]["rate"] == 1_010_000 and ILO["lan1"]["est"] is False and ILO["lan4"]["est"] is True and ILO["lan4"]["rate"] > 30_000_000
+      and ILO["lan5"]["rate"] == 0 and ILO["lan5"]["present"] == 3 and ILO["lan5"]["total"] == 4)
+check("jeu « calme » : appareils présents = somme des îlots", fmc["present"] == 24 and len(fmc["devices"]) == 29)
+fms = flowmap.build(maison_sature())
+ILS = {k: n for k, n in fms["nodes"].items() if n["kind"] == "islet"}
+check("jeu « sature » : trois îlots, « Sans pièce » en dernier",
+      len(flowmap.islets(maison_sature()["devices"], maison_sature()["t"])) == 3
+      and [(k, n["label"], n["group"]) for k, n in ILS.items()] == [("lan1", 'a<b>&"c', "room"), ("lan2", "Salon", "room"), ("lan3", "Sans pièce", "none")])
+check("jeu « sature » : cinq familles sans pièce, toutes dans « Sans pièce »",
+      sorted({d["cat"] for d in fms["devices"] if d["islet"] == "lan3"}) == sorted(["Réseau", MM, MC, MOB, ORDI])
+      and ILS["lan3"]["present"] == 4 and ILS["lan3"]["total"] == 5)
+check("jeu « sature » : un appareil au nom hostile, dans la pièce au nom hostile",
+      DV(fms)["ex-h-tele"]["name"] == "<i>x</i>" and DV(fms)["ex-h-tele"]["room"] == 'a<b>&"c' and DV(fms)["ex-h-tele"]["islet"] == "lan1")
+check("jeu « sature » : port du NAS et fibre saturés, clawhost injoignable, comme sature()",
+      fms["ports"]["nas"]["state"] == "sat" and fms["ports"]["fibre"]["state"] == "sat" and fms["nodes"]["clawhost"]["up"] is False)
+for nom, carte in (("calme", fmc), ("sature", fms)):
+    txt = json.dumps(carte)
+    check(f"jeu « {nom} » : ni adresse IP ni adresse MAC dans la carte", not re.search(IP_RE, txt) and not re.search(MAC_RE, txt))
+    check(f"jeu « {nom} » : identifiants d'appareil inventés (ex-…)", all(d["id"].startswith("ex-") for d in carte["devices"]))
+
 # jeux d'exemple figés (générés par le code, jamais écrits à la main)
 DEMO_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "demo")
 
@@ -971,7 +1114,7 @@ def demo_text(name, situation):
     return json.dumps(fm, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
 
 
-DEMOS = {"calme": base, "sature": sature}
+DEMOS = {"calme": maison_calme, "sature": maison_sature}
 if "--demo" in sys.argv:
     os.makedirs(DEMO_DIR, exist_ok=True)
     for name, fn in DEMOS.items():
@@ -987,6 +1130,6 @@ for name, fn in DEMOS.items():
         have = None
     check(f"jeu d'exemple « {name} » présent", have is not None)
     check(f"jeu d'exemple « {name} » à jour (sinon : jeu d'exemple périmé : relancer avec --demo)", have == demo_text(name, fn()))
-    check(f"jeu d'exemple « {name} » sans adresse IP du réseau", "192.168." not in have and "172.18." not in have)
+    check(f"jeu d'exemple « {name} » sans adresse IP ni adresse MAC", not re.search(IP_RE, have) and not re.search(MAC_RE, have))
 
 print(f"{NB[0]} tests passés.")

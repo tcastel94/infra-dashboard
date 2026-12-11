@@ -538,10 +538,12 @@ def _roster(inventory, reg):
 
 
 def roster():
-    """Liste des appareils à ranger (voir _roster), d'après l'inventaire publié et le registre."""
+    """Liste des appareils à ranger (voir _roster), d'après l'inventaire publié et le registre. Ne lève pas d'exception si
+    l'inventaire publié est absent ou abîmé (la carte des flux l'appelle à chaque relevé)."""
     with _lock:
-        reg = {k: dict(v) for k, v in _REG.items()}
-    return _roster((STATE.get("slow", "lan_inventory") or {}).get("devices"), reg)
+        reg = {k: dict(v) for k, v in _REG.items() if isinstance(v, dict)}
+    inv = STATE.get("slow", "lan_inventory")
+    return _roster(inv.get("devices") if isinstance(inv, dict) else None, reg)
 
 
 def ports_of(mac_or_ip):
