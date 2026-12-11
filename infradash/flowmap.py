@@ -10,14 +10,16 @@ l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_d
   Aucune adresse IP dans la carte.
 - Ports : l'interface de chaque serveur (arêtes `box → serveur` de la topologie) contre sa capacité ; la fibre contre
   le dernier test de débit.
-- Flux : sockets des serveurs (mesurés, octets par port) et liens repris de la topologie (Home Assistant, Tailscale).
+- Flux : sockets des serveurs (mesurés, octets par port), liens repris de la topologie (Home Assistant, Tailscale) et
+  applications (conteneurs : part estimée au prorata des connexions pour le NAS, cas connus du code pour le homelab).
+- Applications : chaque conteneur en marche du NAS et du homelab, ses pairs, le débit qui quitte la machine.
 - Pistes : les 12 conversations dessinées ; chacune additionne, par protocole (« brins »), les flux qui l'empruntent,
   et hérite de la charge de ses bouts.
 """
 import ipaddress
 import math
 
-from .config import HOSTS, KNOWN_IPS, LAN_PREFIX, LOAD_BUSY, LOAD_SAT, PORT_CAPACITY, PORT_PROTO
+from .config import FLOW_DNS_APP, FLOW_WAN_APPS, HOSTS, KNOWN_IPS, LAN_PREFIX, LOAD_BUSY, LOAD_SAT, PORT_CAPACITY, PORT_PROTO
 from .util import is_private, is_tailscale
 
 SERVERS = ("homelab", "nas", "clawhost")
@@ -62,14 +64,14 @@ def _proto(port):
     """Protocole d'un port (clé entière, ou chaîne après un passage par JSON) ; « tcp » s'il est inconnu."""
     try:
         return PORT_PROTO.get(int(port), "tcp")
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return "tcp"
 
 
 def _port_key(port):
     try:
         return int(port)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return str(port)
 
 
@@ -136,6 +138,118 @@ def _by_proto(pairs, into):
     return into
 
 
+# --------------------------------------------------------------------------- applications (conteneurs)
+_NO_TRACK = ("voisins", "autre", "ha")     # pairs d'application qui ne donnent aucun flux dessiné
+
+
+def _running(conts):
+    """Conteneurs en marche (nom texte non vide), dans l'ordre de la liste."""
+    return [c for c in _list(conts) if isinstance(c, dict) and c.get("state") == "running"
+            and isinstance(c.get("name"), str) and c["name"]]
+
+
+def _nas_conns(conts, conntrack):
+    """{conteneur: {(nœud du pair, protocole): connexions}} à partir des lignes `conntrack` du NAS.
+
+    Même règle que `model.build_topology` : le conteneur est celui dont l'adresse est `rsrc` (pair `src`), à défaut celui
+    dont l'adresse est `src` (pair `dst`). Le protocole vient du port de destination."""
+    ip2c = {}
+    for c in conts:
+        for x in _list(c.get("ips")):
+            if isinstance(x, str) and "=" in x and x.split("=", 1)[1]:
+                ip2c[x.split("=", 1)[1]] = c["name"]
+    out = {}
+    for f in _list(conntrack):
+        f = _dict(f)
+        n = _num(f.get("n"))
+        rsrc, src = f.get("rsrc"), f.get("src")
+        rsrc, src = (rsrc if isinstance(rsrc, str) else None), (src if isinstance(src, str) else None)
+        cname = ip2c.get(rsrc) or ip2c.get(src)
+        if n <= 0 or not cname:
+            continue
+        pair = src if ip2c.get(rsrc) else f.get("dst")
+        key = (node_of(pair, "nas"), _proto(f.get("dport")))
+        cur = out.setdefault(cname, {})
+        cur[key] = cur.get(key, 0) + n
+    return out
+
+
+def _app_url(c, links):
+    """Adresse de l'application : le premier lien http(s) vers le NAS dont le port est publié par le conteneur ; sinon None."""
+    published = c.get("ports") if isinstance(c.get("ports"), str) else ""
+    names = {HOSTS["nas"]["ip"].lower(), HOSTS["nas"]["hostname"].lower()}
+    for link in _list(links):
+        link = _dict(link)
+        url, host, port = link.get("url"), link.get("host"), link.get("port")
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            continue
+        if not isinstance(host, str) or host.lower() not in names or isinstance(port, bool):
+            continue
+        try:
+            port = int(port)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if f":{port}->" in published:
+            return url
+    return None
+
+
+def _app(host, c, measured):
+    """Fiche d'une application, sans pair : débits (None sans mesure) et état (jamais « au repos » sans mesure)."""
+    app = {"id": f"{host}:{c['name']}", "host": host, "name": c["name"], "state": "unmeasured", "rx": None, "tx": None,
+           "rate": None, "out": None, "est": False, "peers": [], "url": None}
+    if measured:
+        app["rx"], app["tx"] = round(_num(c.get("rx"))), round(_num(c.get("tx")))
+        app["rate"] = app["rx"] + app["tx"]
+        app["state"] = "on" if app["rate"] > 0 else "idle"
+    return app
+
+
+def _whole(app, node, proto, aflows):
+    """Tout le débit de l'application vers un seul pair connu du code (estimé : on ne voit pas ses connexions)."""
+    app["peers"] = [{"node": node, "proto": proto, "rate": app["rate"], "est": True}]
+    app["out"], app["est"] = app["rate"], True
+    aflows.append((app["host"], app["name"], node, proto, app["tx"], app["rx"], True))
+
+
+def _apps(inp):
+    """Applications du NAS puis du homelab, et leurs flux [(machine, application, pair, protocole, ab, ba, estimé)]."""
+    apps, aflows = [], []
+    nas_c = _running(inp.get("nas_containers"))
+    conns = _nas_conns(nas_c, inp.get("conntrack"))
+    for c in nas_c:
+        app = _app("nas", c, bool(c.get("net_measured")))
+        app["url"] = _app_url(c, inp.get("links"))
+        keys = conns.get(c["name"])
+        if app["state"] == "unmeasured":
+            pass
+        elif keys:
+            # part de chaque (pair, protocole) = ses connexions ÷ toutes celles du conteneur
+            tot = sum(keys.values())
+            est = len(keys) > 1
+            for (node, proto), n in keys.items():
+                fab, fba = round(app["tx"] * n / tot), round(app["rx"] * n / tot)
+                app["peers"].append({"node": node, "proto": proto, "rate": fab + fba, "est": est})
+                if node not in _NO_TRACK:
+                    aflows.append(("nas", c["name"], node, proto, fab, fba, est))
+            near = sum(n for (node, _), n in keys.items() if node == "voisins") / tot
+            app["out"], app["est"] = round(app["rate"] * (1 - near)), est
+        elif "vpn" in c["name"]:
+            _whole(app, "internet", "tcp", aflows)
+        apps.append(app)
+    wan = _dict(FLOW_WAN_APPS.get("homelab"))
+    for c in _running(inp.get("homelab_containers")):
+        # le collecteur du homelab mesure tous ses conteneurs : seul un « non mesuré » explicite compte
+        app = _app("homelab", c, c.get("net_measured", True))
+        if app["state"] != "unmeasured":
+            if FLOW_DNS_APP == ("homelab", c["name"]):
+                _whole(app, "box", "dns", aflows)
+            elif c["name"] in wan:
+                _whole(app, "internet", wan[c["name"]], aflows)
+        apps.append(app)
+    return apps, aflows
+
+
 # --------------------------------------------------------------------------- carte
 def build(inp):
     """Carte des flux à partir des relevés (toutes les clés de `inp` sont facultatives). Voir l'en-tête du module."""
@@ -183,14 +297,15 @@ def build(inp):
 
     flows = []
 
-    def add(kind, a, b, proto, fab, fba, est):
+    def add(kind, a, b, proto, fab, fba, est, app=None):
         fab, fba = round(_num(fab)), round(_num(fba))
         if fab + fba <= 0:
             return
         path = [a, "box", "internet"] if b == "internet" else [a, b]
         if any((p, q) not in _SEGMENTS for p, q in zip(path, path[1:])):
             return
-        flows.append({"id": f"{kind[0]}:{a}>{b}:{proto}", "kind": kind, "host": None, "app": None, "a": a, "b": b,
+        fid = f"a:{a}:{app}>{b}:{proto}" if app else f"{kind[0]}:{a}>{b}:{proto}"
+        flows.append({"id": fid, "kind": kind, "host": a if app else None, "app": app, "a": a, "b": b,
                       "path": path, "proto": proto, "ab": fab, "ba": fba, "rate": fab + fba, "est": est})
 
     for (a, b), protos in acc.items():
@@ -212,6 +327,10 @@ def build(inp):
         cur[2] = cur[2] or bool(e.get("estimated"))
     for (a, b, proto), (fab, fba, est) in links.items():
         add("lien", a, b, proto, fab, fba, est)
+    # applications : flux estimés des conteneurs
+    apps, aflows = _apps(inp)
+    for host, app, b, proto, fab, fba, est in aflows:
+        add("app", host, b, proto, fab, fba, est, app)
     flows.sort(key=lambda f: f["id"])
 
     # fibre : ce qui va vers Internet ou en vient, contre le dernier test de débit
@@ -300,4 +419,5 @@ def build(inp):
 
     waiting = not any((ports[h]["rx"] or 0) + (ports[h]["tx"] or 0) > 0 for h in SERVERS)
     t = _numornone(inp.get("t"))
-    return {"t": float(t) if t is not None else 0.0, "waiting": waiting, "nodes": nodes, "ports": ports, "flows": flows, "tracks": tracks}
+    return {"t": float(t) if t is not None else 0.0, "waiting": waiting, "nodes": nodes, "ports": ports, "flows": flows, "tracks": tracks,
+            "apps": apps}

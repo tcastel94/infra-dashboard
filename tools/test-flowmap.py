@@ -207,4 +207,136 @@ except Exception:   # noqa: BLE001 — le contrôle porte justement sur l'absenc
     ok = False
 check("entrée abîmée : pas d'exception, 12 pistes", ok)
 
+# --------------------------------------------------------------------------- applications, Internet, fibre (avec conteneurs)
+fm = flowmap.build(base())
+F, T = by_id(fm)
+A = {a["id"]: a for a in fm["apps"]}
+nodes, fib = fm["nodes"], fm["ports"]["fibre"]
+peer_of = lambda node, proto, rate, est: {"node": node, "proto": proto, "rate": rate, "est": est}
+check("applications : conteneurs en marche du NAS puis du homelab, dans l'ordre (arret absent)",
+      [a["id"] for a in fm["apps"]] == ["nas:jellyfin", "nas:delugevpn", "nas:immich", "nas:plex-host", "nas:muet",
+                                         "homelab:adguardhome", "homelab:unbound", "homelab:speedtest-tracker", "homelab:grafana"])
+j = A["nas:jellyfin"]
+check("jellyfin : en marche, débit, sortie de la machine, estimé",
+      j["state"] == "on" and j["rate"] == 8_200_000 and j["out"] == 8_200_000 and j["est"] is True and j["host"] == "nas" and j["name"] == "jellyfin")
+check("jellyfin : pairs réseau local (média) puis Internet (HTTPS), au prorata des connexions",
+      j["peers"] == [peer_of("lan", "media", 6_150_000, True), peer_of("internet", "https", 2_050_000, True)])
+check("jellyfin : adresse du lien publié", j["url"] == "http://tcastelnas:8096/")
+fj = F["a:nas:jellyfin>lan:media"]
+check("flux jellyfin → réseau local : part des connexions, estimé",
+      ab(fj, 6_000_000, 150_000) and fj["est"] is True and fj["kind"] == "app" and fj["host"] == "nas" and fj["app"] == "jellyfin")
+check("flux jellyfin → Internet : par le routeur",
+      ab(F["a:nas:jellyfin>internet:https"], 2_000_000, 50_000) and F["a:nas:jellyfin>internet:https"]["path"] == ["nas", "box", "internet"])
+im = A["nas:immich"]
+check("immich : la part des conteneurs voisins ne quitte pas la machine",
+      im["out"] == 300_000 and im["peers"] == [peer_of("lan", "tcp", 300_000, True), peer_of("voisins", "db", 100_000, True)])
+check("flux immich → réseau local, port inconnu : TCP", ab(F["a:nas:immich>lan:tcp"], 225_000, 75_000))
+check("aucun flux vers les conteneurs voisins", not any(f["b"] == "voisins" for f in fm["flows"]))
+dv = A["nas:delugevpn"]
+check("delugevpn sans connexion vue : 100 % Internet",
+      dv["out"] == 5_000_000 and dv["est"] is True and [p["node"] for p in dv["peers"]] == ["internet"])
+check("flux delugevpn → Internet", ab(F["a:nas:delugevpn>internet:tcp"], 1_000_000, 4_000_000))
+px = A["nas:plex-host"]
+check("plex-host non mesuré : pas de chiffre, pas de pair",
+      px["state"] == "unmeasured" and px["rate"] is None and px["rx"] is None and px["tx"] is None and px["out"] is None and px["peers"] == [])
+x = base()
+x["nas_containers"][3] = cont("plex-host", 0, 0, "172.18.0.5", net_measured=False)
+x["conntrack"].append(ct(4, D1, N, 32400, "172.18.0.5"))
+fx = flowmap.build(x)
+AX = {a["id"]: a for a in fx["apps"]}
+check("non mesuré avec des connexions vues : toujours non mesuré, aucun flux",
+      AX["nas:plex-host"]["state"] == "unmeasured" and AX["nas:plex-host"]["peers"] == [] and not any(f["app"] == "plex-host" for f in fx["flows"]))
+check("muet : au repos, débit nul", A["nas:muet"]["state"] == "idle" and A["nas:muet"]["rate"] == 0)
+ag = A["homelab:adguardhome"]
+check("adguardhome : le DNS de la maison, vers le routeur, estimé",
+      ag["peers"] == [peer_of("box", "dns", 100_000, True)] and ag["est"] is True and ag["out"] == 100_000 and ab(F["a:homelab:adguardhome>box:dns"], 60_000, 40_000))
+check("unbound : 100 % Internet en DNS", A["homelab:unbound"]["peers"] == [peer_of("internet", "dns", 20_000, True)])
+check("speedtest-tracker à l'arrêt réseau : au repos, aucun flux",
+      A["homelab:speedtest-tracker"]["state"] == "idle" and not any(f["app"] == "speedtest-tracker" for f in fm["flows"]))
+x = base()
+x["homelab_containers"][2] = hc("speedtest-tracker", 9_000_000, 500_000)
+fx = flowmap.build(x)
+FX, _ = by_id(fx)
+check("test de débit en cours : flux HTTPS vers Internet compté par la fibre",
+      ab(FX["a:homelab:speedtest-tracker>internet:https"], 500_000, 9_000_000) and fx["ports"]["fibre"]["rx"] == 4_095_000 + 9_000_000)
+gr = A["homelab:grafana"]
+check("grafana : en marche, destinataire inconnu, aucun flux",
+      gr["state"] == "on" and gr["rate"] == 10_000 and gr["out"] is None and gr["peers"] == [] and not any(f["app"] == "grafana" for f in fm["flows"]))
+check("aucune application du homelab n'a d'adresse", all(a["url"] is None for a in fm["apps"] if a["host"] == "homelab"))
+
+# un seul pair : pas estimé ; conteneur vpn avec connexions vues : réparti selon elles
+x = base()
+x["nas_containers"].append(cont("solo", 1_000, 9_000, "172.18.0.8"))
+x["conntrack"].append(ct(2, D1, N, 8096, "172.18.0.8"))
+fx = flowmap.build(x)
+FX, _ = by_id(fx)
+so = {a["id"]: a for a in fx["apps"]}["nas:solo"]
+check("un seul pair : application, pair et flux non estimés",
+      so["est"] is False and so["peers"] == [peer_of("lan", "media", 10_000, False)] and FX["a:nas:solo>lan:media"]["est"] is False)
+x = base()
+x["conntrack"] += [ct(1, D1, N, 8112, "172.18.0.3"), ct(1, "172.18.0.3", PUB1, 6881, PUB1)]
+fx = flowmap.build(x)
+FX, _ = by_id(fx)
+dv = {a["id"]: a for a in fx["apps"]}["nas:delugevpn"]
+check("delugevpn avec connexions vues : réparti selon elles, plus de 100 % Internet",
+      dv["peers"] == [peer_of("lan", "torrent", 2_500_000, True), peer_of("internet", "tcp", 2_500_000, True)]
+      and ab(FX["a:nas:delugevpn>internet:tcp"], 500_000, 2_000_000))
+
+# adresse de l'application : lien http(s) de la machine, sur un port publié par le conteneur
+link = lambda url, host="tcastelnas", port=8096: {"url": url, "host": host, "port": port, "ok": True}
+url_with = lambda links: {a["id"]: a for a in flowmap.build(dict(base(), links=links))["apps"]}["nas:jellyfin"]["url"]
+check("lien en javascript: sur le bon port : refusé", url_with([link("javascript:alert(1)")]) is None)
+check("lien sur un port non publié : refusé", url_with([link("http://tcastelnas:8097/", port=8097)]) is None)
+check("lien dont l'hôte est l'adresse du NAS : accepté", url_with([link(f"https://{N}:8096/", host=N)]) == f"https://{N}:8096/")
+check("lien d'une autre machine : refusé", url_with([link("http://clawhost:8096/", host="clawhost")]) is None)
+
+# fibre
+check("fibre : ce qui part vers Internet et en vient, applications comprises", fib["rx"] == 4_095_000 and fib["tx"] == 3_007_000)
+check("fibre : charge (le plus fort des deux sens), fluide", abs(fib["load"] - 0.06014) < 1e-9 and fib["state"] == "ok")
+fx = flowmap.build(dict(base(), speedtest={}))
+check("fibre sans test de débit : pas de charge",
+      fx["ports"]["fibre"]["load"] is None and fx["ports"]["fibre"]["state"] is None and fx["ports"]["fibre"]["cap_rx"] is None
+      and by_id(fx)[1]["internet-box"]["load"] is None)
+fx = flowmap.build(dict(base(), speedtest={"download": 40e6, "upload": 20e6}))
+check("fibre lente : saturée, et la piste Internet aussi",
+      abs(fx["ports"]["fibre"]["load"] - 1.2028) < 1e-9 and fx["ports"]["fibre"]["state"] == "sat" and by_id(fx)[1]["internet-box"]["state"] == "sat")
+
+# pistes
+st = lambda t: [(s["proto"], s["ab"], s["ba"], s["est"]) for s in t["strands"]]
+bn = T["box-nas"]
+check("box-nas : brins TCP puis HTTPS, estimée",
+      st(bn) == [("tcp", 4_000_000, 1_000_000, True), ("https", 50_000, 2_000_000, True)] and bn["est"] is True and bn["rate"] == 7_050_000)
+bh = T["box-homelab"]
+check("box-homelab : brin DNS estimé puis HTTPS mesuré",
+      st(bh) == [("dns", 55_000, 65_000, True), ("https", 30_000, 2_000, False)] and bh["est"] is True)
+ib = T["internet-box"]
+check("internet-box : TCP, HTTPS (mesuré et estimé mélangés : estimé), DNS",
+      st(ib) == [("tcp", 4_000_000, 1_000_000, True), ("https", 80_000, 2_002_000, True), ("dns", 15_000, 5_000, True)])
+check("internet-box : débit égal à celui de la fibre", ib["rate"] == 7_102_000 == fib["rx"] + fib["tx"])
+check("nas-lan : SMB mesuré, média et TCP estimés",
+      st(T["nas-lan"]) == [("smb", 30_000_000, 100_000, False), ("media", 6_000_000, 150_000, True), ("tcp", 225_000, 75_000, True)])
+
+# nœuds
+check("Internet : débit des flux qui y passent, estimé", nodes["internet"]["rate"] == 7_102_000 and nodes["internet"]["est"] is True)
+check("routeur : Internet plus le DNS de la maison", nodes["box"]["rate"] == 7_202_000)
+check("conteneurs en marche : 5 sur le NAS, 4 sur le homelab", nodes["nas"]["containers"] == 5 and nodes["homelab"]["containers"] == 4)
+check("aucune adresse IP dans la carte avec applications", "192.168." not in json.dumps(fm) and "172.18." not in json.dumps(fm))
+
+# entrées abîmées : jamais d'exception
+try:
+    e = flowmap.build(dict(base(), conntrack=[{"n": 1}, None, "x", ct("z", D1, N, "p", "172.18.0.2"), ct(1, D1, N, float("inf"), "172.18.0.2")],
+                           nas_containers=[None, {"name": "c"}, {"name": "d", "state": "running", "rx": None, "tx": "x", "ips": None}],
+                           homelab_containers=[None, 3, {"name": 5, "state": "running"}],
+                           links=[None, {"url": 5}, {"url": "http://x/", "host": "TCASTELNAS", "port": float("inf")}]))
+    ok = [a["id"] for a in e["apps"]] == ["nas:d"]
+except Exception:   # noqa: BLE001 — le contrôle porte justement sur l'absence d'exception
+    ok = False
+check("applications, entrée abîmée : pas d'exception", ok)
+try:
+    e = flowmap.build({"nas_peers": {PUB1: {"pbytes": {float("inf"): [1, 2], float("nan"): [3, 4]}}}})
+    ok = len(e["tracks"]) == 12 and e["ports"]["fibre"]["rx"] == 6
+except Exception:   # noqa: BLE001
+    ok = False
+check("clé de port flottante infinie ou NaN : pas d'exception, port inconnu", ok)
+
 print(f"{NB[0]} tests passés.")
