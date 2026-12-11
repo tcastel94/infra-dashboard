@@ -703,18 +703,6 @@
   },
   {
    "a": "nas",
-   "b": "clawhost",
-   "est": false,
-   "host": null,
-   "id": "h:nas>clawhost:smb",
-   "inner": false,
-   "kind": "flux",
-   "name": null,
-   "proto": "smb",
-   "rate": 300000
-  },
-  {
-   "a": "nas",
    "b": "lan",
    "est": true,
    "host": "nas",
@@ -796,6 +784,18 @@
    "name": "unbound",
    "proto": "dns",
    "rate": 20000
+  },
+  {
+   "a": "homelab",
+   "b": null,
+   "est": false,
+   "host": "homelab",
+   "id": "homelab:grafana",
+   "inner": true,
+   "kind": "app",
+   "name": "grafana",
+   "proto": null,
+   "rate": 10000
   }
  ],
  "t": 0,

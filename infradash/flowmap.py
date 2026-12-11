@@ -319,8 +319,10 @@ def _protos(flows, unattr):
     return out
 
 
-def _rank(flows, apps):
-    """Classement : applications en marche (ce qui quitte la machine) et flux hôte ou lien, 12 au plus, rate > 0."""
+def _rank(flows, apps, off=()):
+    """Classement : applications en marche (ce qui quitte la machine) et flux hôte ou lien, 12 au plus, rate > 0.
+    Un flux dont un bout est un serveur injoignable (`off`) n'y figure pas : aucun chiffre pour une machine injoignable
+    (sa piste est dessinée au repos), même si l'autre bout le mesure encore."""
     rows = []
     for app in apps:
         if app["state"] == "unmeasured" or app["rate"] is None:
@@ -336,7 +338,7 @@ def _rank(flows, apps):
                      "b": near["node"] if near else None, "proto": near["proto"] if near else None, "rate": rate,
                      "est": app["est"] if app["out"] is not None else False, "inner": app["out"] is None})
     for f in flows:
-        if f["kind"] in ("hote", "lien") and f["rate"] > 0:
+        if f["kind"] in ("hote", "lien") and f["rate"] > 0 and f["a"] not in off and f["b"] not in off:
             rows.append({"kind": "flux", "id": f["id"], "name": None, "host": None, "a": f["a"], "b": f["b"],
                          "proto": f["proto"], "rate": f["rate"], "est": f["est"], "inner": False})
     rows.sort(key=lambda r: (-r["rate"], r["id"]))
@@ -555,4 +557,4 @@ def build(inp):
     t = _numornone(inp.get("t"))
     return {"t": float(t) if t is not None else 0.0, "waiting": waiting, "nodes": nodes, "ports": ports, "flows": flows, "tracks": tracks,
             "apps": apps, "unattributed": unattr, "total": _total(ports, flows), "protos": _protos(flows, unattr),
-            "rank": _rank(flows, apps)}
+            "rank": _rank(flows, apps, off)}

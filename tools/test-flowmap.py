@@ -437,8 +437,8 @@ check("NAS injoignable : nœud sans débit, ni processeur, ni mémoire, ni conte
       nd["up"] is False and nd["rate"] is None and not any(k in nd for k in ("cpu", "mem", "containers")))
 check("NAS injoignable : pistes du NAS vides, sauf celle que le homelab mesure",
       all(TD[k]["rate"] == 0 for k in ("box-nas", "nas-clawhost", "nas-ha", "nas-lan")) and TD["homelab-nas"]["rate"] == 4_024_000)
-check("NAS injoignable : aucune ligne du classement venant du NAS",
-      not any(r["a"] == "nas" or r["host"] == "nas" for r in fd["rank"]))
+check("NAS injoignable : aucune ligne du classement venant du NAS ni allant vers lui (pas de chiffre pour une machine injoignable)",
+      fd["rank"] and not any("nas" in (r["a"], r["b"], r["host"]) for r in fd["rank"]))
 check("NAS injoignable : protocoles sans reste du NAS",
       [(p["proto"], p["rate"]) for p in fd["protos"] if p["proto"] != "na"] ==
       [("smb", 4_020_000), ("https", 242_000), ("dns", 120_000), ("tailscale", 60_000), ("ssh", 6_000)])
@@ -579,6 +579,8 @@ check("saturé : port du NAS saturé", fs["ports"]["nas"]["state"] == "sat")
 check("saturé : fibre saturée", fs["ports"]["fibre"]["state"] == "sat")
 check("saturé : clawhost injoignable", fs["nodes"]["clawhost"]["up"] is False)
 check("saturé : application au nom hostile présente", any(a["name"] == 'a<b>&"c' for a in fs["apps"]))
+check("saturé : flux mesuré par le NAS vers clawhost injoignable gardé, mais hors du classement",
+      "h:nas>clawhost:smb" in by_id(fs)[0] and not any("clawhost" in (r["a"], r["b"]) for r in fs["rank"]))
 check("saturé : clawhost injoignable, son port sans charge ni état",
       fs["ports"]["clawhost"]["load"] is None and fs["ports"]["clawhost"]["state"] is None and fs["ports"]["clawhost"]["top"] is None)
 
