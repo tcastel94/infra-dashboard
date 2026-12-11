@@ -46,6 +46,7 @@
   transition: transform .5s cubic-bezier(.2, .8, .2, 1), background .15s, opacity .3s; cursor: default; }
 .fl-rows li:hover, .fl-rows li:focus-visible { background: rgba(255, 255, 255, .05); }
 .fl-rows li.fl-idle { opacity: .45; }
+.fl-rows li.fl-off { opacity: .45; }                    /* appareil hors ligne (fiche d'une pièce) */
 .fl-mg { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font: 700 10.5px var(--font, system-ui, sans-serif); color: var(--c); background: color-mix(in srgb, var(--c) 17%, transparent); }
 .fl-nm { min-width: 0; }
 .fl-nm b { display: block; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -83,7 +84,7 @@ button.fl-pc:hover { border-color: rgba(255, 255, 255, .2); background: rgba(255
 /* ---- focus sur une machine : bouton de retour, fiche de la machine à la place des trois blocs du panneau ---- */
 .fl-bar { gap: 10px; }
 .fl-back { flex: none; }
-.fl-back[hidden], .fl-wrap[hidden], .fl-lan[hidden], .fl-focus[hidden], .fl-tiles[hidden], .fl-over[hidden], #fl-apps-box[hidden] { display: none; }
+.fl-back[hidden], .fl-wrap[hidden], .fl-lan[hidden], .fl-focus[hidden], .fl-tiles[hidden], .fl-over[hidden], #fl-apps-box[hidden], #fl-devs-box[hidden] { display: none; }
 .fl-bar .hint { flex: 1; min-width: 0; }
 .fl-rail-in > .fl-focus { grid-column: 1 / -1; }
 .fl-fhead { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
@@ -100,6 +101,8 @@ button.fl-pc:hover { border-color: rgba(255, 255, 255, .2); background: rgba(255
 .fl-tile .fl-chip { display: inline-block; margin-top: 5px; }
 .fl-tile-w { grid-column: 1 / -1; }
 .fl-tile-w small { margin-top: 3px; text-transform: none; letter-spacing: 0; font-size: 11px; }
+/* note d'une pièce (maquette, « note warn ») : ce qui n'est pas mesuré, sous les tuiles */
+.fl-note { margin: 3px 0 0; padding-left: 10px; border-left: 2px solid var(--amber); color: var(--text2); font-size: 11.5px; line-height: 1.45; }
 /* « Ses applications » : nom et débit, puis ses pairs ; lien « ouvrir » s'il y a une adresse connue */
 .fl-arows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .fl-arow { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; row-gap: 2px; padding: 6px 8px; border-radius: 10px; }

@@ -39,7 +39,7 @@ function eventHTML(e, fresh) {
 /* ===================================================================== FLUX */
 /* jeu d'exemple : « ?demo=calme » ou « ?demo=sature » (liste fermée), chargé une fois à la place de la carte des flux */
 const FLOW_DEMOS = ["calme", "sature"];
-let FLOW_DEMO = null, FLOW_DEMO_ASKED = false;
+let FLOW_DEMO = null, FLOW_DEMO_ASKED = false, FLOW_DEMO_WAIT = false;   // FLOW_DEMO_WAIT : jeu d'exemple demandé, pas encore arrivé
 function flowsData() { return FLOW_DEMO || S.flowmap; }
 /* Seul point d'entrée pour ouvrir ou fermer un focus : il écrit l'adresse (#flows/<id>, ou #flows pour revenir) ; c'est la
    lecture de l'adresse (applyFlowAddr, à chaque rendu de la vue) qui applique l'état. « lan » ouvre le mode « Réseau local ». */
@@ -47,12 +47,13 @@ function setFlowFocus(id) {
   const h = id ? "#flows/" + id : "#flows";
   if (location.hash !== h) location.hash = h;
 }
-/* grammaire : #flows et #flows/topo -> vue d'ensemble ; #flows/<machine> -> focus ; #flows/lan et #flows/lan1 … lan6 (un
-   îlot) -> mode « Réseau local », en attendant le focus sur une pièce ; toute autre valeur -> vue d'ensemble */
+/* grammaire : #flows et #flows/topo -> vue d'ensemble ; #flows/<machine> -> focus ; #flows/lan1 … lan6 -> focus sur la
+   pièce (l'îlot), si la carte l'envoie (sinon : vue d'ensemble, adresse réécrite « #flows », voir applyFlowAddr) ;
+   #flows/lan -> mode « Réseau local » ; toute autre valeur -> vue d'ensemble */
 const FLOW_FOCUS_IDS = ["internet", "box", "homelab", "nas", "clawhost", "ha", "vps", "mobile"];
 function flowAddr() {
   const sub = (location.hash || "").split("/")[1] || "";
-  return { lan: sub === "lan" || CX.isIslet(sub), focus: FLOW_FOCUS_IDS.includes(sub) ? sub : null };
+  return { lan: sub === "lan", focus: FLOW_FOCUS_IDS.includes(sub) || CX.isIslet(sub) ? sub : null };
 }
 const FLOW_VIEW = { focus: null, lan: false };   // état appliqué
 /* Classements du panneau à place tenue (CX.steady, circuit.js) : sur un vrai réseau les débits bougent à chaque relevé, un
@@ -66,7 +67,15 @@ function flCalmReset(all) {
 const FL_HINT = { over: "Clique une machine ou une pièce pour l'ouvrir", focus: "Clique un pair pour passer à lui · Échap pour revenir",
   lan: "Appareils présents en ce moment (vus par le homelab, DNS du réseau), regroupés par famille ; noms et types issus de NetScan, rapprochés par adresse MAC. Vert = identifié, orange = à identifier, rouge = vulnérabilité confirmée. Particules = échanges avec le NAS." };
 function applyFlowAddr() {
-  const a = flowAddr(), st = FLOW_VIEW;
+  const a = flowAddr(), st = FLOW_VIEW, fm = flowsData();
+  /* une pièce que la carte n'envoie pas, ou plus (appareils rangés autrement) : vue d'ensemble, et l'adresse redevient
+     « #flows » (location.replace : sans nouvelle entrée d'historique ; `history` est une fonction de core.js). Pas tant que
+     la carte n'est pas arrivée, qu'elle attend ses premières mesures ou que le jeu d'exemple demandé se charge : la pièce
+     s'ouvrira à son arrivée. */
+  if (CX.isIslet(a.focus) && !flMapNode(fm, a.focus)) {
+    if (fm && !fm.waiting && !FLOW_DEMO_WAIT && CURRENT === "flows" && location.hash !== "#flows") location.replace("#flows");
+    a.focus = null;
+  }
   if (a.lan !== st.lan) {
     st.lan = a.lan;
     $("#fl-wrap").hidden = a.lan; $("#fl-lan").hidden = !a.lan;
@@ -216,6 +225,8 @@ const FL_SERVERS = ["homelab", "nas", "clawhost"];
 const FL_PEER_WORD = { voisins: "conteneurs voisins", autre: "autre destination" };
 const flPct = (v) => (v * 100 < 1 ? "moins de 1" : String(Math.min(100, Math.round(v * 100))));
 const flMs = (ms) => `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`;
+/* tuiles [titre, valeur, mot d'état, couleur] : le texte passe par esc */
+const flTileHtml = (T) => T.map(([k, v, w, c]) => `<div class="fl-tile"${c ? ` style="--c:${c}"` : ""}><small>${esc(k)}</small><span class="fl-tv">${esc(v)}</span>${w ? `<span class="fl-chip">${esc(w)}</span>` : ""}</div>`).join("");
 /* tuiles : seulement celles dont la donnée existe ; carte en attente : aucune (les zéros ne sont pas des mesures) */
 function flTiles(fm, id) {
   const n = (fm.nodes || {})[id] || {}, ports = fm.ports || {}, T = [], live = !fm.waiting && n.up !== false;
@@ -235,7 +246,7 @@ function flTiles(fm, id) {
   else if (fib && (flFin(fib.rx) || flFin(fib.tx))) T.push(["Fibre utilisée par les serveurs", "≈ " + fmtRate((fib.rx || 0) + (fib.tx || 0))]);
   if (live && flFin(n.ms)) T.push(["Temps de réponse", flMs(n.ms)]);
   if (live && flFin(n.loss)) T.push(["Paquets perdus", `${Math.round(n.loss)} %`]);
-  let html = T.map(([k, v, w, c]) => `<div class="fl-tile"${c ? ` style="--c:${c}"` : ""}><small>${esc(k)}</small><span class="fl-tv">${esc(v)}</span>${w ? `<span class="fl-chip">${esc(w)}</span>` : ""}</div>`).join("");
+  let html = flTileHtml(T);
   const na = live && FL_SERVERS.includes(id) ? ((fm.unattributed || {})[id]) : null;
   if (flFin(na) && na > 0) {   // part non attribuée : port moins les flux dessinés, donc estimée dès qu'un de ces flux l'est
     const est = !!(ports[id] || {}).est || (fm.flows || []).some((f) => f.est && (f.path || []).includes(id));
@@ -291,16 +302,66 @@ function flPeers(fm, id) {
   return ids.map((p) => { const col = flNode(p, fm)[2], c = acc[p] || { rate: 0, est: false }, sure = !fm.waiting && !off(id) && !off(p), show = sure && c.rate >= FL_IDLE_RATE;
     return `<button type="button" class="fl-pc${sure && !show ? " fl-quiet" : ""}" data-id="${esc(p)}" style="--c:${col}"${sure && !show ? ' title="aucun échange en ce moment"' : ""}><i></i>${esc(flNodeLabel(fm, p))}${show ? ` <b>${esc(flRate(c.rate, c.est))}</b>` : ""}</button>`; }).join("");
 }
+/* ---- fiche d'une pièce (un îlot) ---- */
+const FL_ROOM_NOTE = "Les débits précédés de « ≈ » sont estimés. Ce que ces appareils envoient directement vers Internet n'est pas mesuré : ça passe par le routeur, sans traverser tes serveurs. Les requêtes DNS ne sont pas réparties par appareil.";
+const FL_ROOM_MORE = [["Réseau local", "lan"]];
+const FL_CONN = { wifi: "Wi-Fi", wired: "filaire" };
+const flDevName = (d) => (typeof d.name === "string" && d.name ? d.name : "Appareil");   // même repli que le dessin (circuit.js)
+/* appareils d'une pièce : tous, dans l'ordre de la carte (par nom) ; un identifiant répété ne compte qu'à sa première
+   apparition, comme dans le dessin (circuit.js, model) */
+function flRoomDevs(fm, id) {
+  const seen = new Set();
+  return (Array.isArray(fm.devices) ? fm.devices : []).filter((d) => d && typeof d === "object" && typeof d.id === "string" && !seen.has(d.id) && seen.add(d.id))
+    .filter((d) => d.islet === id);
+}
+/* tuiles d'une pièce : présents, débit avec les serveurs (celui de la carte pour l'îlot, jamais une somme refaite ici ;
+   « rien vers les serveurs » à zéro), liaisons connues, temps de réponse moyen des présents qui en ont un. Carte en attente :
+   aucune. La note suit toujours : la tuile du bas, sur toute la largeur. */
+function flRoomTiles(fm, id) {
+  const n = flMapNode(fm, id) || {}, devs = flRoomDevs(fm, id), T = [];
+  if (!fm.waiting) {
+    if (flFin(n.present) && flFin(n.total)) T.push(["Appareils présents", `${n.present}/${n.total}`]);
+    if (flFin(n.rate)) T.push(["Débit avec les serveurs", n.rate > 0 ? flRate(n.rate, n.est) : CX.DEV_WORD.quiet]);
+    const wired = devs.filter((d) => d.conn === "wired").length, wifi = devs.filter((d) => d.conn === "wifi").length;
+    if (wired + wifi) T.push(["Filaire / Wi-Fi", `${wired} / ${wifi}`]);
+    const ms = devs.filter((d) => d.present === true && flFin(d.ms)).map((d) => d.ms);
+    if (ms.length) T.push(["Temps de réponse moyen", flMs(ms.reduce((a, v) => a + v, 0) / ms.length)]);
+  }
+  return flTileHtml(T) + `<p class="fl-tile-w fl-note">${esc(FL_ROOM_NOTE)}</p>`;
+}
+/* « Appareils » : une ligne par appareil (initiales, nom, liaison et temps de réponse, état), mise à jour sans être
+   refaite (syncList) ; estompée s'il est hors ligne. Jamais « au repos » ni « 0 o/s » : présent sans échange avec les
+   serveurs, « rien vers les serveurs ». Les noms (saisis par l'utilisateur) entrent par textContent. Le temps de réponse
+   n'est écrit que pour un appareil présent. */
+function flDevMake() {
+  const li = document.createElement("li");
+  li.innerHTML = '<span class="fl-mg"></span><div class="fl-nm"><b></b><small></small></div><div class="fl-rt"><b></b></div>';
+  return li;
+}
+function flDevUpd(li, d, fm) {
+  const st = CX.devState(d), name = flDevName(d), links = (Array.isArray(d.links) ? d.links : []).filter((l) => l && typeof l === "object");
+  const top = links.reduce((a, l) => (!a || (flFin(l.rate) ? l.rate : 0) > (flFin(a.rate) ? a.rate : 0) ? l : a), null);
+  const sub = [FL_CONN[d.conn] || "", st !== "off" && flFin(d.ms) ? flMs(d.ms) : ""].filter(Boolean).join(" · ");
+  li.style.setProperty("--c", st === "rate" && top ? flProto(top.proto)[0] : FL_ROOM_COL);
+  li.classList.toggle("fl-off", st === "off");
+  li.querySelector(".fl-mg").textContent = name.slice(0, 2).toUpperCase();
+  li.querySelector(".fl-nm b").textContent = name;
+  li.querySelector(".fl-nm small").textContent = sub; li.title = sub;
+  // carte en attente : aucun état écrit (comme sur la scène) ; la ligne reste, estompée si l'appareil est absent
+  li.querySelector(".fl-rt b").textContent = fm.waiting ? "" : st === "off" ? CX.DEV_WORD.off : st === "rate" ? flRate(CX.num(d.rate), d.est) : CX.DEV_WORD.quiet;
+}
 function flowsFocusRail(fm, id) {
-  const n = ((fm || {}).nodes || {})[id] || {}, col = flNode(id)[2];
+  const n = ((fm || {}).nodes || {})[id] || {}, col = flNode(id, fm)[2], room = CX.isIslet(id);
   setHTML($("#fl-fhead"), `<span class="fl-fdot" style="--c:${col}"></span><h3>${esc(flNodeLabel(fm, id))}</h3>${n.up === false ? '<span class="fl-chip fl-off">injoignable</span>' : ""}`);
   fm = fm || { waiting: true };
-  setHTML($("#fl-tiles"), flTiles(fm, id));
+  setHTML($("#fl-tiles"), room ? flRoomTiles(fm, id) : flTiles(fm, id));
   $("#fl-tiles").hidden = !$("#fl-tiles").innerHTML;
   $("#fl-apps-box").hidden = !FL_SERVERS.includes(id);
   setHTML($("#fl-apps"), FL_SERVERS.includes(id) ? flApps(fm, id) : "");
+  $("#fl-devs-box").hidden = !room;
+  syncList($("#fl-devs"), room ? flRoomDevs(fm, id) : [], (d) => d.id, flDevMake, (li, d) => flDevUpd(li, d, fm));
   setHTML($("#fl-peers"), flPeers(fm, id));
-  setHTML($("#fl-more"), (FLOW_MORE[id] || []).map(([l, v]) => `<a href="#${v}"${FL_SERVERS.includes(id) && v === "machines" ? ` data-host="${id}"` : ""}>${esc(l)}<span>→</span></a>`).join(""));
+  setHTML($("#fl-more"), (room ? FL_ROOM_MORE : FLOW_MORE[id] || []).map(([l, v]) => `<a href="#${v}"${FL_SERVERS.includes(id) && v === "machines" ? ` data-host="${id}"` : ""}>${esc(l)}<span>→</span></a>`).join(""));
 }
 /* bandeau incrusté dans la scène : instant, débit total, fibre, latence, appareils (une cellule absente quand il n'y a pas de mesure).
    Pendant un focus, seulement « Instant affiché » (et l'attente), sur une ligne : la machine agrandie occupe ce coin, et un
@@ -332,20 +393,23 @@ function renderFlows(first) {
     $("#fl-more").addEventListener("click", (e) => { const a = e.target.closest("a[data-host]"); if (a) UI.machHost = a.dataset.host; });
     addEventListener("keydown", flowsEscape, true);
   }
-  applyFlowAddr();
   if (!FLOW_DEMO_ASKED) {
     FLOW_DEMO_ASKED = true;
     const name = new URLSearchParams(location.search).get("demo");
     if (FLOW_DEMOS.includes(name)) {
+      FLOW_DEMO_WAIT = true;
+      const done = () => { FLOW_DEMO_WAIT = false; if (CURRENT === "flows") applyFlowAddr(); };
       fetch(`/demo/flowmap-${name}.json`).then((r) => (r.ok ? r.json() : null)).then((d) => {
-        if (!d) return;
+        if (!d) { done(); return; }
         FLOW_DEMO = d; $("#fl-demo").hidden = FLOW_VIEW.lan;
         flCalmReset(true); FLOW_CIRCUIT.calmReset();   // autre source de données : les classements calmes repartent de ce relevé
-        FLOW_CIRCUIT.setData(flowsData()); flowsHud(flowsData()); flowsRail(flowsData());
-      }).catch(() => {});
+        FLOW_CIRCUIT.setData(flowsData()); done(); flowsHud(flowsData()); flowsRail(flowsData());
+      }).catch(done);
     }
   }
+  // les données d'abord, l'adresse ensuite : une pièce ne s'ouvre que si la carte qui vient d'arriver l'envoie
   FLOW_CIRCUIT.setData(flowsData());
+  applyFlowAddr();
   flowsHud(flowsData()); flowsRail(flowsData());
   // graphe temps réel
   const h = L().homelab || {}, n = L().nas || {};

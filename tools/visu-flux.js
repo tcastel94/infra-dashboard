@@ -299,14 +299,12 @@ async function check(name, fn) {
       await page.waitForTimeout(1000);
       await shot(page, `focus-routeur-${width}`);
     });
-    // provisoire : un bouton d'îlot ouvre encore l'ancien mode « Réseau local » (le focus d'une pièce le remplacera)
-    await check(`mode « Réseau local » (${width} px) : ouvert par un bouton d'îlot, schéma, aide, retour`, async () => {
-      await goto(page, "/?demo=calme#flows");
+    // provisoire (retiré à la tâche 8) : l'adresse « #flows/lan » ouvre encore l'ancien mode « Réseau local » ; un îlot ouvre son focus
+    await check(`mode « Réseau local » (${width} px) : ouvert par l'adresse #flows/lan, schéma, aide, retour`, async () => {
+      await goto(page, "/?demo=calme#flows/lan");
       await flowsReady(page);
-      await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
-      await page.click('#fl-nodes button[data-id="lan4"]');
       await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
-      assert((await hash(page)) === "#flows/lan4", `adresse ${await hash(page)}`);
+      assert((await hash(page)) === "#flows/lan", `adresse ${await hash(page)}`);
       assert(!(await page.isVisible("#fl-stage")), "la scène reste visible en mode « Réseau local »");
       assert(await page.isVisible("#fl-back"), "#fl-back caché en mode « Réseau local »");
       assert((await texts(page, "#fl-hint"))[0].includes("Appareils présents en ce moment"), "texte d'aide du mode « Réseau local » absent");
@@ -749,7 +747,7 @@ async function check(name, fn) {
   });
 
   // dans un focus, un clic sur un îlot fait la même chose que dans la vue d'ensemble (même adresse #flows/lanN)
-  await check("clic sur un îlot dans le canevas (vue d'ensemble, puis focus du homelab) : survol, puis le mode « Réseau local » s'ouvre (provisoire)", async () => {
+  await check("clic sur un îlot dans le canevas (vue d'ensemble, puis focus du homelab) : survol, puis le focus de la pièce s'ouvre", async () => {
     for (const [from, isl] of [["", "lan4"], ["/homelab", "lan5"]]) {
       await goto(page, "/?demo=calme#flows" + from);
       await flowsReady(page);
@@ -762,8 +760,9 @@ async function check(name, fn) {
       const s2 = await stats(page);                              // la caméra suit un peu la souris : on vise le point recalculé
       assert(s2.hover === isl, `survol de l'îlot ${isl}${from ? " dans le focus" : ""} : stats().hover = ${s2.hover}`);
       await page.mouse.click(r.l + s2.at[isl][0], r.t + s2.at[isl][1]);
-      await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
-      assert((await hash(page)) === "#flows/" + isl && (await stats(page)).focus === null, `adresse après le clic${from ? " dans le focus" : ""} : ${await hash(page)}`);
+      await focusIs(page, isl);
+      assert((await hash(page)) === "#flows/" + isl, `adresse après le clic${from ? " dans le focus" : ""} : ${await hash(page)}`);
+      assert(await page.isVisible("#fl-stage") && !(await page.isVisible("#fl-lan")), `clic sur ${isl} : la scène n'est plus affichée`);
     }
   });
 
@@ -902,10 +901,10 @@ async function check(name, fn) {
     const s = await read("nas"), h = s.pills.find((p) => p.id === "lan1"), sp = s.pills.find((p) => p.id === "lan3");
     assert(h && h.t.startsWith('a<b>&"c ≈ ') && h.kids === "I,B", `pastille de la pièce au nom hostile : ${h && h.t} (${h && h.kids})`);
     assert(sp && sp.t === "Sans pièce" && sp.quiet && sp.title === "aucun échange en ce moment", `pastille « Sans pièce » : ${sp && sp.t}`);
-    // une pastille d'îlot ouvre ce que la vue d'ensemble ouvre pour lui (le mode « Réseau local », provisoire)
+    // une pastille d'îlot ouvre ce que la vue d'ensemble ouvre pour lui : le focus de la pièce
     await page.click('#fl-peers [data-id="lan2"]');
-    await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
-    assert((await hash(page)) === "#flows/lan2" && (await stats(page)).focus === null, `adresse après la pastille : ${await hash(page)}`);
+    await focusIs(page, "lan2");
+    assert((await hash(page)) === "#flows/lan2", `adresse après la pastille : ${await hash(page)}`);
   });
 
   await check("« Parle avec », Échap (et seulement lui), « ← Vue d'ensemble »", async () => {
@@ -934,11 +933,16 @@ async function check(name, fn) {
     assert(!(await page.isVisible("#fl-back")), "#fl-back visible dans la vue d'ensemble");
     assert((await texts(page, "#fl-hint"))[0] === "Clique une machine ou une pièce pour l'ouvrir", "#fl-hint non rétabli");
     await page.click('#fl-nodes button[data-id="lan1"]');
-    await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
-    assert((await hash(page)) === "#flows/lan1" && (await stats(page)).focus === null, "le bouton de l'îlot n'ouvre pas le mode « Réseau local »");
+    await focusIs(page, "lan1");
+    assert((await hash(page)) === "#flows/lan1" && await page.isVisible("#fl-back"), "le bouton de l'îlot n'ouvre pas le focus de la pièce");
     await page.keyboard.press("Escape");
-    await page.waitForSelector("#fl-stage", { state: "visible", timeout: 5000 });
-    assert((await hash(page)) === "#flows", "Échap ne referme pas le mode « Réseau local »");
+    await focusIs(page, null);
+    assert((await hash(page)) === "#flows", "Échap ne referme pas le focus de la pièce");
+    await page.click('#fl-nodes button[data-id="lan1"]');
+    await focusIs(page, "lan1");
+    await page.click("#fl-back");
+    await focusIs(page, null);
+    assert((await hash(page)) === "#flows", "« ← Vue d'ensemble » ne referme pas le focus de la pièce");
     await page.evaluate(() => { location.hash = "#machines"; });
     await page.waitForSelector("#v-machines.active", { timeout: 5000 });
     await page.keyboard.press("Escape");
@@ -974,12 +978,16 @@ async function check(name, fn) {
       await page.waitForSelector("#fl-focus", { state: "visible", timeout: 5000 });
       assert((await texts(page, "#fl-focus"))[0].includes(label), `focus ${id} sans « ${label} »`);
     }
-    // provisoire : « lan » et un identifiant d'îlot (lan1 à lan6, qu'il existe ou non dans la carte) ouvrent l'ancien mode
-    for (const a of ["lan", "lan3", "lan6"]) {
+    // provisoire (retiré à la tâche 8) : « lan » ouvre l'ancien mode ; un identifiant d'îlot de la carte ouvre son focus
+    await goto(page, "/?demo=calme#flows/lan");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
+    assert((await stats(page)).focus === null && !(await page.isVisible("#fl-stage")), "#flows/lan n'ouvre pas le mode « Réseau local »");
+    for (const a of ["lan3", "lan6"]) {
       await goto(page, `/?demo=calme#flows/${a}`);
       await flowsReady(page);
-      await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
-      assert((await stats(page)).focus === null && !(await page.isVisible("#fl-stage")), `#flows/${a} n'ouvre pas le mode « Réseau local »`);
+      await focusIs(page, a);
+      assert(await page.isVisible("#fl-stage") && !(await page.isVisible("#fl-lan")), `#flows/${a} n'ouvre pas le focus de la pièce`);
     }
     for (const a of ["topo", "inconnu", "lan7", "lan0", "lan12", "lan1x"]) {
       await goto(page, `/?demo=calme#flows/${a}`);
@@ -1003,6 +1011,203 @@ async function check(name, fn) {
     assert(!(await page.$(".td-flux-btns a:text('Galaxie')")), "un bouton « Galaxie » reste sur l'accueil");
   });
   await page.context().close();
+
+  /* ---- focus sur une pièce : ses objets, leurs fils vers le point d'accès, les deux serveurs, sa fiche ---- */
+  const NOTE = "Les débits précédés de « ≈ » sont estimés. Ce que ces appareils envoient directement vers Internet n'est pas mesuré : ça passe par le routeur, sans traverser tes serveurs. Les requêtes DNS ne sont pas réparties par appareil.";
+  const ZERO = /(^|[^\d,])0 o\/s|au repos/;                     // jamais « au repos » ni « 0 o/s » pour un appareil ou une pièce
+  /* une pièce ouverte par son adresse, une fois le zoom d'entrée fini */
+  const openRoom = async (page, url, isl) => {
+    await goto(page, url);
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await focusIs(page, isl);
+    await page.waitForSelector("#fl-focus", { state: "visible", timeout: 5000 });
+    await page.waitForTimeout(1500);
+  };
+  /* étiquettes et pastille de la scène : aucune ne recouvre une autre, toutes tiennent dans le canevas */
+  const roomLabels = async (page, s) => {
+    const bad = overlaps(s.labels);
+    assert(!bad.length, `étiquettes qui se recouvrent : ${bad.join(", ")}`);
+    const cv = await page.$eval("#fl-stage canvas", (c) => { const b = c.getBoundingClientRect(); return [b.width, b.height]; });
+    for (const id of Object.keys(s.labels)) {
+      const [x, y, w, h] = s.labels[id];
+      assert(x >= 0 && y >= 0 && x + w <= cv[0] && y + h <= cv[1], `étiquette de ${id} hors de la scène : ${[x, y, w, h].map(Math.round)}`);
+    }
+  };
+  for (const width of [1500, 1280, 800]) {
+    const p2 = await openPage({ width, height: 900 });
+    await check(`focus pièce (${width} px) : clic sur l'îlot, adresse #flows/lan4, appareils, trois états, fil fantôme, fiche`, async () => {
+      await goto(p2, "/?demo=calme#flows");
+      await flowsReady(p2);
+      await p2.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+      await p2.waitForFunction(() => FLOW_CIRCUIT.stats().at.lan4, null, { timeout: 5000 });
+      const r = await p2.$eval("#fl-stage canvas", (c) => { const b = c.getBoundingClientRect(); return { l: b.left, t: b.top }; });
+      const a0 = (await stats(p2)).at.lan4;
+      await p2.mouse.move(r.l + a0[0], r.t + a0[1]);
+      await p2.waitForTimeout(200);
+      const a1 = (await stats(p2)).at.lan4;                  // la caméra suit un peu la souris : on vise le point recalculé
+      await p2.mouse.click(r.l + a1[0], r.t + a1[1]);
+      await focusIs(p2, "lan4");
+      assert((await hash(p2)) === "#flows/lan4", `adresse après le clic : ${await hash(p2)}`);
+      await p2.waitForSelector("#fl-focus", { state: "visible", timeout: 5000 });
+      await p2.mouse.move(5, 5);
+      await p2.waitForTimeout(1500);
+      const s = await stats(p2), l2 = s.slots.map((k) => s.subs[k] || "");
+      // le Salon : 11 appareils, dont 3 prises et 2 ampoules regroupées : 8 objets
+      assert(s.slots.length === 8 && s.rows.length === 0, `objets dessinés : ${s.slots.join(" ")}`);
+      assert(l2.some((t) => t.includes("rien vers les serveurs")), `aucun objet « rien vers les serveurs » : ${l2.join(" | ")}`);
+      assert(l2.some((t) => /hors ligne$/.test(t)), `aucun objet « hors ligne » : ${l2.join(" | ")}`);
+      assert(l2.some((t) => /≈ [\d,]+ [kMG]?o\/s$/.test(t)) && l2.some((t) => /· [\d,]+ [kMG]?o\/s$/.test(t)), `débits estimé et mesuré absents : ${l2.join(" | ")}`);
+      assert(!l2.some((t) => ZERO.test(t)), `un objet dit « au repos » ou « 0 o/s » : ${l2.join(" | ")}`);
+      assert(s.slots.filter((k) => k.startsWith("d:")).every((k) => /^(Wi-Fi|filaire) · /.test(s.subs[k])), `liaison absente d'un appareil : ${l2.join(" | ")}`);
+      assert(/^10\/11 présents · ≈ [\d,]+ Mo\/s$/.test(s.subs.lan4 || ""), `étiquette de la pièce : ${s.subs.lan4}`);
+      // fil fantôme, toujours là ; les deux serveurs, seuls cliquables
+      assert(s.subs.direct === "direct vers Internet · non mesuré" && s.labels.direct, `pastille du fil fantôme : ${s.subs.direct}`);
+      assert(Object.keys(s.at).sort().join(" ") === "homelab nas", `points cliquables : ${Object.keys(s.at).join(" ")}`);
+      await roomLabels(p2, s);
+      // la fiche de la pièce
+      const txt = (await texts(p2, "#fl-focus"))[0];
+      for (const m of ["Salon", "Appareils présents", "10/11", "Débit avec les serveurs", "Filaire / Wi-Fi", "Temps de réponse moyen", NOTE, "Appareils", "Parle avec",
+        "Aller plus loin", "Réseau local", "rien vers les serveurs", "hors ligne"]) assert(txt.includes(m), `fiche sans « ${m} » : ${txt}`);
+      assert(/≈ [\d,]+ [kMG]?o\/s/.test(txt) && !ZERO.test(txt) && !/NaN|null|undefined/.test(txt), `fiche : ${txt}`);
+      assert((await texts(p2, "#fl-fhead h3"))[0] === "Salon", "titre de la fiche");
+      const more = await p2.$$eval("#fl-more a", (els) => els.map((a) => a.textContent.replace(/\s+/g, " ").trim() + "=" + a.getAttribute("href")));
+      assert(more.join() === "Réseau local→=#lan", `« Aller plus loin » : ${more}`);
+      const peers = await p2.$$eval("#fl-peers [data-id]", (els) => els.map((b) => b.dataset.id));
+      assert(peers.join(" ") === "homelab nas", `« Parle avec » : ${peers}`);
+      assert(!(await p2.isVisible("#fl-apps-box")), "« Ses applications » affiché pour une pièce");
+      const [sw, iw] = await p2.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+      assert(sw <= iw, `scrollWidth ${sw} > innerWidth ${iw}`);
+      await shot(p2, `piece-salon-${width}`);
+    });
+    await p2.context().close();
+  }
+
+  page = await openPage();
+  await check("pièce de plus de 8 appareils : « Prises ×3 » et « Ampoules ×2 », liste complète dans la fiche", async () => {
+    await openRoom(page, "/?demo=calme#flows/lan4", "lan4");
+    const s = await stats(page);
+    assert(s.slots.includes("g:plug") && s.slots.includes("g:bulb") && s.slots.length <= 8, `objets : ${s.slots.join(" ")}`);
+    const objs = await page.evaluate(() => CX.roomSlots(FLOW_CIRCUIT.M.nodes.lan4.devs, CX.steadyState(), 0).map((o) => [o.key, o.label, o.n, o.present].join("/")));
+    assert(objs.includes("g:plug/Prises ×3/3/3") && objs.includes("g:bulb/Ampoules ×2/2/2"), `groupes : ${objs.join(" | ")}`);
+    assert(s.subs["g:plug"] === "3/3 présents · rien vers les serveurs", `groupe de prises : ${s.subs["g:plug"]}`);
+    const rows = await page.$$eval("#fl-devs li", (els) => els.map((li) => ({ n: li.querySelector(".fl-nm b").textContent, t: li.textContent.replace(/\s+/g, " ").trim(), off: li.classList.contains("fl-off") })));
+    const names = await page.evaluate(() => FLOW_CIRCUIT.M.nodes.lan4.devs.map((d) => d.name));
+    assert(rows.length === 11 && rows.map((x) => x.n).join(" | ") === names.join(" | "), `liste de la fiche (attendu, dans l'ordre : ${names.join(" | ")}) : ${rows.map((x) => x.t).join(" | ")}`);
+    const off = rows.filter((r) => r.off);
+    assert(off.length === 1 && off[0].t.includes("Console") && off[0].t.includes("hors ligne"), `lignes estompées : ${off.map((r) => r.t).join(" | ")}`);
+    assert(!rows.some((r) => ZERO.test(r.t)), "une ligne d'appareil dit « au repos » ou « 0 o/s »");
+  });
+
+  await check("CX.roomSlots : 8 appareils sans regroupement, 9 avec ; plus de 8 objets : huit gardés, à place tenue", async () => {
+    const r = await page.evaluate(() => {
+      const dev = (id, icon, o = {}) => ({ id, name: o.name || id, icon, present: o.present ?? true, rate: o.rate ?? 0, est: !!o.est, links: o.links || [] });
+      const eight = [dev("a", "plug"), dev("b", "plug"), dev("c", "tv", { rate: 5000, est: true, links: [{ host: "nas", proto: "media", rate: 4000 }, { host: "homelab", proto: "https", rate: 1000 }] }),
+        dev("d", "bulb"), dev("e", "phone", { present: false }), dev("f", "pc"), dev("g", "speaker"), dev("h", "laptop")];
+      const nine = eight.concat([dev("i", "plug")]), odd = nine.concat([dev("j", "robot"), dev("k", "robot")]);
+      // onze icônes différentes : onze objets ; le troisième est hors ligne
+      const icons = ["tv", "pc", "laptop", "tablet", "phone", "watch", "speaker", "camera", "printer", "bulb", "thermo"];
+      const many = icons.map((ic, i) => dev("m" + i, ic, { name: "Objet " + String.fromCharCode(65 + i), present: i !== 2 }));
+      const st = CX.steadyState(), runs = [];
+      for (let k = 0; k < 12; k++) runs.push(CX.roomSlots(many.map((d, i) => ({ ...d, rate: (k % 2 ? i + 1 : 11 - i) * 1000 })), st, k * 2).map((o) => o.key).join(","));
+      const keys = (l) => l.map((o) => o.key).join(",");
+      return { s8: keys(CX.roomSlots(eight, CX.steadyState(), 0)), s9: CX.roomSlots(nine, CX.steadyState(), 0).map((o) => [o.key, o.label, o.n, o.present, o.rate, o.est, o.proto].join("/")),
+        odd: CX.roomSlots(odd, CX.steadyState(), 0).map((o) => o.label), zero: keys(CX.roomSlots(many, CX.steadyState(), 0)), runs,
+        states: [CX.devState(dev("x", "tv", { present: false, rate: 5 })), CX.devState(dev("y", "tv")), CX.devState(dev("z", "tv", { rate: 10 }))] };
+    });
+    assert(r.s8 === "d:a,d:b,d:c,d:d,d:e,d:f,d:g,d:h", `8 appareils : ${r.s8}`);
+    assert(r.s9.join(" | ") === "d:c/c/1/1/5000/true/media | d:d/d/1/1/0/false/ | d:e/e/1/0/0/false/ | d:f/f/1/1/0/false/ | d:g/g/1/1/0/false/ | d:h/h/1/1/0/false/ | g:plug/Prises ×3/3/3/0/false/",
+      `9 appareils : ${r.s9.join(" | ")}`);
+    assert(r.odd.includes("Appareils ×2"), `icône sans pluriel connu : ${r.odd.join(" | ")}`);
+    assert(r.zero === "d:m0,d:m1,d:m3,d:m4,d:m5,d:m6,d:m7,d:m8", `onze objets au repos : les présents d'abord (${r.zero})`);
+    assert(r.runs.every((x) => x === r.runs[0]) && r.runs[0].split(",").length === 8, `onze objets, débits qui oscillent : ${[...new Set(r.runs)].join(" / ")}`);
+    assert(r.states.join(" ") === "off quiet rate", `CX.devState : ${r.states}`);
+  });
+
+  await check("relevés changeants : dans une pièce ouverte, aucun objet ne change de place et aucun groupe ne se défait", async () => {
+    await openRoom(page, "/?demo=calme#flows/lan4", "lan4");
+    const snaps = await churn(page, 10, () => {
+      // l'étiquette d'un objet est calée à gauche sur son trait : son coin haut gauche ne bouge pas (sa largeur suit le texte)
+      const s = FLOW_CIRCUIT.stats(), c = (k) => (s.labels[k] ? `${Math.round(s.labels[k][0])},${Math.round(s.labels[k][1])}` : "?");
+      return { slots: s.slots.join(" "), subs: s.slots.map((k) => s.subs[k]).join(" | "), labels: s.slots.map(c).join(" "),
+        at: Object.keys(s.at).sort().map((k) => `${k}:${Math.round(s.at[k][0])},${Math.round(s.at[k][1])}`).join(" "),
+        rows: [...document.querySelectorAll("#fl-devs li")].map((li) => li.dataset.k).join(" ") };
+    });
+    const col = (k) => snaps.map((x) => x[k]);
+    assert(changes(col("subs")) > 0, "le jeu de relevés ne fait varier ni la présence ni le débit des appareils");
+    assert(changes(col("slots")) === 0 && snaps[0].slots.includes("g:plug") && snaps[0].slots.includes("g:bulb"), `objets : ${[...new Set(col("slots"))].join(" / ")}`);
+    assert(changes(col("labels")) === 0 && !snaps[0].labels.includes("?"), `étiquettes des objets : ${[...new Set(col("labels"))].join(" / ")}`);
+    assert(changes(col("at")) === 0, `les serveurs changent de place : ${[...new Set(col("at"))].join(" / ")}`);
+    assert(changes(col("rows")) === 0 && snaps[0].rows.split(" ").length === 11, `liste de la fiche : ${[...new Set(col("rows"))].join(" / ")}`);
+  });
+
+  await check("pièce entièrement hors ligne (« Chambre ») : tout est estompé, « hors ligne » partout, 0/N présents", async () => {
+    await openRoom(page, "/?demo=calme#flows/lan2", "lan2");
+    const s = await stats(page);
+    assert(s.slots.length === 3 && s.slots.every((k) => s.subs[k] === "Wi-Fi · hors ligne"), `objets : ${s.slots.map((k) => k + "=" + s.subs[k]).join(" | ")}`);
+    assert(s.subs.lan2 === "0/3 présents", `étiquette de la pièce : ${s.subs.lan2}`);
+    assert(!Object.keys((await page.evaluate(() => FLOW_CIRCUIT.FM.live)) || {}).length, "un serveur est dit en échange avec une pièce éteinte");
+    const rows = await page.$$eval("#fl-devs li", (els) => els.map((li) => ({ t: li.textContent, off: li.classList.contains("fl-off") })));
+    assert(rows.length === 3 && rows.every((x) => x.off && x.t.includes("hors ligne")), `liste : ${rows.map((x) => x.t).join(" | ")}`);
+    const tiles = (await texts(page, "#fl-tiles"))[0];
+    assert(tiles.includes("0/3") && !tiles.includes("Temps de réponse moyen") && !ZERO.test(tiles), `tuiles : ${tiles}`);
+    await roomLabels(page, s);
+    await shot(page, "piece-chambre-1500");
+  });
+
+  await check("jeu « sature » : pièce et appareil aux noms hostiles, texte inerte", async () => {
+    await openRoom(page, "/?demo=sature#flows/lan1", "lan1");
+    const r = await page.evaluate(() => ({ h3: document.querySelector("#fl-fhead h3").textContent, kids: document.querySelectorAll("#fl-fhead h3 *").length,
+      rows: [...document.querySelectorAll("#fl-devs li .fl-nm b")].map((b) => b.textContent),
+      made: [...document.querySelectorAll("#fl-rail i, #fl-rail b")].filter((e) => ["x", '&"c'].includes(e.textContent.trim())).length + document.querySelectorAll("#fl-devs b *, #fl-fhead b").length,
+      aria: document.querySelector("#fl-stage canvas").getAttribute("aria-label"), failed: !!FLOW_CIRCUIT.failed }));
+    assert(r.h3 === 'a<b>&"c' && r.kids === 0, `titre de la fiche : ${r.h3}`);
+    assert(r.rows.includes("<i>x</i>") && r.made === 0, `nom d'appareil hostile : ${r.rows.join(" | ")} (${r.made} élément créé)`);
+    assert(r.aria.includes('a<b>&"c') && !r.failed, `canevas : ${r.aria}`);
+    const s = await stats(page);
+    assert(/^filaire · ≈ [\d,]+ Mo\/s$/.test(s.subs["d:ex-h-tele"] || ""), `appareil au nom hostile : ${s.subs["d:ex-h-tele"]}`);
+    await roomLabels(page, s);
+  });
+
+  await check("adresses : #flows/lan2 chargée directement ; #flows/lan6 sans sixième îlot et #flows/lan7 → vue d'ensemble ; îlot ouvert qui disparaît → vue d'ensemble", async () => {
+    await openRoom(page, "/?demo=calme#flows/lan2", "lan2");
+    assert((await texts(page, "#fl-fhead h3"))[0] === "Chambre", "#flows/lan2 n'ouvre pas la Chambre");
+    await goto(page, "/?demo=sature#flows/lan6");                // le jeu « sature » n'a que trois îlots
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await page.waitForFunction(() => location.hash === "#flows", null, { timeout: 5000 });
+    assert((await stats(page)).focus === null && await page.isVisible("#fl-rank") && !(await page.isVisible("#fl-focus")), "#flows/lan6 sans sixième îlot : pas la vue d'ensemble");
+    await goto(page, "/?demo=calme#flows/lan7");
+    await flowsReady(page);
+    await page.waitForTimeout(500);
+    assert((await stats(page)).focus === null && await page.isVisible("#fl-rank"), "#flows/lan7 : pas la vue d'ensemble");
+    // l'utilisateur range ses appareils autrement pendant que le Salon est ouvert : il ne reste que deux îlots
+    await openRoom(page, "/?demo=calme#flows/lan4", "lan4");
+    await withMap(page, `const g = ["lan3", "lan4", "lan5", "lan6"]; for (const k of g) delete fm.nodes[k];
+      fm.tracks = fm.tracks.filter((t) => !g.includes(t.a) && !g.includes(t.b)); fm.flows = fm.flows.filter((f) => !f.path.some((p) => g.includes(p)));
+      fm.devices = fm.devices.filter((d) => !g.includes(d.islet));`);
+    await focusIs(page, null);
+    await page.waitForTimeout(900);
+    const s = await stats(page);
+    assert((await hash(page)) === "#flows" && s.slots.length === 0 && s.rooms.join(" ") === "lan1 lan2", `îlot ouvert disparu : adresse ${await hash(page)}, objets ${s.slots}, îlots ${s.rooms}`);
+    assert(await page.isVisible("#fl-rank") && !(await page.isVisible("#fl-focus")) && !(await page.isVisible("#fl-back")), "îlot ouvert disparu : la fiche reste affichée");
+    // texte affiché (innerText) : la fiche cachée garde son dernier contenu, comme pour une machine
+    assert(!(await page.$eval("#fl-rail", (e) => e.innerText)).includes("Salon") && !Object.keys(s.subs).some((k) => /^[dg]:/.test(k)), "îlot ouvert disparu : un reste du Salon à l'écran");
+    await restoreMap(page);
+  });
+  await page.context().close();
+
+  for (const reduced of [false, true]) {
+    page = await openPage({ width: 420, height: 900, reduced });
+    await check(`focus pièce à 420 px${reduced ? ", animations réduites" : ""} : aucune erreur, pas de débordement`, async () => {
+      await openRoom(page, "/?demo=calme#flows/lan4", "lan4");
+      const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+      assert(sw <= iw, `scrollWidth ${sw} > innerWidth ${iw}`);
+      assert(await page.isVisible("#fl-back") && (await stats(page)).slots.length === 8, "#fl-back caché ou objets absents à 420 px");
+      await shot(page, `piece-salon-420${reduced ? "-reduit" : ""}`);
+    });
+    await page.context().close();
+  }
 
   /* pendant un focus, le bandeau ne garde que « Instant affiché » (et l'attente) : il ne doit recouvrir ni la machine agrandie,
      ni son étiquette, ni ses barres, et ne pas mettre un débit global à côté de celui de la machine */
