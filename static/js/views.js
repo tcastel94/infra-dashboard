@@ -85,10 +85,20 @@ function applyFlowAddr() {
     if (CURRENT === "flows" && location.hash !== "#flows") location.replace("#flows");
     a.focus = null;
   }
-  if (a.focus !== st.focus) { st.focus = a.focus; flCalmReset(false); FLOW_CIRCUIT.setFocus(a.focus); $(".fl-rail-in").scrollTop = 0; }
+  if (a.focus !== st.focus) { st.focus = a.focus; flCalmReset(false); FLOW_CIRCUIT.setFocus(a.focus); $(".fl-rail-in").scrollTop = 0; flRoomScroll(); }
   $("#fl-back").hidden = !st.focus;
   $("#fl-demo").hidden = !FLOW_DEMO;
   $("#fl-hint").textContent = FL_HINT[st.focus ? "focus" : "over"];
+}
+/* Téléphone : la scène garde 780 px de large et son conteneur défile au doigt (flows.css). Une pièce ouverte y aurait ses
+   objets hors de l'écran, à droite : à l'ouverture d'une pièce, et quand la largeur du conteneur change, le conteneur
+   défile jusqu'au milieu du sol de la pièce (Circuit.roomX). Rien quand la scène tient dans son conteneur, ni hors d'une
+   pièce : un glissement au doigt n'est jamais repris pour autre chose. */
+function flRoomScroll() {
+  const wrap = $("#fl-wrap"), cv = $("#fl-stage canvas"), x = FLOW_CIRCUIT && CX.isIslet(FLOW_VIEW.focus) ? FLOW_CIRCUIT.roomX() : null;
+  if (x == null || !cv || wrap.scrollWidth <= wrap.clientWidth) return;
+  const c = cv.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+  wrap.scrollLeft = Math.round(c.left - w.left - wrap.clientLeft + wrap.scrollLeft + x - wrap.clientWidth / 2);
 }
 /* Échap ramène à la vue d'ensemble, seulement si Flux live est affichée avec un focus, et si aucun autre panneau (assistant,
    recherche, tiroir, fenêtre de détail) ni champ de saisie n'a la touche. Écouté en phase de capture : les autres panneaux,
@@ -126,8 +136,6 @@ function flNodeLabel(fm, id) {
   if (!known.length) return typeof id === "string" && Object.hasOwn(FL_PEER_WORD, id) ? FL_PEER_WORD[id] : FL_PEER_WORD.autre;
   return typeof lab === "string" && lab ? lab : known[1];
 }
-/* débit sous lequel circuit.js ne dessine plus de brin (strandW) : la ligne du classement est alors seulement atténuée */
-const FL_IDLE_RATE = 300;
 const FL_NONE = "aucun flux mesuré en ce moment";
 const flFin = (v) => typeof v === "number" && isFinite(v);
 
@@ -160,7 +168,7 @@ function flRowUpd(li, r, fm) {
   li._r = r;
   const pr = flProto(r.proto), a = flNodeLabel(fm, r.a);
   const sub = (r.b ? `${a} → ${flNodeLabel(fm, r.b)} · ${pr[1]}` : `${a} → destinataire non mesuré`) + (r.inner ? " · échanges entre conteneurs compris" : "");
-  const idle = flFin(r.rate) && r.rate < FL_IDLE_RATE;
+  const idle = flFin(r.rate) && r.rate < CX.LIT;   // sous le seuil d'allumage de la scène (aucun brin) : ligne seulement atténuée
   li.style.setProperty("--c", pr[0]); li.classList.toggle("fl-idle", idle);
   li.querySelector(".fl-mg").textContent = flName(r).slice(0, 2).toUpperCase();
   li.querySelector(".fl-nm b").textContent = flName(r);
@@ -228,8 +236,8 @@ const FL_SERVERS = ["homelab", "nas", "clawhost"];
 const FL_PEER_WORD = { voisins: "conteneurs voisins", autre: "autre destination" };
 const flPct = (v) => (v * 100 < 1 ? "moins de 1" : String(Math.min(100, Math.round(v * 100))));
 const flMs = (ms) => `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`;
-/* tuiles [titre, valeur, mot d'état, couleur] : le texte passe par esc */
-const flTileHtml = (T) => T.map(([k, v, w, c]) => `<div class="fl-tile"${c ? ` style="--c:${c}"` : ""}><small>${esc(k)}</small><span class="fl-tv">${esc(v)}</span>${w ? `<span class="fl-chip">${esc(w)}</span>` : ""}</div>`).join("");
+/* tuiles [titre, valeur, mot d'état, couleur, sous-ligne] : le texte passe par esc */
+const flTileHtml = (T) => T.map(([k, v, w, c, u]) => `<div class="fl-tile"${c ? ` style="--c:${c}"` : ""}><small>${esc(k)}</small><span class="fl-tv">${esc(v)}</span>${w ? `<span class="fl-chip">${esc(w)}</span>` : ""}${u ? `<small>${esc(u)}</small>` : ""}</div>`).join("");
 /* tuiles : seulement celles dont la donnée existe ; carte en attente : aucune (les zéros ne sont pas des mesures) */
 function flTiles(fm, id) {
   const n = (fm.nodes || {})[id] || {}, ports = fm.ports || {}, T = [], live = !fm.waiting && n.up !== false;
@@ -284,7 +292,8 @@ function flApps(fm, id) {
 }
 /* « Parle avec » : le voisinage de la machine, à place fixe (CX.neigh, le même que sur la scène), puis les autres pairs vus
    depuis l'ouverture du focus ; les machines d'abord, puis les îlots (pour le homelab et le NAS), dans l'ordre lan1 … lan6.
-   Le débit n'est écrit que s'il y a un échange en ce moment (« ≈ » s'il est estimé) ; sinon la pastille est en retrait,
+   Le débit n'est écrit que s'il y a un échange en ce moment, au seuil d'allumage de la scène (CX.LIT) ou au-dessus (« ≈ »
+   s'il est estimé) ; sinon la pastille est en retrait,
    jamais « au repos » ni « 0 o/s ». Un échange avec une machine injoignable n'a pas de chiffre (comme sa piste, dessinée
    au repos). Le libellé d'un îlot (nom saisi par l'utilisateur) passe par esc(). */
 function flPeers(fm, id) {
@@ -302,7 +311,7 @@ function flPeers(fm, id) {
   const all = base.concat(FL_CALM.peers.filter((p) => !base.includes(p)));
   const ids = all.filter((p) => !CX.isIslet(p)).concat(CX.ISLETS.filter((p) => all.includes(p)));
   if (!ids.length) return fm.waiting ? "" : `<p class="fl-none">${FL_NONE}</p>`;
-  return ids.map((p) => { const col = flNode(p, fm)[2], c = acc[p] || { rate: 0, est: false }, sure = !fm.waiting && !off(id) && !off(p), show = sure && c.rate >= FL_IDLE_RATE;
+  return ids.map((p) => { const col = flNode(p, fm)[2], c = acc[p] || { rate: 0, est: false }, sure = !fm.waiting && !off(id) && !off(p), show = sure && c.rate >= CX.LIT;
     return `<button type="button" class="fl-pc${sure && !show ? " fl-quiet" : ""}" data-id="${esc(p)}" style="--c:${col}"${sure && !show ? ' title="aucun échange en ce moment"' : ""}><i></i>${esc(flNodeLabel(fm, p))}${show ? ` <b>${esc(flRate(c.rate, c.est))}</b>` : ""}</button>`; }).join("");
 }
 /* ---- fiche d'une pièce (un îlot) ---- */
@@ -310,21 +319,26 @@ const FL_ROOM_NOTE = "Les débits précédés de « ≈ » sont estimés. Ce que
 const FL_ROOM_MORE = [["Réseau local", "lan"]];
 const FL_CONN = { wifi: "Wi-Fi", wired: "filaire" };
 const flDevName = (d) => (typeof d.name === "string" && d.name ? d.name : "Appareil");   // même repli que le dessin (circuit.js)
-/* appareils d'une pièce : tous, dans l'ordre de la carte (par nom) ; un identifiant répété ne compte qu'à sa première
-   apparition, comme dans le dessin (circuit.js, model) */
+/* appareils d'une pièce : tous, dans l'ordre de la carte (par nom). Un identifiant répété ne compte qu'à sa première
+   apparition dans la liste de la carte ; le dessin (circuit.js, model), lui, le range dans l'îlot de plus petit numéro qui
+   le porte. Les deux ne diffèrent que pour une carte abîmée : flowmap.py ne répète jamais un identifiant. */
 function flRoomDevs(fm, id) {
   const seen = new Set();
   return (Array.isArray(fm.devices) ? fm.devices : []).filter((d) => d && typeof d === "object" && typeof d.id === "string" && !seen.has(d.id) && seen.add(d.id))
     .filter((d) => d.islet === id);
 }
 /* tuiles d'une pièce : présents, débit avec les serveurs (celui de la carte pour l'îlot, jamais une somme refaite ici ;
-   « rien vers les serveurs » à zéro), liaisons connues, temps de réponse moyen des présents qui en ont un. Carte en attente :
-   aucune. La note suit toujours : la tuile du bas, sur toute la largeur. */
+   « rien vers les serveurs » à zéro), liaisons connues, temps de réponse moyen des présents qui en ont un. Un serveur
+   injoignable (homelab ou NAS) : ses échanges sont inconnus, donc « à confirmer » à zéro, sinon le débit mesuré avec, en
+   dessous, « NAS injoignable » (ou « Homelab injoignable »). Carte en attente : aucune. La note suit toujours : la tuile
+   du bas, sur toute la largeur. */
+const FL_BLIND = { homelab: "Homelab injoignable", nas: "NAS injoignable", "homelab nas": "Homelab et NAS injoignables" };
 function flRoomTiles(fm, id) {
-  const n = flMapNode(fm, id) || {}, devs = flRoomDevs(fm, id), T = [];
+  const n = flMapNode(fm, id) || {}, devs = flRoomDevs(fm, id), T = [], blind = CX.blind(fm.nodes).join(" ");
   if (!fm.waiting) {
     if (flFin(n.present) && flFin(n.total)) T.push(["Appareils présents", `${n.present}/${n.total}`]);
-    if (flFin(n.rate)) T.push(["Débit avec les serveurs", n.rate > 0 ? flRate(n.rate, n.est) : CX.DEV_WORD.quiet]);
+    if (flFin(n.rate)) T.push(n.rate > 0 ? ["Débit avec les serveurs", flRate(n.rate, n.est), "", "", FL_BLIND[blind] || ""]
+      : ["Débit avec les serveurs", CX.DEV_WORD[blind ? "unsure" : "quiet"]]);
     const wired = devs.filter((d) => d.conn === "wired").length, wifi = devs.filter((d) => d.conn === "wifi").length;
     if (wired + wifi) T.push(["Filaire / Wi-Fi", `${wired} / ${wifi}`]);
     const ms = devs.filter((d) => d.present === true && flFin(d.ms)).map((d) => d.ms);
@@ -334,15 +348,16 @@ function flRoomTiles(fm, id) {
 }
 /* « Appareils » : une ligne par appareil (initiales, nom, liaison et temps de réponse, état), mise à jour sans être
    refaite (syncList) ; estompée s'il est hors ligne. Jamais « au repos » ni « 0 o/s » : présent sans échange avec les
-   serveurs, « rien vers les serveurs ». Les noms (saisis par l'utilisateur) entrent par textContent. Le temps de réponse
-   n'est écrit que pour un appareil présent. */
+   serveurs, « rien vers les serveurs », ou « à confirmer » si un serveur est injoignable (CX.devState, comme sur la
+   scène). Les noms (saisis par l'utilisateur) entrent par textContent. Le temps de réponse n'est écrit que pour un
+   appareil présent. */
 function flDevMake() {
   const li = document.createElement("li");
   li.innerHTML = '<span class="fl-mg"></span><div class="fl-nm"><b></b><small></small></div><div class="fl-rt"><b></b></div>';
   return li;
 }
 function flDevUpd(li, d, fm) {
-  const st = CX.devState(d), name = flDevName(d), links = (Array.isArray(d.links) ? d.links : []).filter((l) => l && typeof l === "object");
+  const st = CX.devState(d, fm.nodes), name = flDevName(d), links = (Array.isArray(d.links) ? d.links : []).filter((l) => l && typeof l === "object");
   const top = links.reduce((a, l) => (!a || (flFin(l.rate) ? l.rate : 0) > (flFin(a.rate) ? a.rate : 0) ? l : a), null);
   const sub = [FL_CONN[d.conn] || "", st !== "off" && flFin(d.ms) ? flMs(d.ms) : ""].filter(Boolean).join(" · ");
   li.style.setProperty("--c", st === "rate" && top ? flProto(top.proto)[0] : FL_ROOM_COL);
@@ -351,7 +366,7 @@ function flDevUpd(li, d, fm) {
   li.querySelector(".fl-nm b").textContent = name;
   li.querySelector(".fl-nm small").textContent = sub; li.title = sub;
   // carte en attente : aucun état écrit (comme sur la scène) ; la ligne reste, estompée si l'appareil est absent
-  li.querySelector(".fl-rt b").textContent = fm.waiting ? "" : st === "off" ? CX.DEV_WORD.off : st === "rate" ? flRate(CX.num(d.rate), d.est) : CX.DEV_WORD.quiet;
+  li.querySelector(".fl-rt b").textContent = fm.waiting ? "" : st === "rate" ? flRate(CX.num(d.rate), d.est) : CX.DEV_WORD[st];
 }
 function flowsFocusRail(fm, id) {
   const n = ((fm || {}).nodes || {})[id] || {}, col = flNode(id, fm)[2], room = CX.isIslet(id);
@@ -395,6 +410,10 @@ function renderFlows(first) {
     $("#fl-back").addEventListener("click", () => setFlowFocus(null));
     $("#fl-more").addEventListener("click", (e) => { const a = e.target.closest("a[data-host]"); if (a) UI.machHost = a.dataset.host; });
     addEventListener("keydown", flowsEscape, true);
+    // largeur du conteneur changée (fenêtre tournée ou redimensionnée, vue de nouveau affichée) : la pièce ouverte revient
+    // au milieu de l'écran ; un changement de hauteur seul (panneau qui grandit) ne fait rien
+    let wrapW = -1;
+    new ResizeObserver(() => { const w = $("#fl-wrap").clientWidth; if (w !== wrapW) { wrapW = w; flRoomScroll(); } }).observe($("#fl-wrap"));
   }
   if (!FLOW_DEMO_ASKED) {
     FLOW_DEMO_ASKED = true;

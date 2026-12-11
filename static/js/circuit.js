@@ -17,7 +17,10 @@ const [CX, Circuit] = (() => {
   const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
   const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
   const inten = (rate) => (rate > 0 ? Math.log10(1 + rate / 800) : 0);     // 1 ko/s ≈ 0,35 · 100 ko/s ≈ 2,1 · 10 Mo/s ≈ 4,1
-  const strandW = (rate) => (rate < 300 ? 0 : 1.4 + 1.9 * inten(rate));     // épaisseur d'un brin, en pixels du monde
+  /* seuil d'allumage, en octets par seconde, le seul de la vue (scène et panneau, views.js) : à partir de lui, un brin, un
+     fil, une barre ou un appareil s'allume et porte des paquets ; en dessous, il reste éteint */
+  const LIT = 300;
+  const strandW = (rate) => (rate < LIT ? 0 : 1.4 + 1.9 * inten(rate));     // épaisseur d'un brin, en pixels du monde
   function rgba(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${clamp(a, 0, 1).toFixed(3)})`; }
   function mix(h1, h2, t) {
     const a = parseInt(h1.slice(1), 16), b = parseInt(h2.slice(1), 16);
@@ -76,8 +79,9 @@ const [CX, Circuit] = (() => {
   const PORT_OF = { homelab: "homelab", nas: "nas", clawhost: "clawhost", internet: "fibre" };   // port mesuré de chaque nœud
   const TRACKS = [["internet", "box"], ["box", "homelab"], ["box", "nas"], ["box", "clawhost"], ["homelab", "nas"], ["homelab", "clawhost"],
     ["nas", "clawhost"], ["nas", "ha"], ["homelab", "vps"], ["homelab", "mobile"]];
-  /* îlots de la carte : pièces ou familles d'appareils, six au plus, toujours dans l'ordre lan1 … lan6 (teinte neutre) */
-  const ISLETS = ["lan1", "lan2", "lan3", "lan4", "lan5", "lan6"], ROOM_COL = "#D7DBE2";
+  /* îlots de la carte : pièces ou familles d'appareils, six au plus, toujours dans l'ordre lan1 … lan6 (teinte neutre).
+     Liste figée : exportée (CX.ISLETS), elle ne peut être modifiée ni par une vue ni par la console */
+  const ISLETS = Object.freeze(["lan1", "lan2", "lan3", "lan4", "lan5", "lan6"]), ROOM_COL = "#D7DBE2";
   const isIslet = (id) => typeof id === "string" && ISLETS.includes(id);
   const txt = (x, alt) => (typeof x === "string" && x ? x : alt);
 
@@ -236,11 +240,16 @@ const [CX, Circuit] = (() => {
   /* ------------------------------------------------------------------ une pièce ouverte : ses appareils et leurs objets
      État d'un appareil (ou d'un objet de la pièce, dont `present` compte les appareils présents) : « off » s'il n'est pas
      présent, « rate » s'il échange avec un serveur, sinon « quiet ». Jamais « au repos » : un appareil présent sans échange
-     vu fait peut-être autre chose (il regarde un film en ligne, par exemple), mais rien vers les serveurs. */
-  const DEV_WORD = { quiet: "rien vers les serveurs", off: "hors ligne" };
-  function devState(d) {
+     vu fait peut-être autre chose (il regarde un film en ligne, par exemple), mais rien vers les serveurs.
+     Sauf si l'un des deux serveurs n'a pas pu être relu (`nodes` : les nœuds de la carte ou du modèle, `up === false`) :
+     ses échanges sont inconnus, un appareil présent sans débit mesuré est alors « unsure » (« à confirmer »), jamais
+     « quiet ». */
+  const DEV_WORD = { quiet: "rien vers les serveurs", unsure: "à confirmer", off: "hors ligne" };
+  /* serveurs (homelab, NAS) injoignables d'après les nœuds `nodes` (carte ou modèle), dans cet ordre */
+  const blind = (nodes) => ["homelab", "nas"].filter((h) => !!nodes && typeof nodes === "object" && !!nodes[h] && nodes[h].up === false);
+  function devState(d, nodes) {
     const on = !!d && (d.present === true || (typeof d.present === "number" && d.present > 0));
-    return !on ? "off" : (num(d.rate) || 0) > 0 ? "rate" : "quiet";
+    return !on ? "off" : (num(d.rate) || 0) > 0 ? "rate" : blind(nodes).length ? "unsure" : "quiet";
   }
   /* nom d'un groupe d'appareils de même icône (« Prises ×3 ») */
   const PLURAL = { server: "Serveurs", nas: "NAS", pc: "PC", laptop: "Portables", phone: "Téléphones", tablet: "Tablettes", watch: "Montres",
@@ -369,11 +378,11 @@ const [CX, Circuit] = (() => {
       if (!M || M.waiting) { this.list.length = 0; return; }
       const red = CX.REDUCED;
       for (const f of M.flows) {
-        if (f.dead || f.shown < 300) continue;
+        if (f.dead || f.shown < LIT) continue;
         const tot = f.ab + f.ba || 1;
         for (const d of [0, 1]) {
           const r = (f.shown * (d ? f.ba : f.ab)) / tot;
-          if (r < 300) continue;
+          if (r < LIT) continue;
           f.acc[d] += (0.5 + inten(r) * 1.7) * dt * (red ? 0.3 : 1);
           while (f.acc[d] >= 1) {
             f.acc[d] -= 1;
@@ -383,7 +392,7 @@ const [CX, Circuit] = (() => {
       }
       const tf = M.topFlow;
       this.tagT -= dt;
-      if (!red && tf && !tf.dead && tf.shown > 300 && this.tagT <= 0 && this.list.length < 900) {
+      if (!red && tf && !tf.dead && tf.shown >= LIT && this.tagT <= 0 && this.list.length < 900) {
         this.tagT = 2.6; this.list.push({ f: tf, dir: tf.ab >= tf.ba ? 1 : -1, seg: 0, d: 0, tag: 1 });
       }
       const keep = [];
@@ -399,9 +408,9 @@ const [CX, Circuit] = (() => {
     },
   };
 
-  const CX = { W, H, lerp, clamp, smooth, ease, inten, strandW, rgba, mix, sprite, rr, pill, heatCol, protoCol, protoName, num,
+  const CX = { W, H, lerp, clamp, smooth, ease, inten, LIT, strandW, rgba, mix, sprite, rr, pill, heatCol, protoCol, protoName, num,
     BUSY, SAT, STATE_COL, SANS, MONO, model, step, focusModel, parts, Iso: null, steady, steadyState, neigh, isIslet, ISLETS,
-    devState, roomSlots, DEV_WORD,
+    devState, blind, roomSlots, DEV_WORD,
     now: () => performance.now() / 1000,          // horloge des classements calmes, en secondes (les contrôles la remplacent)
     get REDUCED() { return RM.matches; } };
 
@@ -467,6 +476,14 @@ const [CX, Circuit] = (() => {
       CX.Iso.setFocus(id, this.FM);
       this.cv.setAttribute("aria-label", id ? `Schéma animé des flux de ${this.M.nodes[id].label}` : "Schéma animé des flux du réseau");
     }
+    /* abscisse, en pixels du canevas, du milieu du sol de la pièce ouverte (sans la parallaxe de la souris) ; null hors d'une
+       pièce. Calculée sur la taille de la scène à cet instant : views.js y fait défiler la scène sur téléphone. */
+    roomX() {
+      const cw = this.el.clientWidth, ch = this.el.clientHeight;
+      if (!isIslet(this.focus) || !cw || !ch) return null;
+      const s = Math.min(cw / W, ch / H);
+      return CX.Iso.roomMid()[0] * s + (cw - W * s) / 2;
+    }
     /* survol venu du panneau : null, {node}, {app} ou {flow} ; la souris sur la scène passe devant */
     setHover(sel) { this.sel = sel || null; this.applyHover(); }
     applyHover() {
@@ -499,16 +516,18 @@ const [CX, Circuit] = (() => {
        de chaque brin [pair, x, y], la place de chaque pair et la demi-largeur d'une dalle d'îlot (vide dans la vue d'ensemble),
        `slots` = dans une pièce ouverte, la clé de chaque objet dessiné, dans l'ordre de leurs places (`subs` et `labels` y
        ajoutent la seconde ligne et le cadre de l'étiquette de chaque objet, et la pastille du fil fantôme sous la clé
-       « direct ») */
+       « direct »), `spots` = dans une pièce ouverte, le pied de chaque objet, en pixels du canevas, `lit` = dans une pièce
+       ouverte, les clés des objets dont le fil est allumé (wires) et les identifiants des appareils allumés (devs) */
     stats() {
-      const V = this.V, at = {}, A = CX.Iso.anchors(), bars = {}, labels = {}, L = CX.Iso.labels();
+      const V = this.V, at = {}, A = CX.Iso.anchors(), bars = {}, labels = {}, L = CX.Iso.labels(), spots = {}, SP = CX.Iso.spots();
       for (const id in A) at[id] = [A[id][0] * V.s + V.ox, A[id][1] * V.s + V.oy];
       for (const id in L) labels[id] = [L[id][0] * V.s + V.ox, L[id][1] * V.s + V.oy, L[id][2] * V.s, L[id][3] * V.s];
+      for (const k in SP) spots[k] = [SP[k][0] * V.s + V.ox, SP[k][1] * V.s + V.oy];
       for (const h in this.M.bars) bars[h] = this.M.bars[h].map((a) => a.id);
       return { tracks: Object.keys(this.M.edges).length, particles: parts.list.length, frames: this.frames, focus: this.focus,
         hover: V.hover || V.hoverApp || V.hoverFlow || null, reduced: CX.REDUCED, ports: { ...this.M.ports }, subs: CX.Iso.subs(), at,
         rows: this.FM ? this.FM.rows.map((r) => r.key) : [], bars, rooms: CX.Iso.rooms(), labels, tips: CX.Iso.tips(),
-        slots: this.FM && this.FM.slots ? this.FM.slots.map((o) => o.key) : [] };
+        slots: this.FM && this.FM.slots ? this.FM.slots.map((o) => o.key) : [], spots, lit: CX.Iso.glow() };
     }
   }
 

@@ -11,7 +11,6 @@ function rafLoop(t) {
 }
 requestAnimationFrame(rafLoop);
 
-const FX_FONT = '-apple-system, BlinkMacSystemFont, "Geist", ui-sans-serif, system-ui, sans-serif';
 const TAU = Math.PI * 2;
 
 /* pastille pleine pré-calculée par couleur (conservée pour compatibilité ; plus de sprite lumineux) */

@@ -13,7 +13,8 @@ l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_d
   en a deux, celui qui est présent, puis le plus petit identifiant), donc à son îlot. Une adresse qu'aucun appareil connu
   ne porte n'est dessinée nulle part : elle reste dans le non attribué. Chaque appareil publie ses liens (serveur,
   protocole, application, débits) ; il est présent s'il est en ligne ou vu en train d'échanger.
-  La part d'un appareil dans le débit d'une application du NAS est estimée dès que le conteneur a plus d'un pair.
+  La part d'un appareil dans le débit d'une application du NAS est estimée dès que le conteneur a plus d'un couple
+  (pair, protocole), un pair étant un appareil ou une machine : un seul appareil sur deux protocoles suffit.
 - Ports : l'interface de chaque serveur (arêtes `box → serveur` de la topologie) contre sa capacité ; la fibre contre
   le dernier test de débit.
 - Flux : sockets des serveurs (mesurés, octets par port), liens repris de la topologie (Home Assistant, Tailscale) et

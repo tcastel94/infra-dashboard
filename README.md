@@ -2025,10 +2025,10 @@ dans le canevas. Cela ne sert jamais sur le homelab.
 ## Flux live : pièces et appareils, lot 2 (2026-12-11)
 
 La vue **Flux live** montre maintenant les appareils de la maison **par pièce**. Chaque pièce est un **îlot** posé sur le plateau, relié au
-routeur. On clique un îlot pour l'ouvrir : la scène zoome dessus et le panneau donne la fiche de la pièce. Ce lot ne contacte aucune machine
-de plus qu'avant : il lit l'inventaire de « Réseau local » et les relevés déjà collectés. **Aucune route HTTP nouvelle** (la route existante
-`POST /api/lan/device` accepte un champ `room` en plus, et exige toujours l'en-tête `X-InfraDash: 1`), aucune commande nouvelle sur les
-machines, aucune dépendance.
+Homelab et au NAS : ce sont les deux serveurs qui voient ses échanges. On clique un îlot pour l'ouvrir : la scène zoome dessus et le
+panneau donne la fiche de la pièce. Ce lot ne contacte aucune machine de plus qu'avant : il lit l'inventaire de « Réseau local » et les
+relevés déjà collectés. **Aucune route HTTP nouvelle** (la route existante `POST /api/lan/device` accepte un champ `room` en plus, et
+exige toujours l'en-tête `X-InfraDash: 1`), aucune commande nouvelle sur les machines, aucune dépendance.
 
 ### Où le voir
 
@@ -2051,13 +2051,25 @@ partie estimé est écrit avec « ≈ » et dessiné en tirets.
 - **La scène** : le point d'accès de la pièce, puis un objet par appareil, relié à lui. Au-delà de 8 appareils, les appareils de même
   icône sont regroupés en un objet (« Prises ×3 ») et la scène ne garde que 8 objets, les plus bavards parmi les présents. Chaque objet
   garde sa place : elle ne dépend ni du débit ni de la présence de l'instant. Le Homelab et le NAS sont devant, à gauche. Un fil
-  fantôme « direct vers Internet · non mesuré » est toujours dessiné.
-- **Trois états pour un appareil** : un débit « ≈ » avec les serveurs ; « rien vers les serveurs » (présent, aucun échange vu : on ne dit
-  jamais « au repos », l'appareil regarde peut-être une vidéo) ; « hors ligne ». Un appareil vu en train d'échanger est présent, même si
-  l'inventaire le disait absent.
+  fantôme « direct vers Internet · non mesuré » est toujours dessiné. Un appareil et son fil s'allument au même seuil que les pistes
+  (300 o/s).
+- **Quatre états pour un appareil** :
+  - un débit avec les serveurs (« ≈ » s'il est estimé) ;
+  - « rien vers les serveurs » : présent, aucun échange vu. On ne dit jamais « au repos » : l'appareil regarde peut-être une vidéo ;
+  - « à confirmer » : présent, aucun débit mesuré, mais le Homelab ou le NAS est injoignable. Ses échanges avec ce serveur sont
+    inconnus, donc on n'affirme rien ;
+  - « hors ligne ».
+
+  Un appareil vu en train d'échanger est présent, même si l'inventaire le disait absent.
 - **La fiche** : « Appareils présents », « Débit avec les serveurs », « Filaire / Wi-Fi » (répartition), « Temps de réponse moyen », une note
-  sur ce qui n'est pas mesuré, « Appareils » (la liste complète, même au-delà de 8, avec « Wi-Fi · » ou « filaire · »), « Parle avec » (les
-  serveurs avec lesquels la pièce échange), puis « Aller plus loin » avec un lien « Réseau local ».
+  sur ce qui n'est pas mesuré, « Appareils » (la liste complète, même au-delà de 8, avec « Wi-Fi · » ou « filaire · »), « Parle avec », puis
+  « Aller plus loin » avec un lien « Réseau local ».
+- **« Débit avec les serveurs »** : le débit de la pièce, ou « rien vers les serveurs » s'il est nul. Si le Homelab ou le NAS est
+  injoignable : « à confirmer » à débit nul ; sinon le débit mesuré, avec « NAS injoignable » (ou « Homelab injoignable ») en dessous.
+- **« Parle avec »** liste toujours les deux serveurs, le Homelab puis le NAS. Celui qui n'échange pas en ce moment est en retrait,
+  sans chiffre.
+- **Sur téléphone**, la scène garde sa largeur et défile au doigt. À l'ouverture d'une pièce, elle défile seule jusqu'aux appareils. Elle
+  le refait si l'écran change de largeur (téléphone tourné, par exemple).
 - La note, mot pour mot : « Les débits précédés de « ≈ » sont estimés. Ce que ces appareils envoient directement vers Internet n'est pas
   mesuré : ça passe par le routeur, sans traverser tes serveurs. Les requêtes DNS ne sont pas réparties par appareil. »
 
@@ -2084,8 +2096,14 @@ Il y a **six emplacements** (`lan1` à `lan6`). Trois règles décident de ce qu
    fournies et le reste (autres pièces et appareils sans pièce) forme « Le reste de la maison ». Exemple : six pièces et un seul
    appareil sans pièce récent donnent déjà cinq pièces et « Le reste de la maison » ; sept pièces et aucun appareil sans pièce aussi.
 
-Les machines déjà dessinées (Homelab, NAS, clawhost, Home Assistant, VPS…) n'entrent dans aucun îlot. Aucun appareil n'est laissé hors
-de la carte.
+Tout appareil rangé dans une pièce est sur la carte. Restent hors des îlots :
+
+- les machines déjà dessinées (Homelab, NAS, clawhost, Home Assistant, VPS…) ;
+- un appareil sans pièce absent depuis plus de 24 h ;
+- le trafic d'un appareil sans pièce vu il y a plus de 24 h : il reste dans « Non attribué » du serveur.
+
+Les îlots de familles dépendent donc aussi de cette fenêtre de 24 h. Un téléphone d'invité peut créer un îlot de famille et décaler les
+numéros des îlots suivants (donc leurs adresses `#flows/lanN`).
 
 Le serveur écrit en plus, toutes les 15 s, deux séries dans VictoriaMetrics (voir « Enregistrement »).
 
@@ -2127,6 +2145,10 @@ kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance 
 curl -fsS http://127.0.0.1:7070/api/health
 ```
 
+Juste après le redémarrage, l'inventaire de « Réseau local » n'est pas encore publié. Pendant ces premières secondes, les pièces sont
+« hors ligne » et les îlots de familles absents. Un favori `#flows/lanN` qui désigne une famille ramène alors à `#flows`. Quelques
+points `fm_dev_present = 0` peuvent aussi entrer dans l'historique. Attends une minute avant de vérifier.
+
 Les îlots tels que le serveur les voit :
 
 ```bash
@@ -2134,7 +2156,9 @@ curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; fm=json
 ```
 
 Attendu : le nombre d'appareils présents, puis une liste d'îlots (six au plus : identifiant, nom, présents, total), des familles tant
-qu'aucune pièce n'est saisie. Une liste vide veut dire que « Réseau local » ne connaît encore aucun appareil.
+qu'aucune pièce n'est saisie. Une liste vide a deux causes possibles. Soit « Réseau local » ne connaît encore aucun appareil. Soit
+son inventaire n'est pas encore publié : c'est le cas dans les premières secondes après un redémarrage, quand la carte est encore « en
+attente de mesures ». Relance la commande une minute plus tard.
 
 Le champ `room` est accepté par la route existante (l'adresse MAC ci-dessous est fictive) :
 
@@ -2168,3 +2192,13 @@ git -C ~/infra-dashboard reset --hard <commit noté>
 `reset --hard` jette les modifications non committées des fichiers suivis ; `data/` et `logs/` ne sont pas touchés. Le champ `room` resté dans
 `data/devices.json` est ignoré par l'ancienne version. Les séries `fm_dev_bytes` et `fm_dev_present` déjà écrites peuvent rester : elles ne
 gênent rien.
+
+Leur étiquette `dev` est l'adresse MAC d'un appareil. Pour retirer ces adresses de l'historique, tu peux purger les deux séries
+(facultatif). La purge est **définitive**. Fais-la après le retour arrière : tant que la version de ce lot tourne, elle les réécrit
+toutes les 15 s.
+
+```bash
+curl -s -X POST 'http://127.0.0.1:8428/api/v1/admin/tsdb/delete_series' --data-urlencode 'match[]={__name__=~"infradash_fm_dev_.*"}'
+```
+
+Attendu : aucune sortie. Ensuite, la commande des séries de « Vérifier après mise en service » renvoie une liste vide (`"data":[]`).

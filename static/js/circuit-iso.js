@@ -9,7 +9,7 @@
 "use strict";
 
 CX.Iso = (() => {
-  const { W, H, lerp, clamp, inten, strandW, rgba, mix, sprite, rr, pill, protoCol, protoName, STATE_COL, SANS, MONO } = CX;
+  const { W, H, lerp, clamp, inten, LIT, strandW, rgba, mix, sprite, rr, pill, protoCol, protoName, STATE_COL, SANS, MONO } = CX;
   const TAU = Math.PI * 2;
 
   /* ---------- projection : (x, y) au sol et z en hauteur -> écran ---------- */
@@ -64,6 +64,9 @@ CX.Iso = (() => {
   /* TIPS (focus, contrôles) : en cases de la grille, le bout de chaque brin [pair, x, y], la place de chaque pair, et la
      demi-largeur d'une dalle d'îlot ; vide dans la vue d'ensemble */
   let TIPS = { ends: [], peers: {}, slab: 0 };
+  /* pièce ouverte (contrôles) : SPOTS[clé d'un objet] = son pied, en pixels du monde ; GLOW = clés des objets dont le fil
+     est allumé et identifiants des appareils allumés ; vides ailleurs */
+  let SPOTS = {}, GLOW = { wires: [], devs: [] };
   /* nœuds de la vue d'ensemble : les machines, puis les îlots que la carte envoie (un emplacement sans îlot reste vide) */
   const drawn = () => Object.keys(GP).filter((id) => M.nodes[id]);
   /* texte raccourci par « … » pour tenir dans `max` pixels (police déjà posée sur g) */
@@ -153,11 +156,12 @@ CX.Iso = (() => {
     printer: ["block", 0.4, 0.32, 0.22], speaker: ["block", 0.2, 0.2, 0.34], plug: ["block", 0.16, 0.16, 0.12], camera: ["block", 0.16, 0.2, 0.18],
     thermo: ["block", 0.2, 0.06, 0.2], bulb: ["bulb", 0.16, 0.16, 0.3] };
   /* un appareil : s = échelle, col = teinte de la dalle, z0 = hauteur du sol. Estompé s'il est hors ligne, allumé à la
-     couleur du protocole quand il échange avec un serveur (son premier lien : le plus fort). */
+     couleur du protocole (son premier lien : le plus fort) quand son débit affiché avec les serveurs atteint le seuil
+     d'allumage (CX.LIT). Renvoie vrai s'il est allumé. */
   function gadget(g, d, x, y, s, col, t, z0) {
     const [shape, w0, d0, h0, kb] = GAD[Object.hasOwn(GAD, d.icon) ? d.icon : "boitier"], w = w0 * s, dp = d0 * s, h = h0 * s, up = d.present;
     const bx = (cx, cy, a, b, hh, z, o) => box(g, cx, cy, a, b, hh, z, col, o);
-    const lk = d.links[0], on = up && !M.waiting && d.shown > 300 && !!lk, fc = on ? protoCol(lk.proto) : col, a0 = g.globalAlpha, pu = 0.5 + 0.5 * Math.sin(t * 4 + x * 3);
+    const lk = d.links[0], on = up && !M.waiting && d.shown >= LIT && !!lk, fc = on ? protoCol(lk.proto) : col, a0 = g.globalAlpha, pu = 0.5 + 0.5 * Math.sin(t * 4 + x * 3);
     g.globalAlpha = a0 * (up ? 1 : 0.32);
     if (on) ring(g, x, y, Math.max(w, dp) * 0.62 + 0.05 * s * pu, z0, rgba(fc, 0.75 - 0.4 * pu), 1.5);
     if (shape === "screen") {
@@ -179,6 +183,7 @@ CX.Iso = (() => {
       if (on) glowAt(g, P(x, y, z0 + h), fc, w * T * 1.9, w * T * 1.0, 0.3 + 0.3 * pu);
     }
     g.globalAlpha = a0;
+    return on;
   }
   /* un îlot (pièce ou famille d'appareils) : la dalle à deux murets de la maquette, en teinte neutre, et ses appareils posés
      dessus, six au plus (les six premiers de `devs`). La place d'un appareil ne dépend que de son rang dans `devs` et du
@@ -288,7 +293,7 @@ CX.Iso = (() => {
     if (n.kind === "room") {
       if (n.present == null || n.total == null) return null;
       const who = `${n.present}/${n.total} présents`;
-      return n.shown != null && n.shown >= 300 ? `${who} · ${rateTxt(n.shown, n.est)}` : who;
+      return n.shown != null && n.shown >= LIT ? `${who} · ${rateTxt(n.shown, n.est)}` : who;
     }
     const a = [];
     if (n.shown != null) {
@@ -302,7 +307,7 @@ CX.Iso = (() => {
     return a.length ? a.join(" · ") : null;
   }
   function bar(g, x, y, s, app, t) {                    // une application : hauteur = débit, couleur = protocole
-    const col = protoCol(app.proto), on = app.shown > 300, h = on ? 0.14 + 0.44 * inten(app.shown) : 0.07;
+    const col = protoCol(app.proto), on = app.shown >= LIT, h = on ? 0.14 + 0.44 * inten(app.shown) : 0.07;
     box(g, x, y, s, s, h, 0, col, { body: mix("#1a1a20", col, on ? 0.62 : 0.1), top: on ? mix(col, "#ffffff", 0.3) : mix("#1a1a20", col, 0.16), edge: on ? 0.9 : 0.22 });
     if (on) glowAt(g, P(x, y, h), col, T * s * 2.6, T * s * 1.5, 0.55);
     return h;
@@ -375,7 +380,7 @@ CX.Iso = (() => {
       const [[bx, by], [sx, sy]] = DOCK[id], list = M.bars[id] || [];
       list.forEach((app, i) => { const gi = glide("bar|" + app.id, i, dt), x = bx + sx * gi, y = by + sy * gi;   // changement de rang : la barre glisse
         const lit = V.hoverApp ? V.hoverApp === app.id : V.hoverFlow ? M.flows.some((f) => f.id === V.hoverFlow && f.host === app.host && f.app === app.name) : !hov || hov === id;
-        items.push({ z: x + y, draw: () => { g.globalAlpha = lit ? 1 : 0.3; const h = bar(g, x, y, 0.36, app, td); if (i === 0 && app.shown > 300) tags.push([P(x, y, h), app, g.globalAlpha]); } }); });
+        items.push({ z: x + y, draw: () => { g.globalAlpha = lit ? 1 : 0.3; const h = bar(g, x, y, 0.36, app, td); if (i === 0 && app.shown >= LIT) tags.push([P(x, y, h), app, g.globalAlpha]); } }); });
     }
     items.sort((a, b) => a.z - b.z).forEach((it) => it.draw());
     for (const id in M.edges) {                          // arches Tailscale, au-dessus de tout
@@ -415,7 +420,7 @@ CX.Iso = (() => {
        à porter la piste ; sinon « {total} · surtout {nom} ». Un contributeur = une application (tous ses flux), ou un flux. */
     if (hov) for (const id in M.edges) {
       const e = M.edges[id], L = LN.get(id + "|");
-      if (!ROUTE[id] || e.dead || M.waiting || (e.a !== hov && e.b !== hov) || !e.top || !(e.top.rate > 0) || e.shown < 300 || L.len < 130) continue;   // arches : le débit est sous VPS et Mobiles
+      if (!ROUTE[id] || e.dead || M.waiting || (e.a !== hov && e.b !== hov) || !e.top || !(e.top.rate > 0) || e.shown < LIT || L.len < 130) continue;   // arches : le débit est sous VPS et Mobiles
       const f = e.top, pc = protoCol(f.proto), name = flowName(f), rate = rateTxt(e.shown, e.est);
       const alone = new Set(e.flows.filter((x) => x.rate > 0).map(contributor)).size <= 1, txt = alone ? `${name} · ${rate}` : `${rate} · surtout ${name}`;
       /* place libre le long de la piste : la position prévue, puis de part et d'autre, par pas de 6 % (la première qui ne
@@ -433,7 +438,7 @@ CX.Iso = (() => {
       pill(g, at[0], at[1], txt, { size: 11.5, dot: pc, border: rgba(pc, 0.55) });
     }
     g.globalAlpha = 1;
-    if (live) { SUBS = subs; LBL = lbl; ROOMS = ids.filter((id) => M.nodes[id].kind === "room"); TIPS = { ends: [], peers: {}, slab: 0 }; }
+    if (live) { SUBS = subs; LBL = lbl; ROOMS = ids.filter((id) => M.nodes[id].kind === "room"); TIPS = { ends: [], peers: {}, slab: 0 }; SPOTS = {}; GLOW = { wires: [], devs: [] }; }
     // « en attente de mesures » est dit par le bandeau de la vue (HTML), pas par le dessin
   }
 
@@ -583,9 +588,10 @@ CX.Iso = (() => {
     if (live) {
       SUBS = subs; LBL = lbl; ROOMS = groups.rooms.slice();
       TIPS = { ends: FL.map((it) => [it.pid, it.tip[0], it.tip[1]]), peers: Object.fromEntries(peers.map(([pid, x, y]) => [pid, [x, y]])), slab: 1.2 * HOUSE.k * RK };
+      SPOTS = {}; GLOW = { wires: [], devs: [] };
     }
     for (const [q, r, src, a] of tags) {
-      const o = r.f || r.app, name = r.f ? flowName(r.f) : r.app.name, on = src.shown > 300, pc = protoCol(src.proto);
+      const o = r.f || r.app, name = r.f ? flowName(r.f) : r.app.name, on = src.shown >= LIT, pc = protoCol(src.proto);
       g.globalAlpha = a;
       pill(g, q[0], q[1] - 15, on ? `${name} · ${rateTxt(src.shown, o.est)}` : name, { size: 11, dot: pc, border: rgba(pc, 0.55), col: on ? "#f5f5f7" : "#98989f" });
     }
@@ -640,6 +646,9 @@ CX.Iso = (() => {
     point(p, s, d) { const { L, fwd } = rseg(p, s); return along(L, fwd ? d : L.len - d); },
   };
   const ROOM_CAM = [136, 540, -15];                    // cadrage d'une pièce ouverte (le contenu centré dans la scène)
+  /* milieu du sol de la pièce, sur la rangée des objets, en pixels du monde et sans parallaxe : le point que views.js
+     amène au centre de l'écran quand la scène est plus large que lui (téléphone) */
+  const roomMid = () => { const [t, ox, oy] = ROOM_CAM, x = (ROOM.x0 + ROOM.x1) / 2, y = HUB[1]; return [ox + (x - y) * t / 2, oy + (x + y) * t / 4]; };
   /* fil de l'objet de rang i parmi m, posé en x, depuis le centre du point d'accès (caché par lui). Le premier objet est
      relié tout droit. Les suivants sortent par la face avant droite, de plus en plus en avant ; chacun descend dans sa
      colonne (entre le point d'accès et le premier objet, de plus en plus à gauche), court dans son couloir devant les objets
@@ -660,17 +669,18 @@ CX.Iso = (() => {
   }
   /* seconde ligne d'un objet : liaison (« Wi-Fi » ou « filaire », si elle est connue) puis état : son débit avec les
      serveurs (« ≈ » si estimé), « rien vers les serveurs » ou « hors ligne » ; un groupe : « 2/3 présents » puis débit ou
-     « rien vers les serveurs », ou « hors ligne » si aucun n'est là. Jamais « au repos » ni « 0 o/s ». Carte en attente :
-     aucun état ni aucun compte de présents, comme pour l'étiquette de la pièce (sub2) ; la liaison seule reste. */
+     « rien vers les serveurs », ou « hors ligne » si aucun n'est là. Un serveur injoignable (CX.devState) : « à confirmer »
+     au lieu de « rien vers les serveurs ». Jamais « au repos » ni « 0 o/s ». Carte en attente : aucun état ni aucun compte
+     de présents, comme pour l'étiquette de la pièce (sub2) ; la liaison seule reste. */
   function slotSub(o, shown) {
     const val = () => rateTxt(shown >= 1 ? shown : o.rate, o.est);
     if (o.n > 1) {
       if (M.waiting) return null;
       if (!o.present) return CX.DEV_WORD.off;
-      return `${o.present}/${o.n} présents · ${o.rate > 0 ? val() : CX.DEV_WORD.quiet}`;
+      return `${o.present}/${o.n} présents · ${o.rate > 0 ? val() : CX.DEV_WORD[CX.blind(M.nodes).length ? "unsure" : "quiet"]}`;
     }
-    const d = o.devs[0], st = CX.devState(d), via = d.conn === "wifi" ? "Wi-Fi" : d.conn === "wired" ? "filaire" : "";
-    const what = M.waiting ? "" : st === "off" ? CX.DEV_WORD.off : st === "rate" ? val() : CX.DEV_WORD.quiet;
+    const d = o.devs[0], st = CX.devState(d, M.nodes), via = d.conn === "wifi" ? "Wi-Fi" : d.conn === "wired" ? "filaire" : "";
+    const what = M.waiting ? "" : st === "rate" ? val() : CX.DEV_WORD[st];
     return [via, what].filter(Boolean).join(" · ") || null;
   }
   const GHOST_TXT = "direct vers Internet · non mesuré";
@@ -689,18 +699,19 @@ CX.Iso = (() => {
     quad(g, P(x0, y0), P(x0, y1), P(x0, y1, 0.5), P(x0, y0, 0.5), rgba(c, 0.035), rgba(c, 0.22));
     const gh = floor(GHOST);                             // fil fantôme : toujours là, jamais allumé
     idle(g, gh, 0.9, [2, 6]); g.globalAlpha = 1;
-    /* fils des objets : allumés à la couleur du protocole de leur lien le plus fort quand un appareil présent échange,
-       éteints sinon, estompés si personne n'est là */
+    /* fils des objets : allumés à la couleur du protocole de leur lien le plus fort quand le débit affiché de leurs appareils
+       présents atteint le seuil d'allumage (CX.LIT, le même que pour un appareil, un brin ou une barre), éteints sinon,
+       estompés si personne n'est là */
     const objs = slots.map((o, i) => {
-      const x = slotX(i, m), on = o.devs.filter((d) => d.present);
+      const x = slotX(i, m), on = o.devs.filter((d) => d.present), shown = on.reduce((a, d) => a + (d.shown || 0), 0);
       let ab = 0, ba = 0;
       for (const d of on) for (const l of d.links) { ab += CX.num(l.ab) || 0; ba += CX.num(l.ba) || 0; }
       const L = floor(wirePts(i, m, x)); RW["w|" + o.key] = L;
-      return { o, x, L, shown: on.reduce((a, d) => a + (d.shown || 0), 0), sg: ab >= ba ? 1 : -1, lit: !wait && o.present > 0 && o.rate > 0 };
+      return { o, x, L, shown, sg: ab >= ba ? 1 : -1, lit: !wait && o.present > 0 && shown >= LIT };
     });
     for (const q of objs) {
       const a = q.o.present ? 1 : 0.32;
-      if (q.lit) line(g, q.L, Math.max(1.4, strandW(q.shown)), q.o.proto ? protoCol(q.o.proto) : c, q.shown, q.sg, td, a, q.o.est ? EST : null);
+      if (q.lit) line(g, q.L, strandW(q.shown), q.o.proto ? protoCol(q.o.proto) : c, q.shown, q.sg, td, a, q.o.est ? EST : null);
       else idle(g, q.L, a);
     }
     /* brins des deux serveurs : ceux de leur piste, du serveur vers le point d'accès (sens « ab » de la piste) */
@@ -727,12 +738,13 @@ CX.Iso = (() => {
     }
     /* objets, point d'accès et serveurs, du fond vers l'avant. Un groupe : jusqu'à trois exemplaires plus petits, l'un
        derrière l'autre (ses trois premiers appareils par nom) */
-    const items = [], tops = {}, pa = {}, PK = 0.85;
+    const items = [], tops = {}, pa = {}, PK = 0.85, spots = {}, litDevs = [];
     items.push({ z: HUB[0] + HUB[1], draw: () => { g.globalAlpha = 1; hub(g, n, slots, td); } });
     for (const q of objs) {
       const list = q.o.n > 1 ? q.o.devs.slice(0, 3) : q.o.devs, ks = q.o.n > 1 ? 0.8 * s : s, dy3 = CLUSTER[list.length] || [0];
       tops[q.o.key] = Math.max(...list.map((d) => gadTop(d.icon, ks)));
-      list.forEach((d, j) => items.push({ z: q.x + HUB[1] + dy3[j], draw: () => { g.globalAlpha = 1; gadget(g, d, q.x, HUB[1] + dy3[j], ks, c, td, 0); } }));
+      spots[q.o.key] = P(q.x, HUB[1], 0);
+      list.forEach((d, j) => items.push({ z: q.x + HUB[1] + dy3[j], draw: () => { g.globalAlpha = 1; if (gadget(g, d, q.x, HUB[1] + dy3[j], ks, c, td, 0)) litDevs.push(d.id); } }));
     }
     for (const p of peers) {
       // un serveur sans échange en ce moment reste à sa place, en retrait ; injoignable : `device` l'éteint déjà
@@ -772,13 +784,16 @@ CX.Iso = (() => {
       subs[o.key] = l2;
     }
     g.globalAlpha = 1;
-    if (live) { SUBS = subs; LBL = lbl; ROOMS = []; TIPS = { ends: [], peers: {}, slab: 0 }; }
+    if (live) {
+      SUBS = subs; LBL = lbl; ROOMS = []; TIPS = { ends: [], peers: {}, slab: 0 };
+      SPOTS = spots; GLOW = { wires: objs.filter((q) => q.lit).map((q) => q.o.key), devs: litDevs };
+    }
     FOCUS_PICK = peers.map((p) => [p, P(ROOM_PEER[p][0], ROOM_PEER[p][1], TOPZ[M.nodes[p].kind] * 0.4), 44]);
   }
 
   /* ---------- transitions : fondu et zoom entre deux scènes (maquette, iso.js) ---------- */
   let focus = null, FM = null, tr = 1, pivot = [W / 2, H / 2], old = null, buf = null;
-  function init() { M = null; LN.clear(); GL.clear(); focus = null; FM = null; tr = 1; old = null; SUBS = {}; LBL = {}; ROOMS = []; TIPS = { ends: [], peers: {}, slab: 0 }; }
+  function init() { M = null; LN.clear(); GL.clear(); focus = null; FM = null; tr = 1; old = null; SUBS = {}; LBL = {}; ROOMS = []; TIPS = { ends: [], peers: {}, slab: 0 }; SPOTS = {}; GLOW = { wires: [], devs: [] }; }
   function setModel(m, fm) { M = m; FM = fm || null; }
   function setFocus(id, fm) {
     const at = focus && id ? null : id || focus;       // entrée ou sortie : le zoom se fait autour de la machine
@@ -828,6 +843,7 @@ CX.Iso = (() => {
     }
     return hit;
   }
-  return { init, setModel, setFocus, draw, pick, anchors, subs: () => ({ ...SUBS }), labels: () => ({ ...LBL }), rooms: () => ROOMS.slice(),
-    tips: () => ({ ends: TIPS.ends.map((e) => e.slice()), peers: { ...TIPS.peers }, slab: TIPS.slab }) };
+  return { init, setModel, setFocus, draw, pick, anchors, roomMid, subs: () => ({ ...SUBS }), labels: () => ({ ...LBL }), rooms: () => ROOMS.slice(),
+    tips: () => ({ ends: TIPS.ends.map((e) => e.slice()), peers: { ...TIPS.peers }, slab: TIPS.slab }),
+    spots: () => Object.fromEntries(Object.entries(SPOTS).map(([k, p]) => [k, p.slice()])), glow: () => ({ wires: GLOW.wires.slice(), devs: GLOW.devs.slice() }) };
 })();

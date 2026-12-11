@@ -86,8 +86,9 @@ ROOM_MAX = 32   # longueur d'un nom de pièce
 
 
 def clean_room(s):
-    """Nom de pièce nettoyé comme un nom d'appareil (texte libre, 32 caractères au plus). Vide = sans pièce."""
-    return _clean(s, ROOM_MAX)
+    """Nom de pièce nettoyé comme un nom d'appareil (texte libre, 32 caractères au plus, sans espace au bord, même après
+    la coupe). Vide = sans pièce."""
+    return _clean(s, ROOM_MAX).strip()
 
 
 def set_meta(mac, fields):
