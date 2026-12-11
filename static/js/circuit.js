@@ -233,6 +233,55 @@ const [CX, Circuit] = (() => {
     }
   }
 
+  /* ------------------------------------------------------------------ une pièce ouverte : ses appareils et leurs objets
+     État d'un appareil (ou d'un objet de la pièce, dont `present` compte les appareils présents) : « off » s'il n'est pas
+     présent, « rate » s'il échange avec un serveur, sinon « quiet ». Jamais « au repos » : un appareil présent sans échange
+     vu fait peut-être autre chose (il regarde un film en ligne, par exemple), mais rien vers les serveurs. */
+  const DEV_WORD = { quiet: "rien vers les serveurs", off: "hors ligne" };
+  function devState(d) {
+    const on = !!d && (d.present === true || (typeof d.present === "number" && d.present > 0));
+    return !on ? "off" : (num(d.rate) || 0) > 0 ? "rate" : "quiet";
+  }
+  /* nom d'un groupe d'appareils de même icône (« Prises ×3 ») */
+  const PLURAL = { server: "Serveurs", nas: "NAS", pc: "PC", laptop: "Portables", phone: "Téléphones", tablet: "Tablettes", watch: "Montres",
+    tv: "Télés", speaker: "Enceintes", camera: "Caméras", printer: "Imprimantes", bulb: "Ampoules", plug: "Prises", thermo: "Thermostats",
+    gamepad: "Consoles", router: "Routeurs", wifi: "Bornes Wi-Fi", lock: "Serrures", home: "Box domotiques", cloud: "Services en ligne", claw: "Mini-PC" };
+  /* objets dessinés dans une pièce ouverte, 8 au plus, dans l'ordre de leurs places.
+     - 8 appareils ou moins : un objet par appareil (« d:<id> »), dans l'ordre reçu (par nom) ;
+     - plus de 8 : les appareils de même icône forment un objet (« g:<icône> », « Prises ×3 ») ; une icône portée par un seul
+       appareil reste cet appareil ; objets triés par libellé. Le regroupement ne dépend que des appareils rangés dans la pièce
+       et de leurs icônes : jamais du débit ni de la présence, un groupe ne se fait ni ne se défait d'un relevé à l'autre ;
+     - s'il reste plus de 8 objets : les 8 gardés sont choisis par CX.steady (st), les objets qui ont un appareil présent
+       passant devant à égalité. Un objet gardé garde sa place ; un entrant prend celle de l'objet qu'il remplace (au premier
+       relevé, les places suivent l'ordre des libellés).
+     Chaque objet : key, label, icon, n (appareils), devs, present (appareils présents), rate (leur débit), est (l'un est
+     estimé), proto (protocole du lien le plus fort, null sans lien). */
+  function roomSlots(devs, st, now) {
+    const list = (Array.isArray(devs) ? devs : []).filter((d) => d && typeof d === "object");
+    const obj = (key, label, icon, ds) => {
+      const on = ds.filter((d) => d.present === true), links = ds.flatMap((d) => (Array.isArray(d.links) ? d.links : []));
+      const top = links.reduce((a, l) => (l && (!a || (num(l.rate) || 0) > (num(a.rate) || 0)) ? l : a), null);
+      return { key, label, icon, n: ds.length, devs: ds, present: on.length, rate: on.reduce((a, d) => a + (num(d.rate) || 0), 0),
+        est: on.some((d) => !!d.est), proto: top && typeof top.proto === "string" ? top.proto : null };
+    };
+    const name = (d) => txt(d.name, "Appareil"), icon = (d) => txt(d.icon, "unknown");
+    if (list.length <= 8) return list.map((d) => obj("d:" + d.id, name(d), icon(d), [d]));
+    const by = new Map();
+    for (const d of list) { const k = icon(d); if (!by.has(k)) by.set(k, []); by.get(k).push(d); }
+    const objs = [...by].map(([k, ds]) => (ds.length > 1 ? obj("g:" + k, `${Object.hasOwn(PLURAL, k) ? PLURAL[k] : "Appareils"} ×${ds.length}`, k, ds)
+      : obj("d:" + ds[0].id, name(ds[0]), k, ds)));
+    objs.sort((a, b) => a.label.localeCompare(b.label, "fr") || (a.key < b.key ? -1 : 1));
+    if (objs.length <= 8) return objs;
+    st = st || steadyState();
+    const items = objs.map((o, i) => [o, i]).sort((a, b) => (b[0].present > 0) - (a[0].present > 0) || a[1] - b[1]).map(([o]) => ({ key: o.key, rate: o.rate }));
+    const keep = new Set(steady(st, items, now, { max: 8 }));
+    const slots = (st.slots || []).map((k) => (keep.has(k) ? k : null));
+    for (const o of objs) if (keep.has(o.key) && !slots.includes(o.key)) { const i = slots.indexOf(null); if (i < 0) slots.push(o.key); else slots[i] = o.key; }
+    st.slots = slots.filter(Boolean);
+    const byKey = new Map(objs.map((o) => [o.key, o]));
+    return st.slots.map((k) => byKey.get(k));
+  }
+
   /* ------------------------------------------------------------------ modèle du focus (maquette, data.js : focusModel)
      Les lignes = les flux qui touchent le nœud, plus ses applications en marche sans aucun flux (barre sans brin) : 8 au
      plus, à place tenue (steady). La carte n'envoie pas un flux tombé à zéro : sa ligne reste alors 20 s à sa place, en
@@ -255,8 +304,21 @@ const [CX, Circuit] = (() => {
     return base.concat(ISLETS.filter((k) => nodes[k] && typeof nodes[k] === "object"));
   }
   const BACKROW = ["internet", "box", "vps", "mobile"];
-  const focusState = () => ({ rank: steadyState(), rows: {}, extra: [] });
+  /* room : objets d'une pièce ouverte (roomSlots) ; peers : débit lissé de chacun de ses deux serveurs */
+  const focusState = () => ({ rank: steadyState(), rows: {}, extra: [], room: steadyState(), peers: steadyState() });
+  /* une pièce ouverte : ses objets (slots), ses deux serveurs à place fixe (peers : homelab puis NAS, qu'il y ait un échange
+     ou non) et ceux qui échangent avec elle (live). Un serveur est dit en échange sur le débit de sa piste lissé comme
+     dans un focus machine (CALM.floor) : il ne passe pas en retrait et n'en revient pas à chaque relevé. */
+  function roomModel(M, id, st, now) {
+    const n = M.nodes[id], slots = n ? roomSlots(n.devs, st.room, now) : [], peers = neigh(M, id).filter((p) => M.nodes[p]);
+    const items = peers.map((p) => { const e = M.edges[p + "-" + id]; return { key: p, rate: e && !e.dead && !M.waiting ? num(e.rate) || 0 : 0 }; });
+    steady(st.peers, items, now);
+    const live = {};
+    for (const it of items) if (Math.max(it.rate, st.peers.ema[it.key] || 0) >= CALM.floor) live[it.key] = true;
+    return { id, room: true, rows: [], slots, peers, left: [], right: [], rooms: [], live };
+  }
   function focusModel(M, id, st = focusState(), now = CX.now()) {
+    if (isIslet(id)) return roomModel(M, id, st, now);
     const cand = {}, kept = st.rank.order.map((key) => st.rows[key]).filter(Boolean);
     for (const f of M.flows) {
       const i = f.path.indexOf(id); if (i < 0) continue;
@@ -335,6 +397,7 @@ const [CX, Circuit] = (() => {
 
   const CX = { W, H, lerp, clamp, smooth, ease, inten, strandW, rgba, mix, sprite, rr, pill, heatCol, protoCol, protoName, num,
     BUSY, SAT, STATE_COL, SANS, MONO, model, step, focusModel, parts, Iso: null, steady, steadyState, neigh, isIslet, ISLETS,
+    devState, roomSlots, DEV_WORD,
     now: () => performance.now() / 1000,          // horloge des classements calmes, en secondes (les contrôles la remplacent)
     get REDUCED() { return RM.matches; } };
 
@@ -381,13 +444,15 @@ const [CX, Circuit] = (() => {
       const now = CX.now();
       this.M = model(fm || null, this.M);
       calmBars(this.M, this.calm.bars, now);
+      if (isIslet(this.focus) && !this.M.nodes[this.focus]) this.setFocus(null);   // la pièce ouverte n'est plus dans la carte (appareils rangés autrement)
       if (this.focus) this.FM = focusModel(this.M, this.focus, this.calm.focus, now);
       CX.Iso.setModel(this.M, this.FM); parts.rebind(this.M);
       this.applyHover();
     }
-    /* focus sur une machine de la carte (pas un îlot), ou null pour la vue d'ensemble : zoom fondu d'environ 0,75 s */
+    /* focus sur une machine de la carte ou sur un îlot qu'elle envoie (une pièce), ou null pour la vue d'ensemble : zoom
+       fondu d'environ 0,75 s */
     setFocus(id) {
-      id = typeof id === "string" && Object.hasOwn(DRAW, id) ? id : null;
+      id = typeof id === "string" && (Object.hasOwn(DRAW, id) || (isIslet(id) && !!this.M.nodes[id])) ? id : null;
       if (id === this.focus) return;
       this.focus = id; this.mouse = null; this.sel = null; this.applyHover();
       this.calm.focus = id ? focusState() : null;      // chaque ouverture repart d'un classement neuf
@@ -424,7 +489,10 @@ const [CX, Circuit] = (() => {
        `bars` = les barres de chaque serveur dans la vue d'ensemble, dans l'ordre affiché, `rooms` = les îlots dessinés,
        `labels` = le rectangle [x, y, largeur, hauteur] de l'étiquette de chaque nœud dessiné (vue d'ensemble ; dans un
        focus : chaque pair et la machine ouverte), en pixels du canevas, `tips` = dans un focus, en cases de la grille, le bout
-       de chaque brin [pair, x, y], la place de chaque pair et la demi-largeur d'une dalle d'îlot (vide dans la vue d'ensemble) */
+       de chaque brin [pair, x, y], la place de chaque pair et la demi-largeur d'une dalle d'îlot (vide dans la vue d'ensemble),
+       `slots` = dans une pièce ouverte, la clé de chaque objet dessiné, dans l'ordre de leurs places (`subs` et `labels` y
+       ajoutent la seconde ligne et le cadre de l'étiquette de chaque objet, et la pastille du fil fantôme sous la clé
+       « direct ») */
     stats() {
       const V = this.V, at = {}, A = CX.Iso.anchors(), bars = {}, labels = {}, L = CX.Iso.labels();
       for (const id in A) at[id] = [A[id][0] * V.s + V.ox, A[id][1] * V.s + V.oy];
@@ -432,7 +500,8 @@ const [CX, Circuit] = (() => {
       for (const h in this.M.bars) bars[h] = this.M.bars[h].map((a) => a.id);
       return { tracks: Object.keys(this.M.edges).length, particles: parts.list.length, frames: this.frames, focus: this.focus,
         hover: V.hover || V.hoverApp || V.hoverFlow || null, reduced: CX.REDUCED, ports: { ...this.M.ports }, subs: CX.Iso.subs(), at,
-        rows: this.FM ? this.FM.rows.map((r) => r.key) : [], bars, rooms: CX.Iso.rooms(), labels, tips: CX.Iso.tips() };
+        rows: this.FM ? this.FM.rows.map((r) => r.key) : [], bars, rooms: CX.Iso.rooms(), labels, tips: CX.Iso.tips(),
+        slots: this.FM && this.FM.slots ? this.FM.slots.map((o) => o.key) : [] };
     }
   }
 
