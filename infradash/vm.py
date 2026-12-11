@@ -43,6 +43,11 @@ def _num(x):
 _ILOT = re.compile(r"^lan[1-6]$")   # identifiant d'îlot de la carte (rien n'est enregistré par îlot)
 
 
+def _cle(x):
+    """Valeur utilisable dans une clé de regroupement : une liste ou un dictionnaire (carte abîmée) devient un texte."""
+    return x if x is None or isinstance(x, (str, int, float)) else str(x)
+
+
 def flowmap_series(fm):
     """Séries de la carte des flux [(métrique, valeur, étiquettes)] ; fonction pure, [] si la carte est absente ou vide.
     Une valeur absente (serveur injoignable, port sans mesure) n'est pas écrite : jamais de zéro à sa place.
@@ -71,7 +76,7 @@ def flowmap_series(fm):
                 if not v:
                     continue
                 if vers_ilot:
-                    acc = ilots.setdefault((f"{t['a']}-lan", s.get("proto"), dr), [0, False])
+                    acc = ilots.setdefault((f"{t['a']}-lan", _cle(s.get("proto")), dr), [0, False])
                     acc[0] += v
                     acc[1] = acc[1] or bool(s.get("est"))
                 else:
@@ -94,7 +99,8 @@ def flowmap_series(fm):
             if v is None:
                 continue
             if isinstance(p.get("node"), str) and _ILOT.match(p["node"]):
-                pairs[p.get("proto")] = pairs.get(p.get("proto"), 0) + v
+                pr = _cle(p.get("proto"))
+                pairs[pr] = pairs.get(pr, 0) + v
             else:
                 out.append(("fm_app_peer_bytes", v, {"host": a.get("host"), "app": a.get("name"), "peer": p.get("node"), "proto": p.get("proto")}))
         for proto, v in pairs.items():
@@ -113,7 +119,7 @@ def flowmap_series(fm):
             for dr in ("ab", "ba"):
                 v = _num(lk.get(dr))
                 if v:
-                    acc = liens.setdefault((lk.get("host"), lk.get("proto"), dr), [0, False])
+                    acc = liens.setdefault((_cle(lk.get("host")), _cle(lk.get("proto")), dr), [0, False])
                     acc[0] += v
                     acc[1] = acc[1] or bool(lk.get("est"))
         for (host, proto, dr), (v, est) in liens.items():

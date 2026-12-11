@@ -938,6 +938,10 @@ check("séries d'appareils : ancien chemin inchangé (sans appareil, nœud lan)"
       not any(m in ("fm_dev_bytes", "fm_dev_present") for m, _, _ in vm.flowmap_series(flowmap.build(base()))))
 for nom, carte in (("devices n'est pas une liste", {"devices": "x", "tracks": [{"b": "lan1", "strands": "y"}]}),
                    ("appareils abîmés", {"devices": [None, 3, {"links": "z"}, {"id": 5, "links": []}, {"id": "ex-b", "links": [None, 4, {"ab": "x"}]}]}),
+                   ("proto en liste, piste d'îlot", {"tracks": [{"a": "nas", "b": "lan1", "strands": [{"proto": ["x"], "ab": 1}]}]}),
+                   ("proto en dictionnaire, pair d'îlot", {"apps": [{"state": "on", "peers": [{"node": "lan1", "rate": 1, "proto": {}}]}]}),
+                   ("host en liste, lien d'appareil", {"devices": [{"id": "a", "links": [{"host": [1], "ab": 1}]}]}),
+                   ("host en dictionnaire, lien d'appareil", {"devices": [{"id": "a", "links": [{"host": {"x": 1}, "proto": ["p"], "ba": 2}]}]}),
                    ("apps abîmées", {"apps": [{"state": "on", "peers": [{"node": "lan2", "rate": 5}, None, {"node": 7, "rate": 1}]}]})):
     try:
         ok = isinstance(vm.flowmap_series(carte), list)
