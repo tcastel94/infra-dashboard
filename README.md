@@ -1894,6 +1894,14 @@ des séries `infradash_fm_*` dans VictoriaMetrics (`fm_total_bytes`, `fm_port_lo
 
 ### Vérifier après mise en service
 
+Avant de tirer la branche, **note le commit actuellement en place** : c'est ton point de retour si la vue ne te convient pas.
+
+```bash
+git -C ~/infra-dashboard rev-parse --short HEAD
+```
+
+Puis tire la branche :
+
 ```bash
 cd ~/infra-dashboard && git pull origin claude/clever-turing-fofzeh
 ```
@@ -1926,12 +1934,46 @@ python3 -I tools/test-flowmap.py
 
 ### Retour arrière
 
-Revenir au commit qui précède cette branche : `cd ~/infra-dashboard && git revert -m 1 <commit de fusion>`, puis relancer le serveur
-comme ci-dessus. Les séries `infradash_fm_*` déjà écrites peuvent rester dans VictoriaMetrics :
-rien ne les lit.
+Deux cas, selon l'état de la branche sur le homelab. Dans les deux, relance ensuite le serveur comme plus haut (`kill` du `infradash.pid`).
+
+**Cas 1 : tu as tiré la branche pour l'essayer** (la procédure ci-dessus) et elle n'est pas fusionnée. Reviens au commit noté avant le `git pull` :
+
+```bash
+git -C ~/infra-dashboard reset --hard <commit noté>
+```
+
+Si tu ne l'as pas noté, les positions précédentes se lisent ici (la dernière avant le `pull` est celle à reprendre) :
+
+```bash
+git -C ~/infra-dashboard reflog -5
+```
+
+Attention : `reset --hard` **jette les modifications non committées des fichiers suivis par git**. Les dossiers `data/` et `logs/` ne sont pas touchés (git les ignore).
+
+**Cas 2 : la branche a été fusionnée avec un commit de fusion.** Repère ce commit, puis annule-le :
+
+```bash
+git -C ~/infra-dashboard log --merges --oneline | head -3
+```
+
+```bash
+git -C ~/infra-dashboard revert -m 1 <commit de fusion>
+```
+
+Les séries `infradash_fm_*` déjà écrites peuvent rester dans VictoriaMetrics : rien ne les lit.
 
 ### Pour le développement (session cloud seulement)
 
-`tools/visu-flux.js` ouvre un serveur de test (`INFRADASH_STAGING=1 INFRADASH_HOST=127.0.0.1 python3 -I server.py`) dans un navigateur de test,
-sur les jeux d'exemple, et vérifie la mise en page et l'absence d'erreur, jamais les valeurs : `node tools/visu-flux.js <dossier hors dépôt>`.
-Il ne sert jamais sur le homelab.
+`tools/visu-flux.js` ne lance aucun serveur : il pilote un navigateur de test sur un serveur de test **déjà lancé**, sur les jeux d'exemple, et
+vérifie la mise en page et l'absence d'erreur, jamais les valeurs. Séquence complète, chaque commande sur sa ligne (vérifie d'abord que rien
+n'écoute sur le port 7070) :
+
+```bash
+INFRADASH_STAGING=1 INFRADASH_HOST=127.0.0.1 python3 -I server.py >/dev/null 2>&1 &
+SRV=$!
+until curl -fsS http://127.0.0.1:7070/api/health >/dev/null 2>&1; do sleep 1; done
+node tools/visu-flux.js <dossier hors dépôt>
+kill "$SRV"
+```
+
+La dernière ligne de la sortie du contrôle dit « N contrôles passés. ». Cela ne sert jamais sur le homelab.
