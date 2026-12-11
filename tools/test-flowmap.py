@@ -10,6 +10,7 @@ Sortie :  une ligne par test, code retour 1 au premier échec (utilisable comme 
 """
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -729,6 +730,190 @@ check("entrée abîmée présente : valeurs par défaut",
                              "infra": None, "conn": "", "ms": None}]}])
 check("doublon d'identifiant : le premier gagne", isl([dev("a", name="un", room="X"), dev("a", name="deux", room="Y")]) == [("lan1", "X", "room", ["a"])])
 check("alive : seul True compte", isl([dev("a", alive=1, last_seen=None)]) == [])
+check("infra qui n'est pas un texte : ramené à None, appareil rangé normalement",
+      isl([dev("a", room="Salon", infra=["nas"])]) == [("lan1", "Salon", "room", ["a"])]
+      and flowmap.islets([dev("a", room="Salon", infra=["nas"])], NOW)[0]["devices"][0]["infra"] is None)
+
+# --------------------------------------------------------------------------- carte des flux : appareils et flux par îlot
+D3, D4 = "192.168.2.52", "192.168.2.53"
+
+
+def maison(**plus):
+    """Deux serveurs joignables, cinq appareils : Salon (télé, téléphone), Bureau (PC, prise éteinte), une enceinte sans pièce."""
+    inp = {"t": NOW, "homelab": {"cpu": 1}, "nas": {"cpu": 1},
+           "topology": {"nodes": {}, "edges": [up("homelab", 1000, 1000), up("nas", 1000, 1000)]},
+           "devices": [dev("ex-tv", "Télé", "Salon", "Multimédia", D1, icon="tv", conn="wired", ms=1.5),
+                       dev("ex-tel", "Téléphone", "Salon", "Mobiles", D2, icon="phone", conn="wifi"),
+                       dev("ex-pc", "PC fixe", "Bureau", "Ordinateurs & serveurs", D3, icon="pc", infra="pc"),
+                       dev("ex-prise", "Prise", "Bureau", "Maison connectée", alive=False, icon="plug"),
+                       dev("ex-enceinte", "Enceinte", "", "Multimédia", D4, icon="speaker")]}
+    inp.update(plus)
+    return inp
+
+
+DV = lambda fm: {d["id"]: d for d in fm["devices"]}   # noqa: E731
+link_of = lambda host, proto, app, a, b, est: {"host": host, "proto": proto, "app": app, "ab": a, "ba": b, "rate": a + b, "est": est}  # noqa: E731
+
+# forme
+fm = flowmap.build(maison())
+check("îlots : machines sans « lan », puis Bureau, Salon, Multimédia",
+      "lan" not in fm["nodes"] and len(fm["nodes"]) == 11
+      and list(fm["nodes"]) == [n for n in flowmap.NODES if n != "lan"] + ["lan1", "lan2", "lan3"]
+      and [fm["nodes"][k]["label"] for k in ("lan1", "lan2", "lan3")] == ["Bureau", "Salon", "Multimédia"])
+check("îlots : les 10 pistes fixes, puis deux pistes par îlot",
+      [t["id"] for t in fm["tracks"]][:10] == [t for t in TRACK_IDS if not t.endswith("-lan")]
+      and [t["id"] for t in fm["tracks"]][10:] == ["homelab-lan1", "nas-lan1", "homelab-lan2", "nas-lan2", "homelab-lan3", "nas-lan3"])
+n1 = fm["nodes"]["lan1"]
+check("îlot Bureau : 1 présent sur 2, pièce, sans état ni débit",
+      n1["present"] == 1 and n1["total"] == 2 and n1["group"] == "room" and n1["kind"] == "islet" and n1["up"] is None
+      and n1["rate"] == 0 and n1["est"] is False)
+check("îlot Multimédia : famille", fm["nodes"]["lan3"]["group"] == "family")
+check("présents : somme des îlots", fm["present"] == 4 and isinstance(fm["present"], int))
+check("appareils : dans l'ordre des îlots puis de leurs appareils",
+      [d["id"] for d in fm["devices"]] == ["ex-pc", "ex-prise", "ex-tv", "ex-tel", "ex-enceinte"])
+check("appareil : clés publiées, sans adresse",
+      all(sorted(d) == sorted(["id", "name", "icon", "cat", "room", "islet", "present", "conn", "ms", "rate", "est", "links"]) for d in fm["devices"]))
+tv = DV(fm)["ex-tv"]
+check("appareil : fiche recopiée de l'inventaire",
+      tv["name"] == "Télé" and tv["icon"] == "tv" and tv["cat"] == "Multimédia" and tv["room"] == "Salon" and tv["islet"] == "lan2"
+      and tv["conn"] == "wired" and tv["ms"] == 1.5)
+
+# sockets des serveurs
+SOCK = {D1: peer({445: [100.0, 10.0]}), D2: peer({445: [50.0, 5.0]})}
+fm = flowmap.build(maison(nas_peers=dict(SOCK)))
+F, T = by_id(fm)
+f = F.get("h:nas>lan2:smb")
+check("sockets : flux NAS → Salon en SMB, somme des appareils, mesuré",
+      f is not None and ab(f, 150, 15) and f["est"] is False and f["path"] == ["nas", "lan2"] and f["kind"] == "hote")
+check("sockets : lien de la télé",
+      DV(fm)["ex-tv"]["links"] == [link_of("nas", "smb", None, 100, 10, False)] and DV(fm)["ex-tv"]["rate"] == 110 and DV(fm)["ex-tv"]["est"] is False)
+check("sockets : lien du téléphone", DV(fm)["ex-tel"]["links"] == [link_of("nas", "smb", None, 50, 5, False)])
+check("sockets : piste nas-lan2 à 165", T["nas-lan2"]["rate"] == 165 and st(T["nas-lan2"]) == [("smb", 150, 15, False)])
+check("sockets : îlot Salon à 165, mesuré", fm["nodes"]["lan2"]["rate"] == 165 and fm["nodes"]["lan2"]["est"] is False)
+check("sockets : la piste d'îlot hérite de la charge du port du NAS", T["nas-lan2"]["load"] == fm["ports"]["nas"]["load"] == 1000 / 125_000_000)
+check("sockets : l'îlot sans échange reste à zéro", T["nas-lan1"]["rate"] == 0 and T["homelab-lan2"]["rate"] == 0)
+check("classement : flux vers un îlot", any(r["id"] == "h:nas>lan2:smb" and r["b"] == "lan2" for r in fm["rank"]))
+flows_ref = fm["flows"]
+
+# adresse du réseau local qu'aucun appareil ne porte
+try:
+    fx = flowmap.build(maison(nas_peers=dict(SOCK, **{"192.168.2.99": peer({445: [900.0, 0.0]})})))
+    ok = fx["flows"] == flows_ref and not any(f["b"] in ("lan", "autre") for f in fx["flows"])
+except Exception:   # noqa: BLE001 — le contrôle porte justement sur l'absence d'exception
+    ok = False
+check("adresse inconnue : mêmes flux, rien vers « lan » ni « autre »", ok)
+check("adresse inconnue : son trafic reste non attribué au NAS", fx["unattributed"]["nas"] == 2000 - 165)
+
+# application du NAS, un seul îlot
+J = [cont("jellyfin", 300, 900, "172.18.0.5")]
+fm = flowmap.build(maison(nas_containers=J, conntrack=[ct(3, D1, "172.18.0.5", 443, "172.18.0.5"), ct(1, D2, "172.18.0.5", 443, "172.18.0.5")]))
+F, T = by_id(fm)
+ja = [f for f in fm["flows"] if f["app"] == "jellyfin"]
+check("application, un îlot : un seul flux vers le Salon, mesuré",
+      len(ja) == 1 and ja[0]["id"] == "a:nas:jellyfin>lan2:https" and ja[0]["rate"] == 1200 and ja[0]["est"] is False and ab(ja[0], 900, 300))
+check("application, un îlot : part de la télé estimée",
+      DV(fm)["ex-tv"]["links"] == [link_of("nas", "https", "jellyfin", 675, 225, True)] and DV(fm)["ex-tv"]["est"] is True)
+check("application, un îlot : part du téléphone estimée", DV(fm)["ex-tel"]["links"] == [link_of("nas", "https", "jellyfin", 225, 75, True)])
+jp = {a["id"]: a for a in fm["apps"]}["nas:jellyfin"]
+check("application, un îlot : son pair est l'îlot, mesuré", jp["peers"] == [peer_of("lan2", "https", 1200, False)] and jp["est"] is False)
+check("application, un îlot : îlot mesuré", fm["nodes"]["lan2"]["rate"] == 1200 and fm["nodes"]["lan2"]["est"] is False)
+check("classement : l'application pointe vers l'îlot", any(r["id"] == "nas:jellyfin" and r["b"] == "lan2" for r in fm["rank"]))
+
+# application du NAS, un îlot et Internet
+fm = flowmap.build(maison(nas_containers=J, conntrack=[ct(3, D1, "172.18.0.5", 443, "172.18.0.5"), ct(1, PUB1, "172.18.0.5", 443, "172.18.0.5")]))
+F, T = by_id(fm)
+check("application, îlot et Internet : deux flux estimés",
+      F["a:nas:jellyfin>lan2:https"]["est"] is True and F["a:nas:jellyfin>internet:https"]["est"] is True
+      and ab(F["a:nas:jellyfin>lan2:https"], 675, 225))
+check("application, îlot et Internet : îlot estimé", fm["nodes"]["lan2"]["est"] is True)
+check("application, îlot et Internet : lien de la télé estimé", DV(fm)["ex-tv"]["links"] == [link_of("nas", "https", "jellyfin", 675, 225, True)])
+
+# application et sockets mêlés : liens d'un appareil triés par débit décroissant
+fm = flowmap.build(maison(nas_peers={D1: peer({445: [100.0, 10.0]})}, nas_containers=J,
+                          conntrack=[ct(3, D1, "172.18.0.5", 443, "172.18.0.5"), ct(1, PUB1, "172.18.0.5", 443, "172.18.0.5")]))
+tv = DV(fm)["ex-tv"]
+check("appareil : liens par débit décroissant, total, estimé dès qu'un lien l'est",
+      [(l["proto"], l["app"]) for l in tv["links"]] == [("https", "jellyfin"), ("smb", None)] and tv["rate"] == 1010 and tv["est"] is True)
+check("îlot : somme des flux qui y aboutissent, estimé", fm["nodes"]["lan2"]["rate"] == 1010 and fm["nodes"]["lan2"]["est"] is True)
+
+# Tailscale du PC
+fm = flowmap.build(maison(topology={"nodes": {}, "edges": [up("homelab", 1000, 1000), up("nas", 1000, 1000), ts("pc", 40, 60)]}))
+F, _ = by_id(fm)
+check("Tailscale du PC : flux homelab → Bureau",
+      "l:homelab>lan1:tailscale" in F and F["l:homelab>lan1:tailscale"]["rate"] == 100 and ab(F["l:homelab>lan1:tailscale"], 40, 60))
+check("Tailscale du PC : lien du PC", DV(fm)["ex-pc"]["links"] == [link_of("homelab", "tailscale", None, 40, 60, False)])
+x = maison(topology={"nodes": {}, "edges": [up("homelab", 1000, 1000), up("nas", 1000, 1000), ts("pc", 40, 60)]})
+x["devices"] = [d for d in x["devices"] if d["mac"] != "ex-pc"]
+fx = flowmap.build(x)
+check("Tailscale du PC sans appareil PC : rien vers un îlot",
+      not any(f["proto"] == "tailscale" and f["b"].startswith("lan") for f in fx["flows"]))
+
+# présence
+x = maison(nas_peers={"192.168.2.54": peer({445: [7.0, 3.0]})})
+x["devices"][3]["ip"] = "192.168.2.54"
+fm = flowmap.build(x)
+check("présence : un appareil vu en train d'échanger est présent", DV(fm)["ex-prise"]["present"] is True and fm["nodes"]["lan1"]["present"] == 2)
+en = DV(fm)["ex-enceinte"]
+check("présence : présent sans échange, débit nul, aucun lien", en["rate"] == 0 and en["links"] == [] and en["present"] is True and en["est"] is False)
+check("présence : absent sans échange", DV(flowmap.build(maison()))["ex-prise"]["present"] is False)
+
+# même adresse
+x = maison(nas_peers={D1: peer({445: [100.0, 10.0]})})
+x["devices"].append(dev("ex-aa", "Ancienne télé", "Salon", ip=D1, alive=False))
+fm = flowmap.build(x)
+check("même adresse : les liens vont à l'appareil présent",
+      DV(fm)["ex-tv"]["rate"] == 110 and DV(fm)["ex-aa"]["links"] == [] and DV(fm)["ex-aa"]["present"] is False)
+x = maison(nas_peers={D1: peer({445: [100.0, 10.0]})})
+x["devices"][0]["mac"] = "ex-zz"
+x["devices"].append(dev("ex-aa", "Autre télé", "Salon", ip=D1))
+fm = flowmap.build(x)
+check("même adresse, tous deux présents : le plus petit identifiant", DV(fm)["ex-aa"]["rate"] == 110 and DV(fm)["ex-zz"]["rate"] == 0)
+
+# NAS injoignable
+fm = flowmap.build(maison(nas={"down": True}, nas_peers=dict(SOCK), nas_containers=J,
+                          conntrack=[ct(3, D1, "172.18.0.5", 443, "172.18.0.5")]))
+check("NAS injoignable : aucun flux partant du NAS, appareils toujours listés",
+      not any(f["a"] == "nas" for f in fm["flows"]) and len(fm["devices"]) == 5 and all(d["links"] == [] for d in fm["devices"]))
+
+# aucune adresse dans la carte
+fm = flowmap.build(maison(nas_peers=dict(SOCK, **{"192.168.2.99": peer({445: [900.0, 0.0]})}), nas_containers=J,
+                          conntrack=[ct(3, D1, "172.18.0.5", 443, "172.18.0.5"), ct(1, PUB1, "172.18.0.5", 443, "172.18.0.5")],
+                          topology={"nodes": {}, "edges": [up("homelab", 1000, 1000), up("nas", 1000, 1000), ts("pc", 40, 60)]}))
+txt = json.dumps(fm)
+check("aucune adresse IP ni MAC dans la carte des appareils",
+      not re.search(r"\d+\.\d+\.\d+\.\d+", txt) and not re.search(r"([0-9a-f]{2}:){5}", txt))
+
+# robustesse
+for name, inp in (("devices n'est pas une liste", {"devices": "x"}),
+                  ("devices abîmés", {"devices": [None, 3, {"mac": "a", "ip": 7}], "nas_peers": {D1: "x"}}),
+                  ("devices abîmés, NAS joignable", {"nas": {"cpu": 1}, "devices": [None, {"mac": "a", "ip": 7, "room": "X"}, {"mac": 5}],
+                                                     "nas_peers": {D1: "x", 7: None}, "conntrack": [ct(1, D1, "172.18.0.5", 443, "172.18.0.5")],
+                                                     "nas_containers": J})):
+    try:
+        e = flowmap.build(inp)
+        ok = (list(e["nodes"])[:8] == [n for n in flowmap.NODES if n != "lan"] and all(not k.startswith("lan") or k[3:].isdigit() for k in e["nodes"])
+              and isinstance(e["devices"], list) and isinstance(e["present"], int))
+    except Exception:   # noqa: BLE001 — le contrôle porte justement sur l'absence d'exception
+        ok = False
+    check(f"robustesse ({name}) : pas d'exception, 8 machines, liste d'appareils", ok)
+e = flowmap.build({"devices": "x"})
+check("devices n'est pas une liste : aucun îlot, 10 pistes, aucun présent",
+      len(e["nodes"]) == 8 and len(e["tracks"]) == 10 and e["devices"] == [] and e["present"] == 0)
+
+# ancien chemin intact sans la clé devices
+check("sans la clé devices : ancien chemin (nœud lan, ni appareils ni présents)",
+      "lan" in flowmap.build(base())["nodes"] and "devices" not in flowmap.build(base()) and "present" not in flowmap.build(base()))
+
+# classement : destinataire hors serveurs injoignables
+SY = [cont("sync", 100, 900, "172.18.0.5")]
+fm = flowmap.build(maison(clawhost={"up": False}, nas_containers=SY,
+                          conntrack=[ct(3, "172.18.0.5", C, 22000, C), ct(1, "172.18.0.5", PUB1, 443, PUB1)]))
+r = {r["id"]: r for r in fm["rank"]}.get("nas:sync")
+check("classement : pair principal injoignable, la ligne pointe vers le pair joignable le plus fort",
+      r is not None and r["b"] == "internet" and r["proto"] == "https" and r["rate"] == 1000)
+fm = flowmap.build(maison(clawhost={"up": False}, nas_containers=SY, conntrack=[ct(3, "172.18.0.5", C, 22000, C)]))
+r = {r["id"]: r for r in fm["rank"]}.get("nas:sync")
+check("classement : seul pair injoignable, la ligne reste sans destinataire", r is not None and r["b"] is None and r["proto"] is None)
 
 # jeux d'exemple figés (générés par le code, jamais écrits à la main)
 DEMO_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "demo")

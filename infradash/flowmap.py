@@ -6,15 +6,23 @@ Module PUR : `build(inp)` ne lit ni `STATE`, ni l'horloge, ni le réseau, et ne 
 l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_dict`, `_list`). Règles : spec du
 2026-12-11 (flux live), § 6.1.
 
-- Nœuds : les machines dessinées (Internet, routeur, trois serveurs, Home Assistant, VPS, mobiles, réseau local).
-  Aucune adresse IP dans la carte.
+- Nœuds : les machines dessinées (Internet, routeur, trois serveurs, Home Assistant, VPS, mobiles) et, quand `inp`
+  contient la clé `devices` (liste des appareils, format de `lan.roster()`), un nœud par îlot du réseau local (`lan1` …
+  `lan6`, voir `islets`) ; sans cette clé, ancien schéma : un seul nœud « réseau local » (`lan`). Aucune adresse IP dans
+  la carte.
+- Appareils (avec la clé `devices`) : chaque échange d'un serveur avec une adresse du réseau local est attribué à
+  l'appareil qui la porte (s'il y en a deux, celui qui est présent, puis le plus petit identifiant), donc à son îlot. Une
+  adresse qu'aucun appareil connu ne porte n'est dessinée nulle part : elle reste dans le non attribué. Chaque appareil
+  publie ses liens (serveur, protocole, application, débits) ; il est présent s'il est en ligne ou vu en train d'échanger.
+  La part d'un appareil dans le débit d'une application du NAS est estimée dès que le conteneur a plus d'un pair.
 - Ports : l'interface de chaque serveur (arêtes `box → serveur` de la topologie) contre sa capacité ; la fibre contre
   le dernier test de débit.
 - Flux : sockets des serveurs (mesurés, octets par port), liens repris de la topologie (Home Assistant, Tailscale) et
   applications (conteneurs : part estimée au prorata des connexions pour le NAS, cas connus du code pour le homelab).
 - Applications : chaque conteneur en marche du NAS et du homelab, ses pairs, le débit qui quitte la machine.
-- Pistes : les 12 conversations dessinées ; chacune additionne, par protocole (« brins »), les flux qui l'empruntent,
-  et hérite de la charge de ses bouts.
+- Pistes : les conversations dessinées (les 12 de l'ancien schéma ; avec les appareils, les 10 entre machines puis
+  `homelab-lanN` et `nas-lanN` pour chaque îlot) ; chacune additionne, par protocole (« brins »), les flux qui
+  l'empruntent, et hérite de la charge de ses bouts (un îlot n'a pas de capacité : celle du port de son serveur).
 - Synthèses : non attribué par serveur, débit total, répartition par protocole, classement (12 au plus) et plus gros
   contributeur de chaque port. Un port sans mesure n'a ni non attribué ni contributeur, et le total ne le couvre pas.
 - Serveur injoignable : ses relevés restés en mémoire (conteneurs, pairs, `conntrack`) et les arêtes qui partent de lui
@@ -45,7 +53,6 @@ KINDS = {"internet": "net", "box": "net", "homelab": "server", "nas": "server", 
          "vps": "remote", "mobile": "remote", "lan": "islet"}
 TUNNEL = ("vps", "mobile")          # joints par Tailscale : leurs pistes n'ont pas de capacité propre
 PINGED = ("box", "nas", "clawhost", "internet")
-_SEGMENTS = set(TRACKS) | {(b, a) for a, b in TRACKS}
 
 # Îlots du réseau local (pièces ou familles d'appareils)
 ISLET_MAX = 6                       # nombre d'îlots au plus sur la carte
@@ -174,8 +181,19 @@ def _running(conts):
             and isinstance(c.get("name"), str) and c["name"]]
 
 
-def _nas_conns(conts, conntrack):
-    """{conteneur: {(nœud du pair, protocole): connexions}} à partir des lignes `conntrack` du NAS.
+def _peer_of(ip, host, dev_of):
+    """Pair d'une adresse vue de `host` : son nœud ; avec `dev_of` ({adresse: appareil}), une adresse du réseau local devient
+    l'appareil qui la porte, `("appareil", identifiant)`, ou « autre » si aucun appareil connu ne la porte."""
+    node = node_of(ip, host)
+    if node != "lan" or dev_of is None:
+        return node
+    d = dev_of.get(ip)
+    return ("appareil", d) if d else "autre"
+
+
+def _nas_conns(conts, conntrack, dev_of=None):
+    """{conteneur: {(pair, protocole): connexions}} à partir des lignes `conntrack` du NAS ; le pair est un nœud, ou un
+    appareil quand `dev_of` est donné (voir `_peer_of`).
 
     Même règle que `model.build_topology` : le conteneur est celui dont l'adresse est `rsrc` (pair `src`), à défaut celui
     dont l'adresse est `src` (pair `dst`). Le protocole vient du port de destination."""
@@ -194,7 +212,7 @@ def _nas_conns(conts, conntrack):
         if n <= 0 or not cname:
             continue
         pair = src if ip2c.get(rsrc) else f.get("dst")
-        key = (node_of(pair, "nas"), _proto(f.get("dport")))
+        key = (_peer_of(pair, "nas", dev_of), _proto(f.get("dport")))
         cur = out.setdefault(cname, {})
         cur[key] = cur.get(key, 0) + n
     return out
@@ -238,13 +256,26 @@ def _whole(app, node, proto, aflows):
     aflows.append((app["host"], app["name"], node, proto, app["tx"], app["rx"], True))
 
 
-def _apps(inp, ups):
-    """Applications du NAS puis du homelab, et leurs flux [(machine, application, pair, protocole, ab, ba, estimé)].
+def _share(app, n, tot):
+    """Part (ab, ba) d'une application pour `n` connexions sur `tot` ; (0, 0) pour des grandeurs absurdes (infini, NaN)."""
+    try:
+        return round(app["tx"] * n / tot), round(app["rx"] * n / tot)
+    except (OverflowError, ValueError):
+        return 0, 0
+
+
+def _apps(inp, ups, dev_of=None, isl_of=None):
+    """Applications du NAS puis du homelab, leurs flux [(machine, application, pair, protocole, ab, ba, estimé)] et les
+    parts des appareils [(appareil, machine, application, protocole, ab, ba, estimé)].
+
+    Avec les appareils (`dev_of` : adresse → appareil, `isl_of` : appareil → îlot), les pairs du réseau local d'une
+    application sont regroupés par îlot : un pair, un flux par (îlot, protocole). La part d'un îlot est estimée dès que le
+    conteneur a plus d'un couple (nœud, protocole) ; celle d'un appareil dès que le conteneur a plus d'une clé.
 
     Un serveur injoignable n'a aucune application : ses conteneurs et ses connexions restés en mémoire sont périmés."""
-    apps, aflows = [], []
+    apps, aflows, dlinks = [], [], []
     nas_c = _running(inp.get("nas_containers")) if ups["nas"] else []
-    conns = _nas_conns(nas_c, inp.get("conntrack") if ups["nas"] else None)
+    conns = _nas_conns(nas_c, inp.get("conntrack") if ups["nas"] else None, dev_of)
     for c in nas_c:
         app = _app("nas", c, bool(c.get("net_measured")))
         app["url"] = _app_url(c, inp.get("links"))
@@ -254,18 +285,23 @@ def _apps(inp, ups):
         elif keys:
             # part de chaque (pair, protocole) = ses connexions ÷ toutes celles du conteneur
             tot = sum(keys.values())
-            est = len(keys) > 1
-            for (node, proto), n in keys.items():
-                try:
-                    fab, fba = round(app["tx"] * n / tot), round(app["rx"] * n / tot)
-                except (OverflowError, ValueError):   # grandeurs absurdes (infini, NaN) : part inconnue, comptée pour 0
-                    fab = fba = 0
+            groups = {}                  # appareils regroupés par îlot
+            for (pair, proto), n in keys.items():
+                node = isl_of.get(pair[1], "autre") if isinstance(pair, tuple) else pair
+                groups[(node, proto)] = groups.get((node, proto), 0) + n
+            est = len(groups) > 1
+            for (node, proto), n in groups.items():
+                fab, fba = _share(app, n, tot)
                 app["peers"].append({"node": node, "proto": proto, "rate": fab + fba, "est": est})
                 # pair homelab : la conversation est déjà comptée par les sockets du homelab (le pair reste listé)
                 if node not in _NO_TRACK and node not in _SOCKETS:
                     aflows.append(("nas", c["name"], node, proto, fab, fba, est))
+            for (pair, proto), n in keys.items():
+                if isinstance(pair, tuple):
+                    fab, fba = _share(app, n, tot)
+                    dlinks.append((pair[1], "nas", c["name"], proto, fab, fba, len(keys) > 1))
             try:
-                near = sum(n for (node, _), n in keys.items() if node == "voisins") / tot
+                near = sum(n for (node, _), n in groups.items() if node == "voisins") / tot
                 app["out"] = round(app["rate"] * (1 - near))
             except (OverflowError, ValueError):   # grandeurs absurdes : ce qui quitte la machine est inconnu
                 app["out"] = None
@@ -283,7 +319,7 @@ def _apps(inp, ups):
             elif c["name"] in wan:
                 _whole(app, "internet", wan[c["name"]], aflows)
         apps.append(app)
-    return apps, aflows
+    return apps, aflows, dlinks
 
 
 # --------------------------------------------------------------------------- synthèses
@@ -330,7 +366,9 @@ def _protos(flows, unattr):
 def _rank(flows, apps, off=()):
     """Classement : applications en marche (ce qui quitte la machine) et flux hôte ou lien, 12 au plus, rate > 0.
     Un flux dont un bout est un serveur injoignable (`off`) n'y figure pas : aucun chiffre pour une machine injoignable
-    (sa piste est dessinée au repos), même si l'autre bout le mesure encore."""
+    (sa piste est dessinée au repos), même si l'autre bout le mesure encore.
+    Une application garde sa ligne (son débit est mesuré sur sa machine) ; son destinataire est son pair le plus fort hors
+    conteneurs voisins et hors serveurs injoignables, ou aucun s'il n'en reste pas."""
     rows = []
     for app in apps:
         if app["state"] == "unmeasured" or app["rate"] is None:
@@ -340,7 +378,7 @@ def _rank(flows, apps, off=()):
             continue
         near = None
         for p in app["peers"]:
-            if p["node"] != "voisins" and (near is None or p["rate"] > near["rate"]):
+            if p["node"] != "voisins" and p["node"] not in off and (near is None or p["rate"] > near["rate"]):
                 near = p
         rows.append({"kind": "app", "id": app["id"], "name": app["name"], "host": app["host"], "a": app["host"],
                      "b": near["node"] if near else None, "proto": near["proto"] if near else None, "rate": rate,
@@ -399,6 +437,28 @@ def build(inp):
     # un serveur injoignable : ses relevés restés en mémoire sont ignorés, ainsi que les arêtes qui partent de lui
     edges = [e for e in _list(topo.get("edges")) if isinstance(e, dict) and e.get("from") not in off]
 
+    # appareils du réseau local, rangés en îlots (sans la clé `devices` : ancien schéma, un seul nœud « lan »)
+    has_dev = "devices" in inp
+    isl = islets(inp.get("devices"), inp.get("t")) if has_dev else []
+    isl_of = {d["id"]: i["id"] for i in isl for d in i["devices"]}
+    dev_of, pc = {}, None            # adresse → appareil ; appareil du PC fixe
+    for d in sorted((d for i in isl for d in i["devices"]), key=lambda d: (not d["alive"], d["id"])):
+        # deux appareils à la même adresse : celui qui est présent, puis le plus petit identifiant
+        if d["ip"]:
+            dev_of.setdefault(d["ip"], d["id"])
+        if d["infra"] == "pc" and pc is None:
+            pc = d["id"]
+    track_ends = (tuple(t for t in TRACKS if "lan" not in t) + tuple((h, i["id"]) for i in isl for h in ("homelab", "nas"))
+                  if has_dev else TRACKS)
+    segments = set(track_ends) | {(b, a) for a, b in track_ends}
+    dlinks = {}                      # appareil → {(machine, protocole, application): [ab, ba, estimé]}
+
+    def dlink(dev, host, proto, app, fab, fba, est):
+        cur = dlinks.setdefault(dev, {}).setdefault((host, proto, app), [0, 0, False])
+        cur[0] += fab
+        cur[1] += fba
+        cur[2] = cur[2] or est
+
     # ports des serveurs
     ports = {}
     for h in SERVERS:
@@ -428,6 +488,13 @@ def build(inp):
             if host == "nas" and node == "homelab":
                 n_hl = _pbytes(peer)
                 continue
+            if node == "lan" and has_dev:
+                d = dev_of.get(ip)
+                if d is None:        # adresse qu'aucun appareil connu ne porte : rien de dessiné, reste dans le non attribué
+                    continue
+                for proto, (fab, fba) in _by_proto(_pbytes(peer), {}).items():
+                    dlink(d, host, proto, None, fab, fba, False)
+                node = isl_of[d]
             _by_proto(_pbytes(peer), acc.setdefault((host, node), {}))
     if h_nas is not None or n_hl is not None:
         # homelab ⇄ NAS vu des deux côtés : par port, le plus fort des deux relevés
@@ -446,7 +513,7 @@ def build(inp):
         if fab + fba <= 0:
             return
         path = [a, "box", "internet"] if b == "internet" else [a, b]
-        if any((p, q) not in _SEGMENTS for p, q in zip(path, path[1:])):
+        if any((p, q) not in segments for p, q in zip(path, path[1:])):
             return
         fid = f"a:{a}:{app}>{b}:{proto}" if app else f"{kind[0]}:{a}>{b}:{proto}"
         flows.append({"id": fid, "kind": kind, "host": a if app else None, "app": app, "a": a, "b": b,
@@ -461,7 +528,14 @@ def build(inp):
         if e.get("from") == "nas" and e.get("to") == "ha":
             b = "ha"
         elif e.get("from") == "homelab" and e.get("kind") == "tailscale" and isinstance(e.get("to"), str):
-            b = "lan" if e["to"] == "pc" else e["to"]
+            if e["to"] != "pc":
+                b = e["to"]
+            elif not has_dev:
+                b = "lan"
+            elif pc is not None:     # le PC fixe : l'îlot de l'appareil qui le représente
+                b = isl_of[pc]
+            else:                    # aucun appareil n'est le PC fixe : pas dessiné
+                continue
         else:
             continue
         proto = e.get("proto") if isinstance(e.get("proto"), str) and e.get("proto") else "tcp"
@@ -469,12 +543,16 @@ def build(inp):
         cur[0] += _num(e.get("ab"))
         cur[1] += _num(e.get("ba"))
         cur[2] = cur[2] or bool(e.get("estimated"))
+        if has_dev and e["to"] == "pc":
+            dlink(pc, "homelab", proto, None, _num(e.get("ab")), _num(e.get("ba")), bool(e.get("estimated")))
     for (a, b, proto), (fab, fba, est) in links.items():
         add("lien", a, b, proto, fab, fba, est)
-    # applications : flux estimés des conteneurs
-    apps, aflows = _apps(inp, ups)
+    # applications : flux estimés des conteneurs (et part de chaque appareil)
+    apps, aflows, alinks = _apps(inp, ups, dev_of if has_dev else None, isl_of)
     for host, app, b, proto, fab, fba, est in aflows:
         add("app", host, b, proto, fab, fba, est, app)
+    for dev, host, app, proto, fab, fba, est in alinks:
+        dlink(dev, host, proto, app, fab, fba, est)
     flows.sort(key=lambda f: f["id"])
 
     # fibre : ce qui va vers Internet ou en vient, contre le dernier test de débit
@@ -495,7 +573,7 @@ def build(inp):
 
     # pistes : brins par protocole, dans le sens de la piste
     tracks = []
-    for a, b in TRACKS:
+    for a, b in track_ends:
         strands = {}
         for f in flows:
             for p, q in zip(f["path"], f["path"][1:]):
@@ -526,6 +604,8 @@ def build(inp):
     latency = _dict(inp.get("latency"))
     nodes = {}
     for nid in NODES:
+        if has_dev and nid == "lan":
+            continue
         n = {"label": LABELS[nid], "kind": KINDS[nid], "up": ups.get(nid)}
         if nid in SERVERS:
             p = ports[nid]
@@ -561,11 +641,36 @@ def build(inp):
                 n["present"] = v
         nodes[nid] = n
 
+    # îlots et appareils : un appareil vu en train d'échanger est présent, même si l'inventaire le dit absent
+    devices = []
+    for i in isl:
+        through = [f for f in flows if f["b"] == i["id"]]
+        n = {"label": i["label"], "kind": "islet", "group": i["group"], "up": None, "rate": sum(f["rate"] for f in through),
+             "est": any(f["est"] for f in through), "present": 0, "total": len(i["devices"])}
+        for d in i["devices"]:
+            links = []
+            for (host, proto, app), (fab, fba, est) in dlinks.get(d["id"], {}).items():
+                fab, fba = round(_num(fab)), round(_num(fba))
+                if fab + fba > 0:
+                    links.append({"host": host, "proto": proto, "app": app, "ab": fab, "ba": fba, "rate": fab + fba, "est": est})
+            links.sort(key=lambda x: (-x["rate"], x["host"], x["proto"], x["app"] or ""))
+            rate = sum(x["rate"] for x in links)
+            present = d["alive"] or rate > 0
+            n["present"] += present
+            devices.append({"id": d["id"], "name": d["name"], "icon": d["icon"], "cat": d["cat"], "room": d["room"],
+                            "islet": i["id"], "present": present, "conn": d["conn"], "ms": d["ms"], "rate": rate,
+                            "est": any(x["est"] for x in links), "links": links})
+        nodes[i["id"]] = n
+
     waiting = not any((ports[h]["rx"] or 0) + (ports[h]["tx"] or 0) > 0 for h in SERVERS)
     t = _numornone(inp.get("t"))
-    return {"t": float(t) if t is not None else 0.0, "waiting": waiting, "nodes": nodes, "ports": ports, "flows": flows, "tracks": tracks,
-            "apps": apps, "unattributed": unattr, "total": _total(ports, flows), "protos": _protos(flows, unattr),
-            "rank": _rank(flows, apps, off)}
+    out = {"t": float(t) if t is not None else 0.0, "waiting": waiting, "nodes": nodes, "ports": ports, "flows": flows, "tracks": tracks,
+           "apps": apps, "unattributed": unattr, "total": _total(ports, flows), "protos": _protos(flows, unattr),
+           "rank": _rank(flows, apps, off)}
+    if has_dev:
+        out["devices"] = devices
+        out["present"] = sum(nodes[i["id"]]["present"] for i in isl)
+    return out
 
 
 # --------------------------------------------------------------------------- îlots du réseau local
@@ -583,9 +688,10 @@ def _device(x):
     conn = x.get("conn")
     icon = x.get("icon")
     ip = x.get("ip")
+    infra = x.get("infra")
     return {"id": mac, "ip": ip if isinstance(ip, str) else "", "name": _text(x.get("name")) or "Appareil inconnu",
             "icon": icon if isinstance(icon, str) and icon else "unknown", "cat": cat if cat in FAMILIES else "Autres",
-            "room": _text(x.get("room")), "alive": x.get("alive") is True, "infra": x.get("infra"),
+            "room": _text(x.get("room")), "alive": x.get("alive") is True, "infra": infra if isinstance(infra, str) else None,
             "conn": conn if conn in _BOTH else "", "ms": _numornone(x.get("ms"))}
 
 
