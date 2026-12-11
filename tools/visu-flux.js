@@ -83,7 +83,7 @@ async function check(name, fn) {
   browser = await chromium.launch();
 
   let page = await openPage();
-  await check("jeu « calme » : scène, pastille, 12 pistes, paquets, animation", async () => {
+  await check("jeu « calme » : scène, pastille, 22 pistes, paquets, animation", async () => {
     await goto(page, "/?demo=calme#flows");
     await page.waitForSelector("#fl-stage canvas", { timeout: 10000 });
     const w = await page.$eval("#fl-stage canvas", (c) => c.getBoundingClientRect().width);
@@ -92,7 +92,8 @@ async function check(name, fn) {
     const txt = await page.$eval("#fl-demo", (e) => e.textContent);
     assert(txt.includes("données d'exemple"), `#fl-demo dit « ${txt} »`);
     await flowsReady(page);
-    assert((await stats(page)).tracks === 12, "stats().tracks n'est pas 12");
+    // 10 pistes entre machines, puis deux par îlot (homelab et NAS) : le jeu « calme » a six îlots
+    assert((await stats(page)).tracks === 22, `stats().tracks vaut ${(await stats(page)).tracks} au lieu de 22`);
     const f0 = (await stats(page)).frames;
     await page.waitForTimeout(2000);
     const s = await stats(page);
@@ -129,7 +130,8 @@ async function check(name, fn) {
     assert(links.length === 3, `#fl-links li : ${links.length} lignes au lieu de 3`);
     for (const t of links) assert(/fluide|chargé|saturé/.test(t), `ligne sans mot d'état : ${t}`);
     assert((await texts(page, "#fl-protos"))[0].includes("Non attribué"), "#fl-protos sans « Non attribué »");
-    assert((await page.$$("#fl-nodes button[data-id]")).length === 9, "#fl-nodes : 9 boutons attendus");
+    const nb = (await page.$$("#fl-nodes button[data-id]")).length;
+    assert(nb === 14, `#fl-nodes : ${nb} boutons au lieu de 14 (8 machines, 6 îlots)`);
     const hud = (await texts(page, "#fl-hud"))[0];
     for (const m of ["Direct", "Fibre utilisée par les serveurs", "Débit total"]) assert(hud.includes(m), `#fl-hud sans « ${m} » : ${hud}`);
     assert((hud.match(/≈/g) || []).length >= 2, `#fl-hud : moins de deux « ≈ » : ${hud}`);
@@ -297,10 +299,14 @@ async function check(name, fn) {
       await page.waitForTimeout(1000);
       await shot(page, `focus-routeur-${width}`);
     });
-    await check(`mode « Réseau local » (${width} px) : schéma, aide, retour`, async () => {
-      await goto(page, "/?demo=calme#flows/lan");
+    // provisoire : un bouton d'îlot ouvre encore l'ancien mode « Réseau local » (le focus d'une pièce le remplacera)
+    await check(`mode « Réseau local » (${width} px) : ouvert par un bouton d'îlot, schéma, aide, retour`, async () => {
+      await goto(page, "/?demo=calme#flows");
       await flowsReady(page);
+      await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+      await page.click('#fl-nodes button[data-id="lan4"]');
       await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
+      assert((await hash(page)) === "#flows/lan4", `adresse ${await hash(page)}`);
       assert(!(await page.isVisible("#fl-stage")), "la scène reste visible en mode « Réseau local »");
       assert(await page.isVisible("#fl-back"), "#fl-back caché en mode « Réseau local »");
       assert((await texts(page, "#fl-hint"))[0].includes("Appareils présents en ce moment"), "texte d'aide du mode « Réseau local » absent");
@@ -420,7 +426,7 @@ async function check(name, fn) {
       Object.assign(fm.ports.clawhost, { rx: 0, tx: 0, load: 0, state: "ok", top: null }); Object.assign(fm.nodes.clawhost, { rate: 0, est: false });`);
     await page.waitForFunction(() => /au repos/.test(FLOW_CIRCUIT.stats().subs.clawhost || ""), null, { timeout: 8000 });
     const subs = (await stats(page)).subs, servers = ["homelab", "nas", "clawhost"];
-    assert(Object.keys(subs).length === 9, `sous-titres : ${Object.keys(subs).length} nœuds au lieu de 9`);
+    assert(Object.keys(subs).length === 14, `sous-titres : ${Object.keys(subs).length} nœuds au lieu de 14 (8 machines, 6 îlots)`);
     for (const [id, t] of Object.entries(subs)) assert(servers.includes(id) || !/au repos/.test(t || ""), `« ${id} » porte « au repos » : ${t}`);
     assert(!/au repos/.test(subs.ha || ""), `Home Assistant sans flux : ${subs.ha}`);
     const est = await page.evaluate(() => Object.keys(FLOW_CIRCUIT.M.nodes).filter((id) => { const n = FLOW_CIRCUIT.M.nodes[id]; return n.est && n.up !== false && n.rate > 0; }));
@@ -478,6 +484,18 @@ async function check(name, fn) {
     }
     cross(B.rank, (r) => r.rate, (r, v) => { r.rate = v; });
     B.rank.sort((x, y) => y.rate - x.rate || (x.id < y.id ? -1 : 1));           // le serveur envoie toujours son classement trié
+    // appareils et îlots : un appareil sur deux change de présence, un sur trois n'échange plus rien, les autres débits sont divisés par deux
+    (B.devices || []).forEach((d, i) => {
+      if (i % 2) d.present = !d.present;
+      if (i % 3 === 0) d.links = [];
+      for (const l of d.links || []) { l.ab = Math.round(l.ab / 2); l.ba = Math.round(l.ba / 2); l.rate = l.ab + l.ba; }
+      d.rate = (d.links || []).reduce((a, l) => a + l.rate, 0);
+    });
+    for (const id in B.nodes) {
+      if (!/^lan[1-6]$/.test(id)) continue;
+      const ds = (B.devices || []).filter((d) => d.islet === id);
+      B.nodes[id].present = ds.filter((d) => d.present).length; B.nodes[id].rate = ds.reduce((a, d) => a + d.rate, 0);
+    }
     let t = CX.now ? CX.now() : performance.now() / 1000;
     const real = CX.now, frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), out = [];
     CX.now = () => t;
@@ -538,7 +556,7 @@ async function check(name, fn) {
     assert(changes(col("apps")) === 0, `« Ses applications » change d'ordre ${changes(col("apps"))} fois en 10 relevés : ${[...new Set(col("apps"))].join(" / ")}`);
     // tout le voisinage du homelab est là, qu'il y ait un échange ou non, et chaque voisin est cliquable
     const peers = snaps[0].peers.split(" "), at = snaps[0].at;
-    for (const p of ["internet", "box", "vps", "mobile", "nas", "clawhost", "lan"]) {
+    for (const p of ["internet", "box", "vps", "mobile", "nas", "clawhost", "lan1", "lan2", "lan3", "lan4", "lan5", "lan6"]) {
       assert(peers.includes(p), `« Parle avec » sans ${p} : ${snaps[0].peers}`);
       assert(at.includes(p + ":"), `voisin ${p} absent de la scène : ${at}`);
     }
@@ -558,6 +576,168 @@ async function check(name, fn) {
     assert(snaps[0].rank.split(" ").length === 6, `« Les plus bavardes » n'a pas 6 lignes : ${snaps[0].rank}`);
     assert(changes(col("bars")) === 0, `les barres changent d'ordre ${changes(col("bars"))} fois en 10 relevés : ${[...new Set(col("bars"))].join(" | ")}`);
     assert(changes(col("rank")) === 0, `« Les plus bavardes » change d'ordre ${changes(col("rank"))} fois en 10 relevés : ${[...new Set(col("rank"))].join(" | ")}`);
+  });
+
+  /* ---- îlots de la vue d'ensemble : pièces et familles d'appareils ---- */
+  const ISLETS = ["lan1", "lan2", "lan3", "lan4", "lan5", "lan6"];
+  /* étiquettes de la vue d'ensemble qui se recouvrent, deux à deux (rectangles de stats().labels, en pixels du canevas) */
+  const overlaps = (labels) => {
+    const ids = Object.keys(labels), out = [];
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+      const [ax, ay, aw, ah] = labels[ids[i]], [bx, by, bw, bh] = labels[ids[j]];
+      if (ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah) out.push(`${ids[i]} / ${ids[j]}`);
+    }
+    return out;
+  };
+  for (const width of [1500, 1280]) {
+    const p2 = await openPage({ width, height: 900 });
+    await check(`six îlots (${width} px) : chacun à son emplacement, aucune étiquette n'en recouvre une autre`, async () => {
+      await goto(p2, "/?demo=calme#flows");
+      await flowsReady(p2);
+      await p2.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+      await p2.waitForFunction(() => (FLOW_CIRCUIT.stats().rooms || []).length === 6, null, { timeout: 5000 });
+      await p2.waitForTimeout(1500);
+      const s = await stats(p2);
+      assert(s.rooms.join(" ") === ISLETS.join(" "), `stats().rooms = ${s.rooms}`);
+      assert(Object.keys(s.labels).length === 14, `stats().labels : ${Object.keys(s.labels).length} étiquettes au lieu de 14`);
+      const bad = overlaps(s.labels);
+      assert(!bad.length, `étiquettes qui se recouvrent : ${bad.join(", ")}`);
+      // emplacements lus de gauche à droite ; toutes les étiquettes tiennent dans la scène
+      const cv = await p2.$eval("#fl-stage canvas", (c) => { const b = c.getBoundingClientRect(); return [b.width, b.height]; });
+      const xs = ISLETS.map((id) => s.at[id][0]);
+      assert(xs.every((x, i) => !i || x > xs[i - 1]), `îlots non rangés de gauche à droite : ${xs.map(Math.round)}`);
+      for (const id of Object.keys(s.labels)) {
+        const [x, y, w, h] = s.labels[id];
+        assert(x >= 0 && y >= 0 && x + w <= cv[0] && y + h <= cv[1], `étiquette de ${id} hors de la scène : ${[x, y, w, h].map(Math.round)}`);
+      }
+      // étiquette d'un îlot : « présents/total », puis son débit s'il échange avec un serveur (« ≈ » seulement si estimé)
+      assert(/^4\/4 présents · [\d,]+ [kM]o\/s$/.test(s.subs.lan1), `Bureau (mesuré) : ${s.subs.lan1}`);
+      assert(s.subs.lan2 === "0/3 présents", `Chambre (éteinte) : ${s.subs.lan2}`);
+      assert(/^10\/11 présents · ≈ [\d,]+ Mo\/s$/.test(s.subs.lan4), `Salon (estimé) : ${s.subs.lan4}`);
+      assert(s.subs.lan5 === "3/4 présents", `Maison connectée (sans échange) : ${s.subs.lan5}`);
+      assert(!ISLETS.some((id) => /au repos|0 o\/s/.test(s.subs[id])), `un îlot dit « au repos » ou « 0 o/s » : ${ISLETS.map((id) => s.subs[id]).join(" | ")}`);
+      await shot(p2, `ensemble-${width}`);
+    });
+    await p2.context().close();
+  }
+
+  await check("relevés changeants : les îlots et leurs appareils ne changent pas de place", async () => {
+    await goto(page, "/?demo=calme#flows");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await page.waitForFunction(() => (FLOW_CIRCUIT.stats().rooms || []).length === 6, null, { timeout: 5000 });
+    const snaps = await churn(page, 10, () => {
+      const s = FLOW_CIRCUIT.stats(), M = FLOW_CIRCUIT.M, isl = s.rooms;
+      return { rooms: isl.join(" "), at: isl.map((k) => `${k}:${Math.round(s.at[k][0])},${Math.round(s.at[k][1])}`).join(" "),
+        devs: isl.map((k) => k + "=" + M.nodes[k].devs.map((d) => d.id).join(",")).join(" "),
+        present: isl.map((k) => M.nodes[k].present).join(","), subs: isl.map((k) => s.subs[k]).join(" | "),
+        labels: isl.map((k) => `${Math.round(s.labels[k][0] + s.labels[k][2] / 2)},${Math.round(s.labels[k][1])}`).join(" ") };
+    });
+    const col = (k) => snaps.map((s) => s[k]);
+    assert(changes(col("present")) > 0 && changes(col("subs")) > 0, "le jeu de relevés ne fait pas varier la présence ni le débit des îlots");
+    assert(changes(col("rooms")) === 0 && snaps[0].rooms === ISLETS.join(" "), `les îlots dessinés changent : ${[...new Set(col("rooms"))].join(" / ")}`);
+    assert(changes(col("at")) === 0 && snaps[0].at === snaps[snaps.length - 1].at, `les îlots changent de place : ${[...new Set(col("at"))].join(" / ")}`);
+    assert(changes(col("labels")) === 0, `les étiquettes des îlots changent de place : ${[...new Set(col("labels"))].join(" / ")}`);
+    assert(changes(col("devs")) === 0, "les appareils d'un îlot changent de rang d'un relevé à l'autre");
+  });
+
+  await check("jeu « sature » : trois îlots dont « Sans pièce », noms hostiles inertes", async () => {
+    await goto(page, "/?demo=sature#flows");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await page.waitForFunction(() => (FLOW_CIRCUIT.stats().rooms || []).length === 3, null, { timeout: 5000 });
+    await page.waitForSelector("#fl-rank li", { timeout: 5000 });
+    const s = await stats(page);
+    assert(s.rooms.join(" ") === "lan1 lan2 lan3" && s.tracks === 16, `îlots ${s.rooms}, ${s.tracks} pistes au lieu de 16`);
+    assert(!overlaps(s.labels).length, `étiquettes qui se recouvrent : ${overlaps(s.labels).join(", ")}`);
+    const btn = await page.$$eval("#fl-nodes button[data-id]", (els) => els.map((b) => ({ id: b.dataset.id, t: b.textContent,
+      kids: [...b.children].map((c) => c.tagName + ":" + c.textContent).join(",") })));
+    assert(btn.length === 11, `#fl-nodes : ${btn.length} boutons au lieu de 11 (8 machines, 3 îlots)`);
+    const b1 = btn.find((b) => b.id === "lan1"), b3 = btn.find((b) => b.id === "lan3");
+    assert(b1 && b1.t === 'a<b>&"c', `bouton de la pièce au nom hostile : ${b1 && b1.t}`);
+    assert(b3 && b3.t === "Sans pièce" && btn[btn.length - 1].id === "lan3", `dernier îlot : ${b3 && b3.t}`);
+    assert(btn.every((b) => b.kids === "I:"), `un libellé a créé un élément : ${btn.map((b) => b.kids).join(" | ")}`);
+    // jellyfin parle à la pièce au nom hostile : le classement l'écrit tel quel
+    const rank = await texts(page, "#fl-rank li");
+    assert(rank.some((t) => t.includes('NAS Unraid → a<b>&"c · Média')), `classement sans le libellé de la pièce : ${rank.join(" / ")}`);
+    // ni le nom de la pièce (a<b>&"c) ni celui de l'appareil (<i>x</i>) n'ont créé d'élément <b> ou <i>
+    const made = await page.evaluate(() => ({ i: [...document.querySelectorAll("#fl-rail i, #fl-hud i")].filter((e) => e.textContent.trim() === "x").length,
+      b: [...document.querySelectorAll("#fl-rail b, #fl-hud b")].filter((e) => e.textContent.trim() === '&"c').length,
+      inner: document.querySelectorAll("#fl-rank small b, #fl-rank small i, #fl-nodes b, #fl-nodes i i").length }));
+    assert(made.i === 0 && made.b === 0 && made.inner === 0, `un nom hostile a été lu comme du HTML : ${JSON.stringify(made)}`);
+    assert(s.subs.lan3 === "4/5 présents", `« Sans pièce » : ${s.subs.lan3}`);
+    await page.waitForTimeout(1500);
+    await shot(page, "sature-ensemble-1500");
+  });
+
+  await check("carte sans îlot (registre vide) : 8 machines, « en attente de mesures », aucune erreur ; carte abîmée sans erreur", async () => {
+    await goto(page, "/?demo=calme#flows");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    // ce que rend le serveur pour un registre vide et aucune mesure : les 8 machines, les 10 pistes fixes, aucun appareil
+    await withMap(page, `for (const id of Object.keys(fm.nodes)) if (/^lan/.test(id)) delete fm.nodes[id];
+      fm.tracks = fm.tracks.filter((t) => !/^lan/.test(t.b)); fm.tracks.forEach((t) => { t.strands = []; t.ab = t.ba = t.rate = 0; });
+      fm.flows = []; fm.rank = []; fm.apps = []; fm.protos = []; fm.devices = []; fm.present = 0; fm.waiting = true;`);
+    await page.waitForFunction(() => FLOW_CIRCUIT.stats().rooms.length === 0, null, { timeout: 5000 });
+    await page.waitForTimeout(600);
+    const s = await stats(page);
+    assert(s.tracks === 10 && Object.keys(s.labels).length === 8 && Object.keys(s.at).length === 8,
+      `sans îlot : ${s.tracks} pistes, ${Object.keys(s.labels).length} étiquettes, ${Object.keys(s.at).length} points cliquables`);
+    assert((await page.$$("#fl-nodes button[data-id]")).length === 8, "#fl-nodes : 8 boutons attendus sans îlot");
+    const hud = (await texts(page, "#fl-hud"))[0];
+    assert(hud.includes("en attente de mesures") && !/Appareils présents|Débit total/.test(hud), `bandeau : ${hud}`);
+    await assertWaitingOnce(page, true);
+    await shot(page, "sans-ilot-1500");
+    // la même carte donnée directement au moteur, puis des cartes abîmées : le dessin continue, sans erreur
+    const r = await page.evaluate(async () => {
+      const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))), out = [];
+      const vide = JSON.parse(JSON.stringify(flowsData()));
+      for (const fm of [vide, { nodes: { lan1: { kind: "islet", label: 5, present: "x", total: null }, lan2: null, lan3: "x", lan9: { kind: "islet", label: "hors liste" } },
+        devices: [null, 3, { id: "x", islet: "lan1" }, { islet: "lan1", icon: 7, links: "y" }, { id: "z", islet: "lan9" }], tracks: "x" },
+        { nodes: "x", devices: "y" }, { devices: [{ id: "seul", islet: "lan4", present: true }] }]) {
+        FLOW_CIRCUIT.setData(fm); await frame();
+        const st = FLOW_CIRCUIT.stats(); out.push(st.rooms.join(",") + "|" + Object.keys(st.labels).length);
+      }
+      return { out, failed: !!FLOW_CIRCUIT.failed };
+    });
+    assert(!r.failed, "le dessin a levé une erreur sur une carte abîmée");
+    assert(r.out[0] === "|8", `carte sans îlot donnée au moteur : ${r.out[0]}`);
+    assert(r.out[1] === "lan1|9", `carte abîmée : seul l'îlot lan1 (un dictionnaire, identifiant connu) est dessiné : ${r.out[1]}`);
+    assert(r.out[2] === "|8" && r.out[3] === "|8", `cartes abîmées : ${r.out.slice(2).join(" ; ")}`);
+    await restoreMap(page);
+  });
+
+  await check("clic sur un îlot dans le canevas : survol, puis le mode « Réseau local » s'ouvre (provisoire)", async () => {
+    await goto(page, "/?demo=calme#flows");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await page.waitForFunction(() => FLOW_CIRCUIT.stats().at.lan4, null, { timeout: 5000 });
+    const at = (await stats(page)).at.lan4, r = await page.$eval("#fl-stage canvas", (c) => { const b = c.getBoundingClientRect(); return { l: b.left, t: b.top }; });
+    await page.mouse.move(r.l + at[0], r.t + at[1]);
+    await page.waitForTimeout(200);
+    const s2 = await stats(page);                              // la caméra suit un peu la souris : on vise le point recalculé
+    assert(s2.hover === "lan4", `survol de l'îlot : stats().hover = ${s2.hover}`);
+    await page.mouse.click(r.l + s2.at.lan4[0], r.t + s2.at.lan4[1]);
+    await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
+    assert((await hash(page)) === "#flows/lan4" && (await stats(page)).focus === null, `adresse après le clic : ${await hash(page)}`);
+  });
+
+  await check("« Les plus bavardes » : destinataire îlot (libellé de la carte) ou « autre destination »", async () => {
+    await goto(page, "/?demo=calme#flows");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-rank li", { timeout: 10000 });
+    const r = await page.evaluate(() => {
+      const fm = JSON.parse(JSON.stringify(flowsData())), sub = (i) => document.querySelectorAll("#fl-rank li small")[i].textContent;
+      const ilot = sub(0);
+      fm.rank[0].b = "autre"; fm.nodes.lan4.label = "<u>Salon</u>"; flowsRail(fm);
+      const out = { ilot, autre: sub(0), hostile: [...document.querySelectorAll("#fl-rank li small")].map((e) => e.textContent).join(" / "),
+        tags: document.querySelectorAll("#fl-rank u u, #fl-rank small u, #fl-nodes u").length };
+      flowsRail(flowsData());
+      return out;
+    });
+    assert(r.ilot === "NAS Unraid → Salon · SMB", `destinataire îlot : ${r.ilot}`);
+    assert(r.autre === "NAS Unraid → autre destination · SMB", `destinataire « autre » : ${r.autre}`);
+    assert(r.hostile.includes("<u>Salon</u>") && r.tags === 0, `libellé d'îlot lu comme du HTML : ${r.hostile}`);
   });
 
   await check("« Parle avec », Échap (et seulement lui), « ← Vue d'ensemble »", async () => {
@@ -584,10 +764,10 @@ async function check(name, fn) {
     await focusIs(page, null);
     assert((await hash(page)) === "#flows" && (await page.isVisible("#fl-rank")), "#fl-back ne ramène pas à la vue d'ensemble");
     assert(!(await page.isVisible("#fl-back")), "#fl-back visible dans la vue d'ensemble");
-    assert((await texts(page, "#fl-hint"))[0] === "Clique une machine pour l'ouvrir", "#fl-hint non rétabli");
-    await page.click('#fl-nodes button[data-id="lan"]');
+    assert((await texts(page, "#fl-hint"))[0] === "Clique une machine ou une pièce pour l'ouvrir", "#fl-hint non rétabli");
+    await page.click('#fl-nodes button[data-id="lan1"]');
     await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
-    assert((await hash(page)) === "#flows/lan" && (await stats(page)).focus === null, "le bouton de l'îlot n'ouvre pas le mode « Réseau local »");
+    assert((await hash(page)) === "#flows/lan1" && (await stats(page)).focus === null, "le bouton de l'îlot n'ouvre pas le mode « Réseau local »");
     await page.keyboard.press("Escape");
     await page.waitForSelector("#fl-stage", { state: "visible", timeout: 5000 });
     assert((await hash(page)) === "#flows", "Échap ne referme pas le mode « Réseau local »");
@@ -626,7 +806,14 @@ async function check(name, fn) {
       await page.waitForSelector("#fl-focus", { state: "visible", timeout: 5000 });
       assert((await texts(page, "#fl-focus"))[0].includes(label), `focus ${id} sans « ${label} »`);
     }
-    for (const a of ["topo", "inconnu"]) {
+    // provisoire : « lan » et un identifiant d'îlot (lan1 à lan6, qu'il existe ou non dans la carte) ouvrent l'ancien mode
+    for (const a of ["lan", "lan3", "lan6"]) {
+      await goto(page, `/?demo=calme#flows/${a}`);
+      await flowsReady(page);
+      await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
+      assert((await stats(page)).focus === null && !(await page.isVisible("#fl-stage")), `#flows/${a} n'ouvre pas le mode « Réseau local »`);
+    }
+    for (const a of ["topo", "inconnu", "lan7", "lan0", "lan12", "lan1x"]) {
       await goto(page, `/?demo=calme#flows/${a}`);
       await flowsReady(page);
       await page.waitForTimeout(500);

@@ -47,12 +47,12 @@ function setFlowFocus(id) {
   const h = id ? "#flows/" + id : "#flows";
   if (location.hash !== h) location.hash = h;
 }
-/* grammaire : #flows et #flows/topo -> vue d'ensemble ; #flows/<nœud> -> focus ; #flows/lan -> mode « Réseau local » ;
-   toute autre valeur -> vue d'ensemble */
+/* grammaire : #flows et #flows/topo -> vue d'ensemble ; #flows/<machine> -> focus ; #flows/lan et #flows/lan1 … lan6 (un
+   îlot) -> mode « Réseau local », en attendant le focus sur une pièce ; toute autre valeur -> vue d'ensemble */
 const FLOW_FOCUS_IDS = ["internet", "box", "homelab", "nas", "clawhost", "ha", "vps", "mobile"];
 function flowAddr() {
   const sub = (location.hash || "").split("/")[1] || "";
-  return { lan: sub === "lan", focus: FLOW_FOCUS_IDS.includes(sub) ? sub : null };
+  return { lan: sub === "lan" || CX.isIslet(sub), focus: FLOW_FOCUS_IDS.includes(sub) ? sub : null };
 }
 const FLOW_VIEW = { focus: null, lan: false };   // état appliqué
 /* Classements du panneau à place tenue (CX.steady, circuit.js) : sur un vrai réseau les débits bougent à chaque relevé, un
@@ -63,7 +63,7 @@ function flCalmReset(all) {
   if (all) FL_CALM.rank = CX.steadyState();
   FL_CALM.apps = CX.steadyState(); FL_CALM.peers = [];
 }
-const FL_HINT = { over: "Clique une machine pour l'ouvrir", focus: "Clique un pair pour passer à lui · Échap pour revenir",
+const FL_HINT = { over: "Clique une machine ou une pièce pour l'ouvrir", focus: "Clique un pair pour passer à lui · Échap pour revenir",
   lan: "Appareils présents en ce moment (vus par le homelab, DNS du réseau), regroupés par famille ; noms et types issus de NetScan, rapprochés par adresse MAC. Vert = identifié, orange = à identifier, rouge = vulnérabilité confirmée. Particules = échanges avec le NAS." };
 function applyFlowAddr() {
   const a = flowAddr(), st = FLOW_VIEW;
@@ -94,16 +94,26 @@ const flRate = (rate, est) => (est ? "≈ " : "") + fmtRate(rate);
 const FL_STATE = { ok: "fluide", busy: "chargé", sat: "saturé" };
 const FL_STATE_COL = { ok: "#30D158", busy: "#FF9F0A", sat: "#FF453A" };
 const FL_PORT = { homelab: "Port du homelab", nas: "Port du NAS", clawhost: "Port de clawhost", fibre: "Fibre" };
-/* les 8 machines puis l'îlot des appareils : libellé de repli et couleur du dessin (les libellés de la carte priment) */
+/* les 8 machines : libellé de repli et couleur du dessin (les libellés de la carte priment). Les îlots (pièces et familles
+   d'appareils) viennent de la carte : flIslets ; teinte neutre, libellé de la carte ou « Pièce ». */
 const FL_NODES = [["internet", "Internet", "#AEAEB2"], ["box", "Routeur", "#4A9EFF"], ["homelab", "Homelab", "#64D2FF"], ["nas", "NAS Unraid", "#BF5AF2"],
-  ["clawhost", "clawhost", "#FF375F"], ["ha", "Home Assistant", "#A3D977"], ["vps", "VPS", "#7D7AFF"], ["mobile", "Mobiles", "#30D158"],
-  ["lan", "Appareils du réseau local", "#D7DBE2"]];
+  ["clawhost", "clawhost", "#FF375F"], ["ha", "Home Assistant", "#A3D977"], ["vps", "VPS", "#7D7AFF"], ["mobile", "Mobiles", "#30D158"]];
+const FL_ROOM_COL = "#D7DBE2";
+const flMapNode = (fm, id) => { const n = ((fm || {}).nodes || {})[id]; return n && typeof n === "object" ? n : null; };
+/* îlots de la carte, dans l'ordre de leurs emplacements (lan1 … lan6) */
+const flIslets = (fm) => CX.ISLETS.filter((id) => flMapNode(fm, id));
 const flProto = (p) => PROTO[p] || PROTO.tcp;
 /* nom d'une entrée du classement ou d'un contributeur : l'application sans « binhex- », sinon le libellé du protocole */
 const flName = (x) => (x && x.name ? String(x.name).replace(/^binhex-/, "") : flProto(x && x.proto)[1]);
-/* entrée de FL_NODES d'un nœud : [id, libellé de repli, couleur] ; [] s'il n'en a pas */
-const flNode = (id) => FL_NODES.find((n) => n[0] === id) || [];
-const flNodeLabel = (fm, id) => (((fm || {}).nodes || {})[id] || {}).label || flNode(id)[1] || id;
+/* nœud connu du panneau : [id, libellé de repli, couleur] pour une machine ou un îlot de la carte ; [] sinon */
+const flNode = (id, fm) => FL_NODES.find((n) => n[0] === id) || (CX.isIslet(id) && flMapNode(fm, id) ? [id, "Pièce", FL_ROOM_COL] : []);
+/* libellé d'un nœud : celui de la carte s'il est écrit, sinon le libellé de repli ; un identifiant inconnu (« autre », un
+   îlot que la carte n'envoie pas…) n'est jamais écrit tel quel : « autre destination » */
+function flNodeLabel(fm, id) {
+  const lab = (flMapNode(fm, id) || {}).label, known = flNode(id, fm);
+  if (!known.length) return typeof id === "string" && Object.hasOwn(FL_PEER_WORD, id) ? FL_PEER_WORD[id] : FL_PEER_WORD.autre;
+  return typeof lab === "string" && lab ? lab : known[1];
+}
 /* débit sous lequel circuit.js ne dessine plus de brin (strandW) : la ligne du classement est alors seulement atténuée */
 const FL_IDLE_RATE = 300;
 const FL_NONE = "aucun flux mesuré en ce moment";
@@ -187,7 +197,8 @@ function flowsRail(fm) {
   none.textContent = fm && !fm.waiting && !rank.length ? FL_NONE : ""; none.hidden = !none.textContent;   // hors de la liste : jamais prise pour une ligne
   setHTML($("#fl-links"), flLinks(fm));
   setHTML($("#fl-protos"), flProtos(fm));
-  setHTML($("#fl-nodes"), FL_NODES.map(([id, , col]) => `<button type="button" class="fl-pc" data-id="${id}" style="--c:${col}"><i></i>${esc(flNodeLabel(fm, id))}</button>`).join(""));
+  // « Ouvrir » : les 8 machines, puis un bouton par îlot de la carte (libellé de la carte, échappé)
+  setHTML($("#fl-nodes"), FL_NODES.map((n) => n[0]).concat(flIslets(fm)).map((id) => `<button type="button" class="fl-pc" data-id="${id}" style="--c:${flNode(id, fm)[2]}"><i></i>${esc(flNodeLabel(fm, id))}</button>`).join(""));
 }
 /* ---- panneau d'un focus : fiche de la machine ---- */
 /* « Aller plus loin » : [libellé, vue] ; chaque vue existe dans VIEWS (core.js, lan.js) */
@@ -257,11 +268,12 @@ function flApps(fm, id) {
       + `<small class="fl-as">${esc(sub.join(" · "))}</small>${url ? `<a class="fl-ao" href="${esc(url)}" target="_blank" rel="noopener">ouvrir</a>` : ""}</li>`;
   }).join("") + "</ol>";
 }
-/* « Parle avec » : le voisinage de la machine, à place fixe (CX.NEIGH, le même que sur la scène), puis les autres pairs vus
+/* « Parle avec » : le voisinage de la machine, à place fixe (CX.neigh, le même que sur la scène : ses pairs, puis pour le
+   homelab et le NAS les îlots de la carte), puis les autres pairs vus
    depuis l'ouverture du focus. Le débit n'est écrit que s'il y a un échange en ce moment ; sinon la pastille est en retrait.
    Un échange avec une machine injoignable n'a pas de chiffre (comme sa piste, dessinée au repos). */
 function flPeers(fm, id) {
-  const acc = {}, nodes = fm.nodes || {}, off = (x) => (nodes[x] || {}).up === false, known = (p) => FL_NODES.some((x) => x[0] === p);
+  const acc = {}, nodes = fm.nodes || {}, off = (x) => (nodes[x] || {}).up === false, known = (p) => flNode(p, fm).length > 0;
   for (const f of fm.flows || []) {
     const path = f.path || []; if (!path.includes(id)) continue;
     for (const p of [path[0], path[path.length - 1]]) {
@@ -270,11 +282,11 @@ function flPeers(fm, id) {
       if (flFin(f.rate)) c.rate += f.rate; c.est = c.est || !!f.est;
     }
   }
-  const base = (CX.NEIGH[id] || []).filter(known);
+  const base = CX.neigh(fm, id).filter(known);
   for (const p of Object.keys(acc).sort()) if (!base.includes(p) && !FL_CALM.peers.includes(p)) FL_CALM.peers.push(p);
   const ids = base.concat(FL_CALM.peers.filter((p) => !base.includes(p)));
   if (!ids.length) return fm.waiting ? "" : `<p class="fl-none">${FL_NONE}</p>`;
-  return ids.map((p) => { const col = flNode(p)[2], c = acc[p] || { rate: 0, est: false }, sure = !fm.waiting && !off(id) && !off(p), show = sure && c.rate >= FL_IDLE_RATE;
+  return ids.map((p) => { const col = flNode(p, fm)[2], c = acc[p] || { rate: 0, est: false }, sure = !fm.waiting && !off(id) && !off(p), show = sure && c.rate >= FL_IDLE_RATE;
     return `<button type="button" class="fl-pc${sure && !show ? " fl-quiet" : ""}" data-id="${esc(p)}" style="--c:${col}"${sure && !show ? ' title="aucun échange en ce moment"' : ""}><i></i>${esc(flNodeLabel(fm, p))}${show ? ` <b>${esc(flRate(c.rate, c.est))}</b>` : ""}</button>`; }).join("");
 }
 function flowsFocusRail(fm, id) {
@@ -303,7 +315,7 @@ function flowsHud(fm) {
     if (fib && flFin(fib.load)) cells.push(["Fibre utilisée par les serveurs", `≈ ${fib.load * 100 < 1 ? "moins de 1" : Math.min(100, Math.round(fib.load * 100))} %`, FL_STATE_COL[fib.state] || ""]);
     else if (fib && (flFin(fib.rx) || flFin(fib.tx))) cells.push(["Fibre utilisée par les serveurs", "≈ " + fmtRate((fib.rx || 0) + (fib.tx || 0)), ""]);
     if (flFin(net.ms)) cells.push(["Latence Internet", `${net.ms < 10 ? net.ms.toFixed(1) : Math.round(net.ms)} ms` + (flFin(net.loss) && net.loss >= 0.5 ? ` · ${Math.round(net.loss)} % perdus` : ""), flFin(net.loss) && net.loss >= 0.5 ? "#FF9F0A" : "", 1]);
-    if (flFin((nodes.lan || {}).present)) cells.push(["Appareils présents", String(nodes.lan.present), "", 1]);
+    if (flFin(fm.present)) cells.push(["Appareils présents", String(fm.present), "", 1]);
   }
   setHTML($("#fl-hud"), cells.map(([k, v, c, x, w]) => `<div class="fl-hk${x ? " fl-hk-x" : ""}${w ? " fl-hk-wait" : ""}">${k ? `<small>${esc(k)}</small>` : ""}<b${c ? ` style="color:${c}"` : ""}>${esc(v)}</b></div>`).join(""));
 }

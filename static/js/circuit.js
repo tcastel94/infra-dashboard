@@ -62,39 +62,66 @@ const [CX, Circuit] = (() => {
     g.fillText(txt, x - w / 2 + padX + dot, y + 0.5);
     return w;
   }
-  const protoCol = (p) => (PROTO[p] || PROTO.tcp)[0];
-  const protoName = (p) => (PROTO[p] || PROTO.tcp)[1];
+  const protoOf = (p) => (typeof p === "string" && Object.hasOwn(PROTO, p) ? PROTO[p] : PROTO.tcp);   // protocole inconnu : couleur neutre
+  const protoCol = (p) => protoOf(p)[0];
+  const protoName = (p) => protoOf(p)[1];
   const num = (x) => (typeof x === "number" && isFinite(x) ? x : null);
 
   /* ------------------------------------------------------------------ modèle de travail du dessin */
   /* objet dessiné et couleur de chaque nœud de la carte (positions : circuit-iso.js) */
   const DRAW = { internet: ["globe", "#AEAEB2"], box: ["router", "#4A9EFF"], homelab: ["rack", "#64D2FF"], nas: ["nas", "#BF5AF2"],
-    clawhost: ["mini", "#FF375F"], ha: ["house", "#A3D977"], vps: ["cloud", "#7D7AFF"], mobile: ["phone", "#30D158"], lan: ["room", "#D7DBE2"] };
+    clawhost: ["mini", "#FF375F"], ha: ["house", "#A3D977"], vps: ["cloud", "#7D7AFF"], mobile: ["phone", "#30D158"] };
   const LABELS = { internet: "Internet", box: "Routeur", homelab: "Homelab", nas: "NAS Unraid", clawhost: "clawhost", ha: "Home Assistant",
-    vps: "VPS", mobile: "Mobiles", lan: "Appareils du réseau local" };
+    vps: "VPS", mobile: "Mobiles" };
   const PORT_OF = { homelab: "homelab", nas: "nas", clawhost: "clawhost", internet: "fibre" };   // port mesuré de chaque nœud
   const TRACKS = [["internet", "box"], ["box", "homelab"], ["box", "nas"], ["box", "clawhost"], ["homelab", "nas"], ["homelab", "clawhost"],
-    ["nas", "clawhost"], ["nas", "ha"], ["homelab", "vps"], ["homelab", "mobile"], ["homelab", "lan"], ["nas", "lan"]];
+    ["nas", "clawhost"], ["nas", "ha"], ["homelab", "vps"], ["homelab", "mobile"]];
+  /* îlots de la carte : pièces ou familles d'appareils, six au plus, toujours dans l'ordre lan1 … lan6 (teinte neutre) */
+  const ISLETS = ["lan1", "lan2", "lan3", "lan4", "lan5", "lan6"], ROOM_COL = "#D7DBE2";
+  const isIslet = (id) => typeof id === "string" && ISLETS.includes(id);
+  const txt = (x, alt) => (typeof x === "string" && x ? x : alt);
 
   /* M.nodes[id] : nœud de la carte + kind (objet dessiné) + col + port ; M.edges[id] : pistes, brins côte à côte ;
      M.flows : flux + edges (pistes dans l'ordre du chemin) + shown (débit affiché) ; M.apps[id].rate : ce qui quitte la
      machine quand on sait le séparer (`out`), sinon tout son débit, comme le panneau ; M.bars[serveur] : ses 4 applications
      les plus bavardes sur cette valeur (le moteur les remplace par un classement à place tenue, calmBars) ; M.top : premier
-     du classement. `prev` (modèle précédent) garde les débits affichés. */
+     du classement ; M.rooms : îlots de la carte (lan1 … lan6, ceux qu'elle envoie), leurs nœuds portent `devs`, leurs
+     appareils dans l'ordre reçu ; M.devices[id] : les mêmes appareils, par identifiant. `prev` (modèle précédent) garde les
+     débits affichés. */
   function model(fm, prev) {
     const ok = !!fm && typeof fm === "object", src = ok ? fm : {};
     const nodes0 = src.nodes || {}, ports = src.ports || {};
-    const M = { waiting: !ok || !!src.waiting, nodes: {}, edges: {}, flows: [], byId: {}, apps: {}, bars: {}, ports: {}, top: null, topFlow: null, topName: null };
+    const M = { waiting: !ok || !!src.waiting, nodes: {}, edges: {}, flows: [], byId: {}, apps: {}, bars: {}, ports: {}, top: null, topFlow: null, topName: null,
+      rooms: [], devices: Object.create(null) };       // sans prototype : un identifiant d'appareil n'y rencontre aucun nom hérité
+    const shown = (rate, old) => (rate == null ? null : old && old.shown != null ? old.shown : rate);
     for (const id in DRAW) {
-      const n0 = nodes0[id] || {}, old = prev && prev.nodes[id], rate = num(n0.rate);
-      M.nodes[id] = { ...n0, id, type: n0.kind || null, kind: DRAW[id][0], col: DRAW[id][1], label: n0.label || LABELS[id],
+      const n0 = nodes0[id] && typeof nodes0[id] === "object" ? nodes0[id] : {}, rate = num(n0.rate);
+      M.nodes[id] = { ...n0, id, type: n0.kind || null, kind: DRAW[id][0], col: DRAW[id][1], label: txt(n0.label, LABELS[id]),
         port: PORT_OF[id] ? ports[PORT_OF[id]] || null : null, rate, cpu: num(n0.cpu), present: num(n0.present),
-        shown: rate == null ? null : old && old.shown != null ? old.shown : rate };
+        shown: shown(rate, prev && prev.nodes[id]) };
+    }
+    /* îlots : ceux que la carte envoie, dans l'ordre lan1 … lan6 ; `devs` = leurs appareils dans l'ordre reçu (jamais trié
+       ici : la place d'un appareil sur sa dalle ne dépend que de ce rang, ni du débit ni de la présence) */
+    const devs0 = Array.isArray(src.devices) ? src.devices.filter((d) => d && typeof d === "object" && typeof d.id === "string") : [];
+    for (const id of ISLETS) {
+      const n0 = nodes0[id];
+      if (!n0 || typeof n0 !== "object") continue;
+      const rate = num(n0.rate), devs = [];
+      for (const d0 of devs0) {
+        if (d0.islet !== id || M.devices[d0.id]) continue;
+        const r = num(d0.rate), d = { ...d0, name: txt(d0.name, "Appareil"), icon: txt(d0.icon, "unknown"), present: d0.present === true, rate: r,
+          est: !!d0.est, links: Array.isArray(d0.links) ? d0.links.filter((l) => l && typeof l === "object") : [], shown: shown(r, prev && prev.devices[d0.id]) };
+        devs.push(d); M.devices[d.id] = d;
+      }
+      M.nodes[id] = { ...n0, id, type: "islet", kind: "room", col: ROOM_COL, label: txt(n0.label, "Pièce"), group: txt(n0.group, null), port: null,
+        rate, est: !!n0.est, cpu: null, up: null, present: num(n0.present), total: num(n0.total), devs, shown: shown(rate, prev && prev.nodes[id]) };
+      M.rooms.push(id);
     }
     for (const k of ["homelab", "nas", "clawhost", "fibre"]) M.ports[k] = ports[k] ? ports[k].state ?? null : null;
+    const has = (id) => typeof id === "string" && Object.hasOwn(M.nodes, id);
     const tracks = Array.isArray(src.tracks) && src.tracks.length ? src.tracks : TRACKS.map(([a, b]) => ({ id: a + "-" + b, a, b, strands: [] }));
     for (const t of tracks) {
-      if (!t || !DRAW[t.a] || !DRAW[t.b]) continue;
+      if (!t || !has(t.a) || !has(t.b)) continue;
       const id = t.id || t.a + "-" + t.b, old = prev && prev.edges[id];
       const e = { id, a: t.a, b: t.b, load: num(t.load), state: t.state ?? null, est: !!t.est, rate: num(t.rate), strands: [], flows: [], top: null,
         dead: M.nodes[t.a].up === false || M.nodes[t.b].up === false };   // un bout injoignable : piste au repos, sans chiffre
@@ -138,6 +165,7 @@ const [CX, Circuit] = (() => {
     for (const f of M.flows) go(f);
     for (const id in M.nodes) { const n = M.nodes[id]; if (n.rate == null) n.shown = null; else go(n); }
     for (const id in M.apps) { const a = M.apps[id]; if (a.rate != null) go(a); }
+    for (const id in M.devices) { const d = M.devices[id]; if (d.rate == null) d.shown = null; else go(d); }
     for (const id in M.edges) {
       const e = M.edges[id];
       let tot = 0;
@@ -209,12 +237,21 @@ const [CX, Circuit] = (() => {
      Les lignes = les flux qui touchent le nœud, plus ses applications en marche sans aucun flux (barre sans brin) : 8 au
      plus, à place tenue (steady). La carte n'envoie pas un flux tombé à zéro : sa ligne reste alors 20 s à sa place, en
      « fantôme » (gone : tuile plate, brin au repos, aucun chiffre), au lieu de disparaître et de revenir.
-     Les pairs ont une place fixe : le voisinage de la machine (NEIGH), dans cet ordre, qu'il y ait un échange ou non ; un
+     Les pairs ont une place fixe : le voisinage de la machine (neigh), dans cet ordre, qu'il y ait un échange ou non ; un
      pair inattendu est ajouté à la suite et y reste jusqu'à la fin du focus. Rangée du fond (right) : Internet, routeur,
      VPS, mobiles ; rangée de devant (left) : les autres. r.ends : le ou les pairs d'une ligne (deux pour un flux en transit
      par le routeur) ; live : pairs qui ont un échange visible. st : état du focus (focusState), neuf à chaque ouverture. */
-  const NEIGH = { homelab: ["internet", "box", "vps", "mobile", "nas", "clawhost", "lan"], nas: ["internet", "box", "homelab", "clawhost", "ha", "lan"],
+  const NEIGH = { homelab: ["internet", "box", "vps", "mobile", "nas", "clawhost"], nas: ["internet", "box", "homelab", "clawhost", "ha"],
     clawhost: ["homelab", "nas"], box: ["internet", "homelab", "nas"], internet: ["homelab", "nas"], ha: ["nas"], vps: ["homelab"], mobile: ["homelab"] };
+  /* voisinage d'un nœud, dans un ordre fixe. `fm` : la carte des flux (ou le modèle de travail) ; ses îlots s'ajoutent, dans
+     l'ordre lan1 … lan6, à la suite des pairs du homelab et du NAS. Un îlot n'échange qu'avec ces deux serveurs. */
+  function neigh(fm, id) {
+    if (isIslet(id)) return ["homelab", "nas"];
+    const base = typeof id === "string" && Object.hasOwn(NEIGH, id) ? NEIGH[id].slice() : [];
+    if (id !== "homelab" && id !== "nas") return base;
+    const nodes = fm && typeof fm === "object" && fm.nodes && typeof fm.nodes === "object" ? fm.nodes : {};
+    return base.concat(ISLETS.filter((k) => nodes[k] && typeof nodes[k] === "object"));
+  }
   const BACKROW = ["internet", "box", "vps", "mobile"];
   const focusState = () => ({ rank: steadyState(), rows: {}, extra: [] });
   function focusModel(M, id, st = focusState(), now = CX.now()) {
@@ -243,7 +280,7 @@ const [CX, Circuit] = (() => {
       }
       if (r) { rows.push(r); st.rows[key] = r; }
     }
-    const base = (NEIGH[id] || []).filter((p) => M.nodes[p]), known = new Set(base.concat(st.extra));
+    const base = neigh(M, id).filter((p) => M.nodes[p]), known = new Set(base.concat(st.extra));
     for (const r of rows) for (const p of r.ends) if (p !== id && M.nodes[p] && !known.has(p)) { known.add(p); st.extra.push(p); }
     const all = base.concat(st.extra), live = {};
     for (const r of rows) if (!r.gone && Math.max(r.rate, st.rank.ema[r.key] || 0) >= CALM.floor) for (const p of r.ends) live[p] = true;
@@ -294,7 +331,7 @@ const [CX, Circuit] = (() => {
   };
 
   const CX = { W, H, lerp, clamp, smooth, ease, inten, strandW, rgba, mix, sprite, rr, pill, heatCol, protoCol, protoName, num,
-    BUSY, SAT, STATE_COL, SANS, MONO, model, step, focusModel, parts, Iso: null, steady, steadyState, NEIGH,
+    BUSY, SAT, STATE_COL, SANS, MONO, model, step, focusModel, parts, Iso: null, steady, steadyState, neigh, isIslet, ISLETS,
     now: () => performance.now() / 1000,          // horloge des classements calmes, en secondes (les contrôles la remplacent)
     get REDUCED() { return RM.matches; } };
 
@@ -345,9 +382,9 @@ const [CX, Circuit] = (() => {
       CX.Iso.setModel(this.M, this.FM); parts.rebind(this.M);
       this.applyHover();
     }
-    /* focus sur un nœud de la carte (pas l'îlot), ou null pour la vue d'ensemble : zoom fondu d'environ 0,75 s */
+    /* focus sur une machine de la carte (pas un îlot), ou null pour la vue d'ensemble : zoom fondu d'environ 0,75 s */
     setFocus(id) {
-      id = id && Object.hasOwn(DRAW, id) && id !== "lan" ? id : null;
+      id = typeof id === "string" && Object.hasOwn(DRAW, id) ? id : null;
       if (id === this.focus) return;
       this.focus = id; this.mouse = null; this.sel = null; this.applyHover();
       this.calm.focus = id ? focusState() : null;      // chaque ouverture repart d'un classement neuf
@@ -381,14 +418,16 @@ const [CX, Circuit] = (() => {
     }
     /* état pour les contrôles : `subs` = seconde ligne affichée sous chaque machine de la scène (null si rien), `at` = point
        où cliquer chaque machine cliquable, en pixels du canevas, `rows` = les barres du focus dans l'ordre affiché,
-       `bars` = les barres de chaque serveur dans la vue d'ensemble, dans l'ordre affiché */
+       `bars` = les barres de chaque serveur dans la vue d'ensemble, dans l'ordre affiché, `rooms` = les îlots dessinés,
+       `labels` = le rectangle [x, y, largeur, hauteur] de l'étiquette de chaque nœud de la vue d'ensemble, en pixels du canevas */
     stats() {
-      const V = this.V, at = {}, A = CX.Iso.anchors(), bars = {};
+      const V = this.V, at = {}, A = CX.Iso.anchors(), bars = {}, labels = {}, L = CX.Iso.labels();
       for (const id in A) at[id] = [A[id][0] * V.s + V.ox, A[id][1] * V.s + V.oy];
+      for (const id in L) labels[id] = [L[id][0] * V.s + V.ox, L[id][1] * V.s + V.oy, L[id][2] * V.s, L[id][3] * V.s];
       for (const h in this.M.bars) bars[h] = this.M.bars[h].map((a) => a.id);
       return { tracks: Object.keys(this.M.edges).length, particles: parts.list.length, frames: this.frames, focus: this.focus,
         hover: V.hover || V.hoverApp || V.hoverFlow || null, reduced: CX.REDUCED, ports: { ...this.M.ports }, subs: CX.Iso.subs(), at,
-        rows: this.FM ? this.FM.rows.map((r) => r.key) : [], bars };
+        rows: this.FM ? this.FM.rows.map((r) => r.key) : [], bars, rooms: CX.Iso.rooms(), labels };
     }
   }
 

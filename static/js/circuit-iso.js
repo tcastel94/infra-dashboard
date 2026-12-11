@@ -1,7 +1,8 @@
 /* InfraDash — Flux live, circuit en relief : le dessin de la vue d'ensemble et du focus sur une machine (`CX.Iso`).
    Porté de la maquette validée (docs/superpowers/specs/2026-12-11-flux-live-maquette/iso.js) : projection isométrique,
    briques 3D, objets des machines, pistes au sol et arches Tailscale, barres des applications, étiquettes, paquets.
-   Chaque machine est un petit objet posé sur le plateau ; chaque piste se décompose en brins (un par protocole,
+   Chaque machine est un petit objet posé sur le plateau ; les appareils de la maison sont rangés par îlots (pièces ou
+   familles), six au plus, chacun sur sa dalle ; chaque piste se décompose en brins (un par protocole,
    épaisseur = débit, tirets si le débit est estimé) ; le socle d'un serveur passe à l'orange ou au rouge quand son port
    est chargé ou saturé. N'ajoute aucun nom global : `CX.Iso` est posé sur l'objet de circuit.js. */
 "use strict";
@@ -16,29 +17,54 @@ CX.Iso = (() => {
   const cam = (t, ox, oy) => { T = t; OX = ox; OY = oy; ZU = t * 0.42; };
   const OVER = [114, 680, 74];                           // cadrage de la vue d'ensemble
 
-  /* positions sur la grille (celles de la maquette ; l'îlot du réseau local prend la place de la salle de cinéma) */
+  /* positions sur la grille : les machines (celles de la maquette), puis les six emplacements d'îlots, lus de gauche à
+     droite à l'écran. L'emplacement d'un îlot est celui de son identifiant, qu'il y en ait deux ou six : les autres
+     restent vides. Quatre en rangée le long du bas à gauche, deux en bas à droite. */
   const GP = { internet: [1.5, 1.5], box: [4.5, 4.5], homelab: [4.5, 10], nas: [8.5, 8.5], clawhost: [10, 4.5], ha: [10.6, 10.6],
-    vps: [9.2, 1.2], mobile: [1.3, 7.0], lan: [8.5, 13.4] };
-  const RK = 1.15;                                       // échelle de la dalle de l'îlot
-  const LABEL_OFF = { internet: [92, 74], lan: [0, 66] };  // étiquette à côté du globe plutôt qu'au-dessus ; posée sur la dalle de l'îlot
+    vps: [9.2, 1.2], mobile: [1.3, 7.0],
+    lan1: [4.3, 14.1], lan2: [6.6, 14.1], lan3: [8.9, 14.1], lan4: [11.2, 14.1], lan5: [14.9, 10.3], lan6: [15.0, 7.6] };
+  const RK = 0.78;                                       // échelle de la dalle d'un îlot (1,87 × 1,17 case)
+  const ROOM_NAME = 150;                                 // largeur maximale du nom d'un îlot sur son étiquette, en pixels du monde
+  const LABEL_OFF = { internet: [92, 74] };              // étiquette à côté du globe plutôt qu'au-dessus
+  const ROOM_OFF = [0, -18];                             // étiquette d'un îlot : un peu plus haut, pour ne pas mordre sur la dalle voisine
   const TOPZ = { rack: 2.2, nas: 1.25, router: 0.36, mini: 0.8, house: 1.1, globe: 2.45, cloud: 1.95, phone: 0.72, room: 0.92 };
   /* pistes au sol, par identifiant de piste : chaque tracé part du premier nœud de l'identifiant (track.a).
-     homelab-lan et homelab-clawhost n'existent pas dans la maquette : tracés à part, sans traverser d'objet ni longer
-     un autre tracé (homelab-clawhost croise seulement la piste routeur–NAS, à angle droit). */
+     homelab-clawhost n'existe pas dans la maquette : tracé à part, sans traverser d'objet ni longer un autre tracé
+     (il croise seulement la piste routeur–NAS, à angle droit). */
   const ROUTE = {
     "internet-box": [[1.5, 1.5], [4.5, 4.5]], "box-homelab": [[4.5, 4.5], [4.5, 10]], "box-nas": [[4.5, 4.5], [8.5, 8.5]],
     "box-clawhost": [[4.5, 4.5], [10, 4.5]], "homelab-nas": [[4.5, 10], [7, 10], [8.5, 8.5]],
     "homelab-clawhost": [[4.5, 10], [6.3, 8.2], [6.3, 5.4], [9.1, 5.4], [10, 4.5]],
     "nas-clawhost": [[8.5, 8.5], [8.5, 6.2], [10, 6.2], [10, 4.5]], "nas-ha": [[8.5, 8.5], [10.6, 10.6]],
-    "nas-lan": [[8.5, 8.5], [8.5, 12.54]], "homelab-lan": [[4.5, 10], [4.5, 13.4], [7.12, 13.4]],
+    /* îlots : chaque tracé s'arrête au bord de la dalle. Aucun ne traverse une machine ni une dalle ; chacun quitte son
+       serveur dans une direction qui n'est qu'à lui, en rayon droit vers sa dalle quand la voie est libre. Les deux
+       îlots de droite sont derrière la maison : le homelab les rejoint par deux couloirs au sud de celle-ci (y = 11,95
+       et y = 12,8), que les rayons des dalles de gauche croisent sans les longer. */
+    "homelab-lan1": [[4.5, 10], [4.5, 13.515]], "nas-lan1": [[8.5, 8.5], [5.1, 13.515]],
+    "homelab-lan2": [[4.5, 10], [6.05, 13.515]], "nas-lan2": [[8.5, 8.5], [6.9, 13.515]],
+    "homelab-lan3": [[4.5, 10], [8.2, 13.515]], "nas-lan3": [[8.5, 8.5], [8.7, 13.515]],
+    "homelab-lan4": [[4.5, 10], [11.5, 13.515]], "nas-lan4": [[8.5, 8.5], [9.3, 11.6], [10.6, 13.515]],
+    "homelab-lan5": [[4.5, 10], [6.6, 10.5], [8.05, 11.95], [14.4, 11.95], [14.4, 10.885]], "nas-lan5": [[8.5, 8.5], [13.964, 10.1]],
+    "homelab-lan6": [[4.5, 10], [3.6, 10.9], [3.6, 12.15], [4.25, 12.8], [12.2, 12.8], [12.2, 8.75], [14.7, 8.75], [14.7, 8.185]],
+    "nas-lan6": [[8.5, 8.5], [14.064, 7.9]],
   };
-  const PILL_T = { "box-nas": 0.4, "homelab-nas": 0.3, "nas-clawhost": 0.52, "nas-lan": 0.55, "homelab-lan": 0.4, "homelab-clawhost": 0.5 };
+  const PILL_T = { "box-nas": 0.4, "homelab-nas": 0.3, "nas-clawhost": 0.52, "homelab-clawhost": 0.5 };
   const DOCK = { homelab: [[1.9, 10.1], [0, 0.56]], nas: [[10.05, 7.3], [0.56, 0]], clawhost: [[11.6, 3.7], [0, 0.56]] };   // 1re barre et pas
   const PORT_TXT = { homelab: "port du homelab", nas: "port du NAS", clawhost: "port de clawhost", internet: "fibre" };
   const OFF = "#636366";                                 // couleur d'un objet éteint (machine injoignable)
   const EST = [9, 6];                                    // tirets d'un brin dont le débit est estimé
 
   let M = null, SUBS = {};          // SUBS : seconde ligne affichée sous chaque machine de la scène courante (contrôles)
+  let LBL = {}, ROOMS = [];        // LBL : cadre [x, y, largeur, hauteur] de chaque étiquette de la vue d'ensemble ; ROOMS : îlots dessinés
+  /* nœuds de la vue d'ensemble : les machines, puis les îlots que la carte envoie (un emplacement sans îlot reste vide) */
+  const drawn = () => Object.keys(GP).filter((id) => M.nodes[id]);
+  /* texte raccourci par « … » pour tenir dans `max` pixels (police déjà posée sur g) */
+  function fit(g, txt, max) {
+    if (g.measureText(txt).width <= max) return txt;
+    let s = txt;
+    while (s.length > 1 && g.measureText(s + "…").width > max) s = s.slice(0, -1);
+    return s.trimEnd() + "…";
+  }
   const LN = new Map();            // pistes : « id|protocole » (brin) ou « id| » (axe) -> polyligne écran
   /* glissement : une valeur de mise en page (rang d'une barre, couloir d'un brin, opacité…) rejoint sa cible en un tiers de
      seconde environ au lieu de sauter. Première apparition (ou valeur plus suivie depuis une demi-seconde) : directement
@@ -112,20 +138,64 @@ CX.Iso = (() => {
     const q = r + 0.16; quad(g, P(x - q, y - q), P(x + q, y - q), P(x + q, y + q), P(x - q, y + q), null, rgba(c, heat ? 0.35 + 0.3 * pu : 0.13));
   }
 
-  /* l'îlot du réseau local : la dalle à deux murets des pièces de la maquette, sans appareils détaillés */
-  function islet(g, n, x, y, k, hl) {
+  /* objets posés sur une dalle (maquette) : forme, largeur, profondeur, hauteur, [clavier]. Une icône sans objet à elle
+     (serveur, routeur, borne Wi-Fi, serrure, inconnue…) est un petit boîtier ; la montre est un téléphone en plus petit. */
+  const GAD = { tv: ["screen", 0.62, 0.06, 0.46], pc: ["screen", 0.5, 0.06, 0.34], laptop: ["screen", 0.44, 0.05, 0.28, 1], tablet: ["screen", 0.3, 0.04, 0.36],
+    phone: ["screen", 0.17, 0.04, 0.3], watch: ["screen", 0.12, 0.03, 0.2], boitier: ["block", 0.26, 0.26, 0.07], gamepad: ["block", 0.3, 0.22, 0.1],
+    printer: ["block", 0.4, 0.32, 0.22], speaker: ["block", 0.2, 0.2, 0.34], plug: ["block", 0.16, 0.16, 0.12], camera: ["block", 0.16, 0.2, 0.18],
+    thermo: ["block", 0.2, 0.06, 0.2], bulb: ["bulb", 0.16, 0.16, 0.3] };
+  /* un appareil : s = échelle, col = teinte de la dalle, z0 = hauteur du sol. Estompé s'il est hors ligne, allumé à la
+     couleur du protocole quand il échange avec un serveur (son premier lien : le plus fort). */
+  function gadget(g, d, x, y, s, col, t, z0) {
+    const [shape, w0, d0, h0, kb] = GAD[Object.hasOwn(GAD, d.icon) ? d.icon : "boitier"], w = w0 * s, dp = d0 * s, h = h0 * s, up = d.present;
+    const bx = (cx, cy, a, b, hh, z, o) => box(g, cx, cy, a, b, hh, z, col, o);
+    const lk = d.links[0], on = up && !M.waiting && d.shown > 300 && !!lk, fc = on ? protoCol(lk.proto) : col, a0 = g.globalAlpha, pu = 0.5 + 0.5 * Math.sin(t * 4 + x * 3);
+    g.globalAlpha = a0 * (up ? 1 : 0.32);
+    if (on) ring(g, x, y, Math.max(w, dp) * 0.62 + 0.05 * s * pu, z0, rgba(fc, 0.75 - 0.4 * pu), 1.5);
+    if (shape === "screen") {
+      let zs = z0;
+      if (kb) { bx(x, y + 0.15 * s, w, 0.26 * s, 0.03 * s, z0, { edge: 0.35 }); zs = z0 + 0.03 * s; }
+      else if (w0 > 0.4) { bx(x, y, w * 0.42, 0.2 * s, 0.03 * s, z0, { edge: 0.25 }); bx(x, y, 0.06 * s, 0.06 * s, 0.07 * s, z0 + 0.03 * s, { edge: 0.2 }); zs = z0 + 0.1 * s; }
+      const F = bx(x, y, w, dp, h, zs, { edge: up ? 0.7 : 0.3 }).L;
+      const gr = g.createLinearGradient(0, F(0, 1)[1], 0, F(1, 0)[1]); gr.addColorStop(0, rgba(fc, up ? (on ? 0.92 : 0.5) : 0.1)); gr.addColorStop(1, rgba(fc, up ? 0.2 : 0.04));
+      quad(g, F(0.06, 0.08), F(0.94, 0.08), F(0.94, 0.92), F(0.06, 0.92), gr);
+      if (on) glowAt(g, F(0.5, 0.5), fc, w * T * 1.5, h * ZU * 2.4, 0.3 + 0.3 * pu);
+    } else if (shape === "bulb") {
+      const a = P(x, y, z0), b = P(x, y, z0 + h);
+      g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.strokeStyle = "rgba(255,255,255,.35)"; g.lineWidth = 1.2 * Math.sqrt(s); g.stroke();
+      if (up) glowAt(g, b, "#FFD60A", 30 * s, 30 * s, 0.75);
+      g.fillStyle = up ? "#FFF1B8" : "#3a3a40"; g.beginPath(); g.arc(b[0], b[1], 2.6 * Math.sqrt(s), 0, TAU); g.fill();
+    } else {
+      const F = bx(x, y, w, dp, h, z0, { edge: up ? 0.7 : 0.3 }).L;
+      led(g, F(0.76, 0.5), on ? fc : "#30D158", up && (!on || Math.sin(t * 9 + x * 5) > -0.3), 8 + 3 * s);
+      if (on) glowAt(g, P(x, y, z0 + h), fc, w * T * 1.9, w * T * 1.0, 0.3 + 0.3 * pu);
+    }
+    g.globalAlpha = a0;
+  }
+  /* un îlot (pièce ou famille d'appareils) : la dalle à deux murets de la maquette, en teinte neutre, et ses appareils posés
+     dessus, six au plus (les six premiers de `devs`). La place d'un appareil ne dépend que de son rang dans `devs` et du
+     nombre d'appareils rangés là : ni du débit ni de la présence. Aucun appareil présent : la dalle entière est estompée. */
+  function islet(g, n, x, y, k, t, hl) {
     const c = n.col, w = 2.4 * k, d = 1.5 * k, zt = 0.07 * k, wh = 0.4 * k, x0 = x - w / 2, x1 = x + w / 2, y0 = y - d / 2, y1 = y + d / 2, q = 0.16;
+    const list = n.devs.slice(0, 6), m = list.length, a0 = g.globalAlpha;
+    if (!n.devs.some((dv) => dv.present)) g.globalAlpha = a0 * 0.5;
     glowAt(g, P(x, y), c, w * T * 1.2, w * T * 0.6, hl ? 0.42 : 0.16);
     quad(g, P(x0 - q, y0 - q), P(x1 + q, y0 - q), P(x1 + q, y1 + q), P(x0 - q, y1 + q), null, rgba(c, 0.13));
     box(g, x, y, w, d, zt, 0, c, { body: mix("#141418", c, 0.16), top: mix("#15151a", c, hl ? 0.2 : 0.1), edge: hl ? 0.95 : 0.55 });
     quad(g, P(x0, y0, zt), P(x1, y0, zt), P(x1, y0, zt + wh), P(x0, y0, zt + wh), rgba(c, 0.07), rgba(c, 0.3));
     quad(g, P(x0, y0, zt), P(x0, y1, zt), P(x0, y1, zt + wh), P(x0, y0, zt + wh), rgba(c, 0.045), rgba(c, 0.3));
+    const per = m > 4 ? Math.ceil(m / 2) : m, rows = m ? Math.ceil(m / per) : 0;
+    list.map((dv, i) => {
+      const r = Math.floor(i / per), cnt = Math.min(per, m - r * per), j = i - r * per, sp = Math.min(0.62 * k, (w - 0.7 * k) / Math.max(1, cnt - 1));
+      return [dv, x + (j - (cnt - 1) / 2) * sp, y + (rows === 1 ? 0.08 * k : (r - 0.5) * 0.62 * k)];   // le long de la dalle, puis en profondeur
+    }).sort((a, b) => a[1] + a[2] - b[1] - b[2]).forEach(([dv, px, py]) => gadget(g, dv, px, py, k, c, t, zt));
+    g.globalAlpha = a0;
   }
 
   /* ---------- machines : k = échelle, t = temps (figé si les animations sont réduites) ---------- */
   function device(g, n, x, y, k, t, hl) {
     const off = n.up === false, c = off ? OFF : n.col, a0 = g.globalAlpha;
-    if (n.kind === "room") return islet(g, n, x, y, k * RK, hl);
+    if (n.kind === "room") return islet(g, n, x, y, k * RK, t, hl);
     const act = off ? 0 : clamp(inten(n.shown || 0) / 5, 0.12, 1), blink = (i, sp) => !off && Math.sin(t * (2 + sp * 9 * act) + i * 2.4) > 0.2 - act * 0.6;
     const st = n.port && !off && !M.waiting ? STATE_COL[n.port.state] : null;   // en attente : socle neutre
     if (off) g.globalAlpha = a0 * 0.45;
@@ -182,10 +252,14 @@ CX.Iso = (() => {
     }
     g.globalAlpha = a0;
   }
+  /* largeur du cadre d'une étiquette (nom, seconde ligne éventuelle) */
+  function labelW(g, l1, l2) {
+    g.font = `600 13px ${SANS}`; const w1 = g.measureText(l1).width; g.font = `500 11.5px ${MONO}`; const w2 = l2 ? g.measureText(l2).width : 0;
+    return Math.max(w1, w2) + 22;
+  }
   /* étiquette à deux lignes : nom, puis débit et processeur ; (x, y) = milieu du bas du cadre ; renvoie [x, haut, largeur, hauteur] */
   function label(g, x, y, l1, l2, col) {
-    g.font = `600 13px ${SANS}`; const w1 = g.measureText(l1).width; g.font = `500 11.5px ${MONO}`; const w2 = l2 ? g.measureText(l2).width : 0;
-    const w = Math.max(w1, w2) + 22, h = l2 ? 40 : 24;
+    const w = labelW(g, l1, l2), h = l2 ? 40 : 24;
     rr(g, x - w / 2, y - h, w, h, 10); g.fillStyle = "rgba(11,11,14,.8)"; g.fill(); g.strokeStyle = rgba(col, 0.5); g.lineWidth = 1; g.stroke();
     g.textAlign = "center"; g.textBaseline = "alphabetic";
     g.font = `600 13px ${SANS}`; g.fillStyle = "#f5f5f7"; g.fillText(l1, x, y - h + 17);
@@ -197,13 +271,18 @@ CX.Iso = (() => {
   const rateTxt = (v, est) => (est ? "≈ " : "") + fmtRate(v);
   const flowName = (f) => f.app || protoName(f.proto);                                   // nom d'application, sinon libellé du protocole
   const contributor = (f) => (f.kind === "app" && f.app ? `app:${f.host}:${f.app}` : `flux:${f.id}`);
-  /* seconde ligne : « injoignable », ou le débit (« ≈ » si estimé) puis le processeur ; pour l'îlot, « N présents » et son débit.
-     Une valeur absente n'est pas écrite. */
+  /* seconde ligne : « injoignable », ou le débit (« ≈ » si estimé) puis le processeur. Pour un îlot : « 3/4 présents »
+     (présents / rangés là), puis son débit avec les serveurs s'il échange, et rien d'autre : jamais « au repos » ni
+     « 0 o/s » (ce que ses appareils font ailleurs n'est pas mesuré). Une valeur absente n'est pas écrite. */
   function sub2(n) {
     if (n.up === false) return "injoignable";
     if (M.waiting) return null;
+    if (n.kind === "room") {
+      if (n.present == null || n.total == null) return null;
+      const who = `${n.present}/${n.total} présents`;
+      return n.shown != null && n.shown >= 300 ? `${who} · ${rateTxt(n.shown, n.est)}` : who;
+    }
     const a = [];
-    if (n.kind === "room" && n.present != null) a.push(`${n.present} présents`);
     if (n.shown != null) {
       // « au repos » : seulement un serveur dont le port est mesuré. Pour les autres nœuds, le débit est une somme de flux
       // vus : 0 veut dire « rien de vu », pas « au repos » (leur trafic propre n'est pas mesuré) ; rien n'est écrit.
@@ -280,9 +359,9 @@ CX.Iso = (() => {
       for (const s of live) line(g, LN.get(id + "|" + s.proto), s.w, protoCol(s.proto), s.shown, s.ab >= s.ba ? 1 : -1, td, a, s.est ? EST : null);
     }
     g.globalAlpha = 1;
-    const items = [], tags = [];                         // machines, îlot et barres, du fond vers l'avant
+    const items = [], tags = [], ids = drawn();          // machines, îlots et barres, du fond vers l'avant
     const near = (id) => M.flows.some((f) => f.path.includes(hov) && f.path.includes(id));
-    for (const id in GP) items.push({ z: GP[id][0] + GP[id][1], draw: () => { g.globalAlpha = hov && hov !== id && !near(id) ? 0.35 : anyHover(V) && !hov ? 0.6 : 1; device(g, M.nodes[id], GP[id][0], GP[id][1], 1, td, hov === id); } });
+    for (const id of ids) items.push({ z: GP[id][0] + GP[id][1], draw: () => { g.globalAlpha = hov && hov !== id && !near(id) ? 0.35 : anyHover(V) && !hov ? 0.6 : 1; device(g, M.nodes[id], GP[id][0], GP[id][1], 1, td, hov === id); } });
     for (const id in DOCK) {
       if (M.nodes[id].up === false || M.waiting) continue;
       const [[bx, by], [sx, sy]] = DOCK[id], list = M.bars[id] || [];
@@ -299,14 +378,17 @@ CX.Iso = (() => {
     }
     g.globalAlpha = 1;
     if (live) particles(g, V, scOver, dt);
-    const tops = {}, taken = [], subs = {};            // taken : rectangles déjà occupés (étiquettes, pastilles) [x0, y0, x1, y1]
+    const tops = {}, taken = [], subs = {}, lbl = {};  // taken : rectangles déjà occupés (étiquettes, pastilles) [x0, y0, x1, y1]
     const occupy = (cx, cy, w, h) => taken.push([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]);
-    for (const id in GP) {                               // étiquettes
-      const n = M.nodes[id], p = P(GP[id][0], GP[id][1], TOPZ[n.kind]), o = LABEL_OFF[id] || [0, 0];
+    for (const id of ids) {                              // étiquettes ; le nom d'un îlot (jusqu'à 32 caractères) est raccourci
+      const n = M.nodes[id], room = n.kind === "room", p = P(GP[id][0], GP[id][1], TOPZ[n.kind]), o = LABEL_OFF[id] || (room ? ROOM_OFF : [0, 0]);
       g.globalAlpha = hov && hov !== id ? 0.5 : 1;
       subs[id] = sub2(n);
-      tops[id] = label(g, p[0] + o[0], p[1] - 12 + o[1], n.label, subs[id], n.up === false ? OFF : n.col);
-      const [lx, ly, lw, lh] = tops[id]; occupy(lx, ly + lh / 2, lw, lh);
+      g.font = `600 13px ${SANS}`;
+      const l1 = room ? fit(g, n.label, ROOM_NAME) : n.label, half = room ? labelW(g, l1, subs[id]) / 2 + 6 : 0;
+      const cx = room ? clamp(p[0] + o[0], half, W - half) : p[0] + o[0];   // un îlot du bord : son étiquette reste dans la scène
+      tops[id] = label(g, cx, p[1] - 12 + o[1], l1, subs[id], n.up === false ? OFF : n.col);
+      const [lx, ly, lw, lh] = tops[id]; occupy(lx, ly + lh / 2, lw, lh); lbl[id] = [lx - lw / 2, ly, lw, lh];
     }
     for (const [p, app, a] of tags) { g.globalAlpha = a; const txt = `${app.name} · ${rateTxt(app.shown, app.est)}`;
       pill(g, p[0], p[1] - 16, txt, { size: 11, dot: protoCol(app.proto), border: rgba(protoCol(app.proto), 0.6) }); occupy(p[0], p[1] - 16, pillW(g, txt, 11, true), 20); }
@@ -343,7 +425,7 @@ CX.Iso = (() => {
       pill(g, at[0], at[1], txt, { size: 11.5, dot: pc, border: rgba(pc, 0.55) });
     }
     g.globalAlpha = 1;
-    if (live) SUBS = subs;
+    if (live) { SUBS = subs; LBL = lbl; ROOMS = ids.filter((id) => M.nodes[id].kind === "room"); }
     // « en attente de mesures » est dit par le bandeau de la vue (HTML), pas par le dessin
   }
 
@@ -455,7 +537,7 @@ CX.Iso = (() => {
     const p = P(F0[0], F0[1], TOPZ[n.kind] * 1.55);
     subs[id] = sub2(n);
     label(g, p[0], p[1] - 14, n.label, subs[id], n.up === false ? OFF : n.col);
-    if (live) SUBS = subs;
+    if (live) { SUBS = subs; LBL = {}; ROOMS = peers.map((x) => x[0]).filter((pid) => M.nodes[pid].kind === "room"); }
     for (const [q, r, src, a] of tags) {
       const o = r.f || r.app, name = r.f ? flowName(r.f) : r.app.name, on = src.shown > 300, pc = protoCol(src.proto);
       g.globalAlpha = a;
@@ -467,7 +549,7 @@ CX.Iso = (() => {
 
   /* ---------- transitions : fondu et zoom entre deux scènes (maquette, iso.js) ---------- */
   let focus = null, FM = null, tr = 1, pivot = [W / 2, H / 2], old = null, buf = null;
-  function init() { M = null; LN.clear(); GL.clear(); focus = null; FM = null; tr = 1; old = null; SUBS = {}; }
+  function init() { M = null; LN.clear(); GL.clear(); focus = null; FM = null; tr = 1; old = null; SUBS = {}; LBL = {}; ROOMS = []; }
   function setModel(m, fm) { M = m; FM = fm || null; }
   function setFocus(id, fm) {
     const at = focus && id ? null : id || focus;       // entrée ou sortie : le zoom se fait autour de la machine
@@ -501,18 +583,18 @@ CX.Iso = (() => {
     const out = {};
     if (!M) return out;
     if (focus) { for (const [id, p] of FOCUS_PICK) out[id] = p; return out; }
-    for (const id in GP) out[id] = P(GP[id][0], GP[id][1], TOPZ[M.nodes[id].kind] * 0.45);
+    for (const id of drawn()) out[id] = P(GP[id][0], GP[id][1], TOPZ[M.nodes[id].kind] * 0.45);
     return out;
   }
   function pick(x, y) {
     if (!M) return null;
     let hit = null, best = 1e9;
     if (focus) { for (const [id, p, r] of FOCUS_PICK) { const d = Math.hypot(x - p[0], y - p[1]); if (d < r && d < best) { best = d; hit = id; } } return hit; }
-    for (const id in GP) {
+    for (const id of drawn()) {
       const n = M.nodes[id], room = n.kind === "room", p = P(GP[id][0], GP[id][1], TOPZ[n.kind] * 0.45);
-      const d = Math.hypot(x - p[0], (y - p[1]) * (room ? 1.7 : 0.8)); if (d < (room ? 96 : 58) && d < best) { best = d; hit = id; }
+      const d = Math.hypot(x - p[0], (y - p[1]) * (room ? 1.7 : 0.8)); if (d < (room ? 74 : 58) && d < best) { best = d; hit = id; }
     }
     return hit;
   }
-  return { init, setModel, setFocus, draw, pick, anchors, subs: () => ({ ...SUBS }) };
+  return { init, setModel, setFocus, draw, pick, anchors, subs: () => ({ ...SUBS }), labels: () => ({ ...LBL }), rooms: () => ROOMS.slice() };
 })();
