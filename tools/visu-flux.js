@@ -441,6 +441,49 @@ async function check(name, fn) {
   });
   await page.context().close();
 
+  /* pendant un focus, le bandeau ne garde que « Instant affiché » (et l'attente) : il ne doit recouvrir ni la machine agrandie,
+     ni son étiquette, ni ses barres, et ne pas mettre un débit global à côté de celui de la machine */
+  const hudBox = (page) => page.evaluate(() => {
+    const hud = document.querySelector("#fl-hud"), cells = [...hud.querySelectorAll(".fl-hk")].filter((c) => c.getClientRects().length);
+    const r = hud.getBoundingClientRect();
+    return { txt: hud.textContent, h: cells.length ? r.height : 0, cell: cells.length ? Math.max(...cells.map((c) => c.getBoundingClientRect().height)) : 0 };
+  });
+  for (const width of [1500, 1280, 1000, 800]) {
+    page = await openPage({ width, height: 900 });
+    await check(`focus à ${width} px : bandeau réduit à « Instant affiché », rétabli en vue d'ensemble`, async () => {
+      for (const id of width === 1280 ? ["nas", "homelab"] : ["nas"]) {
+        await goto(page, `/?demo=calme#flows/${id}`);
+        await flowsReady(page);
+        await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+        await focusIs(page, id);
+        await page.waitForTimeout(1200);
+        const b = await hudBox(page);
+        assert(!/Débit total|Fibre utilisée|Latence Internet|Appareils présents/.test(b.txt), `#fl-hud dans le focus ${id} : ${b.txt}`);
+        assert(b.h <= b.cell + 1, `#fl-hud (${b.h} px) plus haut qu'une cellule (${b.cell} px) dans le focus ${id}`);
+        if (width === 1280 || width === 1000) await shot(page, `focus-${id}-${width}`);
+      }
+      await page.evaluate(() => setFlowFocus(null));
+      await focusIs(page, null);
+      const o = await hudBox(page);
+      assert(/Débit total/.test(o.txt) && /Fibre utilisée/.test(o.txt), `#fl-hud en vue d'ensemble : ${o.txt}`);
+      if (await page.isVisible(".fl-hk:not(.fl-hk-x):not(.fl-hk-wait) >> nth=1")) assert(o.h > o.cell + 1, "vue d'ensemble : le bandeau n'a plus qu'une cellule");
+    });
+    await page.context().close();
+  }
+  page = await openPage();
+  await check("focus sans jeu d'exemple : « en attente de mesures » une seule fois", async () => {
+    await goto(page, "/#flows/nas");
+    await flowsReady(page);
+    await focusIs(page, "nas");
+    await page.waitForTimeout(800);
+    const hud = (await texts(page, "#fl-hud"))[0];
+    assert(!/Débit total|Fibre utilisée/.test(hud), `#fl-hud dans le focus : ${hud}`);
+    const b = await hudBox(page);
+    assert(b.h <= b.cell + 1, `#fl-hud (${b.h} px) plus haut qu'une cellule (${b.cell} px) dans le focus`);
+    await assertWaitingOnce(page, hud.includes("en attente de mesures"));
+  });
+  await page.context().close();
+
   for (const reduced of [false, true]) {
     page = await openPage({ width: 420, height: 900, reduced });
     await check(`focus à 420 px${reduced ? ", animations réduites" : ""} : aucune erreur, pas de débordement`, async () => {

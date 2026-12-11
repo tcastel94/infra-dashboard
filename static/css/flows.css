@@ -25,6 +25,7 @@
 /* bandeau de chiffres incrusté dans la scène (coin haut gauche, zone vide du schéma) */
 .fl-hud { position: absolute; left: 14px; top: 12px; z-index: 1; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; pointer-events: none; }
 .fl-hud:empty { display: none; }
+.fl-hud.fl-hud-focus { flex-direction: row; }   /* focus : une seule ligne, au-dessus de la machine agrandie */
 .fl-hk { max-width: 150px; background: rgba(14, 14, 17, .74); border: 1px solid var(--border); border-radius: 10px; padding: 5px 10px 6px; backdrop-filter: blur(8px); }
 .fl-hk small { display: block; font-size: 9.5px; line-height: 1.25; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .fl-hk b { display: block; font: 600 13.5px var(--mono, ui-monospace, monospace); white-space: nowrap; font-variant-numeric: tabular-nums; }

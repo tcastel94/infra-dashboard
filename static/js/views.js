@@ -266,13 +266,17 @@ function flowsFocusRail(fm, id) {
   setHTML($("#fl-peers"), flPeers(fm, id));
   setHTML($("#fl-more"), (FLOW_MORE[id] || []).map(([l, v]) => `<a href="#${v}"${["homelab", "nas", "clawhost"].includes(id) && v === "machines" ? ` data-host="${id}"` : ""}>${esc(l)}<span>→</span></a>`).join(""));
 }
-/* bandeau incrusté dans la scène : instant, débit total, fibre, latence, appareils (une cellule absente quand il n'y a pas de mesure) */
+/* bandeau incrusté dans la scène : instant, débit total, fibre, latence, appareils (une cellule absente quand il n'y a pas de mesure).
+   Pendant un focus, seulement « Instant affiché » (et l'attente), sur une ligne : la machine agrandie occupe ce coin, et un
+   débit global ne doit pas côtoyer celui de la machine. */
 function flowsHud(fm) {
+  const focus = !!FLOW_VIEW.focus;
+  $("#fl-hud").classList.toggle("fl-hud-focus", focus);
   if (!fm) { setHTML($("#fl-hud"), ""); return; }
   const cells = [["Instant affiché", "Direct", "#30D158", 1]], nodes = fm.nodes || {}, fib = (fm.ports || {}).fibre, net = nodes.internet || {};
   if (fm.waiting) {   // rien n'est mesuré : les zéros de la carte ne sont pas des chiffres
     cells.unshift(["", "en attente de mesures", "", 0, 1]);
-  } else {
+  } else if (!focus) {
     if (fm.total && flFin(fm.total.rate)) cells.push(["Débit total", flRate(fm.total.rate, fm.total.est), ""]);
     if (fib && flFin(fib.load)) cells.push(["Fibre utilisée par les serveurs", `≈ ${fib.load * 100 < 1 ? "moins de 1" : Math.min(100, Math.round(fib.load * 100))} %`, FL_STATE_COL[fib.state] || ""]);
     else if (fib && (flFin(fib.rx) || flFin(fib.tx))) cells.push(["Fibre utilisée par les serveurs", "≈ " + fmtRate((fib.rx || 0) + (fib.tx || 0)), ""]);
