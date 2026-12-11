@@ -101,6 +101,63 @@ async function check(name, fn) {
     await shot(page, "sature-1500");
   });
 
+  const texts = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent.replace(/\s+/g, " ").trim()));
+  const pcts = (list) => list.flatMap((t) => [...t.matchAll(/(\d+)\s*%/g)].map((m) => +m[1]));
+
+  await check("jeu « calme » : panneau (bavardes, liens, protocoles, boutons) et bandeau", async () => {
+    await goto(page, "/?demo=calme#flows");
+    await page.waitForSelector("#fl-rank li", { timeout: 10000 });
+    const rank = await texts(page, "#fl-rank li");
+    assert(rank.length === 6, `#fl-rank li : ${rank.length} lignes au lieu de 6`);
+    assert(rank[0].includes("SMB") && rank[0].includes("NAS Unraid"), `première ligne : ${rank[0]}`);
+    const jelly = rank.find((t) => t.includes("jellyfin")), smb = rank.find((t) => t.includes("SMB"));
+    assert(jelly && jelly.includes("≈"), `jellyfin sans « ≈ » : ${jelly}`);
+    assert(smb && !smb.includes("≈"), `le flux SMB mesuré porte « ≈ » : ${smb}`);
+    const links = await texts(page, "#fl-links li");
+    assert(links.length === 3, `#fl-links li : ${links.length} lignes au lieu de 3`);
+    for (const t of links) assert(/fluide|chargé|saturé/.test(t), `ligne sans mot d'état : ${t}`);
+    assert((await texts(page, "#fl-protos"))[0].includes("Non attribué"), "#fl-protos sans « Non attribué »");
+    assert((await page.$$("#fl-nodes button[data-id]")).length === 9, "#fl-nodes : 9 boutons attendus");
+    const hud = (await texts(page, "#fl-hud"))[0];
+    for (const m of ["Direct", "Fibre utilisée par les serveurs", "Débit total"]) assert(hud.includes(m), `#fl-hud sans « ${m} » : ${hud}`);
+    assert((hud.match(/≈/g) || []).length >= 2, `#fl-hud : moins de deux « ≈ » : ${hud}`);
+    assert(!/NaN|null|undefined/.test(hud + rank.join() + links.join()), "valeur absente écrite à l'écran");
+    await page.waitForTimeout(1500);
+  });
+
+  await check("jeu « calme » : survol d'une ligne du classement", async () => {
+    assert((await stats(page)).hover === null, "survol non nul au départ");
+    await page.hover("#fl-rank li:nth-child(2)");
+    assert((await stats(page)).hover !== null, "stats().hover reste nul sur une ligne survolée");
+    await page.mouse.move(5, 5);
+    assert((await stats(page)).hover === null, "stats().hover reste non nul souris sortie");
+  });
+
+  await check("jeu « sature » : liens chargés, pourcentages plafonnés, texte inerte", async () => {
+    await goto(page, "/?demo=sature#flows");
+    await page.waitForSelector("#fl-links li", { timeout: 10000 });
+    const links = await texts(page, "#fl-links li");
+    assert(/Fibre|Port du NAS/.test(links[0]), `première ligne : ${links[0]}`);
+    assert(links[0].includes("saturé") && links[1].includes("saturé"), `deux premières lignes non saturées : ${links.slice(0, 2).join(" / ")}`);
+    const nas = links.find((t) => t.includes("Port du NAS"));
+    assert(nas && nas.includes("SMB"), `ligne du NAS : ${nas}`);
+    const all = pcts(links.concat(await texts(page, "#fl-hud")));
+    assert(all.length && all.every((n) => n <= 100), `pourcentage au-dessus de 100 : ${all}`);
+    // le nom `a<b>&"c` (présent dans les applications du jeu, mais hors du classement) est injecté dans le classement et dans un contributeur
+    const r = await page.evaluate(() => {
+      const fm = JSON.parse(JSON.stringify(flowsData())), bad = 'a<b>&"c';
+      fm.rank[1].name = bad; fm.ports.nas.top = { kind: "app", name: bad, host: "nas", proto: "tcp", rate: 1000, est: true };
+      flowsRail(fm);
+      const out = { rank: document.querySelector("#fl-rank").textContent, links: document.querySelector("#fl-links").textContent,
+        tags: document.querySelectorAll("#fl-rank b b, #fl-rank li > b, #fl-links b, #fl-links u u").length };
+      flowsRail(flowsData());
+      return out;
+    });
+    assert(r.rank.includes('a<b>&"c') && r.links.includes('a<b>&"c'), "nom à caractères spéciaux absent ou mal écrit");
+    assert(r.tags === 0, "un nom d'application a été lu comme du HTML");
+    await page.waitForTimeout(1500);
+  });
+
   await check("vue cachée : le dessin s'arrête", async () => {
     await page.evaluate(() => { location.hash = "#machines"; });
     await page.waitForTimeout(500);
@@ -115,6 +172,10 @@ async function check(name, fn) {
     await flowsReady(page);
     await page.waitForTimeout(800);
     assert(!(await page.isVisible("#fl-demo")), "#fl-demo est visible sans jeu d'exemple");
+    assert(await page.isVisible("#fl-rail"), "#fl-rail n'est pas affiché sans jeu d'exemple");
+    assert(!/NaN|null|undefined/.test((await texts(page, "#fl-rail"))[0] + (await texts(page, "#fl-hud"))[0]), "valeur absente écrite à l'écran");
+    const [hud, links] = [(await texts(page, "#fl-hud"))[0], (await texts(page, "#fl-links"))[0]];
+    if (hud.includes("en attente de mesures")) assert(!/Débit total|Fibre utilisée|Appareils présents/.test(hud) && !/fluide|chargé|saturé/.test(links), `carte en attente : des chiffres s'affichent quand même (${hud} | ${links})`);
     await shot(page, "sans-demo-1500");
   });
 
@@ -145,6 +206,12 @@ async function check(name, fn) {
       const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
       assert(sw <= iw, `scrollWidth ${sw} > innerWidth ${iw}`);
       await shot(page, `calme-${width}`);
+      if (width < 981) {
+        const [st, ra] = await page.evaluate(() => [document.querySelector("#fl-stage").getBoundingClientRect().bottom, document.querySelector("#fl-rail").getBoundingClientRect().top]);
+        assert(ra > st - 1, `#fl-rail (haut ${ra}) n'est pas sous #fl-stage (bas ${st})`);
+      }
+      if (width === 420) assert(!(await page.isVisible("#fl-hud")), "#fl-hud est visible à 420 px");
+      else assert(await page.isVisible("#fl-hud"), `#fl-hud n'est pas visible à ${width} px`);
       if (width === 1280) {
         await goto(page, "/?demo=sature#flows");
         await flowsReady(page);

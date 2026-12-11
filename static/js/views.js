@@ -46,19 +46,124 @@ function setFlowFocus(id) {
   const h = id ? "#flows/" + id : "#flows";
   if (location.hash !== h) location.hash = h;
 }
+/* ---- panneau latéral et bandeau : tout ce qui se lit en chiffres ---- */
+const flRate = (rate, est) => (est ? "≈ " : "") + fmtRate(rate);
+const FL_STATE = { ok: "fluide", busy: "chargé", sat: "saturé" };
+const FL_STATE_COL = { ok: "#30D158", busy: "#FF9F0A", sat: "#FF453A" };
+const FL_PORT = { homelab: "Port du homelab", nas: "Port du NAS", clawhost: "Port de clawhost", fibre: "Fibre" };
+/* les 8 machines puis l'îlot des appareils : libellé de repli et couleur du dessin (les libellés de la carte priment) */
+const FL_NODES = [["internet", "Internet", "#AEAEB2"], ["box", "Routeur", "#4A9EFF"], ["homelab", "Homelab", "#64D2FF"], ["nas", "NAS Unraid", "#BF5AF2"],
+  ["clawhost", "clawhost", "#FF375F"], ["ha", "Home Assistant", "#A3D977"], ["vps", "VPS", "#7D7AFF"], ["mobile", "Mobiles", "#30D158"],
+  ["lan", "Appareils du réseau local", "#D7DBE2"]];
+const flProto = (p) => PROTO[p] || PROTO.tcp;
+/* nom d'une entrée du classement ou d'un contributeur : l'application sans « binhex- », sinon le libellé du protocole */
+const flName = (x) => (x && x.name ? String(x.name).replace(/^binhex-/, "") : flProto(x && x.proto)[1]);
+const flNodeLabel = (fm, id) => (((fm || {}).nodes || {})[id] || {}).label || (FL_NODES.find((n) => n[0] === id) || [])[1] || id;
+const flFin = (v) => typeof v === "number" && isFinite(v);
+
+/* liste à clés : les lignes existantes sont réutilisées et glissent à leur nouveau rang */
+function syncList(ol, items, key, make, upd) {
+  const old = new Map(), tops = new Map();
+  [...ol.children].forEach((el) => { old.set(el.dataset.k, el); tops.set(el.dataset.k, el.offsetTop); });
+  const els = items.map((it) => { const k = String(key(it)); let el = old.get(k); if (!el) { el = make(it); el.dataset.k = k; } old.delete(k); upd(el, it); return el; });
+  old.forEach((el) => el.remove());
+  els.forEach((el, i) => { if (ol.children[i] !== el) ol.insertBefore(el, ol.children[i] || null); });
+  els.forEach((el) => {
+    const o = tops.get(el.dataset.k); if (o == null) return;
+    const d = o - el.offsetTop; if (!d) return;
+    el.style.transition = "none"; el.style.transform = `translateY(${d}px)`;
+    requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transition = ""; el.style.transform = ""; }));
+  });
+}
+/* ligne de « Les plus bavardes » : le texte entre par textContent, jamais par du HTML */
+function flRowMake(r) {
+  const li = document.createElement("li");
+  li.tabIndex = 0;
+  li.innerHTML = '<span class="fl-mg"></span><div class="fl-nm"><b></b><small></small></div><div class="fl-rt"><b></b><i class="fl-meter"><u></u></i></div>';
+  const sel = () => (FLOW_CIRCUIT ? (li._r && li._r.kind === "app" ? { app: li._r.id } : { flow: li._r && li._r.id }) : null);
+  const on = () => FLOW_CIRCUIT && FLOW_CIRCUIT.setHover(sel()), off = () => FLOW_CIRCUIT && FLOW_CIRCUIT.setHover(null);
+  li.addEventListener("mouseenter", on); li.addEventListener("mouseleave", off);
+  li.addEventListener("focus", on); li.addEventListener("blur", off);
+  return li;
+}
+function flRowUpd(li, r, fm) {
+  li._r = r;
+  const pr = flProto(r.proto), a = flNodeLabel(fm, r.a);
+  const sub = (r.b ? `${a} → ${flNodeLabel(fm, r.b)} · ${pr[1]}` : `${a} → destinataire non mesuré`) + (r.inner ? " · échanges entre conteneurs compris" : "");
+  const idle = flFin(r.rate) && r.rate < 300;
+  li.style.setProperty("--c", pr[0]); li.classList.toggle("fl-idle", idle);
+  li.querySelector(".fl-mg").textContent = flName(r).slice(0, 2).toUpperCase();
+  li.querySelector(".fl-nm b").textContent = flName(r);
+  li.querySelector(".fl-nm small").textContent = sub; li.title = sub;
+  li.querySelector(".fl-rt b").textContent = !flFin(r.rate) ? "non mesuré" : idle ? "au repos" : flRate(r.rate, r.est);
+  li.querySelector(".fl-meter u").style.width = Math.round(CX.clamp(CX.inten(flFin(r.rate) ? r.rate : 0) / 5.2, 0.02, 1) * 100) + "%";
+}
+/* « Liens les plus chargés » : les trois ports les plus chargés ; sans mesure, en dernier et sans jauge */
+function flLinks(fm) {
+  const ports = (fm && fm.ports) || {};
+  // carte « en attente » : les zéros ne sont pas des mesures, aucune charge n'est affichée
+  const list = ["homelab", "nas", "clawhost", "fibre"].filter((id) => ports[id]).map((id, i) => ({ id, i, p: fm.waiting ? { ...ports[id], load: null, top: null } : ports[id] }));
+  list.sort((x, y) => (flFin(y.p.load) ? y.p.load : -1) - (flFin(x.p.load) ? x.p.load : -1) || x.i - y.i);
+  return list.slice(0, 3).map(({ id, p }) => {
+    const top = p.top ? `<span class="fl-top">surtout ${esc(flName(p.top))}</span>` : "<span></span>";
+    if (!flFin(p.load)) {
+      return `<li class="fl-lk"><div class="fl-l1"><span>${esc(FL_PORT[id])}</span></div>
+        <div class="fl-l2"><span>${id === "fibre" ? "pas de test de débit récent" : "non mesuré"}</span>${top}</div></li>`;
+    }
+    const pct = p.load * 100, shown = pct < 1 ? "moins de 1" : String(Math.min(100, Math.round(pct)));
+    const col = FL_STATE_COL[p.state] || FL_STATE_COL.ok, word = FL_STATE[p.state];
+    const of = id === "fibre" ? "de la fibre" : `de ${p.cap ? Math.round((p.cap * 8) / 1e6) / 1000 : 1} Gb/s`;
+    return `<li class="fl-lk" style="--c:${col}"><div class="fl-l1"><span>${esc(FL_PORT[id])}</span>${word ? `<span class="fl-chip">${word}</span>` : ""}</div>
+      <div class="fl-gauge"><u style="width:${Math.min(100, Math.max(pct, 1)).toFixed(1)}%"></u></div>
+      <div class="fl-l2"><span>${p.est ? "≈ " : ""}${shown} % ${of}</span>${top}</div></li>`;
+  }).join("");
+}
+function flProtos(fm) {
+  const ps = ((fm && !fm.waiting && fm.protos) || []).filter((x) => flFin(x.rate) && x.rate > 0);
+  ps.sort((x, y) => (x.proto === "na") - (y.proto === "na"));
+  const tot = ps.reduce((a, x) => a + x.rate, 0);
+  if (!ps.length) return "";
+  return `<div class="fl-stack">${ps.map((x) => `<i style="--c:${flProto(x.proto)[0]};flex-grow:${Math.max(x.rate / tot, 0.012).toFixed(4)}" title="${esc(flProto(x.proto)[1])}"></i>`).join("")}</div>
+    <div class="fl-chips">${ps.map((x) => `<span class="fl-pc" style="--c:${flProto(x.proto)[0]}"><i></i>${esc(flProto(x.proto)[1])} <b>${flRate(x.rate, x.est)}</b></span>`).join("")}</div>`;
+}
+function flowsRail(fm) {
+  syncList($("#fl-rank"), fm && !fm.waiting && fm.rank ? fm.rank.slice(0, 6) : [], (r) => r.id, flRowMake, (li, r) => flRowUpd(li, r, fm));
+  setHTML($("#fl-links"), flLinks(fm));
+  setHTML($("#fl-protos"), flProtos(fm));
+  setHTML($("#fl-nodes"), FL_NODES.map(([id, , col]) => `<button type="button" class="fl-pc" data-id="${id}" style="--c:${col}"><i></i>${esc(flNodeLabel(fm, id))}</button>`).join(""));
+}
+/* bandeau incrusté dans la scène : instant, débit total, fibre, latence, appareils (une cellule absente quand il n'y a pas de mesure) */
+function flowsHud(fm) {
+  if (!fm) { setHTML($("#fl-hud"), ""); return; }
+  const cells = [["Instant affiché", "Direct", "#30D158", 1]], nodes = fm.nodes || {}, fib = (fm.ports || {}).fibre, net = nodes.internet || {};
+  if (fm.waiting) {   // rien n'est mesuré : les zéros de la carte ne sont pas des chiffres
+    cells.unshift(["", "en attente de mesures", "", 0, 1]);
+  } else {
+    if (fm.total && flFin(fm.total.rate)) cells.push(["Débit total", flRate(fm.total.rate, fm.total.est), ""]);
+    if (fib && flFin(fib.load)) cells.push(["Fibre utilisée par les serveurs", `≈ ${fib.load * 100 < 1 ? "moins de 1" : Math.min(100, Math.round(fib.load * 100))} %`, FL_STATE_COL[fib.state] || ""]);
+    else if (fib && (flFin(fib.rx) || flFin(fib.tx))) cells.push(["Fibre utilisée par les serveurs", "≈ " + fmtRate((fib.rx || 0) + (fib.tx || 0)), ""]);
+    if (flFin(net.ms)) cells.push(["Latence Internet", `${net.ms < 10 ? net.ms.toFixed(1) : Math.round(net.ms)} ms` + (flFin(net.loss) && net.loss >= 0.5 ? ` · ${Math.round(net.loss)} % perdus` : ""), flFin(net.loss) && net.loss >= 0.5 ? "#FF9F0A" : "", 1]);
+    if (flFin((nodes.lan || {}).present)) cells.push(["Appareils présents", String(nodes.lan.present), "", 1]);
+  }
+  setHTML($("#fl-hud"), cells.map(([k, v, c, x, w]) => `<div class="fl-hk${x ? " fl-hk-x" : ""}${w ? " fl-hk-wait" : ""}">${k ? `<small>${esc(k)}</small>` : ""}<b${c ? ` style="color:${c}"` : ""}>${esc(v)}</b></div>`).join(""));
+}
 function renderFlows(first) {
-  if (!FLOW_CIRCUIT) FLOW_CIRCUIT = new Circuit($("#fl-stage"), { onPick: setFlowFocus });
+  if (!FLOW_CIRCUIT) {
+    FLOW_CIRCUIT = new Circuit($("#fl-stage"), { onPick: setFlowFocus });
+    $("#fl-nodes").addEventListener("click", (e) => { const b = e.target.closest("button[data-id]"); if (b) setFlowFocus(b.dataset.id); });
+  }
   if (!FLOW_DEMO_ASKED) {
     FLOW_DEMO_ASKED = true;
     const name = new URLSearchParams(location.search).get("demo");
     if (FLOW_DEMOS.includes(name)) {
       fetch(`/demo/flowmap-${name}.json`).then((r) => (r.ok ? r.json() : null)).then((d) => {
         if (!d) return;
-        FLOW_DEMO = d; $("#fl-demo").hidden = false; FLOW_CIRCUIT.setData(flowsData());
+        FLOW_DEMO = d; $("#fl-demo").hidden = false; FLOW_CIRCUIT.setData(flowsData()); flowsHud(flowsData()); flowsRail(flowsData());
       }).catch(() => {});
     }
   }
   FLOW_CIRCUIT.setData(flowsData());
+  flowsHud(flowsData()); flowsRail(flowsData());
   // graphe temps réel
   const h = L().homelab || {}, n = L().nas || {};
   const ser = (hist, k) => ((hist || {})[k] || []).map((p) => [p[0] * 1000, p[1]]);
