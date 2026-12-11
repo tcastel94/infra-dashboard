@@ -180,6 +180,8 @@ CX.Iso = (() => {
   /* largeur d'une pastille (mêmes mesures que CX.pill), pour la caler sur une étiquette */
   function pillW(g, txt, fs, dot) { g.font = `600 ${fs}px ${SANS}`; return g.measureText(txt).width + 16 + (dot ? 11 : 0); }
   const rateTxt = (v, est) => (est ? "≈ " : "") + fmtRate(v);
+  const flowName = (f) => f.app || protoName(f.proto);                                   // nom d'application, sinon libellé du protocole
+  const contributor = (f) => (f.kind === "app" && f.app ? `app:${f.host}:${f.app}` : `flux:${f.id}`);
   /* seconde ligne : « injoignable », ou le débit (« ≈ » si estimé) puis le processeur ; pour l'îlot, « N présents » et son débit.
      Une valeur absente n'est pas écrite. */
   function sub2(n) {
@@ -291,12 +293,15 @@ CX.Iso = (() => {
       const [px, py] = id === "internet" ? [lx - lw / 2 + pw / 2, ly + lh + 16] : [lx, ly - 16];   // fibre : sous l'étiquette, à droite du globe
       pill(g, px, py, txt, { size: 11.5, weight: 600, border: col, col: "#fff", dot: top ? protoCol(top.proto) : col, bg: rgba(mix("#101013", col, 0.22), 0.94) });
     }
-    if (hov) for (const id in M.edges) {                 // survol : sur chaque piste de la machine, le plus gros flux et le débit
+    /* survol : sur chaque piste de la machine, son débit. Le débit total n'est attribué à un nom que si ce nom est le seul
+       à porter la piste ; sinon « {total} · surtout {nom} ». Un contributeur = une application (tous ses flux), ou un flux. */
+    if (hov) for (const id in M.edges) {
       const e = M.edges[id], L = LN.get(id + "|");
       if (!ROUTE[id] || e.dead || M.waiting || (e.a !== hov && e.b !== hov) || !e.top || e.shown < 300 || L.len < 130) continue;   // arches : le débit est sous VPS et Mobiles
-      const [x, y] = along(L, L.len * (PILL_T[id] ?? 0.5)), f = e.top, pc = protoCol(f.proto);
+      const [x, y] = along(L, L.len * (PILL_T[id] ?? 0.5)), f = e.top, pc = protoCol(f.proto), name = flowName(f), rate = rateTxt(e.shown, e.est);
+      const alone = new Set(e.flows.filter((x) => x.rate > 0).map(contributor)).size <= 1;
       g.globalAlpha = 1;
-      pill(g, x, y - 16, `${f.app || protoName(f.proto)} · ${rateTxt(e.shown, e.est)}`, { size: 11.5, dot: pc, border: rgba(pc, 0.55) });
+      pill(g, x, y - 16, alone ? `${name} · ${rate}` : `${rate} · surtout ${name}`, { size: 11.5, dot: pc, border: rgba(pc, 0.55) });
     }
     g.globalAlpha = 1;
     if (M.waiting) pill(g, 170, 34, "en attente de mesures", { size: 12.5, weight: 600, col: "#c7c7cc", border: "rgba(255,255,255,.22)" });
