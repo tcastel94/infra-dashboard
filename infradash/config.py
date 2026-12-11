@@ -78,8 +78,16 @@ PORT_PROTO = {
     22: "ssh", 2211: "ssh", 2222: "ssh", 445: "smb", 139: "smb", 53: "dns", 80: "http", 443: "https",
     8443: "https", 3000: "http", 9100: "metrics", 8428: "metrics", 8081: "metrics", 41641: "tailscale",
     5432: "db", 5433: "db", 5439: "db", 6379: "db", 6380: "db", 16379: "db", 11434: "ai", 18789: "ai",
-    8097: "media", 8096: "media", 9090: "media", 8112: "torrent", 58846: "torrent", 8080: "http",
+    8097: "media", 8096: "media", 9090: "media", 8112: "torrent", 58846: "torrent", 8080: "http", 21: "ftp",
 }
+
+# --- Carte des flux (infradash/flowmap.py) ---------------------------------------------
+PORT_CAPACITY = 125_000_000      # capacité d'un port réseau des serveurs : 1 Gb/s, en octets par seconde
+LOAD_BUSY = 0.60                 # au-delà (strictement) : lien « chargé »
+LOAD_SAT = 0.85                  # au-delà (strictement) : lien « saturé »
+LAN_PREFIX = "192.168.2."        # réseau local de la maison
+FLOW_DNS_APP = ("homelab", "adguardhome")    # le DNS de toute la maison : brin DNS estimé sur la piste routeur ⇄ homelab
+FLOW_WAN_APPS = {"homelab": {"unbound": "dns", "speedtest-tracker": "https"}}   # conteneurs qui ne parlent qu'à Internet
 
 # Descriptions des services NAS (nom de conteneur -> description courte)
 CONTAINER_INFO = {
