@@ -181,6 +181,17 @@ async function check(name, fn) {
     });
     assert(r.rank.includes('a<b>&"c') && r.links.includes('a<b>&"c'), "nom à caractères spéciaux absent ou mal écrit");
     assert(r.tags === 0, "un nom d'application a été lu comme du HTML");
+    // clawhost injoignable : aucun chiffre pour lui dans le classement ; son port, « non mesuré ». Le panneau ne montre que les
+    // 3 ports les plus chargés (clawhost, sans charge, est le 4e) : on retire le port du homelab pour faire paraître sa ligne.
+    const rk = await texts(page, "#fl-rank li");
+    assert(!rk.some((t) => t.includes("clawhost")), `classement avec clawhost injoignable : ${rk.join(" / ")}`);
+    const cl = await page.evaluate(() => {
+      const fm = JSON.parse(JSON.stringify(flowsData())); delete fm.ports.homelab; flowsRail(fm);
+      const li = [...document.querySelectorAll("#fl-links li")].map((e) => e.textContent.replace(/\s+/g, " ").trim()).find((t) => t.includes("Port de clawhost"));
+      flowsRail(flowsData());
+      return li || "";
+    });
+    assert(cl.includes("non mesuré") && !/\d|fluide|chargé|saturé|surtout/.test(cl.replace("Port de clawhost", "")), `port de clawhost injoignable : ${cl}`);
     await page.waitForTimeout(1500);
   });
 
@@ -350,6 +361,12 @@ async function check(name, fn) {
     assert(/saturé/.test(t) && !/≈\s*\d+ %/.test(t), `tuile du port du NAS (mesuré, saturé) : ${t}`);
     const claw = (await texts(page, '#fl-peers [data-id="clawhost"]'))[0] || "";
     assert(claw && !/o\/s/.test(claw), `pastille d'une machine injoignable avec un débit : ${claw}`);
+    await openFocus(page, "clawhost");
+    await page.waitForFunction(() => FLOW_CIRCUIT.stats().subs.clawhost === "injoignable", null, { timeout: 5000 });
+    const ct = await page.evaluate(() => document.querySelector("#fl-tiles").textContent);
+    assert(!/\d/.test(ct), `fiche de clawhost injoignable avec un chiffre : ${ct}`);
+    await page.waitForTimeout(800);
+    await shot(page, "sature-focus-clawhost");
   });
 
   /* carte modifiée dans la page : le jeu d'exemple courant est remplacé (les rendus suivants le gardent), puis rétabli */
@@ -376,6 +393,72 @@ async function check(name, fn) {
     assert(!/o\/s/.test(peers), `carte en attente, « Parle avec » : ${peers}`);
     await assertWaitingOnce(page, true);
     await restoreMap(page);
+  });
+
+  await check("fibre sans test de débit : « pas de test de débit récent », aucun pourcentage de fibre", async () => {
+    await goto(page, "/?demo=calme#flows");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    // la carte que rend flowmap sans test de débit : fibre sans capacité ni charge. Le panneau ne montre que 3 ports : on retire
+    // ceux du homelab et de clawhost pour que la ligne de la fibre (sans charge, donc en dernier) paraisse.
+    await withMap(page, "Object.assign(fm.ports.fibre, { cap_rx: null, cap_tx: null, load: null, state: null }); delete fm.ports.homelab; delete fm.ports.clawhost;");
+    const links = await texts(page, "#fl-links li"), hud = (await texts(page, "#fl-hud"))[0];
+    const fib = links.find((t) => t.startsWith("Fibre")) || "";
+    assert(fib.includes("pas de test de débit récent") && !/\d+\s*%/.test(fib), `ligne de la fibre : ${fib}`);
+    assert(/Fibre utilisée par les serveurs/.test(hud) && !/Fibre utilisée par les serveurs[^%]*%/.test(hud), `bandeau : pourcentage de fibre sans test de débit : ${hud}`);
+    await restoreMap(page);
+  });
+
+  await check("canevas : « au repos » réservé aux serveurs mesurés, « ≈ » sur un nœud estimé, injoignable sans chiffre", async () => {
+    await goto(page, "/?demo=calme#flows");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    // Home Assistant sans aucun flux vu (débit 0, non estimé) ; clawhost mesuré à 0 : seul lui peut être « au repos »
+    await withMap(page, `fm.flows = fm.flows.filter((f) => !f.path.includes("ha") && !f.path.includes("clawhost"));
+      fm.tracks.forEach((t) => { if ([t.a, t.b].includes("ha") || [t.a, t.b].includes("clawhost")) { t.strands = []; t.ab = t.ba = t.rate = 0; t.est = false; } });
+      Object.assign(fm.nodes.ha, { rate: 0, est: false });
+      Object.assign(fm.ports.clawhost, { rx: 0, tx: 0, load: 0, state: "ok", top: null }); Object.assign(fm.nodes.clawhost, { rate: 0, est: false });`);
+    await page.waitForFunction(() => /au repos/.test(FLOW_CIRCUIT.stats().subs.clawhost || ""), null, { timeout: 8000 });
+    const subs = (await stats(page)).subs, servers = ["homelab", "nas", "clawhost"];
+    assert(Object.keys(subs).length === 9, `sous-titres : ${Object.keys(subs).length} nœuds au lieu de 9`);
+    for (const [id, t] of Object.entries(subs)) assert(servers.includes(id) || !/au repos/.test(t || ""), `« ${id} » porte « au repos » : ${t}`);
+    assert(!/au repos/.test(subs.ha || ""), `Home Assistant sans flux : ${subs.ha}`);
+    const est = await page.evaluate(() => Object.keys(FLOW_CIRCUIT.M.nodes).filter((id) => { const n = FLOW_CIRCUIT.M.nodes[id]; return n.est && n.up !== false && n.rate > 0; }));
+    assert(est.length && est.every((id) => (subs[id] || "").includes("≈")), `nœud estimé sans « ≈ » : ${est.map((id) => id + "=" + subs[id]).join(", ")}`);
+    await restoreMap(page);
+    await goto(page, "/?demo=sature#flows");
+    await flowsReady(page);
+    await page.waitForFunction(() => FLOW_CIRCUIT.stats().subs.clawhost === "injoignable", null, { timeout: 8000 });
+    const s2 = (await stats(page)).subs;
+    for (const [id, t] of Object.entries(s2)) assert(servers.includes(id) || !/au repos/.test(t || ""), `sature : « ${id} » porte « au repos » : ${t}`);
+  });
+
+  await check("barres de la vue d'ensemble : triées et chiffrées sur ce qui quitte la machine", async () => {
+    await goto(page, "/?demo=calme#flows");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    const b = await page.evaluate(() => {
+      const fm = flowsData(), M = FLOW_CIRCUIT.M, val = (a) => (typeof a.out === "number" ? a.out : a.rate);
+      return { immich: M.apps["nas:immich"].rate, out: fm.apps.find((a) => a.id === "nas:immich").out,
+        sorted: ["homelab", "nas"].every((h) => M.bars[h].every((a, i, l) => !i || l[i - 1].rate >= a.rate)),
+        same: Object.values(M.apps).every((a) => a.rate == null || a.rate === val(fm.apps.find((x) => x.id === a.id))) };
+    });
+    assert(b.immich === b.out && b.immich === 300000, `immich : barre à ${b.immich}, sortie ${b.out}`);
+    assert(b.sorted && b.same, "barres non triées sur la valeur du panneau");
+  });
+
+  await check("clic sur une machine dans le canevas : son focus s'ouvre", async () => {
+    await goto(page, "/?demo=calme#flows");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await page.waitForFunction(() => FLOW_CIRCUIT.stats().at.nas, null, { timeout: 5000 });
+    const at = (await stats(page)).at.nas, r = await page.$eval("#fl-stage canvas", (c) => { const b = c.getBoundingClientRect(); return { l: b.left, t: b.top }; });
+    await page.mouse.move(r.l + at[0], r.t + at[1]);
+    await page.waitForTimeout(200);
+    const at2 = (await stats(page)).at.nas;   // la caméra suit un peu la souris : on vise le point recalculé
+    await page.mouse.click(r.l + at2[0], r.t + at2[1]);
+    await focusIs(page, "nas");
+    assert((await hash(page)) === "#flows/nas", `adresse après le clic : ${await hash(page)}`);
   });
 
   await check("« Parle avec », Échap (et seulement lui), « ← Vue d'ensemble »", async () => {
