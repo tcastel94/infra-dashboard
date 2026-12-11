@@ -55,6 +55,14 @@ function flowAddr() {
   return { lan: sub === "lan", focus: FLOW_FOCUS_IDS.includes(sub) ? sub : null };
 }
 const FLOW_VIEW = { focus: null, lan: false };   // état appliqué
+/* Classements du panneau à place tenue (CX.steady, circuit.js) : sur un vrai réseau les débits bougent à chaque relevé, un
+   tri refait à chaque fois ferait sauter les lignes. rank : « Les plus bavardes » ; apps : « Ses applications » ; peers : pairs
+   inattendus vus depuis l'ouverture du focus (« Parle avec »). Remis à neuf quand on change de machine ou de jeu de données. */
+const FL_CALM = { rank: null, apps: null, peers: [] };
+function flCalmReset(all) {
+  if (all) FL_CALM.rank = CX.steadyState();
+  FL_CALM.apps = CX.steadyState(); FL_CALM.peers = [];
+}
 const FL_HINT = { over: "Clique une machine pour l'ouvrir", focus: "Clique un pair pour passer à lui · Échap pour revenir",
   lan: "Appareils présents en ce moment (vus par le homelab, DNS du réseau), regroupés par famille ; noms et types issus de NetScan, rapprochés par adresse MAC. Vert = identifié, orange = à identifier, rouge = vulnérabilité confirmée. Particules = échanges avec le NAS." };
 function applyFlowAddr() {
@@ -64,7 +72,7 @@ function applyFlowAddr() {
     $("#fl-wrap").hidden = a.lan; $("#fl-lan").hidden = !a.lan;
     if (a.lan && !FLOW_LAN) FLOW_LAN = new Galaxy($("#fl-lan"));
   }
-  if (a.focus !== st.focus) { st.focus = a.focus; FLOW_CIRCUIT.setFocus(a.focus); $(".fl-rail-in").scrollTop = 0; }
+  if (a.focus !== st.focus) { st.focus = a.focus; flCalmReset(false); FLOW_CIRCUIT.setFocus(a.focus); $(".fl-rail-in").scrollTop = 0; }
   $("#fl-back").hidden = !(st.focus || st.lan);
   $("#fl-demo").hidden = !FLOW_DEMO || st.lan;   // le schéma du réseau local ne lit jamais le jeu d'exemple
   $("#fl-hint").textContent = FL_HINT[st.lan ? "lan" : st.focus ? "focus" : "over"];
@@ -172,7 +180,9 @@ function flowsRail(fm) {
   $$(".fl-over").forEach((el) => { el.hidden = !!fid; });
   $("#fl-focus").hidden = !fid;
   if (fid) flowsFocusRail(fm, fid);
-  const rank = fm && !fm.waiting && fm.rank ? fm.rank.slice(0, 6) : [], none = $("#fl-rank-none");
+  // 6 lignes à place tenue, choisies dans tout le classement reçu (12 lignes) : une ligne ne change de rang que pour de bon
+  const all = fm && !fm.waiting && fm.rank ? fm.rank : [], byId = Object.fromEntries(all.map((r) => [r.id, r])), none = $("#fl-rank-none");
+  const rank = CX.steady(FL_CALM.rank, all.map((r) => ({ key: r.id, rate: flFin(r.rate) ? r.rate : 0 })), CX.now(), { max: 6 }).map((k) => byId[k]);
   syncList($("#fl-rank"), rank, (r) => r.id, flRowMake, (li, r) => flRowUpd(li, r, fm));
   none.textContent = fm && !fm.waiting && !rank.length ? FL_NONE : ""; none.hidden = !none.textContent;   // hors de la liste : jamais prise pour une ligne
   setHTML($("#fl-links"), flLinks(fm));
@@ -222,14 +232,17 @@ function flTiles(fm, id) {
   }
   return html;
 }
-/* applications d'un serveur, toutes, triées par débit ; le texte passe par esc, une adresse ne va que dans un href échappé */
+/* applications d'un serveur, toutes, de la plus bavarde à la moins bavarde, à place tenue (une ligne ne change de rang que
+   pour de bon) ; le texte passe par esc, une adresse ne va que dans un href échappé */
 function flApps(fm, id) {
   if (fm.waiting) return "";   // carte en attente : les zéros ne sont pas des mesures (le bandeau seul le dit)
   // machine injoignable : la carte peut garder ses dernières applications et leurs débits, rien n'en est affiché
   if (((fm.nodes || {})[id] || {}).up === false) return '<p class="fl-none">machine injoignable : applications non relevées</p>';
   if (id === "clawhost") return '<p class="fl-none">applications non mesurées : seuls ses échanges avec les autres serveurs sont visibles</p>';
   const val = (a) => (a.state === "unmeasured" ? -1 : flFin(a.out) ? a.out : flFin(a.rate) ? a.rate : -1);
-  const apps = (fm.apps || []).filter((a) => a && a.host === id).sort((x, y) => val(y) - val(x) || (flName(x) < flName(y) ? -1 : 1));
+  const list = (fm.apps || []).filter((a) => a && a.host === id).sort((x, y) => (flName(x) < flName(y) ? -1 : 1));   // ex æquo : par nom
+  const byId = Object.fromEntries(list.map((a) => [a.id, a]));
+  const apps = CX.steady(FL_CALM.apps, list.map((a) => ({ key: a.id, rate: val(a) })), CX.now()).map((k) => byId[k]);
   if (!apps.length) return '<p class="fl-none">aucune application relevée</p>';
   return '<ol class="fl-arows">' + apps.map((a) => {
     const rate = a.state === "unmeasured" ? "non mesurée" : a.state === "idle" ? "au repos" : flRate(flFin(a.out) ? a.out : a.rate || 0, a.est);
@@ -244,22 +257,25 @@ function flApps(fm, id) {
       + `<small class="fl-as">${esc(sub.join(" · "))}</small>${url ? `<a class="fl-ao" href="${esc(url)}" target="_blank" rel="noopener">ouvrir</a>` : ""}</li>`;
   }).join("") + "</ol>";
 }
-/* « Parle avec » : les autres bouts des flux de la machine (machines de la carte et îlot), du plus bavard au moins bavard ;
-   un échange avec une machine injoignable n'a pas de chiffre (comme sa piste, dessinée au repos) */
+/* « Parle avec » : le voisinage de la machine, à place fixe (CX.NEIGH, le même que sur la scène), puis les autres pairs vus
+   depuis l'ouverture du focus. Le débit n'est écrit que s'il y a un échange en ce moment ; sinon la pastille est en retrait.
+   Un échange avec une machine injoignable n'a pas de chiffre (comme sa piste, dessinée au repos). */
 function flPeers(fm, id) {
-  const acc = {}, nodes = fm.nodes || {}, off = (x) => (nodes[x] || {}).up === false;
+  const acc = {}, nodes = fm.nodes || {}, off = (x) => (nodes[x] || {}).up === false, known = (p) => FL_NODES.some((x) => x[0] === p);
   for (const f of fm.flows || []) {
     const path = f.path || []; if (!path.includes(id)) continue;
     for (const p of [path[0], path[path.length - 1]]) {
-      if (p === id || !FL_NODES.some((x) => x[0] === p)) continue;
+      if (p === id || !known(p)) continue;
       const c = acc[p] || (acc[p] = { rate: 0, est: false });
       if (flFin(f.rate)) c.rate += f.rate; c.est = c.est || !!f.est;
     }
   }
-  const ids = Object.keys(acc).sort((a, b) => acc[b].rate - acc[a].rate || (a < b ? -1 : 1));
+  const base = (CX.NEIGH[id] || []).filter(known);
+  for (const p of Object.keys(acc).sort()) if (!base.includes(p) && !FL_CALM.peers.includes(p)) FL_CALM.peers.push(p);
+  const ids = base.concat(FL_CALM.peers.filter((p) => !base.includes(p)));
   if (!ids.length) return fm.waiting ? "" : `<p class="fl-none">${FL_NONE}</p>`;
-  return ids.map((p) => { const col = flNode(p)[2], c = acc[p], show = !fm.waiting && !off(id) && !off(p) && c.rate >= FL_IDLE_RATE;
-    return `<button type="button" class="fl-pc" data-id="${esc(p)}" style="--c:${col}"><i></i>${esc(flNodeLabel(fm, p))}${show ? ` <b>${esc(flRate(c.rate, c.est))}</b>` : ""}</button>`; }).join("");
+  return ids.map((p) => { const col = flNode(p)[2], c = acc[p] || { rate: 0, est: false }, sure = !fm.waiting && !off(id) && !off(p), show = sure && c.rate >= FL_IDLE_RATE;
+    return `<button type="button" class="fl-pc${sure && !show ? " fl-quiet" : ""}" data-id="${esc(p)}" style="--c:${col}"${sure && !show ? ' title="aucun échange en ce moment"' : ""}><i></i>${esc(flNodeLabel(fm, p))}${show ? ` <b>${esc(flRate(c.rate, c.est))}</b>` : ""}</button>`; }).join("");
 }
 function flowsFocusRail(fm, id) {
   const n = ((fm || {}).nodes || {})[id] || {}, col = flNode(id)[2];
@@ -294,6 +310,7 @@ function flowsHud(fm) {
 function renderFlows(first) {
   if (!FLOW_CIRCUIT) {
     FLOW_CIRCUIT = new Circuit($("#fl-stage"), { onPick: setFlowFocus });
+    flCalmReset(true);
     const pickBtn = (e) => { const b = e.target.closest("button[data-id]"); if (b) setFlowFocus(b.dataset.id); };
     $("#fl-nodes").addEventListener("click", pickBtn);
     $("#fl-peers").addEventListener("click", pickBtn);
@@ -308,7 +325,9 @@ function renderFlows(first) {
     if (FLOW_DEMOS.includes(name)) {
       fetch(`/demo/flowmap-${name}.json`).then((r) => (r.ok ? r.json() : null)).then((d) => {
         if (!d) return;
-        FLOW_DEMO = d; $("#fl-demo").hidden = FLOW_VIEW.lan; FLOW_CIRCUIT.setData(flowsData()); flowsHud(flowsData()); flowsRail(flowsData());
+        FLOW_DEMO = d; $("#fl-demo").hidden = FLOW_VIEW.lan;
+        flCalmReset(true); FLOW_CIRCUIT.calmReset();   // autre source de données : les classements calmes repartent de ce relevé
+        FLOW_CIRCUIT.setData(flowsData()); flowsHud(flowsData()); flowsRail(flowsData());
       }).catch(() => {});
     }
   }

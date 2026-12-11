@@ -1865,10 +1865,28 @@ contacte aucune machine).
   fiche : tuiles (processeur, mémoire, température, conteneurs, débit total, charge du port, temps de réponse, paquets perdus, selon ce qui est
   relevé), « Ses applications » pour le homelab et le NAS (la liste complète dans la fiche ; la scène dessine 4 barres d'applications au plus près
   de chaque serveur en vue d'ensemble, choisies et chiffrées, comme la fiche, sur ce qui quitte la machine quand on sait le séparer, et 8 lignes
-  au plus en focus), « Parle avec » (les autres bouts de ses échanges ; clique l'un d'eux pour passer à lui), « Aller plus loin » (liens vers les vues
+  au plus en focus), « Parle avec » (son voisinage, à place fixe ; clique l'un d'eux pour passer à lui), « Aller plus loin » (liens vers les vues
   détaillées). Pendant un focus, le bandeau ne garde que « Instant affiché » ; les chiffres globaux reviennent avec la vue d'ensemble.
   `Échap` ou « ← Vue d'ensemble » revient en arrière, sauf si une fenêtre, l'assistant ou un champ de saisie a la main. Le lien « ouvrir »
   d'une application n'existe que pour les conteneurs du NAS dont l'adresse est connue.
+- **Un écran qui ne s'agite pas** (correctif du 2026-12-11, après la première mise en service). Sur le vrai réseau, les débits bougent à
+  chaque relevé (toutes les 2 s) et un flux tombé à zéro n'est plus envoyé du tout : classer et placer à chaque relevé sur le débit de
+  l'instant faisait changer l'écran en permanence (voisins qui changent de place, barres qui apparaissent et disparaissent). Désormais
+  **la place dit qui c'est, seules les hauteurs et les chiffres bougent** :
+  - en focus, les **voisins ont une place fixe** : Internet, routeur, VPS et mobiles au fond, les autres devant, toujours dans le même
+    ordre, qu'il y ait un échange ou non. Un voisin sans échange en ce moment reste à sa place, **en retrait** (à demi effacé, sans brin),
+    sur la scène comme dans « Parle avec » ; son débit ne s'écrit que s'il y a un échange. Un pair inhabituel s'ajoute à la suite et y reste
+    jusqu'à ce qu'on quitte le focus ;
+  - le **rang** des barres (focus et vue d'ensemble), de « Les plus bavardes » et de « Ses applications » se décide sur un débit **lissé sur
+    une quinzaine de secondes**, plus sur l'instant. Deux voisins n'échangent leurs places que si le second dépasse le premier de moitié,
+    au plus toutes les 5 s ; un nouveau venu prend une place libre en fin de liste (liste pleine : seulement s'il dépasse le plus faible de
+    moitié). Un changement durable est suivi en une dizaine de secondes ; une barre qui change de rang **glisse** vers sa place ;
+  - en focus, un flux absent d'un relevé **garde sa place 20 s**, éteint (tuile plate, nom sans chiffre, brin au repos), au lieu de
+    disparaître et de revenir ; passé ce délai, sa barre s'en va et les suivantes se resserrent.
+
+  Les chiffres, eux, ne sont pas lissés : ils rejoignent la mesure en une seconde environ, comme avant. Conséquence à connaître : pendant
+  quelques secondes, l'ordre affiché peut ne pas être l'ordre exact des débits de l'instant ; c'est voulu. Réglages : `CALM` dans
+  `static/js/circuit.js` ; voisinage de chaque machine : `NEIGH`, au même endroit.
 - **Un serveur injoignable** n'affiche ni débit, ni charge, ni applications : la fiche porte « injoignable » et « machine injoignable :
   applications non relevées ». Ses derniers relevés restés en mémoire (conteneurs, connexions, pairs) sont ignorés : aucune application, aucun
   flux parti de lui, aucune ligne au classement, aucune charge de port (« non mesuré » dans « Liens les plus chargés »), aucun processeur ni
@@ -1926,7 +1944,9 @@ cd ~/infra-dashboard && git pull origin claude/clever-turing-fofzeh
 kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
 ```
 
-Attendre le redémarrage, puis ouvrir `http://192.168.2.4:7070/#flows` (et `#flows/nas`, `#flows/homelab`). Dans le terminal, la carte
+Attendre le redémarrage, puis ouvrir `http://192.168.2.4:7070/#flows` (et `#flows/nas`, `#flows/homelab`). En focus, regarder la scène une
+trentaine de secondes : les machines voisines ne doivent **jamais** changer de place, et les barres ne doivent changer d'ordre que rarement,
+en glissant (ce correctif ne touche que l'interface : après le `git pull`, recharger la page suffit, sans redémarrer le serveur). Dans le terminal, la carte
 elle-même : débit total, charge et état de chaque port, les 6 premières lignes du classement (« ≈ » si estimé) et le non-attribué par serveur :
 
 ```bash

@@ -40,6 +40,21 @@ CX.Iso = (() => {
 
   let M = null, SUBS = {};          // SUBS : seconde ligne affichée sous chaque machine de la scène courante (contrôles)
   const LN = new Map();            // pistes : « id|protocole » (brin) ou « id| » (axe) -> polyligne écran
+  /* glissement : une valeur de mise en page (rang d'une barre, couloir d'un brin, opacité…) rejoint sa cible en un tiers de
+     seconde environ au lieu de sauter. Première apparition (ou valeur plus suivie depuis une demi-seconde) : directement
+     en place, ou depuis `from`. Animations réduites : toujours directement en place. */
+  const GL = new Map();            // clé -> [valeur, instant du dernier dessin]
+  let NOW = 0;                     // instant de l'image en cours (secondes)
+  function glide(key, target, dt, from) {
+    const cur = GL.get(key);
+    let v = target;
+    if (!CX.REDUCED) {
+      if (!cur || NOW - cur[1] > 0.5) v = from ?? target;
+      else { v = cur[0] + (target - cur[0]) * (1 - Math.exp(-dt * 7)); if (Math.abs(target - v) < 0.002) v = target; }
+    }
+    GL.set(key, [v, NOW]);
+    return v;
+  }
 
   /* ---------- géométrie ---------- */
   function offs(pts, d) {          // polyligne décalée de d sur le côté (coins raccordés)
@@ -271,7 +286,7 @@ CX.Iso = (() => {
     for (const id in DOCK) {
       if (M.nodes[id].up === false || M.waiting) continue;
       const [[bx, by], [sx, sy]] = DOCK[id], list = M.bars[id] || [];
-      list.forEach((app, i) => { const x = bx + sx * i, y = by + sy * i;
+      list.forEach((app, i) => { const gi = glide("bar|" + app.id, i, dt), x = bx + sx * gi, y = by + sy * gi;   // changement de rang : la barre glisse
         const lit = V.hoverApp ? V.hoverApp === app.id : V.hoverFlow ? M.flows.some((f) => f.id === V.hoverFlow && f.host === app.host && f.app === app.name) : !hov || hov === id;
         items.push({ z: x + y, draw: () => { g.globalAlpha = lit ? 1 : 0.3; const h = bar(g, x, y, 0.36, app, td); if (i === 0 && app.shown > 300) tags.push([P(x, y, h), app, g.globalAlpha]); } }); });
     }
@@ -356,21 +371,25 @@ CX.Iso = (() => {
      La machine en grand à gauche (F0), ses lignes en barres à sa droite (une par flux, ou par application sans flux), ses
      pairs en deux rangées : au fond (côté « right ») et devant (côté « left »). Chaque brin part de la barre et rejoint son
      pair ; un flux en transit (routeur) en a deux. Mêmes règles que la vue d'ensemble : tirets seulement si le débit est
-     estimé, rien de chiffré pour un flux d'une machine injoignable ou une carte en attente. */
+     estimé, rien de chiffré pour un flux d'une machine injoignable, une ligne gardée en « fantôme » ou une carte en attente.
+     Rien ne saute d'un relevé à l'autre : les pairs ont une place fixe (focusModel), et quand une barre change de rang,
+     arrive ou s'en va, barres, couloirs et brins glissent vers leur nouvelle place (glide). */
   const F0 = [4, 5], BACK = 1.4, FRONT = 8.6;
   const barX = (i) => 6 + i * 0.95;
   function peerPos(side, k, m) { const a = side === "right" ? 7 : 6; return [m === 1 ? a + 2.75 : a + k * (5.5 / (m - 1)), side === "right" ? BACK : FRONT]; }
-  let FS = {}, FOCUS_PICK = [], focusId = null;   // FS[flux] : ses brins dans le sens path[0] -> dernier nœud (fwd : brin parcouru de la barre vers le pair)
-  function buildFocus(id, fm) {
+  let FS = {}, BX = {}, FOCUS_PICK = [], focusId = null;   // FS[flux] : ses brins dans le sens path[0] -> dernier nœud (fwd : brin parcouru de la barre vers le pair) ; BX[ligne] : abscisse de sa barre
+  /* PP[pair] = sa position sur la grille. Les couloirs sont comptés par côté dans l'ordre des lignes, comme dans la maquette. */
+  function buildFocus(id, fm, dt, PP) {
     const out = [], lane = { left: 0, right: 0 }, arr = {};
-    FS = {};
+    FS = {}; BX = {};
     fm.rows.forEach((r, i) => {
-      const list = [], bx = barX(i);
-      for (const s of ["left", "right"]) {
-        const pid = r[s]; if (!pid) continue;
-        const ids = fm[s], [px, py] = peerPos(s, ids.indexOf(pid), ids.length), j = lane[s]++, o = ((arr[s + pid] = (arr[s + pid] || 0) + 1) - 1) * 0.2;
+      const list = [], bx = (BX[r.key] = barX(glide(`${id}|row|${r.key}`, i, dt)));
+      for (const pid of r.ends) {
+        const pp = PP[pid]; if (!pp) continue;
+        const s = fm.right.includes(pid) ? "right" : "left", j = glide(`${id}|lane|${r.key}|${pid}`, lane[s]++, dt);
+        const o = glide(`${id}|arr|${r.key}|${pid}`, (arr[pid] = (arr[pid] || 0) + 1) - 1, dt) * 0.2;
         const ly = s === "right" ? 3.55 - j * 0.24 : 6.45 + j * 0.24;
-        const it = { L: floor([[bx, F0[1]], [bx, ly], [px + o, ly], [px + o, py]]), f: r.f, pid, fwd: true };
+        const it = { L: floor([[bx, F0[1]], [bx, ly], [pp[0] + o, ly], [pp[0] + o, pp[1]]]), f: r.f, key: r.key, pid, fwd: true };
         out.push(it); list.push(it);
       }
       if (!r.f || !list.length) return;
@@ -390,7 +409,13 @@ CX.Iso = (() => {
   function drawFocus(g, V, t, dt, id, fm, live) {
     const [dx, dy] = par(V); cam(136, 388 - dx, 14 - dy);
     focusId = id;
-    const FL = buildFocus(id, fm), n = M.nodes[id], hov = V.hover, td = CX.REDUCED ? 0 : t;
+    const PP = {}, peers = [], fade = {};
+    for (const s of ["left", "right"]) fm[s].forEach((pid, k) => {
+      const [px, py] = peerPos(s, k, fm[s].length), p = [glide(`${id}|peer|${pid}`, px, dt), py];
+      PP[pid] = p; peers.push([pid, p[0], p[1]]);
+    });
+    for (const r of fm.rows) fade[r.key] = glide(`${id}|in|${r.key}`, 1, dt, 0);   // une ligne qui arrive apparaît en fondu
+    const FL = buildFocus(id, fm, dt, PP), n = M.nodes[id], hov = V.hover, td = CX.REDUCED ? 0 : t;
     const mute = (f) => M.waiting || n.up === false || (f ? f.dead : false);      // pas de chiffre
     const dim = (r) => { const f = r.f;
       if (V.hoverFlow) return !f || f.id !== V.hoverFlow;
@@ -400,21 +425,23 @@ CX.Iso = (() => {
     const nc = n.up === false ? OFF : n.col;
     quad(g, P(2.5, 3.75), P(14, 3.75), P(14, 6.25), P(2.5, 6.25), rgba(nc, 0.04), rgba(nc, 0.3));   // la carte de la machine (éteinte si injoignable)
     for (const it of FL) {
-      const f = it.f, a = dim({ f }) ? 0.13 : 1, w = mute(f) ? 0 : strandW(f.shown);
+      const f = it.f, a = (dim({ f }) ? 0.13 : 1) * fade[it.key], w = mute(f) ? 0 : strandW(f.shown);
       if (w <= 0) idle(g, it.L, a, f.est && !mute(f) ? EST : null);
       else line(g, it.L, w, protoCol(f.proto), f.shown, (f.ab >= f.ba ? 1 : -1) * (it.fwd ? 1 : -1), td, a, f.est ? EST : null);
     }
     g.globalAlpha = 1;
-    const items = [], tags = [], peers = [];
+    const items = [], tags = [], pa = {};
     items.push({ z: F0[0] + F0[1], draw: () => { g.globalAlpha = 1; device(g, n, F0[0], F0[1], 1.55, td, true); } });
-    fm.rows.forEach((r, i) => {
-      const x = barX(i), o = r.f || r.app, src = { proto: o.proto, shown: mute(r.f) ? 0 : o.shown || 0 };
-      items.push({ z: x + F0[1], draw: () => { g.globalAlpha = dim(r) ? 0.3 : 1; const h = bar(g, x, F0[1], 0.46, src, td); tags.push([P(x, F0[1], h), r, src, g.globalAlpha]); } });
-    });
-    for (const s of ["left", "right"]) fm[s].forEach((pid, k) => {
-      const [px, py] = peerPos(s, k, fm[s].length); peers.push([pid, px, py]);
-      items.push({ z: px + py, draw: () => { g.globalAlpha = 1; device(g, M.nodes[pid], px, py, 0.85, td, hov === pid); } });
-    });
+    for (const r of fm.rows) {
+      const x = BX[r.key], o = r.f || r.app, src = { proto: o.proto, shown: mute(r.f) ? 0 : o.shown || 0 };
+      items.push({ z: x + F0[1], draw: () => { g.globalAlpha = (dim(r) ? 0.3 : 1) * fade[r.key]; const h = bar(g, x, F0[1], 0.46, src, td); tags.push([P(x, F0[1], h), r, src, g.globalAlpha]); } });
+    }
+    for (const [pid, px, py] of peers) {
+      // un pair sans échange en ce moment reste à sa place, en retrait ; injoignable : `device` l'éteint déjà
+      const quiet = !fm.live[pid] && M.nodes[pid].up !== false && !M.waiting;
+      pa[pid] = glide(`${id}|pa|${pid}`, quiet && hov !== pid ? 0.5 : 1, dt);
+      items.push({ z: px + py, draw: () => { g.globalAlpha = pa[pid]; device(g, M.nodes[pid], px, py, 0.85, td, hov === pid); } });
+    }
     items.sort((a, b) => a.z - b.z).forEach((it) => it.draw());
     g.globalAlpha = 1;
     if (live) particles(g, V, scFocus, dt);
@@ -422,8 +449,9 @@ CX.Iso = (() => {
     for (const [pid, px, py] of peers) {                // étiquettes au-dessus des objets
       const m = M.nodes[pid], p = P(px, py, TOPZ[m.kind] * 0.85);
       subs[pid] = m.up === false ? "injoignable" : null;
-      g.globalAlpha = 1; label(g, p[0], p[1] - 10, m.label, subs[pid], m.up === false ? OFF : m.col);
+      g.globalAlpha = 0.4 + 0.6 * pa[pid]; label(g, p[0], p[1] - 10, m.label, subs[pid], m.up === false ? OFF : m.col);
     }
+    g.globalAlpha = 1;
     const p = P(F0[0], F0[1], TOPZ[n.kind] * 1.55);
     subs[id] = sub2(n);
     label(g, p[0], p[1] - 14, n.label, subs[id], n.up === false ? OFF : n.col);
@@ -439,7 +467,7 @@ CX.Iso = (() => {
 
   /* ---------- transitions : fondu et zoom entre deux scènes (maquette, iso.js) ---------- */
   let focus = null, FM = null, tr = 1, pivot = [W / 2, H / 2], old = null, buf = null;
-  function init() { M = null; LN.clear(); focus = null; FM = null; tr = 1; old = null; SUBS = {}; }
+  function init() { M = null; LN.clear(); GL.clear(); focus = null; FM = null; tr = 1; old = null; SUBS = {}; }
   function setModel(m, fm) { M = m; FM = fm || null; }
   function setFocus(id, fm) {
     const at = focus && id ? null : id || focus;       // entrée ou sortie : le zoom se fait autour de la machine
@@ -449,6 +477,7 @@ CX.Iso = (() => {
   function scene(g, V, t, dt, which, live) { if (which) drawFocus(g, V, t, dt, which.id, which.fm, live); else drawOver(g, V, t, dt, live); }
   function draw(g, V, dt, t) {
     if (!M) return;
+    NOW = t;
     const cur = focus ? { id: focus, fm: FM } : null;
     if (tr >= 1) { old = cur; return scene(g, V, t, dt, cur, true); }
     tr = Math.min(1, tr + dt / 0.75);

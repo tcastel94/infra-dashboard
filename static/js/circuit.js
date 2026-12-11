@@ -79,7 +79,8 @@ const [CX, Circuit] = (() => {
   /* M.nodes[id] : nœud de la carte + kind (objet dessiné) + col + port ; M.edges[id] : pistes, brins côte à côte ;
      M.flows : flux + edges (pistes dans l'ordre du chemin) + shown (débit affiché) ; M.apps[id].rate : ce qui quitte la
      machine quand on sait le séparer (`out`), sinon tout son débit, comme le panneau ; M.bars[serveur] : ses 4 applications
-     les plus bavardes sur cette valeur ; M.top : premier du classement. `prev` (modèle précédent) garde les débits affichés. */
+     les plus bavardes sur cette valeur (le moteur les remplace par un classement à place tenue, calmBars) ; M.top : premier
+     du classement. `prev` (modèle précédent) garde les débits affichés. */
   function model(fm, prev) {
     const ok = !!fm && typeof fm === "object", src = ok ? fm : {};
     const nodes0 = src.nodes || {}, ports = src.ports || {};
@@ -149,36 +150,104 @@ const [CX, Circuit] = (() => {
     }
   }
 
+  /* ------------------------------------------------------------------ affichage calme : des places qui ne s'agitent pas
+     Sur un vrai réseau, les débits bougent à chaque relevé (toutes les 2 s) et un flux tombé à zéro n'est plus envoyé du tout :
+     un classement refait à chaque fois sur le débit de l'instant change donc sans arrêt, et l'écran devient illisible.
+     `steady` tient un classement à places fixes ; seules les hauteurs et les chiffres suivent la mesure.
+       - le rang se décide sur un débit lissé (moyenne glissante sur une quinzaine de secondes), jamais sur l'instant ;
+       - deux voisins n'échangent leurs places que si le second dépasse le premier de moitié, au plus toutes les 5 s ;
+       - un nouveau venu prend une place libre en fin de liste ; liste pleine, il ne prend la place du plus faible que s'il
+         le dépasse de moitié ;
+       - un absent garde sa place `hold` secondes (0 : il part tout de suite) et n'en change pas entre-temps ;
+       - sans relevé depuis plus d'une minute (onglet resté caché), le classement repart du relevé courant.
+     st : état créé par steadyState() ; items : [{ key, rate }], les ex æquo gardent l'ordre fourni ; now : secondes ;
+     o.max : nombre de places ; o.hold : secondes, ou fonction (clé) -> secondes. Renvoie les clés, dans l'ordre à afficher. */
+  const CALM = { tau: 15, swap: 1.5, enter: 1.5, every: 5, floor: 300, hold: 20, stale: 60 };
+  const steadyState = () => ({ ema: {}, seen: {}, order: [], t: null, moved: -1e9 });
+  function steady(st, items, now, o = {}) {
+    const max = o.max || Infinity, hold = typeof o.hold === "function" ? o.hold : () => o.hold || 0;
+    if (st.t != null && (now < st.t || now - st.t > CALM.stale)) Object.assign(st, steadyState());
+    const first = st.t == null, k = first ? 1 : 1 - Math.exp(-(now - st.t) / CALM.tau), here = new Set();
+    st.t = now;
+    for (const it of items) {
+      here.add(it.key); st.seen[it.key] = now;
+      st.ema[it.key] = it.key in st.ema ? st.ema[it.key] + (it.rate - st.ema[it.key]) * k : it.rate;
+    }
+    for (const key in st.ema) {
+      if (here.has(key)) continue;
+      if (now - st.seen[key] >= hold(key)) { delete st.ema[key]; delete st.seen[key]; } else st.ema[key] *= 1 - k;
+    }
+    const e = (key) => st.ema[key];
+    st.order = st.order.filter((key) => key in st.ema);
+    const placed = new Set(st.order);
+    for (const key of items.map((it) => it.key).filter((key) => !placed.has(key)).sort((x, y) => e(y) - e(x))) {
+      if (st.order.length < max) { st.order.push(key); continue; }
+      let w = 0;
+      for (let i = 1; i < st.order.length; i++) if (e(st.order[i]) < e(st.order[w])) w = i;
+      if (e(key) > e(st.order[w]) * CALM.enter + CALM.floor) st.order[w] = key;
+    }
+    if (!first && now - st.moved >= CALM.every) {      // une passe, de la fin vers le début : un gros nouveau monte d'un coup
+      let moved = false;
+      for (let i = st.order.length - 1; i > 0; i--) {
+        const up = st.order[i - 1], lo = st.order[i];
+        if (!here.has(up) || !here.has(lo)) continue;   // un absent gardé ne change pas de place
+        if (e(lo) > e(up) * CALM.swap + CALM.floor) { st.order[i - 1] = lo; st.order[i] = up; moved = true; }
+      }
+      if (moved) st.moved = now;
+    }
+    return st.order.slice();
+  }
+  /* barres d'un serveur dans la vue d'ensemble : ses 4 applications, à place tenue (remplace le tri à l'instant de model) */
+  function calmBars(M, st, now) {
+    for (const h in st) {
+      const apps = Object.values(M.apps).filter((a) => a.host === h && a.rate != null).sort((x, y) => (x.name < y.name ? -1 : 1));
+      M.bars[h] = steady(st[h], apps.map((a) => ({ key: a.id, rate: a.rate })), now, { max: 4 }).map((id) => M.apps[id]);
+    }
+  }
+
   /* ------------------------------------------------------------------ modèle du focus (maquette, data.js : focusModel)
-     Les lignes = les flux qui touchent le nœud, plus ses applications en marche sans aucun flux (barre sans brin), triées par
-     débit, 8 au plus. Chaque pair est rangé à gauche ou à droite, en alternance, dans l'ordre des lignes ; un flux en transit
-     (le routeur) a le bout local à gauche et Internet à droite. left / right : pairs de chaque côté, dans l'ordre des lignes. */
-  function focusModel(M, id) {
-    let rows = [];
+     Les lignes = les flux qui touchent le nœud, plus ses applications en marche sans aucun flux (barre sans brin) : 8 au
+     plus, à place tenue (steady). La carte n'envoie pas un flux tombé à zéro : sa ligne reste alors 20 s à sa place, en
+     « fantôme » (gone : tuile plate, brin au repos, aucun chiffre), au lieu de disparaître et de revenir.
+     Les pairs ont une place fixe : le voisinage de la machine (NEIGH), dans cet ordre, qu'il y ait un échange ou non ; un
+     pair inattendu est ajouté à la suite et y reste jusqu'à la fin du focus. Rangée du fond (right) : Internet, routeur,
+     VPS, mobiles ; rangée de devant (left) : les autres. r.ends : le ou les pairs d'une ligne (deux pour un flux en transit
+     par le routeur) ; live : pairs qui ont un échange visible. st : état du focus (focusState), neuf à chaque ouverture. */
+  const NEIGH = { homelab: ["internet", "box", "vps", "mobile", "nas", "clawhost", "lan"], nas: ["internet", "box", "homelab", "clawhost", "ha", "lan"],
+    clawhost: ["homelab", "nas"], box: ["internet", "homelab", "nas"], internet: ["homelab", "nas"], ha: ["nas"], vps: ["homelab"], mobile: ["homelab"] };
+  const BACKROW = ["internet", "box", "vps", "mobile"];
+  const focusState = () => ({ rank: steadyState(), rows: {}, extra: [] });
+  function focusModel(M, id, st = focusState(), now = CX.now()) {
+    const cand = {}, kept = st.rank.order.map((key) => st.rows[key]).filter(Boolean);
     for (const f of M.flows) {
       const i = f.path.indexOf(id); if (i < 0) continue;
-      const first = f.path[0], last = f.path[f.path.length - 1];
-      const rate = f.dead ? 0 : f.rate;               // flux d'une machine injoignable : sans chiffre, rangé en dernier
-      if (i > 0 && i < f.path.length - 1) rows.push({ f, rate, left: first === "internet" ? last : first, right: first === "internet" ? first : last });
-      else rows.push({ f, rate, peer: i === 0 ? last : first });
+      const first = f.path[0], last = f.path[f.path.length - 1], mid = i > 0 && i < f.path.length - 1;
+      // flux d'une machine injoignable : sans chiffre, rangé en dernier
+      cand[f.id] = { key: f.id, f, rate: f.dead ? 0 : f.rate, ends: mid ? [first, last] : [i === 0 ? last : first] };
     }
     for (const k in M.apps) {
-      const a = M.apps[k];
-      if (a.host !== id || a.state !== "on" || M.flows.some((f) => f.kind === "app" && f.host === id && f.app === a.name)) continue;
-      rows.push({ app: a, rate: a.rate || 0 });
+      const a = M.apps[k], mine = (f) => f.kind === "app" && f.host === id && f.app === a.name;
+      // pas de tuile d'application tant qu'une ligne de flux de cette application est là, présente ou gardée en fantôme
+      if (a.host !== id || a.state !== "on" || M.flows.some(mine) || kept.some((r) => r.f && mine(r.f))) continue;
+      cand["app:" + a.id] = { key: "app:" + a.id, app: a, rate: a.rate || 0, ends: [] };
     }
-    const key = (r) => (r.f ? r.f.id : "app:" + r.app.id);
-    rows.sort((a, b) => b.rate - a.rate || (key(a) < key(b) ? -1 : 1));
-    rows = rows.slice(0, 8);
-    const side = {}; let k = 0;
-    for (const r of rows) if (!r.peer && r.f) { side[r.left] = side[r.left] || "L"; side[r.right] = side[r.right] || "R"; }   // un pair n'a qu'une place
-    for (const r of rows) if (r.peer) { if (!(r.peer in side)) side[r.peer] = k++ % 2 ? "L" : "R"; if (side[r.peer] === "L") r.left = r.peer; else r.right = r.peer; }
-    const order = (s) => {
-      const m = {};
-      rows.forEach((r, i) => { if (r[s]) (m[r[s]] = m[r[s]] || []).push(i); });
-      return Object.keys(m).sort((a, b) => m[a].reduce((x, y) => x + y) / m[a].length - m[b].reduce((x, y) => x + y) / m[b].length);
-    };
-    return { id, rows, left: order("left"), right: order("right") };
+    const items = Object.keys(cand).sort().map((key) => ({ key, rate: cand[key].rate }));
+    const keep = steady(st.rank, items, now, { max: 8, hold: (key) => (key.startsWith("app:") ? 0 : CALM.hold) });
+    const rows = [], before = st.rows;
+    st.rows = {};
+    for (const key of keep) {
+      let r = cand[key];
+      if (!r && before[key] && before[key].f) {        // flux absent du relevé : gardé à sa place, éteint
+        const o = before[key];
+        r = { ...o, rate: 0, gone: true, f: { ...o.f, edges: [], dead: true, rate: 0, shown: 0, ab: 0, ba: 0 } };
+      }
+      if (r) { rows.push(r); st.rows[key] = r; }
+    }
+    const base = (NEIGH[id] || []).filter((p) => M.nodes[p]), known = new Set(base.concat(st.extra));
+    for (const r of rows) for (const p of r.ends) if (p !== id && M.nodes[p] && !known.has(p)) { known.add(p); st.extra.push(p); }
+    const all = base.concat(st.extra), live = {};
+    for (const r of rows) if (!r.gone && Math.max(r.rate, st.rank.ema[r.key] || 0) >= CALM.floor) for (const p of r.ends) live[p] = true;
+    return { id, rows, left: all.filter((p) => !BACKROW.includes(p)), right: all.filter((p) => BACKROW.includes(p)), live };
   }
 
   /* ------------------------------------------------------------------ paquets (maquette, data.js : partStep)
@@ -225,7 +294,8 @@ const [CX, Circuit] = (() => {
   };
 
   const CX = { W, H, lerp, clamp, smooth, ease, inten, strandW, rgba, mix, sprite, rr, pill, heatCol, protoCol, protoName, num,
-    BUSY, SAT, STATE_COL, SANS, MONO, model, step, focusModel, parts, Iso: null,
+    BUSY, SAT, STATE_COL, SANS, MONO, model, step, focusModel, parts, Iso: null, steady, steadyState, NEIGH,
+    now: () => performance.now() / 1000,          // horloge des classements calmes, en secondes (les contrôles la remplacent)
     get REDUCED() { return RM.matches; } };
 
   /* ------------------------------------------------------------------ moteur : canevas, souris, boucle (maquette, main.js) */
@@ -239,6 +309,7 @@ const [CX, Circuit] = (() => {
       this.g = this.cv.getContext("2d");
       this.V = { hover: null, hoverApp: null, hoverFlow: null, s: 1, ox: 0, oy: 0, dpr: 1, mx: W / 2, my: H / 2 };
       this.sel = null; this.mouse = null; this.frames = 0; this.focus = null; this.FM = null;
+      this.calmReset();
       this.M = model(null, null);
       CX.Iso.init(); CX.Iso.setModel(this.M); parts.reset();
       new ResizeObserver(() => this.resize()).observe(el);
@@ -262,9 +333,15 @@ const [CX, Circuit] = (() => {
       this.cv.width = Math.round(cw * V.dpr); this.cv.height = Math.round(ch * V.dpr);
       V.s = Math.min(cw / W, ch / H); V.ox = (cw - W * V.s) / 2; V.oy = (ch - H * V.s) / 2;
     }
+    /* classements calmes remis à neuf : à la création, et quand la source des données change (jeu d'exemple chargé) */
+    calmReset() {
+      this.calm = { bars: { homelab: steadyState(), nas: steadyState(), clawhost: steadyState() }, focus: this.focus ? focusState() : null };
+    }
     setData(fm) {
+      const now = CX.now();
       this.M = model(fm || null, this.M);
-      if (this.focus) this.FM = focusModel(this.M, this.focus);
+      calmBars(this.M, this.calm.bars, now);
+      if (this.focus) this.FM = focusModel(this.M, this.focus, this.calm.focus, now);
       CX.Iso.setModel(this.M, this.FM); parts.rebind(this.M);
       this.applyHover();
     }
@@ -273,7 +350,8 @@ const [CX, Circuit] = (() => {
       id = id && Object.hasOwn(DRAW, id) && id !== "lan" ? id : null;
       if (id === this.focus) return;
       this.focus = id; this.mouse = null; this.sel = null; this.applyHover();
-      this.FM = id ? focusModel(this.M, id) : null;
+      this.calm.focus = id ? focusState() : null;      // chaque ouverture repart d'un classement neuf
+      this.FM = id ? focusModel(this.M, id, this.calm.focus, CX.now()) : null;
       CX.Iso.setFocus(id, this.FM);
       this.cv.setAttribute("aria-label", id ? `Schéma animé des flux de ${this.M.nodes[id].label}` : "Schéma animé des flux du réseau");
     }
@@ -302,12 +380,15 @@ const [CX, Circuit] = (() => {
       }
     }
     /* état pour les contrôles : `subs` = seconde ligne affichée sous chaque machine de la scène (null si rien), `at` = point
-       où cliquer chaque machine cliquable, en pixels du canevas */
+       où cliquer chaque machine cliquable, en pixels du canevas, `rows` = les barres du focus dans l'ordre affiché,
+       `bars` = les barres de chaque serveur dans la vue d'ensemble, dans l'ordre affiché */
     stats() {
-      const V = this.V, at = {}, A = CX.Iso.anchors();
+      const V = this.V, at = {}, A = CX.Iso.anchors(), bars = {};
       for (const id in A) at[id] = [A[id][0] * V.s + V.ox, A[id][1] * V.s + V.oy];
+      for (const h in this.M.bars) bars[h] = this.M.bars[h].map((a) => a.id);
       return { tracks: Object.keys(this.M.edges).length, particles: parts.list.length, frames: this.frames, focus: this.focus,
-        hover: V.hover || V.hoverApp || V.hoverFlow || null, reduced: CX.REDUCED, ports: { ...this.M.ports }, subs: CX.Iso.subs(), at };
+        hover: V.hover || V.hoverApp || V.hoverFlow || null, reduced: CX.REDUCED, ports: { ...this.M.ports }, subs: CX.Iso.subs(), at,
+        rows: this.FM ? this.FM.rows.map((r) => r.key) : [], bars };
     }
   }
 

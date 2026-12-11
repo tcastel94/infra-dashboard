@@ -461,6 +461,105 @@ async function check(name, fn) {
     assert((await hash(page)) === "#flows/nas", `adresse après le clic : ${await hash(page)}`);
   });
 
+  /* ---- relevés qui changent à chaque fois, comme sur un vrai réseau : l'écran doit garder son plan ----
+     Deux cartes alternent : le jeu d'exemple, et une copie où, dans chaque paire de voisins du classement, le second passe
+     juste devant le premier (leur moyenne garde l'ordre). L'horloge de la vue (CX.now) est avancée de 2 s par relevé, la
+     cadence du serveur. `read` (exécutée dans la page) lit l'état après chaque relevé, une fois dessiné. */
+  const churn = (page, n, read) => page.evaluate(async ([n, src]) => {
+    const A = FLOW_DEMO, B = JSON.parse(JSON.stringify(A)), readState = new Function("return (" + src + ")")();
+    const cross = (list, get, set) => {
+      const l = list.slice().sort((x, y) => get(y) - get(x));
+      for (let i = 0; i + 1 < l.length; i += 2) { const lo = get(l[i + 1]); if (lo > 0) { set(l[i], lo * 0.8); set(l[i + 1], lo * 1.1); } }
+    };
+    cross(B.flows.filter((f) => f.rate > 0), (f) => f.rate, (f, v) => { const k = v / f.rate; f.rate = v; f.ab *= k; f.ba *= k; });
+    for (const h of ["homelab", "nas"]) {
+      cross(B.apps.filter((a) => a.host === h && (typeof a.out === "number" ? a.out : a.rate) > 0), (a) => (typeof a.out === "number" ? a.out : a.rate),
+        (a, v) => { if (typeof a.out === "number") { a.rate = (a.rate || 0) - a.out + v; a.out = v; } else a.rate = v; });
+    }
+    cross(B.rank, (r) => r.rate, (r, v) => { r.rate = v; });
+    B.rank.sort((x, y) => y.rate - x.rate || (x.id < y.id ? -1 : 1));           // le serveur envoie toujours son classement trié
+    let t = CX.now ? CX.now() : performance.now() / 1000;
+    const real = CX.now, frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), out = [];
+    CX.now = () => t;
+    try {
+      for (let i = 0; i < n; i++) { t += 2; FLOW_DEMO = i % 2 ? A : B; renderFlows(false); await frame(); out.push(readState()); }
+    } finally { FLOW_DEMO = A; CX.now = real; renderFlows(false); }
+    return out;
+  }, [n, read.toString()]);
+  const changes = (list) => list.filter((x, i) => i && x !== list[i - 1]).length;
+
+  await check("classement calme (CX.steady) : bruit sans effet, changement durable suivi, entrant en place, absent gardé", async () => {
+    await goto(page, "/?demo=calme#flows");
+    await flowsReady(page);
+    const r = await page.evaluate(() => {
+      const run = (seq, o) => { const st = CX.steadyState(); return seq.map(([t, items]) => CX.steady(st, Object.entries(items).map(([key, rate]) => ({ key, rate })), t, o).join(",")); };
+      const noise = [], lasting = [], hold = [];
+      for (let i = 0; i < 20; i++) noise.push([i * 2, i % 2 ? { a: 50000, b: 70000 } : { a: 100000, b: 60000 }]);       // b passe devant un relevé sur deux
+      for (let i = 0; i < 15; i++) lasting.push([i * 2, i < 3 ? { a: 100000, b: 60000 } : { a: 100000, b: 500000 }]);  // b passe devant pour de bon
+      for (let i = 0; i < 16; i++) hold.push([i * 2, i >= 2 ? { a: 100000, c: 20000 } : { a: 100000, b: 60000, c: 20000 }]);   // b disparaît à t = 4
+      return {
+        first: run([[0, { x: 5, y: 900000, z: 40000 }]])[0],
+        noise: run(noise), lasting: run(lasting),
+        // liste pleine (3 places) : un entrant nettement plus fort que le plus faible prend sa place, les autres ne bougent pas
+        enter: run([[0, { a: 100000, b: 20000, c: 60000 }], [2, { a: 100000, b: 20000, c: 60000, d: 70000 }]], { max: 3 }),
+        weak: run([[0, { a: 100000, b: 20000, c: 60000 }], [2, { a: 100000, b: 20000, c: 60000, d: 25000 }]], { max: 3 }),
+        hold: run(hold, { hold: 20 }), drop: run(hold),
+      };
+    });
+    assert(r.first === "y,z,x", `premier classement : ${r.first}`);
+    assert(r.noise.every((o) => o === "a,b"), `bruit : l'ordre a changé (${[...new Set(r.noise)].join(" / ")})`);
+    assert(r.lasting[2] === "a,b" && r.lasting[14] === "b,a", `changement durable non suivi : ${r.lasting.join(" / ")}`);
+    assert(r.lasting.filter((o, i) => i && o !== r.lasting[i - 1]).length === 1, `changement durable : plus d'un mouvement (${r.lasting.join(" / ")})`);
+    assert(r.lasting.indexOf("b,a") <= 8, `changement durable suivi trop tard : relevé ${r.lasting.indexOf("b,a")}`);
+    assert(r.enter[0] === "a,c,b" && r.enter[1] === "a,c,d", `entrant fort : ${r.enter.join(" / ")}`);
+    assert(r.weak[1] === "a,c,b", `entrant à peine plus fort que le dernier : ${r.weak.join(" / ")}`);
+    // b, absent à partir de t = 4 (vu pour la dernière fois à t = 2), garde sa place 20 s puis part ; il ne glisse pas entre-temps
+    assert(r.hold[2] === "a,b,c" && r.hold[10] === "a,b,c" && r.hold[11] === "a,c", `absent gardé 20 s puis retiré : ${r.hold.join(" / ")}`);
+    assert(r.drop[1] === "a,b,c" && r.drop[2] === "a,c", `sans garde, un absent part tout de suite : ${r.drop.join(" / ")}`);
+  });
+
+  await check("relevés changeants : le focus garde ses pairs à leur place et ses barres dans l'ordre", async () => {
+    await goto(page, "/?demo=calme#flows/homelab");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await focusIs(page, "homelab");
+    await page.waitForTimeout(1500);                          // fin du zoom d'entrée
+    const snaps = await churn(page, 10, () => {
+      const s = FLOW_CIRCUIT.stats();
+      return { rows: s.rows.join(" "), at: Object.keys(s.at).sort().map((k) => `${k}:${Math.round(s.at[k][0])},${Math.round(s.at[k][1])}`).join(" "),
+        apps: [...document.querySelectorAll("#fl-apps .fl-an")].map((e) => e.textContent).join(" "),
+        peers: [...document.querySelectorAll("#fl-peers [data-id]")].map((e) => e.dataset.id).join(" ") };
+    });
+    const col = (k) => snaps.map((s) => s[k]);
+    assert(snaps[0].rows.split(" ").length === 8, `le focus du homelab n'a pas 8 barres : ${snaps[0].rows}`);
+    assert(changes(col("at")) === 0, `les pairs changent de place d'un relevé à l'autre : ${[...new Set(col("at"))].join(" / ")}`);
+    assert(changes(col("rows")) === 0, `les barres changent d'ordre ${changes(col("rows"))} fois en 10 relevés : ${[...new Set(col("rows"))].join(" / ")}`);
+    assert(changes(col("peers")) === 0, `« Parle avec » change ${changes(col("peers"))} fois en 10 relevés : ${[...new Set(col("peers"))].join(" / ")}`);
+    assert(changes(col("apps")) === 0, `« Ses applications » change d'ordre ${changes(col("apps"))} fois en 10 relevés : ${[...new Set(col("apps"))].join(" / ")}`);
+    // tout le voisinage du homelab est là, qu'il y ait un échange ou non, et chaque voisin est cliquable
+    const peers = snaps[0].peers.split(" "), at = snaps[0].at;
+    for (const p of ["internet", "box", "vps", "mobile", "nas", "clawhost", "lan"]) {
+      assert(peers.includes(p), `« Parle avec » sans ${p} : ${snaps[0].peers}`);
+      assert(at.includes(p + ":"), `voisin ${p} absent de la scène : ${at}`);
+    }
+    await shot(page, "focus-homelab-1500");
+  });
+
+  await check("relevés changeants : vue d'ensemble, barres des serveurs et « Les plus bavardes » sans va-et-vient", async () => {
+    await goto(page, "/?demo=calme#flows");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await page.waitForSelector("#fl-rank li", { timeout: 5000 });
+    const snaps = await churn(page, 10, () => {
+      const b = FLOW_CIRCUIT.stats().bars;
+      return { bars: ["homelab", "nas"].map((h) => (b[h] || []).join(",")).join(" / "), rank: [...document.querySelectorAll("#fl-rank li")].map((li) => li.dataset.k).join(" ") };
+    });
+    const col = (k) => snaps.map((s) => s[k]);
+    assert(snaps[0].rank.split(" ").length === 6, `« Les plus bavardes » n'a pas 6 lignes : ${snaps[0].rank}`);
+    assert(changes(col("bars")) === 0, `les barres changent d'ordre ${changes(col("bars"))} fois en 10 relevés : ${[...new Set(col("bars"))].join(" | ")}`);
+    assert(changes(col("rank")) === 0, `« Les plus bavardes » change d'ordre ${changes(col("rank"))} fois en 10 relevés : ${[...new Set(col("rank"))].join(" | ")}`);
+  });
+
   await check("« Parle avec », Échap (et seulement lui), « ← Vue d'ensemble »", async () => {
     await goto(page, "/?demo=calme#flows/nas");
     await flowsReady(page);

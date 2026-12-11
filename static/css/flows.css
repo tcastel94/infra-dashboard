@@ -74,6 +74,9 @@
 .fl-pc i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
 .fl-pc b { font: 500 11px var(--mono, ui-monospace, monospace); color: var(--text); }
 button.fl-pc { font-family: inherit; cursor: pointer; }
+/* « Parle avec » : voisin sans échange en ce moment, gardé à sa place mais en retrait */
+button.fl-pc.fl-quiet { opacity: .5; }
+button.fl-pc.fl-quiet:hover, button.fl-pc.fl-quiet:focus-visible { opacity: 1; }
 button.fl-pc:hover { border-color: rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .09); }
 .fl-rows li:focus-visible, button.fl-pc:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
