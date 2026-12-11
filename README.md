@@ -1827,7 +1827,8 @@ commande nouvelle sur les machines, aucune dépendance.
 - `#flows` (menu Réseau → Flux live) : la vue d'ensemble, avec la scène en relief et son panneau.
 - `#flows/<machine>` : le **focus** sur une machine, avec `<machine>` parmi `internet`, `box` (le routeur), `homelab`, `nas`, `clawhost`, `ha`,
   `vps`, `mobile`. Exemple : `http://192.168.2.4:7070/#flows/nas`. Une valeur inconnue ramène à la vue d'ensemble.
-- `#flows/lan` : le mode « Réseau local » (voir plus bas).
+- `#flows/lan` : ancien mode « Réseau local », **supprimé au lot 2** : cette adresse ouvre maintenant la vue d'ensemble. Les appareils sont
+  désormais regroupés en pièces (voir « Flux live : pièces et appareils, lot 2 »).
 - Sur la carte d'accueil, les boutons de la topologie s'appellent maintenant « NAS » et « Homelab » (ils s'appelaient « Galaxie NAS » et « Galaxie
   homelab ») et ouvrent `#flows/nas` et `#flows/homelab` ; les libellés de protocole « HTTPS » et « Autre » ont aussi changé là.
 - Les anciennes adresses restent valables.
@@ -1856,7 +1857,7 @@ contacte aucune machine).
   la somme des échanges vus avec les serveurs : leur trafic propre n'est pas mesuré, donc rien n'est écrit quand aucun échange n'est vu.
 - **Le panneau, en vue d'ensemble** : « Les plus bavardes » (6 lignes au plus, une ligne affiche toujours son débit), « Liens les plus chargés »
   (les 3 ports les plus chargés, avec le plus gros contributeur de chacun), « Par protocole » (répartition, avec « Non attribué » : la
-  part du port que les flux dessinés n'expliquent pas) et les boutons « Ouvrir une machine ».
+  part du port que les flux dessinés n'expliquent pas) et les boutons « Ouvrir une machine » (au lot 2, « Ouvrir une machine ou une pièce »).
 - **Le bandeau de chiffres**, en haut à gauche de la scène : « Instant affiché », puis le débit total, « Fibre utilisée par les serveurs »,
   la latence d'Internet et le nombre d'appareils présents, chacun seulement s'il est mesuré. Tant qu'aucun serveur n'a de trafic relevé, il
   écrit une seule fois « en attente de mesures » et les listes du panneau restent vides. Le débit total additionne les ports mesurés ;
@@ -1892,11 +1893,8 @@ contacte aucune machine).
   flux parti de lui, aucune ligne au classement, aucune charge de port (« non mesuré » dans « Liens les plus chargés »), aucun processeur ni
   mémoire sur sa fiche. Les échanges qu'un serveur joignable mesure encore lui-même vers lui restent dans les pistes et les protocoles, mais
   sans chiffre à l'écran (sa piste est dessinée au repos) et hors du classement. Aucune série `infradash_fm_*` n'est écrite pour lui.
-- **Le mode « Réseau local »** (`#flows/lan`). Sur la scène, les appareils du réseau local forment pour l'instant un seul **îlot** (une dalle
-  qui les regroupe tous) ; cet îlot est **provisoire** : il disparaîtra quand arriveront les **pièces** (le regroupement des appareils par pièce
-  de la maison, prévu au lot 2). Ce mode remplace la scène et le panneau
-  par le schéma des appareils du réseau local, comme avant. « ← Vue d'ensemble » ou `Échap` ramène à la vue complète. Le graphique « Trafic des
-  machines » et le tableau « Clients du NAS » restent sous la vue.
+- **Le mode « Réseau local » n'existe plus** (remplacé au lot 2) : les appareils de la maison ne forment plus un îlot provisoire mais un îlot
+  par pièce ; le tableau « Clients du NAS » a disparu et « Trafic des machines » occupe toute la largeur. Voir la section du lot 2 ci-dessous.
 - **Jeu d'exemple** : `?demo=calme` ou `?demo=sature` à la fin de l'adresse (avant le `#`) remplace la carte par des chiffres écrits à la main
   et affiche « données d'exemple ». Sert à voir la mise en page ; ne décrit pas le réseau.
 
@@ -1915,7 +1913,7 @@ contacte aucune machine).
   du NAS (ce qui quitte le NAS) et la ligne du flux « Homelab → NAS » décrivent le même échange. Les pistes, les protocoles, le débit total et
   le non attribué, eux, ne le comptent qu'une fois (le flux de l'application vers le homelab n'est pas dessiné : il l'est déjà par les
   sockets du homelab ; le homelab reste cité parmi les destinataires de l'application).
-- **Les pièces, les calques (latence, destinations Internet) et la frise des dernières 24 h ne sont pas là** : ce sont les lots suivants.
+- **Les calques (latence, destinations Internet) et la frise des dernières 24 h ne sont pas là** : ce sont les lots suivants (les pièces sont au lot 2).
 - **La page remonte en haut à chaque changement de focus.**
 
 ### Mise en service progressive
@@ -2023,3 +2021,148 @@ kill "$SRV"
 La dernière ligne de la sortie du contrôle dit « N contrôles passés. », sans aucune ligne « ÉCHEC ». Parmi ces contrôles : un serveur
 injoignable sans aucun chiffre, la fibre sans test de débit, « au repos » écrit seulement sous un serveur mesuré, et le clic sur une machine
 dans le canevas. Cela ne sert jamais sur le homelab.
+
+## Flux live : pièces et appareils, lot 2 (2026-12-11)
+
+La vue **Flux live** montre maintenant les appareils de la maison **par pièce**. Chaque pièce est un **îlot** posé sur le plateau, relié au
+routeur. On clique un îlot pour l'ouvrir : la scène zoome dessus et le panneau donne la fiche de la pièce. Ce lot ne contacte aucune machine
+de plus qu'avant : il lit l'inventaire de « Réseau local » et les relevés déjà collectés. **Aucune route HTTP nouvelle** (la route existante
+`POST /api/lan/device` accepte un champ `room` en plus, et exige toujours l'en-tête `X-InfraDash: 1`), aucune commande nouvelle sur les
+machines, aucune dépendance.
+
+### Où le voir
+
+- `#flows` : la vue d'ensemble, avec un îlot par pièce (six au plus). Clique un îlot, sur la scène ou dans le panneau, pour l'ouvrir.
+- `#flows/lanN` : le focus sur la pièce rangée à l'emplacement N (de `lan1` à `lan6`). Exemple : `http://192.168.2.4:7070/#flows/lan2`.
+  **L'adresse désigne un emplacement, pas une pièce** : si tu ranges autrement tes appareils, `lan2` peut devenir une autre pièce. Un
+  emplacement vide, ou une valeur inconnue (`lan7`), ramène à la vue d'ensemble. Si un rangement renumérote les îlots pendant qu'une pièce
+  est ouverte, le focus se referme et l'adresse redevient `#flows`.
+- Le texte du panneau indique « Clique une machine ou une pièce pour l'ouvrir » ; les boutons s'appellent « Ouvrir une machine ou une pièce ».
+- Avec un jeu d'exemple (`?demo=calme` ou `?demo=sature`), aucune pièce ne s'ouvre avant l'arrivée du jeu.
+
+### Ce que la vue montre
+
+**La vue d'ensemble.** Chaque îlot porte le nom de la pièce, « 3/4 présents » (appareils présents sur appareils rangés) et son débit avec
+les serveurs. Toutes les dalles ont la même teinte neutre : aucune ne se lit comme une couleur de protocole. Un îlot dont le débit est en
+partie estimé est écrit avec « ≈ » et dessiné en tirets.
+
+**Le focus sur une pièce.**
+
+- **La scène** : le point d'accès de la pièce, puis un objet par appareil, relié à lui. Au-delà de 8 appareils, les appareils de même
+  icône sont regroupés en un objet (« Prises ×3 ») et la scène ne garde que 8 objets, les plus bavards parmi les présents. Chaque objet
+  garde sa place : elle ne dépend ni du débit ni de la présence de l'instant. Le Homelab et le NAS sont devant, à gauche. Un fil
+  fantôme « direct vers Internet · non mesuré » est toujours dessiné.
+- **Trois états pour un appareil** : un débit « ≈ » avec les serveurs ; « rien vers les serveurs » (présent, aucun échange vu : on ne dit
+  jamais « au repos », l'appareil regarde peut-être une vidéo) ; « hors ligne ». Un appareil vu en train d'échanger est présent, même si
+  l'inventaire le disait absent.
+- **La fiche** : « Appareils présents », « Débit avec les serveurs », « Filaire / Wi-Fi » (répartition), « Temps de réponse moyen », une note
+  sur ce qui n'est pas mesuré, « Appareils » (la liste complète, même au-delà de 8, avec « Wi-Fi · » ou « filaire · »), « Parle avec » (les
+  serveurs avec lesquels la pièce échange), puis « Aller plus loin » avec un lien « Réseau local ».
+- La note, mot pour mot : « Les débits précédés de « ≈ » sont estimés. Ce que ces appareils envoient directement vers Internet n'est pas
+  mesuré : ça passe par le routeur, sans traverser tes serveurs. Les requêtes DNS ne sont pas réparties par appareil. »
+
+**Le focus sur une machine.** Les pièces avec lesquelles elle échange forment un troisième groupe de voisins, devant à droite. Un
+destinataire inconnu s'affiche « autre destination ». La machine Tailscale `mobile` s'appelle maintenant « Mobiles (Tailscale) », pour ne
+plus porter le même nom que la famille d'appareils « Mobiles ».
+
+**Sur la page.** La carte « Clients du NAS » a disparu ; « Trafic des machines » occupe toute la largeur. Le bouton « Voir le schéma » de
+« Réseau local » mène à `#flows`.
+
+### Mise en service progressive
+
+Rien à configurer, mais au premier chargement **aucune pièce n'existe encore** : les appareils sont regroupés **par famille** (Réseau, Multimédia, Maison connectée, Mobiles, Ordinateurs & serveurs, Autres). Pour créer une pièce : « Réseau local » (`#lan`) → clique la fiche d'un appareil → champ « Pièce » (texte libre, 32 caractères
+au plus) → Enregistrer. Répète pour chaque appareil de la pièce. Le nom est nettoyé comme celui de l'appareil, stocké, affiché tel quel
+et ne passe jamais dans une commande.
+
+Il y a **six emplacements** (`lan1` à `lan6`). Trois règles décident de ce qu'ils contiennent :
+
+1. Une pièce garde tous ses appareils, présents ou non. « Salon » et « salon » sont la même pièce.
+2. Les appareils sans pièce restent dans leur famille tant que pièces et familles tiennent à six ; sinon ils forment un seul îlot « Sans pièce ».
+   Un appareil sans pièce n'est gardé que s'il est présent ou vu dans les dernières 24 h.
+3. Si les pièces seules dépassent six, on garde les cinq pièces les plus fournies, et le reste (autres pièces et appareils sans pièce)
+   forme « Le reste de la maison ».
+
+Les machines déjà dessinées (Homelab, NAS, clawhost, Home Assistant, VPS…) n'entrent dans aucun îlot. Aucun appareil n'est laissé hors
+de la carte.
+
+Le serveur écrit en plus, toutes les 15 s, deux séries dans VictoriaMetrics (voir « Enregistrement »).
+
+### Ce que la vue ne fait pas
+
+- **Le trafic direct d'un appareil vers Internet n'est pas mesuré** : il passe par le routeur, sans traverser les serveurs. Le fil
+  fantôme le rappelle.
+- **Le DNS n'est pas réparti par appareil.**
+- **Un appareil que « Réseau local » ne connaît pas encore n'est pas dessiné** : son trafic n'est rattaché à aucun îlot et reste dans « Non
+  attribué » du serveur. Aucun îlot n'est créé ni déplacé par du trafic.
+- **Les parts d'un conteneur du NAS entre plusieurs appareils sont estimées** : « ≈ ».
+- **L'adresse `#flows/lanN` désigne un emplacement, pas une pièce** (voir plus haut).
+- Les calques et la frise des dernières 24 h restent pour les lots suivants.
+
+### Enregistrement
+
+Deux séries, écrites toutes les 15 s dans VictoriaMetrics, sur le homelab, comme les autres séries de la carte (préfixe `infradash_`) :
+`fm_dev_bytes` (débit d'un appareil avec un serveur ; étiquettes `dev`, `host`, `proto`, `dir` pour le sens, `est` pour estimé) et
+`fm_dev_present` (présence d'un appareil). L'étiquette `dev` est l'adresse MAC de l'appareil. **Rien n'est écrit par îlot**, et le nom d'une pièce ne figure dans aucune étiquette. Rien ne les lit encore : elles servent
+à la future frise (lot 4).
+
+### Vérifier après mise en service
+
+Note d'abord le commit en place, comme pour le lot 1 : c'est ton point de retour.
+
+```bash
+git -C ~/infra-dashboard rev-parse --short HEAD
+```
+
+```bash
+cd ~/infra-dashboard && git pull origin claude/clever-turing-fofzeh
+```
+
+```bash
+kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
+```
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/health
+```
+
+Les îlots tels que le serveur les voit :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; fm=json.load(sys.stdin)["flowmap"]; print(fm["present"], [(k, v["label"], v["present"], v["total"]) for k, v in fm["nodes"].items() if v["kind"] == "islet"])'
+```
+
+Attendu : le nombre d'appareils présents, puis une liste d'îlots (six au plus : identifiant, nom, présents, total), des familles tant
+qu'aucune pièce n'est saisie. Une liste vide veut dire que « Réseau local » ne connaît encore aucun appareil.
+
+Le champ `room` est accepté par la route existante (l'adresse MAC ci-dessous est fictive) :
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{"mac":"02:00:00:00:00:01","room":"Salon"}' http://127.0.0.1:7070/api/lan/device
+```
+
+Attendu : `403`. La requête n'a volontairement pas l'en-tête `X-InfraDash: 1` : c'est la preuve que la route reste protégée, et rien n'est écrit.
+
+Les séries (attendre une minute après le redémarrage ; un résultat vide veut dire que rien n'a encore été écrit) :
+
+```bash
+curl -fsS 'http://127.0.0.1:8428/api/v1/series?match[]=infradash_fm_dev_present' | head -c 400
+```
+
+Puis ouvrir `http://192.168.2.4:7070/#flows`, cliquer un îlot, et regarder la scène une trentaine de secondes : aucun appareil ni îlot ne doit
+changer de place. Tests sans réseau :
+
+```bash
+python3 -I tools/test-flowmap.py
+```
+
+### Retour arrière
+
+Reviens au commit noté avant le `git pull`, puis relance le serveur comme plus haut :
+
+```bash
+git -C ~/infra-dashboard reset --hard <commit noté>
+```
+
+`reset --hard` jette les modifications non committées des fichiers suivis ; `data/` et `logs/` ne sont pas touchés. Le champ `room` resté dans
+`data/devices.json` est ignoré par l'ancienne version. Les séries `fm_dev_bytes` et `fm_dev_present` déjà écrites peuvent rester : elles ne
+gênent rien.

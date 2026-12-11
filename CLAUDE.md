@@ -51,7 +51,7 @@ INFRADASH_STAGING=1 INFRADASH_HOST=127.0.0.1 python3 -I server.py
 - `INFRADASH_HOST=127.0.0.1` : le port 7070 n'est pas exposé sur toutes les interfaces.
 - Ouvrir `http://127.0.0.1:7070` (Playwright préinstallé). Le contrôle d'en-tête `Host` accepte les IP et `localhost`.
 - L'écran est « dégradé » : on vérifie la mise en page et l'absence d'erreur JS, pas les valeurs.
-- Vue « Flux live » avec un jeu d'exemple (chiffres écrits à la main, aucune machine contactée) : `http://127.0.0.1:7070/?demo=calme#flows`, ou `?demo=sature`.
+- Vue « Flux live » avec un jeu d'exemple (chiffres écrits à la main, aucune machine contactée) : `http://127.0.0.1:7070/?demo=calme#flows`, ou `?demo=sature` ; focus sur une pièce : `http://127.0.0.1:7070/?demo=calme#flows/lan4`.
 - Contrôle visuel de « Flux live » (serveur de test lancé, session cloud seulement, jamais sur le homelab) : `node tools/visu-flux.js <dossier hors dépôt>` ; la dernière ligne doit dire « N contrôles passés. », sans aucune ligne « ÉCHEC ».
 - Arrêter le serveur et ne rien committer de `data/` ni `logs/` (déjà dans `.gitignore`).
 
