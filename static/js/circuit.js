@@ -423,7 +423,8 @@ const [CX, Circuit] = (() => {
        où cliquer chaque machine cliquable, en pixels du canevas, `rows` = les barres du focus dans l'ordre affiché,
        `bars` = les barres de chaque serveur dans la vue d'ensemble, dans l'ordre affiché, `rooms` = les îlots dessinés,
        `labels` = le rectangle [x, y, largeur, hauteur] de l'étiquette de chaque nœud dessiné (vue d'ensemble ; dans un
-       focus : chaque pair et la machine ouverte), en pixels du canevas */
+       focus : chaque pair et la machine ouverte), en pixels du canevas, `tips` = dans un focus, en cases de la grille, le bout
+       de chaque brin [pair, x, y], la place de chaque pair et la demi-largeur d'une dalle d'îlot (vide dans la vue d'ensemble) */
     stats() {
       const V = this.V, at = {}, A = CX.Iso.anchors(), bars = {}, labels = {}, L = CX.Iso.labels();
       for (const id in A) at[id] = [A[id][0] * V.s + V.ox, A[id][1] * V.s + V.oy];
@@ -431,7 +432,7 @@ const [CX, Circuit] = (() => {
       for (const h in this.M.bars) bars[h] = this.M.bars[h].map((a) => a.id);
       return { tracks: Object.keys(this.M.edges).length, particles: parts.list.length, frames: this.frames, focus: this.focus,
         hover: V.hover || V.hoverApp || V.hoverFlow || null, reduced: CX.REDUCED, ports: { ...this.M.ports }, subs: CX.Iso.subs(), at,
-        rows: this.FM ? this.FM.rows.map((r) => r.key) : [], bars, rooms: CX.Iso.rooms(), labels };
+        rows: this.FM ? this.FM.rows.map((r) => r.key) : [], bars, rooms: CX.Iso.rooms(), labels, tips: CX.Iso.tips() };
     }
   }
 

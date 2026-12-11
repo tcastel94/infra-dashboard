@@ -818,6 +818,45 @@ async function check(name, fn) {
     await p2.context().close();
   }
 
+  /* bouts de brin d'un focus : avec huit lignes (le plafond) vers un même pair, chaque brin aboutit sur ce pair. Un îlot : à
+     moins d'une demi-largeur de sa dalle ; une machine : plus près d'elle que de tout autre pair. Deux cas : un îlot du
+     homelab (emplacements au pas de 1,04 case), et le homelab dans le focus du NAS (machines de devant resserrées).
+     La carte est donnée au moteur par FLOW_CIRCUIT.setData (et gardée comme jeu d'exemple pour les rendus suivants). */
+  await check("focus : huit lignes vers un même pair, chaque brin aboutit sur lui (îlot du homelab, homelab dans le focus du NAS)", async () => {
+    for (const [id, to] of [["homelab", "lan1"], ["nas", "homelab"]]) {
+      await goto(page, "/?demo=calme#flows");
+      await flowsReady(page);
+      await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+      await page.evaluate(([id, to]) => {
+        const fm = JSON.parse(JSON.stringify(FLOW_DEMO)), protos = ["smb", "https", "ssh", "tailscale", "media", "dns", "tcp", "nfs"];
+        fm.flows = fm.flows.filter((f) => !f.path.includes(id));     // seules lignes de la machine : les huit vers `to`
+        fm.apps = fm.apps.filter((a) => a.host !== id);
+        protos.forEach((proto, i) => {
+          const rate = (8 - i) * 100000;
+          fm.flows.push({ a: id, b: to, ab: rate * 0.75, ba: rate * 0.25, rate, est: false, app: null, host: null, id: `h:${id}>${to}:${proto}`, kind: "hote", path: [id, to], proto });
+        });
+        window.__flSaved = FLOW_DEMO; FLOW_DEMO = fm; FLOW_CIRCUIT.setData(fm);
+      }, [id, to]);
+      await openFocus(page, id);
+      await page.waitForTimeout(1800);                          // fin du zoom d'entrée et des glissements
+      const s = await stats(page), t = s.tips || { ends: [], peers: {} }, mine = t.ends.filter((e) => e[0] === to);
+      assert(s.rows.length === 8 && mine.length === 8, `focus ${id} : ${s.rows.length} lignes, ${mine.length} brins vers ${to} (8 attendus)`);
+      if (id === "nas") assert(s.rooms.length === 6, `focus du NAS : ${s.rooms.length} îlots (6 attendus : machines de devant resserrées)`);
+      const far = [];
+      for (const [pid, x, y] of t.ends) {
+        const own = t.peers[pid], d = own ? Math.hypot(x - own[0], y - own[1]) : Infinity;
+        if (/^lan[1-6]$/.test(pid)) { if (!(d < t.slab)) far.push(`${pid} à ${d.toFixed(2)} case (dalle : ± ${(t.slab || 0).toFixed(2)})`); continue; }
+        for (const q in t.peers) {
+          const dq = Math.hypot(x - t.peers[q][0], y - t.peers[q][1]);
+          if (q !== pid && !(d < dq)) far.push(`${pid} à ${d.toFixed(2)} case, ${q} à ${dq.toFixed(2)}`);
+        }
+      }
+      assert(!far.length, `focus ${id} : brins qui n'aboutissent pas sur leur pair : ${far.join(" ; ")}`);
+      await shot(page, `focus-${id}-8-lignes`);
+      await restoreMap(page);
+    }
+  });
+
   await check("Parle avec : les îlots après les machines, les calmes en retrait", async () => {
     /* pastilles de « Parle avec » : identifiant, texte, classe de retrait, titre, éléments enfants ; débit attendu de chaque
        îlot avec la machine ouverte (somme de leurs flux, estimée si l'un l'est) et pairs vifs de la scène */

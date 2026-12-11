@@ -60,6 +60,9 @@ CX.Iso = (() => {
 
   let M = null, SUBS = {};          // SUBS : seconde ligne affichée sous chaque machine de la scène courante (contrôles)
   let LBL = {}, ROOMS = [];        // LBL : cadre [x, y, largeur, hauteur] de chaque étiquette de la scène courante (vue d'ensemble ou focus) ; ROOMS : îlots dessinés
+  /* TIPS (focus, contrôles) : en cases de la grille, le bout de chaque brin [pair, x, y], la place de chaque pair, et la
+     demi-largeur d'une dalle d'îlot ; vide dans la vue d'ensemble */
+  let TIPS = { ends: [], peers: {}, slab: 0 };
   /* nœuds de la vue d'ensemble : les machines, puis les îlots que la carte envoie (un emplacement sans îlot reste vide) */
   const drawn = () => Object.keys(GP).filter((id) => M.nodes[id]);
   /* texte raccourci par « … » pour tenir dans `max` pixels (police déjà posée sur g) */
@@ -429,7 +432,7 @@ CX.Iso = (() => {
       pill(g, at[0], at[1], txt, { size: 11.5, dot: pc, border: rgba(pc, 0.55) });
     }
     g.globalAlpha = 1;
-    if (live) { SUBS = subs; LBL = lbl; ROOMS = ids.filter((id) => M.nodes[id].kind === "room"); }
+    if (live) { SUBS = subs; LBL = lbl; ROOMS = ids.filter((id) => M.nodes[id].kind === "room"); TIPS = { ends: [], peers: {}, slab: 0 }; }
     // « en attente de mesures » est dit par le bandeau de la vue (HTML), pas par le dessin
   }
 
@@ -474,21 +477,31 @@ CX.Iso = (() => {
     const [a, span] = side === "right" ? [7, 5.5] : packed ? HOUSE.left : [6, 5.5];
     return [m === 1 ? a + span / 2 : a + k * (span / (m - 1)), side === "right" ? BACK : FRONT];
   }
+  /* arrivée du brin de rang k (0, 1, …) parmi les n lignes qui rejoignent un même pair, en cases le long de la rangée : pas de
+     0,2 case, resserré pour que le bout reste sur son pair quel que soit n (8 au plus). Machine : depuis son centre vers la
+     droite, 0,6 case au plus (la machine voisine la plus proche est à 1,7 case : NAS, clawhost et HA resserrés) ; îlot :
+     centré, ± 0,35 case au plus (sa dalle : ± 0,42 ; la suivante est à 1,04). Ne dépend que du rang de la ligne (ordre
+     tenu par CX.steady) et du nombre de lignes retenues, jamais du débit. */
+  function arrival(room, k, n) {
+    const step = n > 1 ? Math.min(0.2, (room ? 0.7 : 0.6) / (n - 1)) : 0;
+    return (room ? k - (n - 1) / 2 : k) * step;
+  }
   let FS = {}, BX = {}, FOCUS_PICK = [], focusId = null;   // FS[flux] : ses brins dans le sens path[0] -> dernier nœud (fwd : brin parcouru de la barre vers le pair) ; BX[ligne] : abscisse de sa barre
   /* PP[pair] = sa position sur la grille. Les couloirs sont comptés par côté dans l'ordre des lignes, comme dans la maquette ;
      un îlot, devant comme les machines de devant, prend un couloir de devant (même compteur : deux couloirs ne se
      superposent jamais). */
   function buildFocus(id, fm, dt, PP) {
-    const out = [], lane = { left: 0, right: 0 }, arr = {};
+    const out = [], lane = { left: 0, right: 0 }, arr = {}, cnt = {};
     FS = {}; BX = {};
+    for (const r of fm.rows) for (const pid of r.ends) if (PP[pid]) cnt[pid] = (cnt[pid] || 0) + 1;   // lignes vers chaque pair, comptées d'avance
     fm.rows.forEach((r, i) => {
       const list = [], bx = (BX[r.key] = barX(glide(`${id}|row|${r.key}`, i, dt)));
       for (const pid of r.ends) {
         const pp = PP[pid]; if (!pp) continue;
         const s = fm.right.includes(pid) ? "right" : "left", j = glide(`${id}|lane|${r.key}|${pid}`, lane[s]++, dt);
-        const o = glide(`${id}|arr|${r.key}|${pid}`, (arr[pid] = (arr[pid] || 0) + 1) - 1, dt) * 0.2;
+        const k = (arr[pid] = (arr[pid] || 0) + 1) - 1, o = glide(`${id}|arr|${r.key}|${pid}`, arrival(M.nodes[pid].kind === "room", k, cnt[pid]), dt);
         const ly = s === "right" ? 3.55 - j * 0.24 : 6.45 + j * 0.24;
-        const it = { L: floor([[bx, F0[1]], [bx, ly], [pp[0] + o, ly], [pp[0] + o, pp[1]]]), f: r.f, key: r.key, pid, fwd: true };
+        const it = { L: floor([[bx, F0[1]], [bx, ly], [pp[0] + o, ly], [pp[0] + o, pp[1]]]), f: r.f, key: r.key, pid, fwd: true, tip: [pp[0] + o, pp[1]] };
         out.push(it); list.push(it);
       }
       if (!r.f || !list.length) return;
@@ -566,7 +579,10 @@ CX.Iso = (() => {
     const p = P(F0[0], F0[1], TOPZ[n.kind] * 1.55);
     subs[id] = sub2(n);
     lbl[id] = box1(label(g, p[0], p[1] - 14, n.label, subs[id], n.up === false ? OFF : n.col));
-    if (live) { SUBS = subs; LBL = lbl; ROOMS = groups.rooms.slice(); }
+    if (live) {
+      SUBS = subs; LBL = lbl; ROOMS = groups.rooms.slice();
+      TIPS = { ends: FL.map((it) => [it.pid, it.tip[0], it.tip[1]]), peers: Object.fromEntries(peers.map(([pid, x, y]) => [pid, [x, y]])), slab: 1.2 * HOUSE.k * RK };
+    }
     for (const [q, r, src, a] of tags) {
       const o = r.f || r.app, name = r.f ? flowName(r.f) : r.app.name, on = src.shown > 300, pc = protoCol(src.proto);
       g.globalAlpha = a;
@@ -578,7 +594,7 @@ CX.Iso = (() => {
 
   /* ---------- transitions : fondu et zoom entre deux scènes (maquette, iso.js) ---------- */
   let focus = null, FM = null, tr = 1, pivot = [W / 2, H / 2], old = null, buf = null;
-  function init() { M = null; LN.clear(); GL.clear(); focus = null; FM = null; tr = 1; old = null; SUBS = {}; LBL = {}; ROOMS = []; }
+  function init() { M = null; LN.clear(); GL.clear(); focus = null; FM = null; tr = 1; old = null; SUBS = {}; LBL = {}; ROOMS = []; TIPS = { ends: [], peers: {}, slab: 0 }; }
   function setModel(m, fm) { M = m; FM = fm || null; }
   function setFocus(id, fm) {
     const at = focus && id ? null : id || focus;       // entrée ou sortie : le zoom se fait autour de la machine
@@ -625,5 +641,6 @@ CX.Iso = (() => {
     }
     return hit;
   }
-  return { init, setModel, setFocus, draw, pick, anchors, subs: () => ({ ...SUBS }), labels: () => ({ ...LBL }), rooms: () => ROOMS.slice() };
+  return { init, setModel, setFocus, draw, pick, anchors, subs: () => ({ ...SUBS }), labels: () => ({ ...LBL }), rooms: () => ROOMS.slice(),
+    tips: () => ({ ends: TIPS.ends.map((e) => e.slice()), peers: { ...TIPS.peers }, slab: TIPS.slab }) };
 })();
