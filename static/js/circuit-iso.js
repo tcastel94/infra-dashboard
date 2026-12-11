@@ -276,21 +276,25 @@ CX.Iso = (() => {
     }
     g.globalAlpha = 1;
     particles(g, V, dt);
-    const tops = {};
+    const tops = {}, taken = [];                       // taken : rectangles déjà occupés (étiquettes, pastilles) [x0, y0, x1, y1]
+    const occupy = (cx, cy, w, h) => taken.push([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]);
     for (const id in GP) {                               // étiquettes
       const n = M.nodes[id], p = P(GP[id][0], GP[id][1], TOPZ[n.kind]), o = LABEL_OFF[id] || [0, 0];
       g.globalAlpha = hov && hov !== id ? 0.5 : 1;
       tops[id] = label(g, p[0] + o[0], p[1] - 12 + o[1], n.label, sub2(n), n.up === false ? OFF : n.col);
+      const [lx, ly, lw, lh] = tops[id]; occupy(lx, ly + lh / 2, lw, lh);
     }
-    for (const [p, app, a] of tags) { g.globalAlpha = a; pill(g, p[0], p[1] - 16, `${app.name} · ${rateTxt(app.shown, app.est)}`, { size: 11, dot: protoCol(app.proto), border: rgba(protoCol(app.proto), 0.6) }); }
+    for (const [p, app, a] of tags) { g.globalAlpha = a; const txt = `${app.name} · ${rateTxt(app.shown, app.est)}`;
+      pill(g, p[0], p[1] - 16, txt, { size: 11, dot: protoCol(app.proto), border: rgba(protoCol(app.proto), 0.6) }); occupy(p[0], p[1] - 16, pillW(g, txt, 11, true), 20); }
     for (const id in PORT_TXT) {                         // port chargé ou saturé : pastille au-dessus de l'étiquette du serveur (ou du globe)
       const n = M.nodes[id], pt = n.port, col = pt && n.up !== false && !M.waiting ? STATE_COL[pt.state] : null;
       if (!col || pt.load == null) continue;
       const top = pt.top, who = top ? (top.kind === "app" && top.name ? top.name : protoName(top.proto)) : null;
-      const txt = `${who ? who + " · " : ""}${PORT_TXT[id]} à ${Math.min(100, Math.round(pt.load * 100))} %`;
+      const txt = `${who ? who + " · " : ""}${PORT_TXT[id]} à ${pt.est ? "≈ " : ""}${Math.min(100, Math.round(pt.load * 100))} %`;   // port estimé (la fibre l'est toujours) : « ≈ »
       g.globalAlpha = hov && hov !== id ? 0.5 : 1;
       const [lx, ly, lw, lh] = tops[id], pw = pillW(g, txt, 11.5, true);
       const [px, py] = id === "internet" ? [lx - lw / 2 + pw / 2, ly + lh + 16] : [lx, ly - 16];   // fibre : sous l'étiquette, à droite du globe
+      occupy(px, py, pw, 20.5);
       pill(g, px, py, txt, { size: 11.5, weight: 600, border: col, col: "#fff", dot: top ? protoCol(top.proto) : col, bg: rgba(mix("#101013", col, 0.22), 0.94) });
     }
     /* survol : sur chaque piste de la machine, son débit. Le débit total n'est attribué à un nom que si ce nom est le seul
@@ -298,10 +302,21 @@ CX.Iso = (() => {
     if (hov) for (const id in M.edges) {
       const e = M.edges[id], L = LN.get(id + "|");
       if (!ROUTE[id] || e.dead || M.waiting || (e.a !== hov && e.b !== hov) || !e.top || e.shown < 300 || L.len < 130) continue;   // arches : le débit est sous VPS et Mobiles
-      const [x, y] = along(L, L.len * (PILL_T[id] ?? 0.5)), f = e.top, pc = protoCol(f.proto), name = flowName(f), rate = rateTxt(e.shown, e.est);
-      const alone = new Set(e.flows.filter((x) => x.rate > 0).map(contributor)).size <= 1;
+      const f = e.top, pc = protoCol(f.proto), name = flowName(f), rate = rateTxt(e.shown, e.est);
+      const alone = new Set(e.flows.filter((x) => x.rate > 0).map(contributor)).size <= 1, txt = alone ? `${name} · ${rate}` : `${rate} · surtout ${name}`;
+      /* place libre le long de la piste : la position prévue, puis de part et d'autre, par pas de 6 % (la première qui ne
+         coupe ni une étiquette de machine ni une autre pastille) ; à défaut, la position prévue */
+      const w = pillW(g, txt, 11.5, true) + 6, h = 24, t0 = PILL_T[id] ?? 0.5;
+      const free = (x, y) => !taken.some((r) => x - w / 2 < r[2] && x + w / 2 > r[0] && y - h / 2 < r[3] && y + h / 2 > r[1]);
+      let at = null;
+      for (let k = 0; k <= 12 && !at; k++) for (const sg of k ? [1, -1] : [1]) {
+        const tt = t0 + sg * k * 0.06; if (tt < 0.08 || tt > 0.92) continue;
+        const [x, y] = along(L, L.len * tt); if (free(x, y - 16)) { at = [x, y - 16]; break; }
+      }
+      if (!at) { const [x, y] = along(L, L.len * t0); at = [x, y - 16]; }
+      occupy(at[0], at[1], w, h);
       g.globalAlpha = 1;
-      pill(g, x, y - 16, alone ? `${name} · ${rate}` : `${rate} · surtout ${name}`, { size: 11.5, dot: pc, border: rgba(pc, 0.55) });
+      pill(g, at[0], at[1], txt, { size: 11.5, dot: pc, border: rgba(pc, 0.55) });
     }
     g.globalAlpha = 1;
     if (M.waiting) pill(g, 170, 34, "en attente de mesures", { size: 12.5, weight: 600, col: "#c7c7cc", border: "rgba(255,255,255,.22)" });
