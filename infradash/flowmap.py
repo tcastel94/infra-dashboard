@@ -6,23 +6,22 @@ Module PUR : `build(inp)` ne lit ni `STATE`, ni l'horloge, ni le réseau, et ne 
 l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_dict`, `_list`). Règles : spec du
 2026-12-11 (flux live), § 6.1.
 
-- Nœuds : les machines dessinées (Internet, routeur, trois serveurs, Home Assistant, VPS, mobiles) et, quand `inp`
-  contient la clé `devices` (liste des appareils, format de `lan.roster()`), un nœud par îlot du réseau local (`lan1` …
-  `lan6`, voir `islets`) ; sans cette clé, ancien schéma : un seul nœud « réseau local » (`lan`). Aucune adresse IP dans
-  la carte.
-- Appareils (avec la clé `devices`) : chaque échange d'un serveur avec une adresse du réseau local est attribué à
-  l'appareil qui la porte (s'il y en a deux, celui qui est présent, puis le plus petit identifiant), donc à son îlot. Une
-  adresse qu'aucun appareil connu ne porte n'est dessinée nulle part : elle reste dans le non attribué. Chaque appareil
-  publie ses liens (serveur, protocole, application, débits) ; il est présent s'il est en ligne ou vu en train d'échanger.
+- Nœuds : les 8 machines dessinées (Internet, routeur, trois serveurs, Home Assistant, VPS, mobiles), puis un nœud par
+  îlot du réseau local (`lan1` … `lan6`, voir `islets`), à partir de la clé `devices` (liste des appareils, format de
+  `lan.roster()` ; absente ou abîmée, elle vaut une liste vide : aucun îlot). Aucune adresse IP dans la carte.
+- Appareils : chaque échange d'un serveur avec une adresse du réseau local est attribué à l'appareil qui la porte (s'il y
+  en a deux, celui qui est présent, puis le plus petit identifiant), donc à son îlot. Une adresse qu'aucun appareil connu
+  ne porte n'est dessinée nulle part : elle reste dans le non attribué. Chaque appareil publie ses liens (serveur,
+  protocole, application, débits) ; il est présent s'il est en ligne ou vu en train d'échanger.
   La part d'un appareil dans le débit d'une application du NAS est estimée dès que le conteneur a plus d'un pair.
 - Ports : l'interface de chaque serveur (arêtes `box → serveur` de la topologie) contre sa capacité ; la fibre contre
   le dernier test de débit.
 - Flux : sockets des serveurs (mesurés, octets par port), liens repris de la topologie (Home Assistant, Tailscale) et
   applications (conteneurs : part estimée au prorata des connexions pour le NAS, cas connus du code pour le homelab).
 - Applications : chaque conteneur en marche du NAS et du homelab, ses pairs, le débit qui quitte la machine.
-- Pistes : les conversations dessinées (les 12 de l'ancien schéma ; avec les appareils, les 10 entre machines puis
-  `homelab-lanN` et `nas-lanN` pour chaque îlot) ; chacune additionne, par protocole (« brins »), les flux qui
-  l'empruntent, et hérite de la charge de ses bouts (un îlot n'a pas de capacité : celle du port de son serveur).
+- Pistes : les conversations dessinées (les 10 entre machines, puis `homelab-lanN` et `nas-lanN` pour chaque îlot) ;
+  chacune additionne, par protocole (« brins »), les flux qui l'empruntent, et hérite de la charge de ses bouts (un îlot
+  n'a pas de capacité : celle du port de son serveur).
 - Synthèses : non attribué par serveur, débit total, répartition par protocole, classement (12 au plus) et plus gros
   contributeur de chaque port. Un port sans mesure n'a ni non attribué ni contributeur, et le total ne le couvre pas.
 - Serveur injoignable : ses relevés restés en mémoire (conteneurs, pairs, `conntrack`) et les arêtes qui partent de lui
@@ -42,15 +41,14 @@ from .state import STATE
 from .util import is_private, is_tailscale
 
 SERVERS = ("homelab", "nas", "clawhost")
-NODES = ("internet", "box", "homelab", "nas", "clawhost", "ha", "vps", "mobile", "lan")
+NODES = ("internet", "box", "homelab", "nas", "clawhost", "ha", "vps", "mobile")   # les 8 machines ; les îlots suivent
 TRACKS = (("internet", "box"), ("box", "homelab"), ("box", "nas"), ("box", "clawhost"), ("homelab", "nas"),
-          ("homelab", "clawhost"), ("nas", "clawhost"), ("nas", "ha"), ("homelab", "vps"), ("homelab", "mobile"),
-          ("homelab", "lan"), ("nas", "lan"))
+          ("homelab", "clawhost"), ("nas", "clawhost"), ("nas", "ha"), ("homelab", "vps"), ("homelab", "mobile"))
 
 LABELS = {"internet": "Internet", "box": "Routeur", "homelab": "Homelab", "nas": "NAS Unraid", "clawhost": "clawhost",
-          "ha": "Home Assistant", "vps": "VPS", "mobile": "Mobiles (Tailscale)", "lan": "Appareils du réseau local"}
+          "ha": "Home Assistant", "vps": "VPS", "mobile": "Mobiles (Tailscale)"}
 KINDS = {"internet": "net", "box": "net", "homelab": "server", "nas": "server", "clawhost": "server", "ha": "vm",
-         "vps": "remote", "mobile": "remote", "lan": "islet"}
+         "vps": "remote", "mobile": "remote"}
 TUNNEL = ("vps", "mobile")          # joints par Tailscale : leurs pistes n'ont pas de capacité propre
 PINGED = ("box", "nas", "clawhost", "internet")
 
@@ -120,7 +118,8 @@ def load_state(load):
 
 
 def node_of(ip, host):
-    """Nœud de la carte où se trouve l'adresse `ip`, vue depuis la machine `host`."""
+    """Nœud de la carte où se trouve l'adresse `ip`, vue depuis la machine `host`. Une adresse du réseau local donne « lan » :
+    `build` la résout en l'appareil qui la porte, donc en son îlot (ou ne la dessine pas)."""
     if not isinstance(ip, str) or not ip:
         return "autre"
     try:
@@ -182,18 +181,18 @@ def _running(conts):
 
 
 def _peer_of(ip, host, dev_of):
-    """Pair d'une adresse vue de `host` : son nœud ; avec `dev_of` ({adresse: appareil}), une adresse du réseau local devient
-    l'appareil qui la porte, `("appareil", identifiant)`, ou « autre » si aucun appareil connu ne la porte."""
+    """Pair d'une adresse vue de `host` : son nœud ; une adresse du réseau local devient l'appareil qui la porte
+    (`dev_of` : {adresse: appareil}), `("appareil", identifiant)`, ou « autre » si aucun appareil connu ne la porte."""
     node = node_of(ip, host)
-    if node != "lan" or dev_of is None:
+    if node != "lan":
         return node
     d = dev_of.get(ip)
     return ("appareil", d) if d else "autre"
 
 
-def _nas_conns(conts, conntrack, dev_of=None):
+def _nas_conns(conts, conntrack, dev_of):
     """{conteneur: {(pair, protocole): connexions}} à partir des lignes `conntrack` du NAS ; le pair est un nœud, ou un
-    appareil quand `dev_of` est donné (voir `_peer_of`).
+    appareil du réseau local (voir `_peer_of`).
 
     Même règle que `model.build_topology` : le conteneur est celui dont l'adresse est `rsrc` (pair `src`), à défaut celui
     dont l'adresse est `src` (pair `dst`). Le protocole vient du port de destination."""
@@ -264,12 +263,12 @@ def _share(app, n, tot):
         return 0, 0
 
 
-def _apps(inp, ups, dev_of=None, isl_of=None):
+def _apps(inp, ups, dev_of, isl_of):
     """Applications du NAS puis du homelab, leurs flux [(machine, application, pair, protocole, ab, ba, estimé)] et les
     parts des appareils [(appareil, machine, application, protocole, ab, ba, estimé)].
 
-    Avec les appareils (`dev_of` : adresse → appareil, `isl_of` : appareil → îlot), les pairs du réseau local d'une
-    application sont regroupés par îlot : un pair, un flux par (îlot, protocole). La part d'un îlot est estimée dès que le
+    Les pairs du réseau local d'une application (`dev_of` : adresse → appareil, `isl_of` : appareil → îlot) sont
+    regroupés par îlot : un pair, un flux par (îlot, protocole). La part d'un îlot est estimée dès que le
     conteneur a plus d'un couple (nœud, protocole) ; celle d'un appareil dès que le conteneur a plus d'une clé.
 
     Un serveur injoignable n'a aucune application : ses conteneurs et ses connexions restés en mémoire sont périmés."""
@@ -414,14 +413,12 @@ def inputs():
     La clé `devices` (appareils à ranger, `lan.roster()`) est toujours fournie : la carte publiée a toujours ses îlots."""
     from . import lan   # importé ici : le module reste pur à l'import (`lan` lit le registre des appareils en se chargeant)
     live = lambda k: STATE.get("live", k)   # noqa: E731
-    devices = _list(_dict(STATE.get("slow", "lan_inventory")).get("devices"))
     return {"t": time.time(), "devices": lan.roster(), "homelab": live("homelab"), "nas": live("nas"), "clawhost": live("clawhost"),
             "homelab_peers": live("homelab_peers"), "nas_peers": live("nas_peers"),
             "homelab_containers": live("homelab_containers"), "nas_containers": live("nas_containers"),
             "conntrack": live("nas_conntrack"), "latency": live("latency"),
             "speedtest": STATE.get("slow", "speedtest"),
             "links": _dict(STATE.get("slow", "homepage_links")).get("links"),
-            "lan_present": sum(1 for d in devices if isinstance(d, dict) and d.get("alive") and not d.get("infra")),
             "topology": STATE.get("derived", "topology")}
 
 
@@ -439,9 +436,8 @@ def build(inp):
     # un serveur injoignable : ses relevés restés en mémoire sont ignorés, ainsi que les arêtes qui partent de lui
     edges = [e for e in _list(topo.get("edges")) if isinstance(e, dict) and e.get("from") not in off]
 
-    # appareils du réseau local, rangés en îlots (sans la clé `devices` : ancien schéma, un seul nœud « lan »)
-    has_dev = "devices" in inp
-    isl = islets(inp.get("devices"), inp.get("t")) if has_dev else []
+    # appareils du réseau local, rangés en îlots (clé `devices` absente ou abîmée : aucun îlot)
+    isl = islets(inp.get("devices"), inp.get("t"))
     isl_of = {d["id"]: i["id"] for i in isl for d in i["devices"]}
     dev_of, pc = {}, None            # adresse → appareil ; appareil du PC fixe
     for d in sorted((d for i in isl for d in i["devices"]), key=lambda d: (not d["alive"], d["id"])):
@@ -450,8 +446,7 @@ def build(inp):
             dev_of.setdefault(d["ip"], d["id"])
         if d["infra"] == "pc" and pc is None:
             pc = d["id"]
-    track_ends = (tuple(t for t in TRACKS if "lan" not in t) + tuple((h, i["id"]) for i in isl for h in ("homelab", "nas"))
-                  if has_dev else TRACKS)
+    track_ends = TRACKS + tuple((h, i["id"]) for i in isl for h in ("homelab", "nas"))
     segments = set(track_ends) | {(b, a) for a, b in track_ends}
     dlinks = {}                      # appareil → {(machine, protocole, application): [ab, ba, estimé]}
 
@@ -490,7 +485,7 @@ def build(inp):
             if host == "nas" and node == "homelab":
                 n_hl = _pbytes(peer)
                 continue
-            if node == "lan" and has_dev:
+            if node == "lan":
                 d = dev_of.get(ip)
                 if d is None:        # adresse qu'aucun appareil connu ne porte : rien de dessiné, reste dans le non attribué
                     continue
@@ -532,8 +527,6 @@ def build(inp):
         elif e.get("from") == "homelab" and e.get("kind") == "tailscale" and isinstance(e.get("to"), str):
             if e["to"] != "pc":
                 b = e["to"]
-            elif not has_dev:
-                b = "lan"
             elif pc is not None:     # le PC fixe : l'îlot de l'appareil qui le représente
                 b = isl_of[pc]
             else:                    # aucun appareil n'est le PC fixe : pas dessiné
@@ -545,12 +538,12 @@ def build(inp):
         cur[0] += _num(e.get("ab"))
         cur[1] += _num(e.get("ba"))
         cur[2] = cur[2] or bool(e.get("estimated"))
-        if has_dev and e["to"] == "pc":
+        if e["to"] == "pc":
             dlink(pc, "homelab", proto, None, _num(e.get("ab")), _num(e.get("ba")), bool(e.get("estimated")))
     for (a, b, proto), (fab, fba, est) in links.items():
         add("lien", a, b, proto, fab, fba, est)
     # applications : flux estimés des conteneurs (et part de chaque appareil)
-    apps, aflows, alinks = _apps(inp, ups, dev_of if has_dev else None, isl_of)
+    apps, aflows, alinks = _apps(inp, ups, dev_of, isl_of)
     for host, app, b, proto, fab, fba, est in aflows:
         add("app", host, b, proto, fab, fba, est, app)
     for dev, host, app, proto, fab, fba, est in alinks:
@@ -606,8 +599,6 @@ def build(inp):
     latency = _dict(inp.get("latency"))
     nodes = {}
     for nid in NODES:
-        if has_dev and nid == "lan":
-            continue
         n = {"label": LABELS[nid], "kind": KINDS[nid], "up": ups.get(nid)}
         if nid in SERVERS:
             p = ports[nid]
@@ -637,10 +628,6 @@ def build(inp):
                 v = _numornone(lat.get(k))
                 if v is not None:
                     n[k] = v
-        if nid == "lan":
-            v = _numornone(inp.get("lan_present"))
-            if v is not None:
-                n["present"] = v
         nodes[nid] = n
 
     # îlots et appareils : un appareil vu en train d'échanger est présent, même si l'inventaire le dit absent
@@ -666,13 +653,9 @@ def build(inp):
 
     waiting = not any((ports[h]["rx"] or 0) + (ports[h]["tx"] or 0) > 0 for h in SERVERS)
     t = _numornone(inp.get("t"))
-    out = {"t": float(t) if t is not None else 0.0, "waiting": waiting, "nodes": nodes, "ports": ports, "flows": flows, "tracks": tracks,
-           "apps": apps, "unattributed": unattr, "total": _total(ports, flows), "protos": _protos(flows, unattr),
-           "rank": _rank(flows, apps, off)}
-    if has_dev:
-        out["devices"] = devices
-        out["present"] = sum(nodes[i["id"]]["present"] for i in isl)
-    return out
+    return {"t": float(t) if t is not None else 0.0, "waiting": waiting, "nodes": nodes, "ports": ports, "flows": flows, "tracks": tracks,
+            "apps": apps, "unattributed": unattr, "total": _total(ports, flows), "protos": _protos(flows, unattr),
+            "rank": _rank(flows, apps, off), "devices": devices, "present": sum(nodes[i["id"]]["present"] for i in isl)}
 
 
 # --------------------------------------------------------------------------- îlots du réseau local

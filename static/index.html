@@ -140,12 +140,7 @@
           </div>
         </aside>
       </div>
-      <!-- mode « Réseau local » (provisoire, jusqu'aux pièces) : le schéma des appareils prend la place de la scène -->
-      <div class="topo fl-lan" id="fl-lan" hidden></div>
-      <div class="grid g2 mt">
-        <div class="card"><h2>Trafic des machines <span class="r hint">temps réel</span></h2><div class="chart" id="ch-net-live"></div></div>
-        <div class="card"><h2>Clients du NAS <span class="r hint">conntrack, flux actifs</span></h2><div id="flow-clients"></div></div>
-      </div>
+      <div class="card mt"><h2>Trafic des machines <span class="r hint">temps réel</span></h2><div class="chart" id="ch-net-live"></div></div>
     </section>
 
     <!-- ================= MACHINES ================= -->
@@ -335,7 +330,7 @@
           <span class="spacer"></span>
           <div class="seg" id="ns-filter"><button data-f="all" class="on">En ligne</button><button data-f="new">Nouveaux</button><button data-f="todo">À identifier</button><button data-f="wifi">Wi-Fi</button><button data-f="wired">Ethernet</button><button data-f="off">Hors ligne</button></div>
           <input class="search" id="lan-search" placeholder="Nom, IP, MAC, fabricant…">
-          <a class="btn ghost small" href="#flows/lan" id="ns-schema">Voir le schéma</a>
+          <a class="btn ghost small" href="#flows" id="ns-schema">Voir le schéma</a>
         </div>
         <div id="lan-progress"></div>
         <div id="ns-devices"></div></div>

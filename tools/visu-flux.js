@@ -266,7 +266,7 @@ async function check(name, fn) {
     await page.context().close();
   }
 
-  /* ---- focus sur une machine, adresses, mode « Réseau local » ---- */
+  /* ---- focus sur une machine, adresses ---- */
   const hash = (page) => page.evaluate(() => location.hash);
   const focusIs = (page, id) => page.waitForFunction((x) => FLOW_CIRCUIT && FLOW_CIRCUIT.stats().focus === x, id, { timeout: 5000 });
   const openFocus = async (page, id) => { await page.evaluate((x) => setFlowFocus(x), id); await focusIs(page, id); await page.waitForSelector("#fl-focus", { state: "visible", timeout: 5000 }); };
@@ -298,22 +298,6 @@ async function check(name, fn) {
       await openFocus(page, "box");
       await page.waitForTimeout(1000);
       await shot(page, `focus-routeur-${width}`);
-    });
-    // provisoire (retiré à la tâche 8) : l'adresse « #flows/lan » ouvre encore l'ancien mode « Réseau local » ; un îlot ouvre son focus
-    await check(`mode « Réseau local » (${width} px) : ouvert par l'adresse #flows/lan, schéma, aide, retour`, async () => {
-      await goto(page, "/?demo=calme#flows/lan");
-      await flowsReady(page);
-      await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
-      assert((await hash(page)) === "#flows/lan", `adresse ${await hash(page)}`);
-      assert(!(await page.isVisible("#fl-stage")), "la scène reste visible en mode « Réseau local »");
-      assert(await page.isVisible("#fl-back"), "#fl-back caché en mode « Réseau local »");
-      assert((await texts(page, "#fl-hint"))[0].includes("Appareils présents en ce moment"), "texte d'aide du mode « Réseau local » absent");
-      await page.waitForTimeout(1000);
-      await shot(page, `reseau-local-${width}`);
-      await page.click("#fl-back");
-      await page.waitForSelector("#fl-stage", { state: "visible", timeout: 5000 });
-      assert((await hash(page)) === "#flows", `adresse ${await hash(page)}`);
-      assert(!(await page.isVisible("#fl-lan")), "#fl-lan reste visible");
     });
     await page.context().close();
   }
@@ -762,7 +746,7 @@ async function check(name, fn) {
       await page.mouse.click(r.l + s2.at[isl][0], r.t + s2.at[isl][1]);
       await focusIs(page, isl);
       assert((await hash(page)) === "#flows/" + isl, `adresse après le clic${from ? " dans le focus" : ""} : ${await hash(page)}`);
-      assert(await page.isVisible("#fl-stage") && !(await page.isVisible("#fl-lan")), `clic sur ${isl} : la scène n'est plus affichée`);
+      assert(await page.isVisible("#fl-stage"), `clic sur ${isl} : la scène n'est plus affichée`);
     }
   });
 
@@ -978,23 +962,30 @@ async function check(name, fn) {
       await page.waitForSelector("#fl-focus", { state: "visible", timeout: 5000 });
       assert((await texts(page, "#fl-focus"))[0].includes(label), `focus ${id} sans « ${label} »`);
     }
-    // provisoire (retiré à la tâche 8) : « lan » ouvre l'ancien mode ; un identifiant d'îlot de la carte ouvre son focus
+    // ancien lien du schéma « Réseau local » (retiré) : vue d'ensemble, l'adresse redevient « #flows », chargée directement
+    // comme depuis un focus ouvert ; un identifiant d'îlot de la carte ouvre son focus
     await goto(page, "/?demo=calme#flows/lan");
     await flowsReady(page);
-    await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
-    assert((await stats(page)).focus === null && !(await page.isVisible("#fl-stage")), "#flows/lan n'ouvre pas le mode « Réseau local »");
+    await page.waitForFunction(() => location.hash === "#flows", null, { timeout: 5000 });
+    assert((await stats(page)).focus === null && await page.isVisible("#fl-rank") && await page.isVisible("#fl-stage") && !(await page.isVisible("#fl-back"))
+      && (await texts(page, "#fl-hint"))[0] === "Clique une machine ou une pièce pour l'ouvrir", "#flows/lan n'affiche pas la vue d'ensemble");
+    await openFocus(page, "nas");
+    await page.evaluate(() => { location.hash = "#flows/lan"; });
+    await focusIs(page, null);
+    await page.waitForFunction(() => location.hash === "#flows", null, { timeout: 5000 });
+    assert(await page.isVisible("#fl-rank") && !(await page.isVisible("#fl-focus")), "#flows/lan depuis le focus du NAS : pas la vue d'ensemble");
     for (const a of ["lan3", "lan6"]) {
       await goto(page, `/?demo=calme#flows/${a}`);
       await flowsReady(page);
       await focusIs(page, a);
-      assert(await page.isVisible("#fl-stage") && !(await page.isVisible("#fl-lan")), `#flows/${a} n'ouvre pas le focus de la pièce`);
+      assert(await page.isVisible("#fl-stage"), `#flows/${a} n'ouvre pas le focus de la pièce`);
     }
     for (const a of ["topo", "inconnu", "lan7", "lan0", "lan12", "lan1x"]) {
       await goto(page, `/?demo=calme#flows/${a}`);
       await flowsReady(page);
       await page.waitForTimeout(500);
       assert((await stats(page)).focus === null, `#flows/${a} ouvre un focus`);
-      assert(await page.isVisible("#fl-rank") && await page.isVisible("#fl-stage") && !(await page.isVisible("#fl-lan")), `#flows/${a} n'affiche pas la vue d'ensemble`);
+      assert(await page.isVisible("#fl-rank") && await page.isVisible("#fl-stage"), `#flows/${a} n'affiche pas la vue d'ensemble`);
     }
   });
 
@@ -1347,15 +1338,27 @@ async function check(name, fn) {
     await goto(page, "/#backups");
     await page.waitForTimeout(1000);
   });
-  await check("réseau local : « Voir le schéma » ouvre Flux live en mode « Réseau local »", async () => {
+  await check("réseau local : « Voir le schéma » ouvre la vue d'ensemble de Flux live", async () => {
     await goto(page, "/#lan");
     await page.waitForSelector("#v-lan.active #ns-schema", { timeout: 10000 });
     await page.click("#ns-schema");
-    await page.waitForSelector("#v-flows.active", { timeout: 5000 });
-    await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
-    assert((await hash(page)) === "#flows/lan", `adresse ${await hash(page)}`);
-    assert(!(await page.isVisible("#fl-stage")), "la scène reste visible en mode « Réseau local »");
-    await page.waitForTimeout(800);
+    await flowsReady(page);
+    await page.waitForTimeout(500);
+    assert((await hash(page)) === "#flows", `adresse ${await hash(page)}`);
+    assert((await stats(page)).focus === null && await page.isVisible("#fl-stage") && !(await page.isVisible("#fl-focus")) && !(await page.isVisible("#fl-back")),
+      "« Voir le schéma » n'ouvre pas la vue d'ensemble");
+  });
+  await check("plus de carte « Clients du NAS » ni de schéma « Réseau local » dans la page", async () => {
+    await goto(page, "/#flows");
+    await flowsReady(page);
+    const r = await page.evaluate(() => ({
+      els: ["#flow-clients", "#fl-lan", ".fl-lan"].filter((q) => document.querySelector(q)),
+      txt: ["Clients du NAS", "Appareils présents en ce moment"].filter((t) => document.body.textContent.includes(t)),
+      // le code du schéma est retiré lui aussi (déclarations globales des scripts de la page)
+      code: Object.entries({ Galaxy: typeof Galaxy, galaxyData: typeof galaxyData, FLOW_LAN: typeof FLOW_LAN, LAN_FLAG: typeof LAN_FLAG,
+        "FLOW_VIEW.lan": typeof FLOW_VIEW.lan, "FL_HINT.lan": typeof FL_HINT.lan }).filter(([, t]) => t !== "undefined").map(([k]) => k) }));
+    assert(!r.els.length && !r.txt.length && !r.code.length, `restes : éléments ${r.els}, textes ${r.txt}, code ${r.code}`);
+    assert(await page.isVisible("#ch-net-live"), "le graphique « Trafic des machines » a disparu");
   });
 
   await browser.close();

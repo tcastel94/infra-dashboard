@@ -84,7 +84,7 @@ button.fl-pc:hover { border-color: rgba(255, 255, 255, .2); background: rgba(255
 /* ---- focus sur une machine : bouton de retour, fiche de la machine à la place des trois blocs du panneau ---- */
 .fl-bar { gap: 10px; }
 .fl-back { flex: none; }
-.fl-back[hidden], .fl-wrap[hidden], .fl-lan[hidden], .fl-focus[hidden], .fl-tiles[hidden], .fl-over[hidden], #fl-apps-box[hidden], #fl-devs-box[hidden] { display: none; }
+.fl-back[hidden], .fl-focus[hidden], .fl-tiles[hidden], .fl-over[hidden], #fl-apps-box[hidden], #fl-devs-box[hidden] { display: none; }
 .fl-bar .hint { flex: 1; min-width: 0; }
 .fl-rail-in > .fl-focus { grid-column: 1 / -1; }
 .fl-fhead { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
@@ -120,8 +120,6 @@ button.fl-pc:hover { border-color: rgba(255, 255, 255, .2); background: rgba(255
 .fl-more a span { color: var(--muted); }
 .fl-more a:hover { border-color: rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .09); }
 .fl-more a:focus-visible, .fl-ao:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-/* mode « Réseau local » (provisoire) : le schéma des appareils prend la place de la scène */
-.fl-lan { border-radius: 18px; border: 1px solid var(--border); background: radial-gradient(120% 90% at 50% 40%, #101014 0%, #08080a 60%, #050506 100%); }
 
 /* la scène garde toute la largeur de sa colonne mais sa hauteur est bornée, pour tenir dans la fenêtre */
 @media (min-width: 981px) { .fl-stage { width: 100%; max-height: max(420px, calc(100vh - 190px)); } }

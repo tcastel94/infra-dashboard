@@ -3,7 +3,7 @@
 
 const UI = { machHost: "homelab", machRange: "24h", ctHost: "all", ctSort: ["cpu", -1], plHost: "all", plCat: "all",
   inLevel: "all", jrHost: "all", lastFull: 0, lastEvT: 0 };
-let FLOW_CIRCUIT = null, FLOW_LAN = null, HARBOR = null, WORLD = null;
+let FLOW_CIRCUIT = null, HARBOR = null, WORLD = null;
 const setHTML = (el, html) => { if (el && el._h !== html) { el.innerHTML = html; el._h = html; } };
 const L = () => S.live || {}, SL = () => S.slow || {}, D = () => S.derived || {};
 
@@ -42,7 +42,7 @@ const FLOW_DEMOS = ["calme", "sature"];
 let FLOW_DEMO = null, FLOW_DEMO_ASKED = false, FLOW_DEMO_WAIT = false;   // FLOW_DEMO_WAIT : jeu d'exemple demandé, pas encore arrivé
 function flowsData() { return FLOW_DEMO || S.flowmap; }
 /* Seul point d'entrée pour ouvrir ou fermer un focus : il écrit l'adresse (#flows/<id>, ou #flows pour revenir) ; c'est la
-   lecture de l'adresse (applyFlowAddr, à chaque rendu de la vue) qui applique l'état. « lan » ouvre le mode « Réseau local ». */
+   lecture de l'adresse (applyFlowAddr, à chaque rendu de la vue) qui applique l'état. */
 function setFlowFocus(id) {
   const h = id ? "#flows/" + id : "#flows";
   if (location.hash !== h) location.hash = h;
@@ -50,13 +50,14 @@ function setFlowFocus(id) {
 /* grammaire : #flows et #flows/topo -> vue d'ensemble ; #flows/<machine> -> focus ; #flows/lan1 … lan6 -> focus sur la
    pièce (l'îlot), si la carte l'envoie (sinon, ou si ce numéro passe à une autre pièce pendant qu'elle est ouverte : vue
    d'ensemble, adresse réécrite « #flows », voir applyFlowAddr) ;
-   #flows/lan -> mode « Réseau local » ; toute autre valeur -> vue d'ensemble */
+   #flows/lan (ancien lien du schéma « Réseau local », retiré) -> vue d'ensemble, adresse réécrite « #flows » ;
+   toute autre valeur -> vue d'ensemble */
 const FLOW_FOCUS_IDS = ["internet", "box", "homelab", "nas", "clawhost", "ha", "vps", "mobile"];
 function flowAddr() {
   const sub = (location.hash || "").split("/")[1] || "";
-  return { lan: sub === "lan", focus: FLOW_FOCUS_IDS.includes(sub) || CX.isIslet(sub) ? sub : null };
+  return { oldLan: sub === "lan", focus: FLOW_FOCUS_IDS.includes(sub) || CX.isIslet(sub) ? sub : null };
 }
-const FLOW_VIEW = { focus: null, lan: false };   // état appliqué
+const FLOW_VIEW = { focus: null };   // état appliqué
 /* Classements du panneau à place tenue (CX.steady, circuit.js) : sur un vrai réseau les débits bougent à chaque relevé, un
    tri refait à chaque fois ferait sauter les lignes. rank : « Les plus bavardes » ; apps : « Ses applications » ; peers : pairs
    inattendus vus depuis l'ouverture du focus (« Parle avec »). Remis à neuf quand on change de machine ou de jeu de données. */
@@ -65,10 +66,11 @@ function flCalmReset(all) {
   if (all) FL_CALM.rank = CX.steadyState();
   FL_CALM.apps = CX.steadyState(); FL_CALM.peers = [];
 }
-const FL_HINT = { over: "Clique une machine ou une pièce pour l'ouvrir", focus: "Clique un pair pour passer à lui · Échap pour revenir",
-  lan: "Appareils présents en ce moment (vus par le homelab, DNS du réseau), regroupés par famille ; noms et types issus de NetScan, rapprochés par adresse MAC. Vert = identifié, orange = à identifier, rouge = vulnérabilité confirmée. Particules = échanges avec le NAS." };
+const FL_HINT = { over: "Clique une machine ou une pièce pour l'ouvrir", focus: "Clique un pair pour passer à lui · Échap pour revenir" };
 function applyFlowAddr() {
   const a = flowAddr(), st = FLOW_VIEW, fm = flowsData();
+  // ancien lien du schéma « Réseau local » (#flows/lan, gardé en favori) : vue d'ensemble, l'adresse redevient « #flows »
+  if (a.oldLan && CURRENT === "flows" && location.hash !== "#flows") location.replace("#flows");
   /* une pièce que la carte n'envoie pas, ou plus (appareils rangés autrement) : vue d'ensemble, et l'adresse redevient
      « #flows » (location.replace : sans nouvelle entrée d'historique ; `history` est une fonction de core.js). Pas tant que
      la carte n'est pas arrivée, qu'elle attend ses premières mesures ou que le jeu d'exemple demandé se charge : la pièce
@@ -83,22 +85,16 @@ function applyFlowAddr() {
     if (CURRENT === "flows" && location.hash !== "#flows") location.replace("#flows");
     a.focus = null;
   }
-  if (a.lan !== st.lan) {
-    st.lan = a.lan;
-    $("#fl-wrap").hidden = a.lan; $("#fl-lan").hidden = !a.lan;
-    if (a.lan && !FLOW_LAN) FLOW_LAN = new Galaxy($("#fl-lan"));
-  }
   if (a.focus !== st.focus) { st.focus = a.focus; flCalmReset(false); FLOW_CIRCUIT.setFocus(a.focus); $(".fl-rail-in").scrollTop = 0; }
-  $("#fl-back").hidden = !(st.focus || st.lan);
-  $("#fl-demo").hidden = !FLOW_DEMO || st.lan;   // le schéma du réseau local ne lit jamais le jeu d'exemple
-  $("#fl-hint").textContent = FL_HINT[st.lan ? "lan" : st.focus ? "focus" : "over"];
-  if (st.lan) FLOW_LAN.setData(galaxyData(), "lan");
+  $("#fl-back").hidden = !st.focus;
+  $("#fl-demo").hidden = !FLOW_DEMO;
+  $("#fl-hint").textContent = FL_HINT[st.focus ? "focus" : "over"];
 }
-/* Échap ramène à la vue d'ensemble, seulement si Flux live est affichée avec un focus ou le mode « Réseau local », et si
-   aucun autre panneau (assistant, recherche, tiroir, fenêtre de détail) ni champ de saisie n'a la touche. Écouté en phase de
-   capture : les autres panneaux, qui se ferment sur la même touche, sont encore ouverts au moment du test. */
+/* Échap ramène à la vue d'ensemble, seulement si Flux live est affichée avec un focus, et si aucun autre panneau (assistant,
+   recherche, tiroir, fenêtre de détail) ni champ de saisie n'a la touche. Écouté en phase de capture : les autres panneaux,
+   qui se ferment sur la même touche, sont encore ouverts au moment du test. */
 function flowsEscape(e) {
-  if (e.key !== "Escape" || CURRENT !== "flows" || !(FLOW_VIEW.focus || FLOW_VIEW.lan)) return;
+  if (e.key !== "Escape" || CURRENT !== "flows" || !FLOW_VIEW.focus) return;
   const t = e.target || {};
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || "") || t.isContentEditable) return;
   if ((typeof CH !== "undefined" && CH.open) || $(".rem-back")) return;
@@ -408,7 +404,7 @@ function renderFlows(first) {
       const done = () => { FLOW_DEMO_WAIT = false; if (CURRENT === "flows") applyFlowAddr(); };
       fetch(`/demo/flowmap-${name}.json`).then((r) => (r.ok ? r.json() : null)).then((d) => {
         if (!d) { done(); return; }
-        FLOW_DEMO = d; $("#fl-demo").hidden = FLOW_VIEW.lan;
+        FLOW_DEMO = d; $("#fl-demo").hidden = false;
         flCalmReset(true); FLOW_CIRCUIT.calmReset();   // autre source de données : les classements calmes repartent de ce relevé
         FLOW_CIRCUIT.setData(flowsData()); done(); flowsHud(flowsData()); flowsRail(flowsData());
       }).catch(done);
@@ -428,31 +424,9 @@ function renderFlows(first) {
     series: [lineSeries("Homelab ↓", ser(h.hist, "rx"), "#64D2FF"), lineSeries("Homelab ↑", ser(h.hist, "tx"), "#66D4CF", false),
       lineSeries("NAS ↓", ser(n.hist, "rx"), "#BF5AF2"), lineSeries("NAS ↑", ser(n.hist, "tx"), "#FF375F", false)],
   }), { notMerge: false, lazyUpdate: true });
-  const lan = Object.fromEntries(((SL().lan || {}).devices || []).map((d) => [d.ip, d]));
-  const cl = (S.topology || {}).clients || [];
-  setHTML($("#flow-clients"), cl.length ? `<div class="tbl-wrap"><table><tr><th>Client</th><th>Services utilisés</th><th class="num">Débit estimé</th></tr>${cl.map((x) =>
-    `<tr><td><b class="mono">${esc(x.ip)}</b><div class="cell-sub">${esc((lan[x.ip] || {}).name || (lan[x.ip] || {}).vendor || "")}</div></td><td>${Object.entries(x.services).map(([s, k]) => `<span class="tag">${esc(s.replace(/^binhex-/, ""))} ×${k}</span>`).join(" ")}</td><td class="num">${fmtRate(x.rx + x.tx)}</td></tr>`).join("")}</table></div>`
-    : '<div class="empty">Aucun client LAN actif sur le NAS en ce moment</div>');
 }
-const LAN_FLAG = { nouveau: "jamais vu par NetScan", ip: "IP changée", "à identifier": "à identifier" };
 function lanDevices() { return ((SL().lan_devices || {}).devices || []); }
 function lanBad() { return new Set((((SL().netscan || {}).digest || {}).active || []).map((g) => g.mac)); }
-/* schéma du mode « Réseau local » (provisoire, jusqu'aux pièces) : les appareils présents, pour la classe Galaxy */
-function galaxyData() {
-  const bad = lanBad(), cl = Object.fromEntries(((S.topology || {}).clients || []).map((x) => [x.ip, x]));
-  return lanDevices().filter((d) => d.alive).map((d) => {
-    const infra = !!d.infra, col = bad.has(d.mac) ? "#FF453A" : d.known ? "#30D158" : "#FF9F0A", t = cl[d.ip] || {};
-    return { key: d.mac, name: d.mac, label: d.name, project: d.cat, state: "running", r: infra ? 13 : 9, col, showLabel: infra || (d.known && !/\.home$|^[0-9a-f-]{12,}/i.test(d.name)),
-      cpu: 0, rx: t.rx || 0, tx: t.tx || 0,
-      tip: `<b>${esc(d.name)}</b><div class="cell-sub">${esc(d.vendor || "")}</div><div class="sep"></div>
-        <div class="row"><span>IP</span><b class="mono">${esc(d.ip || "")}</b></div><div class="row"><span>MAC</span><span class="mono" style="font-size:11px">${esc(d.mac)}</span></div>
-        <div class="row"><span>Famille</span><span>${esc(d.cat)}</span></div>
-        <div class="row"><span>Statut</span><span>${d.known ? "identifié" : "à identifier"}${d.flags.includes("nouveau") ? " · jamais vu par NetScan" : ""}</span></div>
-        ${d.flags.includes("ip") ? `<div class="row"><span>NetScan</span><span>le voyait en ${esc(d.ns_ip)}</span></div>` : ""}
-        ${(d.services || []).length ? `<div class="row"><span>Services</span><span>${esc(d.services.join(", "))}</span></div>` : ""}
-        ${t.rx || t.tx ? `<div class="row"><span>Avec le NAS</span><b>${fmtRate((t.rx || 0) + (t.tx || 0))}</b></div>` : ""}` };
-  });
-}
 /* ===================================================================== MACHINES */
 async function loadHist(host, range) {
   const keys = ["cpu", "mem", "rx", "tx", "load"].concat(host === "homelab" ? ["temp"] : []);
