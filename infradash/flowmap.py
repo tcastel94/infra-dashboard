@@ -27,6 +27,7 @@ l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_d
 import ipaddress
 import math
 import time
+import unicodedata
 
 from .config import FLOW_DNS_APP, FLOW_WAN_APPS, HOSTS, KNOWN_IPS, LAN_PREFIX, LOAD_BUSY, LOAD_SAT, PORT_CAPACITY, PORT_PROTO
 from .state import STATE
@@ -45,6 +46,13 @@ KINDS = {"internet": "net", "box": "net", "homelab": "server", "nas": "server", 
 TUNNEL = ("vps", "mobile")          # joints par Tailscale : leurs pistes n'ont pas de capacité propre
 PINGED = ("box", "nas", "clawhost", "internet")
 _SEGMENTS = set(TRACKS) | {(b, a) for a, b in TRACKS}
+
+# Îlots du réseau local (pièces ou familles d'appareils)
+ISLET_MAX = 6                       # nombre d'îlots au plus sur la carte
+ISLET_RECENT = 86400                # un appareil sans pièce est gardé s'il a été vu dans les dernières 24 h
+MACHINES = ("nas", "homelab", "clawhost", "ha", "box")   # valeurs de `infra` déjà dessinées comme machines
+FAMILIES = ("Réseau", "Multimédia", "Maison connectée", "Mobiles", "Ordinateurs & serveurs", "Autres")   # copie de lan.CATS
+_BOTH = ("wired", "wifi")
 
 
 # --------------------------------------------------------------------------- lectures tolérantes
@@ -558,3 +566,82 @@ def build(inp):
     return {"t": float(t) if t is not None else 0.0, "waiting": waiting, "nodes": nodes, "ports": ports, "flows": flows, "tracks": tracks,
             "apps": apps, "unattributed": unattr, "total": _total(ports, flows), "protos": _protos(flows, unattr),
             "rank": _rank(flows, apps, off)}
+
+
+# --------------------------------------------------------------------------- îlots du réseau local
+def _text(x):
+    return x.strip() if isinstance(x, str) else ""
+
+
+def _device(x):
+    """Appareil du réseau local sous forme normalisée, ou None si l'entrée n'a pas d'identifiant (adresse MAC) lisible."""
+    x = _dict(x)
+    mac = x.get("mac")
+    if not isinstance(mac, str) or not mac.strip():
+        return None
+    cat = x.get("cat")
+    conn = x.get("conn")
+    icon = x.get("icon")
+    ip = x.get("ip")
+    return {"id": mac, "ip": ip if isinstance(ip, str) else "", "name": _text(x.get("name")) or "Appareil inconnu",
+            "icon": icon if isinstance(icon, str) and icon else "unknown", "cat": cat if cat in FAMILIES else "Autres",
+            "room": _text(x.get("room")), "alive": x.get("alive") is True, "infra": x.get("infra"),
+            "conn": conn if conn in _BOTH else "", "ms": _numornone(x.get("ms"))}
+
+
+def _sort_key(label):
+    """Ordre alphabétique sans tenir compte de la casse ni des accents ; l'écriture brute départage."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", label) if not unicodedata.combining(c))
+    return (plain.casefold(), label)
+
+
+def _by_name(devs):
+    return sorted(devs, key=lambda d: (d["name"].casefold(), d["id"]))
+
+
+def islets(devices, now):
+    """Range les appareils du réseau local dans six îlots au plus (une pièce, une famille, « Sans pièce » ou « Le reste de la
+    maison »). Pure : ne lève jamais d'exception. Les identifiants `lan1` … `lan6` désignent des emplacements ; la composition
+    ne dépend ni de l'ordre des entrées, ni de la présence des appareils (seul le tri sans pièce lit `alive` et `last_seen`).
+
+    - Les machines déjà dessinées (`infra` dans MACHINES) n'entrent dans aucun îlot ; le PC fixe (`pc`) est un appareil comme les autres.
+    - Une pièce garde tous ses appareils, présents ou non. Deux écritures égales à la casse près sont la même pièce.
+    - Sans pièce : gardé s'il est présent ou vu dans les dernières 24 h, puis rangé par famille.
+    - Trop d'îlots : les pièces, puis une seule dalle « Sans pièce » ; et si les pièces seules ne tiennent pas, les cinq pièces les
+      plus fournies et « Le reste de la maison ».
+    """
+    t = _numornone(now)
+    seen = set()
+    rooms = {}                       # écriture de la pièce sans la casse → appareils
+    loose = []                       # appareils sans pièce gardés
+    for raw in _list(devices):
+        d = _device(raw)
+        if d is None or d["id"] in seen:
+            continue
+        seen.add(d["id"])
+        if d["infra"] in MACHINES:
+            continue
+        if d["room"]:
+            rooms.setdefault(d["room"].casefold(), []).append(d)
+            continue
+        ls = _numornone(_dict(raw).get("last_seen"))
+        if d["alive"] or (t is not None and ls is not None and t - ls <= ISLET_RECENT):
+            loose.append(d)
+    # une pièce : (libellé, appareils) ; le libellé est la plus petite des écritures
+    named = sorted(((min(d["room"] for d in ds), ds) for ds in rooms.values()), key=lambda r: _sort_key(r[0]))
+    fams = [(f, [d for d in loose if d["cat"] == f]) for f in FAMILIES]
+    fams = [(f, ds) for f, ds in fams if ds]
+    r, u = len(named), 1 if loose else 0
+    out = [(label, "room", ds) for label, ds in named]
+    if r + u > ISLET_MAX:
+        # cinq pièces les plus fournies (à égalité, l'ordre alphabétique), puis tout le reste
+        top = sorted(range(r), key=lambda i: (-len(named[i][1]), i))[:ISLET_MAX - 1]
+        keep = set(top)
+        rest = [d for i, (_, ds) in enumerate(named) if i not in keep for d in ds] + loose
+        out = [out[i] for i in sorted(keep)] + [("Le reste de la maison", "rest", rest)]
+    elif r + len(fams) <= ISLET_MAX:
+        out += [(f, "family", ds) for f, ds in fams]
+    elif loose:
+        out.append(("Sans pièce", "none", loose))
+    return [{"id": f"lan{n}", "label": label, "group": group, "devices": _by_name(ds)}
+            for n, (label, group, ds) in enumerate(out, 1)]

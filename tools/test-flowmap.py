@@ -653,6 +653,83 @@ check("pièce : appareil absent, nom et dernière vue du registre", ro[2]["name"
 check("pièce : registre vide", lan._roster([], {}) == [] and lan._roster(None, None) == [])
 check("pièce : entrées abîmées ignorées", isinstance(lan._roster(["x", {"mac": "aa"}], {"bb": "y"}), list))
 
+# --------------------------------------------------------------------------- îlots du réseau local (pièces, familles, fusions)
+NOW = 1_000_000.0
+
+
+def dev(mac, name=None, room="", cat="Autres", ip=None, alive=True, icon="unknown", infra=None, conn="", ms=None, last_seen=None):
+    return {"mac": mac, "ip": ip, "name": name if name is not None else mac, "icon": icon, "cat": cat, "room": room, "alive": alive,
+            "infra": infra, "conn": conn, "ms": ms, "last_seen": last_seen}
+
+
+def isl(devs, now=NOW):
+    return [(i["id"], i["label"], i["group"], [d["id"] for d in i["devices"]]) for i in flowmap.islets(devs, now)]
+
+
+def labels(devs):
+    return [i["label"] for i in flowmap.islets(devs, NOW)]
+
+
+check("familles de flowmap = catégories de lan", list(flowmap.FAMILIES) == lan.CATS)
+check("aucun appareil, aucun îlot", flowmap.islets([], NOW) == [])
+check("une pièce : présents et absents ensemble, quelle que soit l'ancienneté",
+      isl([dev("a", room="Salon"), dev("b", room="Salon", alive=False, last_seen=NOW - 10 * 86400)]) == [("lan1", "Salon", "room", ["a", "b"])])
+check("sans pièce : une famille par îlot, dans l'ordre des familles",
+      isl([dev("m", cat="Mobiles"), dev("t", cat="Multimédia")]) == [("lan1", "Multimédia", "family", ["t"]), ("lan2", "Mobiles", "family", ["m"])])
+check("sans pièce absent, vu il y a 24 h pile : gardé", isl([dev("a", alive=False, last_seen=NOW - 86400)]) == [("lan1", "Autres", "family", ["a"])])
+check("sans pièce absent, vu il y a 24 h et 1 s : absent", isl([dev("a", alive=False, last_seen=NOW - 86401)]) == [])
+check("sans pièce absent, jamais vu : absent", isl([dev("a", alive=False, last_seen=None)]) == [])
+check("sans pièce absent, heure courante absente : absent", isl([dev("a", alive=False, last_seen=NOW)], None) == [])
+check("machines exclues, même rangées dans une pièce",
+      isl([dev(m, room="Salon", infra=m) for m in flowmap.MACHINES]) == [])
+check("le PC fixe est un appareil comme les autres", isl([dev("pc", room="Salon", infra="pc")]) == [("lan1", "Salon", "room", ["pc"])])
+check("ordre des appareils : nom sans la casse, puis identifiant",
+      [d["id"] for d in flowmap.islets([dev("z", name="bob", room="S"), dev("y", name="Alice", room="S"), dev("x", name="bob", room="S")], NOW)[0]["devices"]]
+      == ["y", "x", "z"])
+
+P3 = [dev("p1", room="Salon"), dev("p2", room="bureau"), dev("p3", room="Écurie")]
+F3 = [dev("f1", cat="Réseau"), dev("f2", cat="Mobiles"), dev("f3", cat="Autres")]
+check("fusion 1 : trois pièces et trois familles, six îlots",
+      labels(P3 + F3) == ["bureau", "Écurie", "Salon", "Réseau", "Mobiles", "Autres"])
+check("fusion 2 : trois pièces et quatre familles, une seule dalle « Sans pièce »",
+      isl(P3 + F3 + [dev("f4", cat="Multimédia")])[3:] == [("lan4", "Sans pièce", "none", ["f1", "f2", "f3", "f4"])]
+      and len(isl(P3 + F3 + [dev("f4", cat="Multimédia")])) == 4)
+SEVEN = ([dev("a1", room="A")] + [dev(f"b{i}", room="B") for i in range(3)] + [dev(f"c{i}", room="C") for i in range(2)]
+         + [dev(f"d{i}", room="D") for i in range(2)] + [dev("e1", room="E"), dev("f1x", room="F")] + [dev(f"g{i}", room="G") for i in range(4)])
+r3 = isl(SEVEN + [dev("s1")])
+check("fusion 3 : les cinq pièces les plus fournies (égalité : ordre alphabétique), puis « Le reste de la maison »",
+      [x[1] for x in r3] == ["A", "B", "C", "D", "G", "Le reste de la maison"] and r3[-1][2] == "rest")
+check("fusion 3 : le reste contient les appareils des pièces écartées et l'appareil sans pièce", r3[-1][3] == ["e1", "f1x", "s1"])
+SIX = [dev(f"r{i}", room=n) for i, n in enumerate("ABCDEF")]
+r6 = isl(SIX + [dev("s1")])
+check("six pièces et un appareil sans pièce : cinq pièces et « Le reste de la maison »",
+      [x[1] for x in r6] == ["A", "B", "C", "D", "E", "Le reste de la maison"] and r6[-1][3] == ["r5", "s1"])
+check("six pièces, rien d'autre : les six pièces", [x[1] for x in isl(SIX)] == list("ABCDEF"))
+check("identifiants lan1 à lan6 dans l'ordre", [x[0] for x in r6] == [f"lan{n}" for n in range(1, 7)])
+base_ = P3 + F3 + [dev("f4", cat="Multimédia")] + SEVEN
+swap = [dict(d, alive=not d["alive"]) if d["room"] else d for d in base_]
+check("l'ordre ne dépend pas de la présence des appareils rangés", [x[:3] for x in isl(swap)] == [x[:3] for x in isl(base_)])
+check("l'ordre ne dépend pas de l'ordre des entrées", isl(list(reversed(base_))) == isl(base_))
+check("casse : « Salon » et « salon » forment une seule pièce, libellé « Salon »",
+      isl([dev("a", room="salon"), dev("b", room="Salon")]) == [("lan1", "Salon", "room", ["a", "b"])])
+check("espace de bord : « Salon » et « Salon␠ » forment une seule pièce",
+      isl([dev("a", room="Salon "), dev("b", room="Salon")]) == [("lan1", "Salon", "room", ["a", "b"])])
+check("accents et casse ignorés pour l'ordre des pièces", labels([dev("a", room="fête"), dev("b", room="Écurie"), dev("c", room="Bureau")]) == ["Bureau", "Écurie", "fête"])
+check("pièce faite d'espaces : sans pièce", isl([dev("a", room="   ")]) == [("lan1", "Autres", "family", ["a"])])
+check("pièce « Autres » et famille « Autres » : deux îlots distincts",
+      isl([dev("a", room="Autres"), dev("b")]) == [("lan1", "Autres", "room", ["a"]), ("lan2", "Autres", "family", ["b"])])
+check("nom de pièce hostile rendu tel quel", labels([dev("a", room='a<b>&"c')]) == ['a<b>&"c'])
+check("islets(None, None) : aucun îlot", flowmap.islets(None, None) == [])
+junk = flowmap.islets(["x", 3, {"mac": 3}, {"mac": "a", "room": 5, "cat": 7, "last_seen": "hier"}], "x")
+check("entrées abîmées : ignorées ou normalisées, sans exception", junk == [])
+junk = flowmap.islets(["x", 3, {"mac": 3}, {"mac": "a", "room": 5, "cat": 7, "alive": True, "ms": "x", "conn": 9, "name": 4}], "x")
+check("entrée abîmée présente : valeurs par défaut",
+      junk == [{"id": "lan1", "label": "Autres", "group": "family",
+                "devices": [{"id": "a", "ip": "", "name": "Appareil inconnu", "icon": "unknown", "cat": "Autres", "room": "", "alive": True,
+                             "infra": None, "conn": "", "ms": None}]}])
+check("doublon d'identifiant : le premier gagne", isl([dev("a", name="un", room="X"), dev("a", name="deux", room="Y")]) == [("lan1", "X", "room", ["a"])])
+check("alive : seul True compte", isl([dev("a", alive=1, last_seen=None)]) == [])
+
 # jeux d'exemple figés (générés par le code, jamais écrits à la main)
 DEMO_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "demo")
 
