@@ -1,0 +1,31 @@
+/* InfraDash — vue « Flux live » : circuit en relief (scène isométrique) et son panneau latéral.
+   Mise en page reprise de la maquette validée : scène 1360 × 850 (16/10) à gauche, panneau à droite ; tout s'empile
+   sous 980 px ; sous 700 px la scène garde 780 px de large et se fait glisser au doigt. Sélecteurs préfixés `fl-`. */
+
+.fl-bar { justify-content: space-between; }
+.fl-demo { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; font-size: 11.5px; font-weight: 600;
+  color: var(--amber); background: rgba(255, 159, 10, .12); border: 1px solid rgba(255, 159, 10, .35); white-space: nowrap; }
+.fl-demo[hidden] { display: none; }
+
+.fl-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: stretch; }
+.fl-stage { position: relative; aspect-ratio: 1360 / 850; min-width: 0; border-radius: 18px; overflow: hidden; border: 1px solid var(--border);
+  background: radial-gradient(120% 90% at 50% 40%, #101014 0%, #08080a 60%, #050506 100%); }
+.fl-stage .fl-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.fl-rail { position: relative; min-width: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; }
+/* panneau encore vide : la scène prend toute la largeur */
+.fl-wrap:has(> .fl-rail:empty) { grid-template-columns: minmax(0, 1fr); }
+.fl-rail:empty { display: none; }
+
+/* grand écran : la scène garde toute la largeur de sa colonne mais sa hauteur est bornée, pour tenir dans la fenêtre */
+@media (min-width: 981px) { .fl-stage { width: 100%; max-height: max(420px, calc(100vh - 190px)); } }
+@media (max-width: 980px) {
+  .fl-wrap { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  /* Téléphone : réduit à la largeur de l'écran, le schéma serait illisible. On lui garde une largeur fixe et on le fait
+     glisser au doigt ; le panneau, lui, reste calé sur l'écran. */
+  .fl-wrap { overflow-x: auto; overscroll-behavior-x: contain; }
+  .fl-stage { width: 780px; overflow: clip; }
+  .fl-rail { position: sticky; left: 0; }
+  #fl-hint { display: none; }
+}

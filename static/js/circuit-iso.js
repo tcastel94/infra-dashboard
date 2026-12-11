@@ -1,0 +1,338 @@
+/* InfraDash — Flux live, circuit en relief : le dessin de la vue d'ensemble (`CX.Iso`).
+   Porté de la maquette validée (docs/superpowers/specs/2026-12-11-flux-live-maquette/iso.js) : projection isométrique,
+   briques 3D, objets des machines, pistes au sol et arches Tailscale, barres des applications, étiquettes, paquets.
+   Chaque machine est un petit objet posé sur le plateau ; chaque piste se décompose en brins (un par protocole,
+   épaisseur = débit, tirets si le débit est estimé) ; le socle d'un serveur passe à l'orange ou au rouge quand son port
+   est chargé ou saturé. N'ajoute aucun nom global : `CX.Iso` est posé sur l'objet de circuit.js. */
+"use strict";
+
+CX.Iso = (() => {
+  const { W, H, lerp, clamp, inten, strandW, rgba, mix, sprite, rr, pill, protoCol, protoName, STATE_COL, SANS, MONO } = CX;
+  const TAU = Math.PI * 2;
+
+  /* ---------- projection : (x, y) au sol et z en hauteur -> écran ---------- */
+  let T = 114, OX = 680, OY = 74, ZU = 48;
+  const P = (x, y, z = 0) => [OX + (x - y) * T / 2, OY + (x + y) * T / 4 - z * ZU];
+  const cam = (t, ox, oy) => { T = t; OX = ox; OY = oy; ZU = t * 0.42; };
+  const OVER = [114, 680, 74];                           // cadrage de la vue d'ensemble
+
+  /* positions sur la grille (celles de la maquette ; l'îlot du réseau local prend la place de la salle de cinéma) */
+  const GP = { internet: [1.5, 1.5], box: [4.5, 4.5], homelab: [4.5, 10], nas: [8.5, 8.5], clawhost: [10, 4.5], ha: [10.6, 10.6],
+    vps: [9.2, 1.2], mobile: [1.3, 7.0], lan: [8.5, 13.4] };
+  const RK = 1.15;                                       // échelle de la dalle de l'îlot
+  const LABEL_OFF = { internet: [92, 74], lan: [0, 66] };  // étiquette à côté du globe plutôt qu'au-dessus ; posée sur la dalle de l'îlot
+  const TOPZ = { rack: 2.2, nas: 1.25, router: 0.36, mini: 0.8, house: 1.1, globe: 2.45, cloud: 1.95, phone: 0.72, room: 0.92 };
+  /* pistes au sol, par identifiant de piste : chaque tracé part du premier nœud de l'identifiant (track.a).
+     homelab-lan et homelab-clawhost n'existent pas dans la maquette : tracés à part, sans traverser d'objet ni longer
+     un autre tracé (homelab-clawhost croise seulement la piste routeur–NAS, à angle droit). */
+  const ROUTE = {
+    "internet-box": [[1.5, 1.5], [4.5, 4.5]], "box-homelab": [[4.5, 4.5], [4.5, 10]], "box-nas": [[4.5, 4.5], [8.5, 8.5]],
+    "box-clawhost": [[4.5, 4.5], [10, 4.5]], "homelab-nas": [[4.5, 10], [7, 10], [8.5, 8.5]],
+    "homelab-clawhost": [[4.5, 10], [6.3, 8.2], [6.3, 5.4], [9.1, 5.4], [10, 4.5]],
+    "nas-clawhost": [[8.5, 8.5], [8.5, 6.2], [10, 6.2], [10, 4.5]], "nas-ha": [[8.5, 8.5], [10.6, 10.6]],
+    "nas-lan": [[8.5, 8.5], [8.5, 12.54]], "homelab-lan": [[4.5, 10], [4.5, 13.4], [7.12, 13.4]],
+  };
+  const PILL_T = { "box-nas": 0.4, "homelab-nas": 0.3, "nas-clawhost": 0.52, "nas-lan": 0.55, "homelab-lan": 0.4, "homelab-clawhost": 0.5 };
+  const DOCK = { homelab: [[1.9, 10.1], [0, 0.56]], nas: [[10.05, 7.3], [0.56, 0]], clawhost: [[11.6, 3.7], [0, 0.56]] };   // 1re barre et pas
+  const PORT_TXT = { homelab: "port du homelab", nas: "port du NAS", clawhost: "port de clawhost", internet: "fibre" };
+  const OFF = "#636366";                                 // couleur d'un objet éteint (machine injoignable)
+  const EST = [9, 6];                                    // tirets d'un brin dont le débit est estimé
+
+  let M = null;
+  const LN = new Map();            // pistes : « id|protocole » (brin) ou « id| » (axe) -> polyligne écran
+
+  /* ---------- géométrie ---------- */
+  function offs(pts, d) {          // polyligne décalée de d sur le côté (coins raccordés)
+    if (!d) return pts;
+    const nrm = (a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; };
+    return pts.map((p, i) => {
+      const n1 = i > 0 ? nrm(pts[i - 1], p) : null, n2 = i < pts.length - 1 ? nrm(p, pts[i + 1]) : null;
+      let m = n1 || n2;
+      if (n1 && n2) { const k = 1 + n1[0] * n2[0] + n1[1] * n2[1]; m = [(n1[0] + n2[0]) / k, (n1[1] + n2[1]) / k]; }
+      return [p[0] + m[0] * d, p[1] + m[1] * d];
+    });
+  }
+  function poly(pts) {             // points écran + longueurs cumulées
+    const d = [0]; for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    return { pts, d, len: d[d.length - 1] || 1 };
+  }
+  const floor = (grid) => poly(grid.map((p) => P(p[0], p[1], 0)));
+  function arc(a, za, b, zb, hgt) { const pts = []; for (let i = 0; i <= 30; i++) { const t = i / 30; pts.push(P(lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(za, zb, t) + hgt * 4 * t * (1 - t))); } return poly(pts); }
+  function along(L, dist) {
+    const d = L.d; let i = 1; while (i < d.length - 1 && d[i] < dist) i++;
+    const k = clamp((dist - d[i - 1]) / ((d[i] - d[i - 1]) || 1), 0, 1);
+    return [lerp(L.pts[i - 1][0], L.pts[i][0], k), lerp(L.pts[i - 1][1], L.pts[i][1], k)];
+  }
+  const trace = (g, L) => { g.beginPath(); L.pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); };
+
+  /* ---------- briques 3D ---------- */
+  function quad(g, a, b, c, d, fill, stroke) {
+    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.lineTo(c[0], c[1]); g.lineTo(d[0], d[1]); g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1; g.stroke(); }
+  }
+  /* boîte posée en (x, y) : largeur w (axe x), profondeur d (axe y), hauteur h, base à z0. Renvoie de quoi dessiner sur ses faces. */
+  function box(g, x, y, w, d, h, z0, col, o = {}) {
+    const x0 = x - w / 2, x1 = x + w / 2, y0 = y - d / 2, y1 = y + d / 2, z1 = z0 + h, body = o.body || "#1e1e24";
+    const sh = (c, a, b) => { const gr = g.createLinearGradient(0, a[1], 0, b[1]); gr.addColorStop(0, mix(c, "#ffffff", 0.1)); gr.addColorStop(1, mix(c, "#000000", 0.28)); return gr; };
+    quad(g, P(x0, y1, z1), P(x1, y1, z1), P(x1, y1, z0), P(x0, y1, z0), sh(body, P(x1, y1, z1), P(x1, y1, z0)));                        // face gauche
+    quad(g, P(x1, y1, z1), P(x1, y0, z1), P(x1, y0, z0), P(x1, y1, z0), sh(mix(body, "#000000", 0.3), P(x1, y1, z1), P(x1, y1, z0)));   // face droite
+    quad(g, P(x0, y0, z1), P(x1, y0, z1), P(x1, y1, z1), P(x0, y1, z1), o.top || mix(body, "#ffffff", 0.13), rgba(col, o.edge ?? 0.6));   // dessus
+    g.beginPath(); const a = P(x1, y1, z1), b = P(x1, y1, z0); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.strokeStyle = rgba(col, (o.edge ?? 0.6) * 0.55); g.lineWidth = 1; g.stroke();
+    return { L: (u, v) => P(x0 + u * w, y1, z0 + v * h), R: (u, v) => P(x1, y1 - u * d, z0 + v * h), T: (u, v) => P(x0 + u * w, y0 + v * d, z1) };
+  }
+  function led(g, p, col, on, s = 13) {
+    g.fillStyle = on ? col : "rgba(255,255,255,.12)"; g.beginPath(); g.arc(p[0], p[1], 1.5, 0, TAU); g.fill();
+    if (on) { g.globalCompositeOperation = "lighter"; g.drawImage(sprite(col), p[0] - s / 2, p[1] - s / 2, s, s); g.globalCompositeOperation = "source-over"; }
+  }
+  function ring(g, x, y, r, z, stroke, lw, fill) {      // cercle posé à plat
+    const c = P(x, y, z); g.beginPath(); g.ellipse(c[0], c[1], r * T * 0.707, r * T * 0.3535, 0, 0, TAU);
+    if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw || 1; g.stroke(); }
+  }
+  function glowAt(g, p, col, w, h, a) { g.globalCompositeOperation = "lighter"; g.globalAlpha *= a; g.drawImage(sprite(col), p[0] - w / 2, p[1] - h / 2, w, h); g.globalAlpha /= a; g.globalCompositeOperation = "source-over"; }
+  /* socle lumineux sous un appareil ; heat = couleur du port chargé (orange) ou saturé (rouge), qui pulse */
+  function pad(g, x, y, r, col, hl, heat, t) {
+    const c = heat || col, pu = heat ? 0.5 + 0.5 * Math.sin(t * 5) : 0;
+    glowAt(g, P(x, y), c, r * T * 2.6, r * T * 1.3, heat ? 0.55 + 0.25 * pu : hl ? 0.5 : 0.26);
+    quad(g, P(x - r, y - r), P(x + r, y - r), P(x + r, y + r), P(x - r, y + r), rgba(c, heat ? 0.2 : hl ? 0.12 : 0.055), rgba(c, heat || hl ? 0.95 : 0.45));
+    const q = r + 0.16; quad(g, P(x - q, y - q), P(x + q, y - q), P(x + q, y + q), P(x - q, y + q), null, rgba(c, heat ? 0.35 + 0.3 * pu : 0.13));
+  }
+
+  /* l'îlot du réseau local : la dalle à deux murets des pièces de la maquette, sans appareils détaillés */
+  function islet(g, n, x, y, k, hl) {
+    const c = n.col, w = 2.4 * k, d = 1.5 * k, zt = 0.07 * k, wh = 0.4 * k, x0 = x - w / 2, x1 = x + w / 2, y0 = y - d / 2, y1 = y + d / 2, q = 0.16;
+    glowAt(g, P(x, y), c, w * T * 1.2, w * T * 0.6, hl ? 0.42 : 0.16);
+    quad(g, P(x0 - q, y0 - q), P(x1 + q, y0 - q), P(x1 + q, y1 + q), P(x0 - q, y1 + q), null, rgba(c, 0.13));
+    box(g, x, y, w, d, zt, 0, c, { body: mix("#141418", c, 0.16), top: mix("#15151a", c, hl ? 0.2 : 0.1), edge: hl ? 0.95 : 0.55 });
+    quad(g, P(x0, y0, zt), P(x1, y0, zt), P(x1, y0, zt + wh), P(x0, y0, zt + wh), rgba(c, 0.07), rgba(c, 0.3));
+    quad(g, P(x0, y0, zt), P(x0, y1, zt), P(x0, y1, zt + wh), P(x0, y0, zt + wh), rgba(c, 0.045), rgba(c, 0.3));
+  }
+
+  /* ---------- machines : k = échelle, t = temps (figé si les animations sont réduites) ---------- */
+  function device(g, n, x, y, k, t, hl) {
+    const off = n.up === false, c = off ? OFF : n.col, a0 = g.globalAlpha;
+    if (n.kind === "room") return islet(g, n, x, y, k * RK, hl);
+    const act = off ? 0 : clamp(inten(n.shown || 0) / 5, 0.12, 1), blink = (i, sp) => !off && Math.sin(t * (2 + sp * 9 * act) + i * 2.4) > 0.2 - act * 0.6;
+    const st = n.port && !off ? STATE_COL[n.port.state] : null;
+    if (off) g.globalAlpha = a0 * 0.45;
+    pad(g, x, y, (n.kind === "nas" ? 1.2 : n.kind === "rack" ? 0.95 : 0.82) * k, c, hl, st, t);
+    const green = off ? OFF : "#30D158";
+    if (n.kind === "rack") {
+      const f = box(g, x, y, 1.25 * k, 1.25 * k, 2.2 * k, 0, c);
+      for (let i = 0; i < 6; i++) { const v = 0.08 + i * 0.15; quad(g, f.L(0.1, v), f.L(0.9, v), f.L(0.9, v + 0.1), f.L(0.1, v + 0.1), "#0b0b0e", "rgba(255,255,255,.07)");
+        led(g, f.L(0.78, v + 0.05), i % 3 ? c : green, blink(i, 1)); led(g, f.L(0.66, v + 0.05), c, blink(i + 7, 0.6), 9);
+        g.beginPath(); const a = f.R(0.15, v + 0.05), b = f.R(0.85, v + 0.05); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.strokeStyle = "rgba(255,255,255,.07)"; g.stroke(); }
+    } else if (n.kind === "nas") {
+      const f = box(g, x, y, 1.9 * k, 1.3 * k, 1.25 * k, 0, c);
+      for (let i = 0; i < 5; i++) { const u = 0.07 + i * 0.178; quad(g, f.L(u, 0.2), f.L(u + 0.13, 0.2), f.L(u + 0.13, 0.86), f.L(u, 0.86), "#0b0b0e", rgba(c, 0.4)); led(g, f.L(u + 0.065, 0.1), i === 3 ? green : c, blink(i, 1.2)); }
+      for (let i = 0; i < 4; i++) { const a = f.R(0.2, 0.3 + i * 0.13), b = f.R(0.8, 0.3 + i * 0.13); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.strokeStyle = "rgba(255,255,255,.08)"; g.stroke(); }
+      led(g, f.R(0.5, 0.86), green, !off, 10);
+    } else if (n.kind === "router") {
+      if (!off) for (let j = 0; j < 2; j++) { const fr = (t * 0.35 + j / 2) % 1; ring(g, x, y, 0.5 + fr * 1.5 * k, 0, rgba(c, (1 - fr) * 0.3), 1.2); }
+      const f = box(g, x, y, 1.5 * k, 1.1 * k, 0.36 * k, 0, c);
+      for (let i = 0; i < 5; i++) led(g, f.L(0.18 + i * 0.16, 0.5), i === 4 ? green : c, blink(i, 1), 10);
+      for (const sx of [-0.55, 0.55]) { const a = P(x + sx * k, y - 0.35 * k, 0.36 * k), b = P(x + sx * 1.15 * k, y - 0.42 * k, 1.5 * k);
+        g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.strokeStyle = mix("#2c2c34", c, 0.45); g.lineWidth = 2.5; g.lineCap = "round"; g.stroke(); led(g, b, c, !off, 16); }
+    } else if (n.kind === "mini") {
+      const f = box(g, x, y, 1.05 * k, 1.05 * k, 0.8 * k, 0, c), pu = 0.5 + 0.5 * Math.sin(t * 2.2);
+      if (!off) { ring(g, x, y, 0.3 * k, 0.8 * k, rgba(c, 0.55 + 0.4 * pu), 2); glowAt(g, P(x, y, 0.8 * k), c, 60 * k, 30 * k, 0.35 + 0.4 * pu); }
+      quad(g, f.L(0.15, 0.3), f.L(0.7, 0.3), f.L(0.7, 0.42), f.L(0.15, 0.42), "#0b0b0e"); led(g, f.L(0.84, 0.36), c, blink(1, 1));
+      for (let i = 0; i < 3; i++) { const a = f.R(0.2, 0.35 + i * 0.16), b = f.R(0.8, 0.35 + i * 0.16); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.strokeStyle = "rgba(255,255,255,.08)"; g.lineWidth = 1; g.stroke(); }
+    } else if (n.kind === "house") {
+      const w = 1.05 * k, h = 0.62 * k, r = 0.48 * k, x0 = x - w / 2, x1 = x + w / 2, y0 = y - w / 2, y1 = y + w / 2;
+      const f = box(g, x, y, w, w, h, 0, c);
+      quad(g, P(x0, y0, h), P(x1, y0, h), P(x1, y, h + r), P(x0, y, h + r), "#17171c", rgba(c, 0.3));
+      quad(g, P(x0, y1, h), P(x1, y1, h), P(x1, y, h + r), P(x0, y, h + r), mix("#24242b", c, 0.16), rgba(c, 0.6));
+      g.beginPath(); const a = P(x1, y1, h), b = P(x1, y0, h), d = P(x1, y, h + r); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.lineTo(d[0], d[1]); g.closePath(); g.fillStyle = "#141418"; g.fill(); g.strokeStyle = rgba(c, 0.4); g.stroke();
+      quad(g, f.L(0.56, 0.3), f.L(0.84, 0.3), f.L(0.84, 0.74), f.L(0.56, 0.74), rgba(c, off ? 0.25 : 0.85)); if (!off) glowAt(g, f.L(0.7, 0.5), c, 50 * k, 40 * k, 0.6);
+      quad(g, f.L(0.18, 0), f.L(0.4, 0), f.L(0.4, 0.62), f.L(0.18, 0.62), "#0b0b0e", rgba(c, 0.3));
+    } else if (n.kind === "globe") {
+      const cc = P(x, y, 1.75 * k), R = 0.3 * T * k, b0 = P(x, y, 0);
+      ring(g, x, y, 0.55 * k, 0, rgba(c, 0.5), 1.2, rgba(c, 0.06));
+      g.globalCompositeOperation = "lighter"; const gr = g.createLinearGradient(0, b0[1], 0, cc[1]); gr.addColorStop(0, rgba(c, 0.16)); gr.addColorStop(1, rgba(c, 0));
+      g.beginPath(); g.moveTo(b0[0] - 0.39 * T * k, b0[1]); g.lineTo(b0[0] + 0.39 * T * k, b0[1]); g.lineTo(cc[0] + R * 0.8, cc[1]); g.lineTo(cc[0] - R * 0.8, cc[1]); g.closePath(); g.fillStyle = gr; g.fill();
+      g.globalCompositeOperation = "source-over"; glowAt(g, cc, st || "#64D2FF", R * 4.4, R * 4.4, st ? 0.5 : 0.35);
+      g.beginPath(); g.arc(cc[0], cc[1], R, 0, TAU); g.fillStyle = "rgba(14,16,22,.9)"; g.fill(); g.strokeStyle = rgba(st || "#d1e9ff", 0.9); g.lineWidth = 1.4; g.stroke();
+      g.lineWidth = 1; g.strokeStyle = rgba(st || "#9fd0ff", 0.5);
+      for (let j = 0; j < 3; j++) { g.beginPath(); g.ellipse(cc[0], cc[1], Math.max(0.5, R * Math.abs(Math.cos(t * 0.5 + j * Math.PI / 3))), R, 0, 0, TAU); g.stroke(); }
+      for (const q of [-0.5, 0, 0.5]) { g.beginPath(); g.ellipse(cc[0], cc[1] + q * R, R * Math.sqrt(1 - q * q), R * 0.2 * Math.sqrt(1 - q * q), 0, 0, TAU); g.stroke(); }
+    } else if (n.kind === "cloud") {
+      const fl = 0.75 * k + 0.07 * Math.sin(t * 1.3);
+      ring(g, x, y, 0.5 * k, 0, rgba(c, 0.45), 1); g.setLineDash([2, 5]); g.beginPath(); const a = P(x, y, 0), b = P(x, y, fl); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.strokeStyle = rgba(c, 0.5); g.stroke(); g.setLineDash([]);
+      const f = box(g, x, y, 0.85 * k, 0.85 * k, 1.1 * k, fl, c);
+      for (let i = 0; i < 4; i++) { const v = 0.12 + i * 0.21; quad(g, f.L(0.12, v), f.L(0.88, v), f.L(0.88, v + 0.13), f.L(0.12, v + 0.13), "#0b0b0e"); led(g, f.L(0.74, v + 0.065), c, blink(i, 0.8), 10); }
+    } else if (n.kind === "phone") {
+      let f = box(g, x - 0.38 * k, y + 0.1 * k, 0.34 * k, 0.07 * k, 0.66 * k, 0, c); quad(g, f.L(0.1, 0.08), f.L(0.9, 0.08), f.L(0.9, 0.92), f.L(0.1, 0.92), rgba(c, off ? 0.2 : 0.6)); if (!off) glowAt(g, f.L(0.5, 0.5), c, 40 * k, 60 * k, 0.4);
+      box(g, x + 0.32 * k, y + 0.22 * k, 0.8 * k, 0.55 * k, 0.05 * k, 0, c, { edge: 0.4 });
+      f = box(g, x + 0.32 * k, y - 0.06 * k, 0.8 * k, 0.06 * k, 0.5 * k, 0.05 * k, c); quad(g, f.L(0.06, 0.1), f.L(0.94, 0.1), f.L(0.94, 0.9), f.L(0.06, 0.9), rgba(c, off ? 0.15 : 0.45));
+    }
+    g.globalAlpha = a0;
+  }
+  /* étiquette à deux lignes : nom, puis débit et processeur ; (x, y) = milieu du bas du cadre ; renvoie [x, haut, largeur, hauteur] */
+  function label(g, x, y, l1, l2, col) {
+    g.font = `600 13px ${SANS}`; const w1 = g.measureText(l1).width; g.font = `500 11.5px ${MONO}`; const w2 = l2 ? g.measureText(l2).width : 0;
+    const w = Math.max(w1, w2) + 22, h = l2 ? 40 : 24;
+    rr(g, x - w / 2, y - h, w, h, 10); g.fillStyle = "rgba(11,11,14,.8)"; g.fill(); g.strokeStyle = rgba(col, 0.5); g.lineWidth = 1; g.stroke();
+    g.textAlign = "center"; g.textBaseline = "alphabetic";
+    g.font = `600 13px ${SANS}`; g.fillStyle = "#f5f5f7"; g.fillText(l1, x, y - h + 17);
+    if (l2) { g.font = `500 11.5px ${MONO}`; g.fillStyle = "#c7c7cc"; g.fillText(l2, x, y - 8); }
+    return [x, y - h, w, h];
+  }
+  /* largeur d'une pastille (mêmes mesures que CX.pill), pour la caler sur une étiquette */
+  function pillW(g, txt, fs, dot) { g.font = `600 ${fs}px ${SANS}`; return g.measureText(txt).width + 16 + (dot ? 11 : 0); }
+  const rateTxt = (v, est) => (est ? "≈ " : "") + fmtRate(v);
+  /* seconde ligne : « injoignable », ou le débit (« ≈ » si estimé) puis le processeur ; pour l'îlot, « N présents » et son débit.
+     Une valeur absente n'est pas écrite. */
+  function sub2(n) {
+    if (n.up === false) return "injoignable";
+    if (M.waiting) return null;
+    const a = [];
+    if (n.kind === "room" && n.present != null) a.push(`${n.present} présents`);
+    if (n.shown != null) a.push(n.rate === 0 && n.shown < 1 ? "au repos" : rateTxt(n.shown, n.est));
+    if (n.cpu != null) a.push(`CPU ${Math.round(n.cpu)} %`);
+    return a.length ? a.join(" · ") : null;
+  }
+  function bar(g, x, y, s, app, t) {                    // une application : hauteur = débit, couleur = protocole
+    const col = protoCol(app.proto), on = app.shown > 300, h = on ? 0.14 + 0.44 * inten(app.shown) : 0.07;
+    box(g, x, y, s, s, h, 0, col, { body: mix("#1a1a20", col, on ? 0.62 : 0.1), top: on ? mix(col, "#ffffff", 0.3) : mix("#1a1a20", col, 0.16), edge: on ? 0.9 : 0.22 });
+    if (on) glowAt(g, P(x, y, h), col, T * s * 2.6, T * s * 1.5, 0.55);
+    return h;
+  }
+  function gridFloor(g) {
+    g.lineWidth = 1;
+    for (let i = -6; i <= 26; i++) {
+      g.strokeStyle = `rgba(255,255,255,${i % 4 ? 0.028 : 0.055})`;
+      let a = P(i, -6), b = P(i, 26); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+      a = P(-6, i); b = P(26, i); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    }
+    const v = g.createRadialGradient(W / 2, H * 0.5, 180, W / 2, H * 0.5, 860); v.addColorStop(0, "rgba(6,6,8,0)"); v.addColorStop(1, "rgba(6,6,8,.96)");
+    g.fillStyle = v; g.fillRect(-300, -200, W + 600, H + 400);
+  }
+  /* un brin : halo, trait (en tirets si estimé), puis tirets lumineux qui défilent dans le sens dominant de l'échange */
+  function line(g, L, w, col, rate, sg, t, a, dash) {
+    g.lineCap = "round"; g.lineJoin = "round";
+    g.globalCompositeOperation = "lighter"; g.globalAlpha = a * 0.6; trace(g, L); g.strokeStyle = rgba(col, 0.13); g.lineWidth = w + 11; g.stroke();
+    g.globalCompositeOperation = "source-over"; g.globalAlpha = a;
+    if (dash) { g.setLineDash(dash); g.lineCap = "butt"; }
+    trace(g, L); g.strokeStyle = rgba(col, 0.55); g.lineWidth = Math.max(1.3, w * 0.85); g.stroke();
+    g.lineCap = "round"; g.setLineDash([4, 15]); g.lineDashOffset = -sg * t * (36 + 26 * inten(rate));
+    trace(g, L); g.strokeStyle = rgba(mix(col, "#ffffff", 0.45), 0.9); g.lineWidth = Math.max(1, w * 0.4); g.stroke(); g.setLineDash([]); g.lineDashOffset = 0;
+  }
+  function idle(g, L, a, dash) { g.globalAlpha = a; g.setLineDash(dash || []); trace(g, L); g.strokeStyle = "rgba(255,255,255,.13)"; g.lineWidth = 1; g.stroke(); g.setLineDash([]); }
+
+  /* ---------- vue d'ensemble ---------- */
+  function overCam(V) { cam(OVER[0], OVER[1] - (V.mx - W / 2) * 0.012, OVER[2] - (V.my - H / 2) * 0.012); }
+  function buildOver() {
+    LN.clear();
+    for (const id in M.edges) {
+      const e = M.edges[id], r = ROUTE[id];
+      if (!r) { const A = M.nodes[e.a], B = M.nodes[e.b]; LN.set(id + "|", arc(GP[e.a], TOPZ[A.kind], GP[e.b], TOPZ[B.kind], 1.9)); continue; }
+      LN.set(id + "|", floor(r));
+      for (const s of e.strands) LN.set(id + "|" + s.proto, floor(offs(r, s.off / (T * 0.5))));
+    }
+  }
+  const lineOf = (e, proto) => LN.get(e.id + "|" + proto) || LN.get(e.id + "|");
+  /* géométrie des paquets : le segment s d'un paquet, parcouru dans son sens */
+  const segOf = (p, s) => { const f = p.f, n = f.edges.length, i = p.dir > 0 ? s : n - 1 - s; return { e: f.edges[i], from: p.dir > 0 ? f.path[i] : f.path[i + 1] }; };
+  const scOver = {
+    segs: (f) => f.edges.length,
+    len: (p, s) => lineOf(segOf(p, s).e, p.f.proto).len,
+    load: (p, s) => segOf(p, s).e.load || 0,
+    point(p, s, d) { const { e, from } = segOf(p, s), L = lineOf(e, p.f.proto); return along(L, e.a === from ? d : L.len - d); },
+  };
+  /* ce qui reste vif au survol : un nœud (et ses pistes), une application ou un flux du panneau */
+  const flowLit = (V, f) => (V.hoverFlow ? f.id === V.hoverFlow : V.hoverApp ? f.kind === "app" && `${f.host}:${f.app}` === V.hoverApp : !V.hover || f.path.includes(V.hover));
+  const anyHover = (V) => !!(V.hover || V.hoverApp || V.hoverFlow);
+
+  function drawOver(g, V, t, dt) {
+    overCam(V); buildOver();
+    const hov = V.hover, td = CX.REDUCED ? 0 : t;      // animations réduites : pas de pulsation
+    const dimE = (e) => (hov ? e.a !== hov && e.b !== hov : anyHover(V) ? !e.flows.some((f) => flowLit(V, f)) : false);
+    gridFloor(g);
+    for (const id in M.edges) {                          // pistes au sol
+      const e = M.edges[id]; if (!ROUTE[id]) continue;
+      const a = dimE(e) ? 0.13 : 1, live = e.strands.filter((s) => s.w > 0);
+      if (!live.length) { idle(g, LN.get(id + "|"), a, e.est && !e.dead && !M.waiting ? EST : null); continue; }
+      for (const s of live) line(g, LN.get(id + "|" + s.proto), s.w, protoCol(s.proto), s.shown, s.ab >= s.ba ? 1 : -1, td, a, s.est ? EST : null);
+    }
+    g.globalAlpha = 1;
+    const items = [], tags = [];                         // machines, îlot et barres, du fond vers l'avant
+    const near = (id) => M.flows.some((f) => f.path.includes(hov) && f.path.includes(id));
+    for (const id in GP) items.push({ z: GP[id][0] + GP[id][1], draw: () => { g.globalAlpha = hov && hov !== id && !near(id) ? 0.35 : anyHover(V) && !hov ? 0.6 : 1; device(g, M.nodes[id], GP[id][0], GP[id][1], 1, td, hov === id); } });
+    for (const id in DOCK) {
+      if (M.nodes[id].up === false || M.waiting) continue;
+      const [[bx, by], [sx, sy]] = DOCK[id], list = M.bars[id] || [];
+      list.forEach((app, i) => { const x = bx + sx * i, y = by + sy * i;
+        const lit = V.hoverApp ? V.hoverApp === app.id : V.hoverFlow ? M.flows.some((f) => f.id === V.hoverFlow && f.host === app.host && f.app === app.name) : !hov || hov === id;
+        items.push({ z: x + y, draw: () => { g.globalAlpha = lit ? 1 : 0.3; const h = bar(g, x, y, 0.36, app, td); if (i === 0 && app.shown > 300) tags.push([P(x, y, h), app, g.globalAlpha]); } }); });
+    }
+    items.sort((a, b) => a.z - b.z).forEach((it) => it.draw());
+    for (const id in M.edges) {                          // arches Tailscale, au-dessus de tout
+      if (ROUTE[id]) continue;
+      const e = M.edges[id], L = LN.get(id + "|"), a = dimE(e) ? 0.13 : 1, s = e.strands.find((x) => x.w > 0);
+      if (!s) { idle(g, L, a, e.est && !e.dead && !M.waiting ? EST : null); continue; }
+      line(g, L, strandW(e.shown), protoCol(s.proto), e.shown, s.ab >= s.ba ? 1 : -1, td, a, e.est ? EST : null);
+    }
+    g.globalAlpha = 1;
+    particles(g, V, dt);
+    const tops = {};
+    for (const id in GP) {                               // étiquettes
+      const n = M.nodes[id], p = P(GP[id][0], GP[id][1], TOPZ[n.kind]), o = LABEL_OFF[id] || [0, 0];
+      g.globalAlpha = hov && hov !== id ? 0.5 : 1;
+      tops[id] = label(g, p[0] + o[0], p[1] - 12 + o[1], n.label, sub2(n), n.up === false ? OFF : n.col);
+    }
+    for (const [p, app, a] of tags) { g.globalAlpha = a; pill(g, p[0], p[1] - 16, `${app.name} · ${rateTxt(app.shown, app.est)}`, { size: 11, dot: protoCol(app.proto), border: rgba(protoCol(app.proto), 0.6) }); }
+    for (const id in PORT_TXT) {                         // port chargé ou saturé : pastille au-dessus de l'étiquette du serveur (ou du globe)
+      const n = M.nodes[id], pt = n.port, col = pt && n.up !== false && !M.waiting ? STATE_COL[pt.state] : null;
+      if (!col || pt.load == null) continue;
+      const top = pt.top, who = top ? (top.kind === "app" && top.name ? top.name : protoName(top.proto)) : null;
+      const txt = `${who ? who + " · " : ""}${PORT_TXT[id]} à ${Math.min(100, Math.round(pt.load * 100))} %`;
+      g.globalAlpha = hov && hov !== id ? 0.5 : 1;
+      const [lx, ly, lw, lh] = tops[id], pw = pillW(g, txt, 11.5, true);
+      const [px, py] = id === "internet" ? [lx - lw / 2 + pw / 2, ly + lh + 16] : [lx, ly - 16];   // fibre : sous l'étiquette, à droite du globe
+      pill(g, px, py, txt, { size: 11.5, weight: 600, border: col, col: "#fff", dot: top ? protoCol(top.proto) : col, bg: rgba(mix("#101013", col, 0.22), 0.94) });
+    }
+    if (hov) for (const id in M.edges) {                 // survol : sur chaque piste de la machine, le plus gros flux et le débit
+      const e = M.edges[id], L = LN.get(id + "|");
+      if (!ROUTE[id] || e.dead || M.waiting || (e.a !== hov && e.b !== hov) || !e.top || e.shown < 300 || L.len < 130) continue;   // arches : le débit est sous VPS et Mobiles
+      const [x, y] = along(L, L.len * (PILL_T[id] ?? 0.5)), f = e.top, pc = protoCol(f.proto);
+      g.globalAlpha = 1;
+      pill(g, x, y - 16, `${f.app || protoName(f.proto)} · ${rateTxt(e.shown, e.est)}`, { size: 11.5, dot: pc, border: rgba(pc, 0.55) });
+    }
+    g.globalAlpha = 1;
+    if (M.waiting) pill(g, 170, 34, "en attente de mesures", { size: 12.5, weight: 600, col: "#c7c7cc", border: "rgba(255,255,255,.22)" });
+  }
+
+  /* ---------- paquets : traits de lumière ; l'étiquette du premier du classement voyage avec les siens ---------- */
+  function particles(g, V, dt) {
+    CX.parts.step(M, scOver, dt);
+    const tags = [], sc = scOver;
+    g.globalCompositeOperation = "lighter"; g.lineCap = "round";
+    for (const p of CX.parts.list) {
+      const f = p.f, L = sc.len(p, p.seg), n = sc.segs(f), col = protoCol(f.proto);
+      const [x, y] = sc.point(p, p.seg, p.d), [bx, by] = sc.point(p, p.seg, Math.max(0, p.d - (p.tag ? 34 : 15)));
+      let a = flowLit(V, f) ? 1 : 0.1;
+      if (p.seg === 0) a *= Math.min(1, p.d / 24); if (p.seg === n - 1) a *= Math.min(1, (L - p.d) / 24);
+      const s = p.tag ? 36 : p.big ? 22 : 13 + inten(f.shown) * 1.4;
+      g.globalAlpha = a * 0.7; g.strokeStyle = col; g.lineWidth = p.tag ? 3.5 : 2; g.beginPath(); g.moveTo(bx, by); g.lineTo(x, y); g.stroke();
+      g.globalAlpha = a; g.drawImage(sprite(col), x - s / 2, y - s / 2, s, s); g.drawImage(sprite("#ffffff"), x - s * 0.16, y - s * 0.16, s * 0.32, s * 0.32);
+      if (p.tag) tags.push([x, y, f, a]);
+    }
+    g.globalCompositeOperation = "source-over";
+    for (const [x, y, f, a] of tags) { g.globalAlpha = a; const c = protoCol(f.proto); pill(g, x, y - 24, M.topName, { size: 11.5, weight: 600, border: c, bg: rgba(mix("#101013", c, 0.25), 0.95) }); }
+    g.globalAlpha = 1;
+  }
+
+  function init() { M = null; LN.clear(); }
+  function setModel(m) { M = m; }
+  function draw(g, V, dt, t) { if (M) drawOver(g, V, t, dt); }
+  function pick(x, y) {
+    if (!M) return null;
+    let hit = null, best = 1e9;
+    for (const id in GP) {
+      const n = M.nodes[id], room = n.kind === "room", p = P(GP[id][0], GP[id][1], TOPZ[n.kind] * 0.45);
+      const d = Math.hypot(x - p[0], (y - p[1]) * (room ? 1.7 : 0.8)); if (d < (room ? 96 : 58) && d < best) { best = d; hit = id; }
+    }
+    return hit;
+  }
+  return { init, setModel, draw, pick };
+})();

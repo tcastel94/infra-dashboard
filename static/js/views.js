@@ -1,9 +1,9 @@
 /* InfraDash — rendu des vues */
 "use strict";
 
-const UI = { flowMode: "topo", machHost: "homelab", machRange: "24h", ctHost: "all", ctSort: ["cpu", -1], plHost: "all", plCat: "all",
+const UI = { machHost: "homelab", machRange: "24h", ctHost: "all", ctSort: ["cpu", -1], plHost: "all", plCat: "all",
   inLevel: "all", jrHost: "all", lastFull: 0, lastEvT: 0 };
-let FLOW_TOPO = null, GALAXY = null, HARBOR = null, WORLD = null;
+let FLOW_CIRCUIT = null, HARBOR = null, WORLD = null;
 const setHTML = (el, html) => { if (el && el._h !== html) { el.innerHTML = html; el._h = html; } };
 const L = () => S.live || {}, SL = () => S.slow || {}, D = () => S.derived || {};
 
@@ -37,28 +37,28 @@ function eventHTML(e, fresh) {
     <div>${esc(e.title)} <span class="tag mute">${esc(HOST_LABEL[e.host] || e.host)}</span>${e.detail ? `<small>${esc(e.detail)}</small>` : ""}</div></div>`;
 }
 /* ===================================================================== FLUX */
+/* jeu d'exemple : « ?demo=calme » ou « ?demo=sature » (liste fermée), chargé une fois à la place de la carte des flux */
+const FLOW_DEMOS = ["calme", "sature"];
+let FLOW_DEMO = null, FLOW_DEMO_ASKED = false;
+function flowsData() { return FLOW_DEMO || S.flowmap; }
+/* clic sur un objet du circuit : écrit l'adresse (#flows/<id>, ou #flows pour revenir) ; le focus viendra ensuite */
+function setFlowFocus(id) {
+  const h = id ? "#flows/" + id : "#flows";
+  if (location.hash !== h) location.hash = h;
+}
 function renderFlows(first) {
-  const wrap = $("#flow-topo");
-  if (!wrap.dataset.init) {
-    wrap.innerHTML = '<div class="t-topo" style="position:absolute;inset:0"></div><div class="t-gal" style="position:absolute;inset:0;display:none"></div>';
-    wrap.dataset.init = 1;
-    FLOW_TOPO = new Topology($(".t-topo", wrap), { onNode: (id) => { if (id === "nas" || id === "homelab") setFlowMode(id); else if (["lan", "pc", "ha", "box", "mobile"].includes(id)) setFlowMode("lan"); else if (id === "clawhost") { UI.machHost = "clawhost"; location.hash = "#machines"; } } });
-    GALAXY = new Galaxy($(".t-gal", wrap));
-    segment($("#flow-mode"), (b) => setFlowMode(b.dataset.m));
-    segment($("#flow-opts"), (b) => { FLOW_TOPO.opts[b.dataset.o] = b.classList.contains("on"); FLOW_TOPO.updateEdgeLabels(); });
+  if (!FLOW_CIRCUIT) FLOW_CIRCUIT = new Circuit($("#fl-stage"), { onPick: setFlowFocus });
+  if (!FLOW_DEMO_ASKED) {
+    FLOW_DEMO_ASKED = true;
+    const name = new URLSearchParams(location.search).get("demo");
+    if (FLOW_DEMOS.includes(name)) {
+      fetch(`/demo/flowmap-${name}.json`).then((r) => (r.ok ? r.json() : null)).then((d) => {
+        if (!d) return;
+        FLOW_DEMO = d; $("#fl-demo").hidden = false; FLOW_CIRCUIT.setData(flowsData());
+      }).catch(() => {});
+    }
   }
-  const sub = location.hash.split("/")[1];
-  if (first && sub && ["nas", "homelab", "topo", "lan"].includes(sub) && sub !== UI.flowMode) setFlowMode(sub);
-  FLOW_TOPO.setData(S.topology);
-  if (UI.flowMode !== "topo") GALAXY.setData(galaxyData(UI.flowMode), UI.flowMode);
-  const edges = ((S.topology || {}).edges || []).slice().sort((a, b) => b.ab + b.ba - (a.ab + a.ba));
-  const nodes = (S.topology || {}).nodes || {};
-  const nm = (id) => (nodes[id] || {}).label || id;
-  const tot = edges.reduce((a, e) => a + e.ab + e.ba, 0);
-  $("#flow-total").textContent = `${edges.length} liens · ${fmtRate(tot)}`;
-  setHTML($("#flow-list"), edges.map((e) => { const [c, p] = PROTO[e.proto] || PROTO.tcp;
-    return `<div class="flow-row"><span class="sw" style="background:${c};color:${c}"></span><div class="nm">${esc(nm(e.from))} ⇄ ${esc(nm(e.to))}<small>${esc(p)} · ${esc(e.label)}${e.estimated ? " · estimé" : ""}</small></div>
-      <div class="rt">${fmtRate(e.ab + e.ba)}<small>→ ${fmtRate(e.ab)} · ← ${fmtRate(e.ba)}</small></div></div>`; }).join(""));
+  FLOW_CIRCUIT.setData(flowsData());
   // graphe temps réel
   const h = L().homelab || {}, n = L().nas || {};
   const ser = (hist, k) => ((hist || {})[k] || []).map((p) => [p[0] * 1000, p[1]]);
@@ -95,17 +95,6 @@ function galaxyData(m) {
         ${t.rx || t.tx ? `<div class="row"><span>Avec le NAS</span><b>${fmtRate((t.rx || 0) + (t.tx || 0))}</b></div>` : ""}` };
   });
 }
-function setFlowMode(m) {
-  UI.flowMode = m;
-  $$("#flow-mode button").forEach((b) => b.classList.toggle("on", b.dataset.m === m));
-  $(".t-topo").style.display = m === "topo" ? "" : "none"; $(".t-gal").style.display = m === "topo" ? "none" : "";
-  $("#flow-opts").style.display = m === "topo" ? "" : "none";
-  $("#flow-hint").textContent = m === "topo" ? "Particules proportionnelles au débit réel (échelle log). Survolez un lien ou un nœud ; cliquez le NAS, le homelab ou les appareils du LAN pour plonger dedans."
-    : m === "lan" ? "Appareils présents en ce moment (vus par le homelab, DNS du réseau), regroupés par famille ; noms et types issus de NetScan, rapprochés par adresse MAC. Vert = identifié, orange = à identifier, rouge = vulnérabilité confirmée. Particules = échanges avec le NAS."
-    : "Bulle = conteneur (taille ∝ RAM, halo ∝ CPU, arc blanc = % CPU). Particules cyan = réception, roses = émission. Regroupés par projet compose.";
-  if (m !== "topo") { GALAXY.resize(); GALAXY.setData(galaxyData(m), m); }
-}
-
 /* ===================================================================== MACHINES */
 async function loadHist(host, range) {
   const keys = ["cpu", "mem", "rx", "tx", "load"].concat(host === "homelab" ? ["temp"] : []);
@@ -1341,7 +1330,6 @@ function renderLan(first) {
   if (!$("#ns-filter").dataset.init) {
     $("#ns-filter").dataset.init = 1;
     segment($("#ns-filter"), (b) => { NS.f = b.dataset.f; renderLan(); });
-    $("#ns-schema").addEventListener("click", () => setTimeout(() => setFlowMode("lan"), 50));
   }
   const ns = SL().netscan || {}, dg = ns.digest || {}, url = esc(ns.url || "http://192.168.2.5:3000");
   const dev = lanDevices().filter((d) => d.alive), todo = dev.filter((d) => !d.known), news = dev.filter((d) => d.flags.includes("nouveau"));

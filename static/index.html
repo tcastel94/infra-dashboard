@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/css/lan.css">
 <link rel="stylesheet" href="/css/chat.css">
 <link rel="stylesheet" href="/css/today.css">
+<link rel="stylesheet" href="/css/flows.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -112,17 +113,13 @@
 
     <!-- ================= FLUX ================= -->
     <section class="view" id="v-flows">
-      <div class="toolbar">
-        <div class="seg" id="flow-mode"><button data-m="topo" class="on">Topologie</button><button data-m="nas">Galaxie NAS</button><button data-m="homelab">Galaxie homelab</button><button data-m="lan">Réseau local</button></div>
-        <div class="seg" id="flow-opts"><button data-o="labels" class="on">Débits</button><button data-o="turbo">Turbo ×4</button></div>
-        <span class="hint" id="flow-hint">Particules proportionnelles au débit réel (échelle log). Survolez un lien ou un nœud.</span>
+      <div class="toolbar fl-bar">
+        <span class="hint" id="fl-hint">Clique une machine pour l'ouvrir</span>
+        <span class="fl-demo" id="fl-demo" hidden>données d'exemple</span>
       </div>
-      <div class="grid g-main">
-        <div class="card flush" style="display:flex"><div class="topo" id="flow-topo" style="flex:1"></div></div>
-        <div class="card">
-          <h2>Flux actifs <span class="r hint" id="flow-total"></span></h2>
-          <div id="flow-list" class="scroll" style="max-height:640px"></div>
-        </div>
+      <div class="fl-wrap">
+        <div class="fl-stage" id="fl-stage" role="img" aria-label="Schéma animé des flux du réseau"></div>
+        <aside class="fl-rail" id="fl-rail"></aside>
       </div>
       <div class="grid g2 mt">
         <div class="card"><h2>Trafic des machines <span class="r hint">temps réel</span></h2><div class="chart" id="ch-net-live"></div></div>
@@ -426,6 +423,8 @@
 <script src="/vendor/echarts.min.js"></script>
 <script src="/js/core.js"></script>
 <script src="/js/flows.js"></script>
+<script src="/js/circuit.js"></script>
+<script src="/js/circuit-iso.js"></script>
 <script src="/js/port.js"></script>
 <script src="/js/worldmap.js"></script>
 <script src="/js/views.js"></script>

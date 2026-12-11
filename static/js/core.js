@@ -9,10 +9,10 @@ const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* palette sobre : couleurs système (iOS, thème sombre), toujours en #rrggbb (les moteurs y ajoutent une opacité hexadécimale) */
 const PROTO = {
-  lan: ["#4A9EFF", "LAN"], uplink: ["#4A9EFF", "LAN"], smb: ["#FF9F0A", "SMB"], ssh: ["#30D158", "SSH"], https: ["#64D2FF", "HTTPS / WAN"],
+  lan: ["#4A9EFF", "LAN"], uplink: ["#4A9EFF", "LAN"], smb: ["#FF9F0A", "SMB"], ssh: ["#30D158", "SSH"], https: ["#64D2FF", "HTTPS"],
   http: ["#8EC5FF", "HTTP"], dns: ["#FFD60A", "DNS"], tailscale: ["#BF5AF2", "Tailscale"], media: ["#FF375F", "Média"],
   db: ["#AC8E68", "Base de données"], metrics: ["#66D4CF", "Métriques"], ai: ["#7D7AFF", "IA / OpenClaw"], domotique: ["#A3D977", "Domotique"],
-  probe: ["#8E8E93", "Sondes"], tcp: ["#7F9CC4", "TCP"], torrent: ["#F2785C", "Torrent"],
+  probe: ["#8E8E93", "Sondes"], tcp: ["#7F9CC4", "Autre"], torrent: ["#F2785C", "Torrent"], ftp: ["#F7A8D8", "FTP"], na: ["#6E7681", "Non attribué"],
 };
 const CAT_COLOR = {
   media: "#FF375F", download: "#FF9F0A", apps: "#4A9EFF", db: "#AC8E68", infra: "#BF5AF2", ia: "#7D7AFF", dev: "#30D158",
