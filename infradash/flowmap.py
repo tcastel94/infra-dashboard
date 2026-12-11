@@ -48,7 +48,7 @@ TRACKS = (("internet", "box"), ("box", "homelab"), ("box", "nas"), ("box", "claw
           ("homelab", "lan"), ("nas", "lan"))
 
 LABELS = {"internet": "Internet", "box": "Routeur", "homelab": "Homelab", "nas": "NAS Unraid", "clawhost": "clawhost",
-          "ha": "Home Assistant", "vps": "VPS", "mobile": "Mobiles", "lan": "Appareils du réseau local"}
+          "ha": "Home Assistant", "vps": "VPS", "mobile": "Mobiles (Tailscale)", "lan": "Appareils du réseau local"}
 KINDS = {"internet": "net", "box": "net", "homelab": "server", "nas": "server", "clawhost": "server", "ha": "vm",
          "vps": "remote", "mobile": "remote", "lan": "islet"}
 TUNNEL = ("vps", "mobile")          # joints par Tailscale : leurs pistes n'ont pas de capacité propre

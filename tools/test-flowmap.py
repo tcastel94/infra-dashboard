@@ -1069,6 +1069,9 @@ check("jeu « calme » : six îlots, quatre pièces puis deux familles",
       [("lan1", "Bureau", "room"), ("lan2", "Chambre", "room"), ("lan3", "Salle de cinéma", "room"), ("lan4", "Salon", "room"),
        ("lan5", "Maison connectée", "family"), ("lan6", "Mobiles", "family")])
 check("jeu « calme » : 8 machines, 6 îlots, 22 pistes", len(fmc["nodes"]) == 14 and len(fmc["tracks"]) == 22)
+check("jeu « calme » : aucun libellé en double (la machine « Mobiles (Tailscale) » n'est pas la famille « Mobiles »)",
+      len({n["label"] for n in fmc["nodes"].values()}) == 14 and fmc["nodes"]["mobile"]["label"] == "Mobiles (Tailscale)"
+      and ILO["lan6"]["label"] == "Mobiles")
 salon = [d for d in fmc["devices"] if d["islet"] == "lan4"]
 check("jeu « calme » : le Salon compte 11 appareils dont 3 prises et 2 ampoules, un seul hors ligne",
       len(salon) == 11 and sum(d["icon"] == "plug" for d in salon) == 3 and sum(d["icon"] == "bulb" for d in salon) == 2

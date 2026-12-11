@@ -97,7 +97,7 @@ const FL_PORT = { homelab: "Port du homelab", nas: "Port du NAS", clawhost: "Por
 /* les 8 machines : libellé de repli et couleur du dessin (les libellés de la carte priment). Les îlots (pièces et familles
    d'appareils) viennent de la carte : flIslets ; teinte neutre, libellé de la carte ou « Pièce ». */
 const FL_NODES = [["internet", "Internet", "#AEAEB2"], ["box", "Routeur", "#4A9EFF"], ["homelab", "Homelab", "#64D2FF"], ["nas", "NAS Unraid", "#BF5AF2"],
-  ["clawhost", "clawhost", "#FF375F"], ["ha", "Home Assistant", "#A3D977"], ["vps", "VPS", "#7D7AFF"], ["mobile", "Mobiles", "#30D158"]];
+  ["clawhost", "clawhost", "#FF375F"], ["ha", "Home Assistant", "#A3D977"], ["vps", "VPS", "#7D7AFF"], ["mobile", "Mobiles (Tailscale)", "#30D158"]];
 const FL_ROOM_COL = "#D7DBE2";
 const flMapNode = (fm, id) => { const n = ((fm || {}).nodes || {})[id]; return n && typeof n === "object" ? n : null; };
 /* îlots de la carte, dans l'ordre de leurs emplacements (lan1 … lan6) */

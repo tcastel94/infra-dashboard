@@ -25,7 +25,9 @@ CX.Iso = (() => {
     lan1: [4.3, 14.1], lan2: [6.6, 14.1], lan3: [8.9, 14.1], lan4: [11.2, 14.1], lan5: [14.9, 10.3], lan6: [15.0, 7.6] };
   const RK = 0.78;                                       // échelle de la dalle d'un îlot (1,87 × 1,17 case)
   const ROOM_NAME = 150;                                 // largeur maximale du nom d'un îlot sur son étiquette, en pixels du monde
-  const LABEL_OFF = { internet: [92, 74] };              // étiquette à côté du globe plutôt qu'au-dessus
+  /* étiquette à côté du globe plutôt qu'au-dessus ; celle de l'îlot lan5 en bas à gauche de sa dalle : au-dessus, elle
+     couvrirait l'arrivée des tracés de l'îlot voisin (lan6) */
+  const LABEL_OFF = { internet: [92, 74], lan5: [-162, 102] };
   const ROOM_OFF = [0, -18];                             // étiquette d'un îlot : un peu plus haut, pour ne pas mordre sur la dalle voisine
   const TOPZ = { rack: 2.2, nas: 1.25, router: 0.36, mini: 0.8, house: 1.1, globe: 2.45, cloud: 1.95, phone: 0.72, room: 0.92 };
   /* pistes au sol, par identifiant de piste : chaque tracé part du premier nœud de l'identifiant (track.a).
@@ -36,16 +38,18 @@ CX.Iso = (() => {
     "box-clawhost": [[4.5, 4.5], [10, 4.5]], "homelab-nas": [[4.5, 10], [7, 10], [8.5, 8.5]],
     "homelab-clawhost": [[4.5, 10], [6.3, 8.2], [6.3, 5.4], [9.1, 5.4], [10, 4.5]],
     "nas-clawhost": [[8.5, 8.5], [8.5, 6.2], [10, 6.2], [10, 4.5]], "nas-ha": [[8.5, 8.5], [10.6, 10.6]],
-    /* îlots : chaque tracé s'arrête au bord de la dalle. Aucun ne traverse une machine ni une dalle ; chacun quitte son
-       serveur dans une direction qui n'est qu'à lui, en rayon droit vers sa dalle quand la voie est libre. Les deux
-       îlots de droite sont derrière la maison : le homelab les rejoint par deux couloirs au sud de celle-ci (y = 11,95
-       et y = 12,8), que les rayons des dalles de gauche croisent sans les longer. */
-    "homelab-lan1": [[4.5, 10], [4.5, 13.515]], "nas-lan1": [[8.5, 8.5], [5.1, 13.515]],
-    "homelab-lan2": [[4.5, 10], [6.05, 13.515]], "nas-lan2": [[8.5, 8.5], [6.9, 13.515]],
-    "homelab-lan3": [[4.5, 10], [8.2, 13.515]], "nas-lan3": [[8.5, 8.5], [8.7, 13.515]],
-    "homelab-lan4": [[4.5, 10], [11.5, 13.515]], "nas-lan4": [[8.5, 8.5], [9.3, 11.6], [10.6, 13.515]],
-    "homelab-lan5": [[4.5, 10], [6.6, 10.5], [8.05, 11.95], [14.4, 11.95], [14.4, 10.885]], "nas-lan5": [[8.5, 8.5], [13.964, 10.1]],
-    "homelab-lan6": [[4.5, 10], [3.6, 10.9], [3.6, 12.15], [4.25, 12.8], [12.2, 12.8], [12.2, 8.75], [14.7, 8.75], [14.7, 8.185]],
+    /* îlots : chaque tracé s'arrête au bord de la dalle. Aucun ne traverse une machine ni une dalle, et deux tracés ne
+       se longent jamais (ils se croisent) : chaque serveur ouvre ses tracés en éventail, à 12° au moins (angle mesuré
+       au sol, avant la mise en perspective) les uns des autres et de ses tracés du lot 1. Le NAS -> lan1 part donc
+       plus au sud que la piste homelab–NAS, puis oblique.
+       Les deux îlots de droite sont derrière la maison : le homelab rejoint lan5 par un rayon qui passe juste au sud
+       de celle-ci, et lan6 par un seul couloir (y = 13,05) qui remonte entre la maison et lan5. */
+    "homelab-lan1": [[4.5, 10], [4.5, 13.515]], "nas-lan1": [[8.5, 8.5], [6.674, 11.6], [5.0, 13.515]],
+    "homelab-lan2": [[4.5, 10], [5.885, 13.515]], "nas-lan2": [[8.5, 8.5], [7.0, 13.515]],
+    "homelab-lan3": [[4.5, 10], [8.2, 13.515]], "nas-lan3": [[8.5, 8.5], [8.6, 13.515]],
+    "homelab-lan4": [[4.5, 10], [10.5, 13.515]], "nas-lan4": [[8.5, 8.5], [9.45, 12.2], [10.8, 13.515]],
+    "homelab-lan5": [[4.5, 10], [12.1, 12.5], [13.964, 10.6]], "nas-lan5": [[8.5, 8.5], [13.964, 10.1]],
+    "homelab-lan6": [[4.5, 10], [6.557, 13.05], [12.8, 13.05], [12.8, 9.3], [14.7, 8.185]],
     "nas-lan6": [[8.5, 8.5], [14.064, 7.9]],
   };
   const PILL_T = { "box-nas": 0.4, "homelab-nas": 0.3, "nas-clawhost": 0.52, "homelab-clawhost": 0.5 };

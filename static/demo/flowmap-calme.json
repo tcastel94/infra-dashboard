@@ -1121,7 +1121,7 @@
   "mobile": {
    "est": false,
    "kind": "remote",
-   "label": "Mobiles",
+   "label": "Mobiles (Tailscale)",
    "rate": 55000,
    "up": null
   },

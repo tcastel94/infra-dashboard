@@ -621,6 +621,22 @@ async function check(name, fn) {
     await p2.context().close();
   }
 
+  // une machine et un îlot ne portent jamais le même nom : les téléphones joints par Tailscale sont « Mobiles (Tailscale) »,
+  // la famille d'appareils du réseau local garde « Mobiles »
+  await check("aucun libellé en double parmi les nœuds de la vue d'ensemble (jeu « calme »)", async () => {
+    await goto(page, "/?demo=calme#flows");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await page.waitForFunction(() => (FLOW_CIRCUIT.stats().rooms || []).length === 6, null, { timeout: 5000 });
+    const r = await page.evaluate(() => ({ scene: Object.keys(FLOW_CIRCUIT.stats().labels).map((id) => FLOW_CIRCUIT.M.nodes[id].label),
+      boutons: [...document.querySelectorAll("#fl-nodes button[data-id]")].map((b) => b.textContent.trim()) }));
+    const doubles = (l) => [...new Set(l.filter((x, i) => l.indexOf(x) !== i))];
+    assert(r.scene.length === 14 && r.boutons.length === 14, `${r.scene.length} étiquettes et ${r.boutons.length} boutons au lieu de 14`);
+    assert(!doubles(r.scene).length, `étiquettes de la scène en double : ${doubles(r.scene).join(", ")}`);
+    assert(!doubles(r.boutons).length, `boutons de « Ouvrir » en double : ${doubles(r.boutons).join(", ")}`);
+    assert(r.scene.includes("Mobiles (Tailscale)") && r.scene.includes("Mobiles"), `libellés de la scène : ${r.scene.join(" | ")}`);
+  });
+
   await check("relevés changeants : les îlots et leurs appareils ne changent pas de place", async () => {
     await goto(page, "/?demo=calme#flows");
     await flowsReady(page);

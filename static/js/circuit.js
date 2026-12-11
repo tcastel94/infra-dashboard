@@ -72,7 +72,7 @@ const [CX, Circuit] = (() => {
   const DRAW = { internet: ["globe", "#AEAEB2"], box: ["router", "#4A9EFF"], homelab: ["rack", "#64D2FF"], nas: ["nas", "#BF5AF2"],
     clawhost: ["mini", "#FF375F"], ha: ["house", "#A3D977"], vps: ["cloud", "#7D7AFF"], mobile: ["phone", "#30D158"] };
   const LABELS = { internet: "Internet", box: "Routeur", homelab: "Homelab", nas: "NAS Unraid", clawhost: "clawhost", ha: "Home Assistant",
-    vps: "VPS", mobile: "Mobiles" };
+    vps: "VPS", mobile: "Mobiles (Tailscale)" };
   const PORT_OF = { homelab: "homelab", nas: "nas", clawhost: "clawhost", internet: "fibre" };   // port mesuré de chaque nœud
   const TRACKS = [["internet", "box"], ["box", "homelab"], ["box", "nas"], ["box", "clawhost"], ["homelab", "nas"], ["homelab", "clawhost"],
     ["nas", "clawhost"], ["nas", "ha"], ["homelab", "vps"], ["homelab", "mobile"]];
