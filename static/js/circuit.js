@@ -141,6 +141,38 @@ const [CX, Circuit] = (() => {
     }
   }
 
+  /* ------------------------------------------------------------------ modèle du focus (maquette, data.js : focusModel)
+     Les lignes = les flux qui touchent le nœud, plus ses applications en marche sans aucun flux (barre sans brin), triées par
+     débit, 8 au plus. Chaque pair est rangé à gauche ou à droite, en alternance, dans l'ordre des lignes ; un flux en transit
+     (le routeur) a le bout local à gauche et Internet à droite. left / right : pairs de chaque côté, dans l'ordre des lignes. */
+  function focusModel(M, id) {
+    let rows = [];
+    for (const f of M.flows) {
+      const i = f.path.indexOf(id); if (i < 0) continue;
+      const first = f.path[0], last = f.path[f.path.length - 1];
+      const rate = f.dead ? 0 : f.rate;               // flux d'une machine injoignable : sans chiffre, rangé en dernier
+      if (i > 0 && i < f.path.length - 1) rows.push({ f, rate, left: first === "internet" ? last : first, right: first === "internet" ? first : last });
+      else rows.push({ f, rate, peer: i === 0 ? last : first });
+    }
+    for (const k in M.apps) {
+      const a = M.apps[k];
+      if (a.host !== id || a.state !== "on" || M.flows.some((f) => f.kind === "app" && f.host === id && f.app === a.name)) continue;
+      rows.push({ app: a, rate: a.rate || 0 });
+    }
+    const key = (r) => (r.f ? r.f.id : "app:" + r.app.id);
+    rows.sort((a, b) => b.rate - a.rate || (key(a) < key(b) ? -1 : 1));
+    rows = rows.slice(0, 8);
+    const side = {}; let k = 0;
+    for (const r of rows) if (!r.peer && r.f) { side[r.left] = side[r.left] || "L"; side[r.right] = side[r.right] || "R"; }   // un pair n'a qu'une place
+    for (const r of rows) if (r.peer) { if (!(r.peer in side)) side[r.peer] = k++ % 2 ? "L" : "R"; if (side[r.peer] === "L") r.left = r.peer; else r.right = r.peer; }
+    const order = (s) => {
+      const m = {};
+      rows.forEach((r, i) => { if (r[s]) (m[r[s]] = m[r[s]] || []).push(i); });
+      return Object.keys(m).sort((a, b) => m[a].reduce((x, y) => x + y) / m[a].length - m[b].reduce((x, y) => x + y) / m[b].length);
+    };
+    return { id, rows, left: order("left"), right: order("right") };
+  }
+
   /* ------------------------------------------------------------------ paquets (maquette, data.js : partStep)
      Une « scène » fournit la géométrie : segs(f), len(p, seg), load(p, seg). Un paquet va dans le sens réel de l'échange :
      dir = 1 de path[0] vers le dernier nœud (débit ab), dir = -1 en sens inverse (débit ba). */
@@ -185,7 +217,7 @@ const [CX, Circuit] = (() => {
   };
 
   const CX = { W, H, lerp, clamp, smooth, ease, inten, strandW, rgba, mix, sprite, rr, pill, heatCol, protoCol, protoName, num,
-    BUSY, SAT, STATE_COL, SANS, MONO, model, step, parts, Iso: null,
+    BUSY, SAT, STATE_COL, SANS, MONO, model, step, focusModel, parts, Iso: null,
     get REDUCED() { return RM.matches; } };
 
   /* ------------------------------------------------------------------ moteur : canevas, souris, boucle (maquette, main.js) */
@@ -193,10 +225,12 @@ const [CX, Circuit] = (() => {
     constructor(el, opts = {}) {
       this.el = el; this.opts = opts;
       this.cv = document.createElement("canvas"); this.cv.className = "fl-canvas";
+      // le rôle d'image est sur le canevas seul : le bandeau (HTML, dans la même scène) reste lu par un lecteur d'écran
+      this.cv.setAttribute("role", "img"); this.cv.setAttribute("aria-label", "Schéma animé des flux du réseau");
       el.appendChild(this.cv);
       this.g = this.cv.getContext("2d");
       this.V = { hover: null, hoverApp: null, hoverFlow: null, s: 1, ox: 0, oy: 0, dpr: 1, mx: W / 2, my: H / 2 };
-      this.sel = null; this.mouse = null; this.frames = 0;
+      this.sel = null; this.mouse = null; this.frames = 0; this.focus = null; this.FM = null;
       this.M = model(null, null);
       CX.Iso.init(); CX.Iso.setModel(this.M); parts.reset();
       new ResizeObserver(() => this.resize()).observe(el);
@@ -209,7 +243,8 @@ const [CX, Circuit] = (() => {
         this.applyHover();
       });
       this.cv.addEventListener("mouseleave", () => { this.mouse = null; this.V.mx = W / 2; this.V.my = H / 2; this.cv.style.cursor = "default"; this.applyHover(); });
-      this.cv.addEventListener("click", (e) => { const id = CX.Iso.pick(...toWorld(e)); if (id && this.opts.onPick) this.opts.onPick(id); });
+      // vue d'ensemble : une machine ; focus : un pair (la machine ouverte n'est pas cliquable)
+      this.cv.addEventListener("click", (e) => { const id = CX.Iso.pick(...toWorld(e)); if (id && id !== this.focus && this.opts.onPick) this.opts.onPick(id); });
       ENGINES.add(this);
     }
     resize() {
@@ -221,8 +256,18 @@ const [CX, Circuit] = (() => {
     }
     setData(fm) {
       this.M = model(fm || null, this.M);
-      CX.Iso.setModel(this.M); parts.rebind(this.M);
+      if (this.focus) this.FM = focusModel(this.M, this.focus);
+      CX.Iso.setModel(this.M, this.FM); parts.rebind(this.M);
       this.applyHover();
+    }
+    /* focus sur un nœud de la carte (pas l'îlot), ou null pour la vue d'ensemble : zoom fondu d'environ 0,75 s */
+    setFocus(id) {
+      id = id && Object.hasOwn(DRAW, id) && id !== "lan" ? id : null;
+      if (id === this.focus) return;
+      this.focus = id; this.mouse = null; this.sel = null; this.applyHover();
+      this.FM = id ? focusModel(this.M, id) : null;
+      CX.Iso.setFocus(id, this.FM);
+      this.cv.setAttribute("aria-label", id ? `Schéma animé des flux de ${this.M.nodes[id].label}` : "Schéma animé des flux du réseau");
     }
     /* survol venu du panneau : null, {node}, {app} ou {flow} ; la souris sur la scène passe devant */
     setHover(sel) { this.sel = sel || null; this.applyHover(); }
@@ -243,7 +288,7 @@ const [CX, Circuit] = (() => {
     }
     stats() {
       const V = this.V;
-      return { tracks: Object.keys(this.M.edges).length, particles: parts.list.length, frames: this.frames, focus: null,
+      return { tracks: Object.keys(this.M.edges).length, particles: parts.list.length, frames: this.frames, focus: this.focus,
         hover: V.hover || V.hoverApp || V.hoverFlow || null, reduced: CX.REDUCED, ports: { ...this.M.ports } };
     }
   }

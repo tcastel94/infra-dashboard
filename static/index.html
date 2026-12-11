@@ -102,7 +102,7 @@
         <div class="card"><h2>À faire <span class="r hint" id="td-todo-sub"></span></h2><div id="td-todo"></div></div>
         <div class="td-side">
           <div class="card td-flux"><h2>Flux live <span class="r hint">temps réel · particules au débit réel</span></h2><div class="topo small" id="td-topo"></div>
-            <div class="td-flux-btns"><a class="btn small ghost" href="#flows">Agrandir</a><a class="btn small ghost" href="#flows/nas">Galaxie NAS</a><a class="btn small ghost" href="#flows/homelab">Galaxie homelab</a><a class="btn small ghost" href="#containers">Port Docker</a><a class="btn small ghost" href="#egress">Carte du monde</a></div></div>
+            <div class="td-flux-btns"><a class="btn small ghost" href="#flows">Agrandir</a><a class="btn small ghost" href="#flows/nas">NAS</a><a class="btn small ghost" href="#flows/homelab">Homelab</a><a class="btn small ghost" href="#containers">Port Docker</a><a class="btn small ghost" href="#egress">Carte du monde</a></div></div>
           <div class="card"><h2>Depuis hier <span class="r hint" id="td-digest-sub"></span></h2><div id="td-digest"></div></div>
           <div class="card"><h2>Cette nuit <span class="r hint">tâches lourdes des 14 prochaines heures</span></h2><div id="td-night"></div></div>
           <div class="card"><h2>Créneaux proposés <span class="r hint" id="td-maint-sub"></span></h2><div id="td-maint"></div></div>
@@ -114,22 +114,33 @@
     <!-- ================= FLUX ================= -->
     <section class="view" id="v-flows">
       <div class="toolbar fl-bar">
+        <button type="button" class="btn small ghost fl-back" id="fl-back" hidden>← Vue d'ensemble</button>
         <span class="hint" id="fl-hint">Clique une machine pour l'ouvrir</span>
         <span class="fl-demo" id="fl-demo" hidden>données d'exemple</span>
       </div>
-      <div class="fl-wrap">
-        <div class="fl-stage" id="fl-stage" role="img" aria-label="Schéma animé des flux du réseau">
+      <div class="fl-wrap" id="fl-wrap">
+        <div class="fl-stage" id="fl-stage">
           <div class="fl-hud" id="fl-hud" aria-label="Chiffres du réseau"></div>
         </div>
         <aside class="fl-rail" id="fl-rail" aria-label="Chiffres des flux">
           <div class="fl-rail-in">
-            <section><h2>Les plus bavardes</h2><ol class="fl-rows" id="fl-rank"></ol><p class="fl-none" id="fl-rank-none" hidden></p></section>
-            <section><h2>Liens les plus chargés</h2><ol class="fl-lks" id="fl-links"></ol></section>
-            <section><h2>Par protocole</h2><div id="fl-protos"></div></section>
+            <section class="fl-over"><h2>Les plus bavardes</h2><ol class="fl-rows" id="fl-rank"></ol><p class="fl-none" id="fl-rank-none" hidden></p></section>
+            <section class="fl-over"><h2>Liens les plus chargés</h2><ol class="fl-lks" id="fl-links"></ol></section>
+            <section class="fl-over"><h2>Par protocole</h2><div id="fl-protos"></div></section>
+            <section class="fl-focus" id="fl-focus" hidden>
+              <div class="fl-fhead" id="fl-fhead"></div>
+              <div class="fl-fgrid">
+                <div class="fl-tiles" id="fl-tiles"></div>
+                <div id="fl-apps-box"><h2>Ses applications</h2><div id="fl-apps"></div></div>
+                <div><h2>Parle avec</h2><div class="fl-chips" id="fl-peers"></div><h2 class="fl-h2b">Aller plus loin</h2><div class="fl-more" id="fl-more"></div></div>
+              </div>
+            </section>
             <section><h2>Ouvrir une machine</h2><div class="fl-chips" id="fl-nodes"></div></section>
           </div>
         </aside>
       </div>
+      <!-- mode « Réseau local » (provisoire, jusqu'aux pièces) : le schéma des appareils prend la place de la scène -->
+      <div class="topo fl-lan" id="fl-lan" hidden></div>
       <div class="grid g2 mt">
         <div class="card"><h2>Trafic des machines <span class="r hint">temps réel</span></h2><div class="chart" id="ch-net-live"></div></div>
         <div class="card"><h2>Clients du NAS <span class="r hint">conntrack, flux actifs</span></h2><div id="flow-clients"></div></div>

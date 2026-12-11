@@ -1,4 +1,4 @@
-/* InfraDash — Flux live, circuit en relief : le dessin de la vue d'ensemble (`CX.Iso`).
+/* InfraDash — Flux live, circuit en relief : le dessin de la vue d'ensemble et du focus sur une machine (`CX.Iso`).
    Porté de la maquette validée (docs/superpowers/specs/2026-12-11-flux-live-maquette/iso.js) : projection isométrique,
    briques 3D, objets des machines, pistes au sol et arches Tailscale, barres des applications, étiquettes, paquets.
    Chaque machine est un petit objet posé sur le plateau ; chaque piste se décompose en brins (un par protocole,
@@ -112,7 +112,7 @@ CX.Iso = (() => {
     const off = n.up === false, c = off ? OFF : n.col, a0 = g.globalAlpha;
     if (n.kind === "room") return islet(g, n, x, y, k * RK, hl);
     const act = off ? 0 : clamp(inten(n.shown || 0) / 5, 0.12, 1), blink = (i, sp) => !off && Math.sin(t * (2 + sp * 9 * act) + i * 2.4) > 0.2 - act * 0.6;
-    const st = n.port && !off ? STATE_COL[n.port.state] : null;
+    const st = n.port && !off && !M.waiting ? STATE_COL[n.port.state] : null;   // en attente : socle neutre
     if (off) g.globalAlpha = a0 * 0.45;
     pad(g, x, y, (n.kind === "nas" ? 1.2 : n.kind === "rack" ? 0.95 : 0.82) * k, c, hl, st, t);
     const green = off ? OFF : "#30D158";
@@ -189,7 +189,7 @@ CX.Iso = (() => {
     if (M.waiting) return null;
     const a = [];
     if (n.kind === "room" && n.present != null) a.push(`${n.present} présents`);
-    if (n.shown != null) a.push(n.rate === 0 && n.shown < 1 ? "au repos" : rateTxt(n.shown, n.est));
+    if (n.shown != null) a.push(n.rate === 0 && n.shown < 1 && !n.est ? "au repos" : rateTxt(n.shown, n.est));   // estimé : jamais « au repos »
     if (n.cpu != null) a.push(`CPU ${Math.round(n.cpu)} %`);
     return a.length ? a.join(" · ") : null;
   }
@@ -245,7 +245,7 @@ CX.Iso = (() => {
   const flowLit = (V, f) => (V.hoverFlow ? f.id === V.hoverFlow : V.hoverApp ? f.kind === "app" && `${f.host}:${f.app}` === V.hoverApp : !V.hover || f.path.includes(V.hover));
   const anyHover = (V) => !!(V.hover || V.hoverApp || V.hoverFlow);
 
-  function drawOver(g, V, t, dt) {
+  function drawOver(g, V, t, dt, live) {
     overCam(V); buildOver();
     const hov = V.hover, td = CX.REDUCED ? 0 : t;      // animations réduites : pas de pulsation
     const dimE = (e) => (hov ? e.a !== hov && e.b !== hov : anyHover(V) ? !e.flows.some((f) => flowLit(V, f)) : false);
@@ -275,7 +275,7 @@ CX.Iso = (() => {
       line(g, L, strandW(e.shown), protoCol(s.proto), e.shown, s.ab >= s.ba ? 1 : -1, td, a, e.est ? EST : null);
     }
     g.globalAlpha = 1;
-    particles(g, V, dt);
+    if (live) particles(g, V, scOver, dt);
     const tops = {}, taken = [];                       // taken : rectangles déjà occupés (étiquettes, pastilles) [x0, y0, x1, y1]
     const occupy = (cx, cy, w, h) => taken.push([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]);
     for (const id in GP) {                               // étiquettes
@@ -301,7 +301,7 @@ CX.Iso = (() => {
        à porter la piste ; sinon « {total} · surtout {nom} ». Un contributeur = une application (tous ses flux), ou un flux. */
     if (hov) for (const id in M.edges) {
       const e = M.edges[id], L = LN.get(id + "|");
-      if (!ROUTE[id] || e.dead || M.waiting || (e.a !== hov && e.b !== hov) || !e.top || e.shown < 300 || L.len < 130) continue;   // arches : le débit est sous VPS et Mobiles
+      if (!ROUTE[id] || e.dead || M.waiting || (e.a !== hov && e.b !== hov) || !e.top || !(e.top.rate > 0) || e.shown < 300 || L.len < 130) continue;   // arches : le débit est sous VPS et Mobiles
       const f = e.top, pc = protoCol(f.proto), name = flowName(f), rate = rateTxt(e.shown, e.est);
       const alone = new Set(e.flows.filter((x) => x.rate > 0).map(contributor)).size <= 1, txt = alone ? `${name} · ${rate}` : `${rate} · surtout ${name}`;
       /* place libre le long de la piste : la position prévue, puis de part et d'autre, par pas de 6 % (la première qui ne
@@ -323,9 +323,9 @@ CX.Iso = (() => {
   }
 
   /* ---------- paquets : traits de lumière ; l'étiquette du premier du classement voyage avec les siens ---------- */
-  function particles(g, V, dt) {
-    CX.parts.step(M, scOver, dt);
-    const tags = [], sc = scOver;
+  function particles(g, V, sc, dt) {
+    CX.parts.step(M, sc, dt);
+    const tags = [];
     g.globalCompositeOperation = "lighter"; g.lineCap = "round";
     for (const p of CX.parts.list) {
       const f = p.f, L = sc.len(p, p.seg), n = sc.segs(f), col = protoCol(f.proto);
@@ -342,17 +342,126 @@ CX.Iso = (() => {
     g.globalAlpha = 1;
   }
 
-  function init() { M = null; LN.clear(); }
-  function setModel(m) { M = m; }
-  function draw(g, V, dt, t) { if (M) drawOver(g, V, t, dt); }
+  /* ---------- focus sur une machine (maquette, iso.js : buildFocus, drawFocus) ----------
+     La machine en grand à gauche (F0), ses lignes en barres à sa droite (une par flux, ou par application sans flux), ses
+     pairs en deux rangées : au fond (côté « right ») et devant (côté « left »). Chaque brin part de la barre et rejoint son
+     pair ; un flux en transit (routeur) en a deux. Mêmes règles que la vue d'ensemble : tirets seulement si le débit est
+     estimé, rien de chiffré pour un flux d'une machine injoignable ou une carte en attente. */
+  const F0 = [4, 5], BACK = 1.4, FRONT = 8.6;
+  const barX = (i) => 6 + i * 0.95;
+  function peerPos(side, k, m) { const a = side === "right" ? 7 : 6; return [m === 1 ? a + 2.75 : a + k * (5.5 / (m - 1)), side === "right" ? BACK : FRONT]; }
+  let FS = {}, FOCUS_PICK = [], focusId = null;   // FS[flux] : ses brins dans le sens path[0] -> dernier nœud (fwd : brin parcouru de la barre vers le pair)
+  function buildFocus(id, fm) {
+    const out = [], lane = { left: 0, right: 0 }, arr = {};
+    FS = {};
+    fm.rows.forEach((r, i) => {
+      const list = [], bx = barX(i);
+      for (const s of ["left", "right"]) {
+        const pid = r[s]; if (!pid) continue;
+        const ids = fm[s], [px, py] = peerPos(s, ids.indexOf(pid), ids.length), j = lane[s]++, o = ((arr[s + pid] = (arr[s + pid] || 0) + 1) - 1) * 0.2;
+        const ly = s === "right" ? 3.55 - j * 0.24 : 6.45 + j * 0.24;
+        const it = { L: floor([[bx, F0[1]], [bx, ly], [px + o, ly], [px + o, py]]), f: r.f, pid, fwd: true };
+        out.push(it); list.push(it);
+      }
+      if (!r.f || !list.length) return;
+      const f = r.f;
+      if (list.length === 2) { const a = list.find((x) => x.pid === f.path[0]) || list[0], b = list.find((x) => x !== a); a.fwd = false; FS[f.id] = [a, b]; }
+      else { list[0].fwd = f.path[0] === id; FS[f.id] = [list[0]]; }
+    });
+    return out;
+  }
+  const fseg = (p, s) => { const L = FS[p.f.id], q = p.dir > 0 ? L[s] : L[L.length - 1 - s]; return { q, fwd: p.dir > 0 ? q.fwd : !q.fwd }; };
+  const scFocus = {
+    segs: (f) => (FS[f.id] ? FS[f.id].length : 0),     // un flux absent du focus : aucun paquet
+    len: (p, s) => fseg(p, s).q.L.len,
+    load: () => { const pt = focusId && M.nodes[focusId].port; return (pt && pt.load) || 0; },
+    point(p, s, d) { const { q, fwd } = fseg(p, s); return along(q.L, fwd ? d : q.L.len - d); },
+  };
+  function drawFocus(g, V, t, dt, id, fm, live) {
+    cam(136, 388 - (V.mx - W / 2) * 0.012, 14 - (V.my - H / 2) * 0.012);
+    focusId = id;
+    const FL = buildFocus(id, fm), n = M.nodes[id], hov = V.hover, td = CX.REDUCED ? 0 : t;
+    const mute = (f) => M.waiting || n.up === false || (f ? f.dead : false);      // pas de chiffre
+    const dim = (r) => { const f = r.f;
+      if (V.hoverFlow) return !f || f.id !== V.hoverFlow;
+      if (V.hoverApp) return f ? !(f.kind === "app" && `${f.host}:${f.app}` === V.hoverApp) : r.app.id !== V.hoverApp;
+      return hov ? !(f && f.path.includes(hov)) : false; };
+    gridFloor(g);
+    const nc = n.up === false ? OFF : n.col;
+    quad(g, P(2.5, 3.75), P(14, 3.75), P(14, 6.25), P(2.5, 6.25), rgba(nc, 0.04), rgba(nc, 0.3));   // la carte de la machine (éteinte si injoignable)
+    for (const it of FL) {
+      const f = it.f, a = dim({ f }) ? 0.13 : 1, w = mute(f) ? 0 : strandW(f.shown);
+      if (w <= 0) idle(g, it.L, a, f.est && !mute(f) ? EST : null);
+      else line(g, it.L, w, protoCol(f.proto), f.shown, (f.ab >= f.ba ? 1 : -1) * (it.fwd ? 1 : -1), td, a, f.est ? EST : null);
+    }
+    g.globalAlpha = 1;
+    const items = [], tags = [], peers = [];
+    items.push({ z: F0[0] + F0[1], draw: () => { g.globalAlpha = 1; device(g, n, F0[0], F0[1], 1.55, td, true); } });
+    fm.rows.forEach((r, i) => {
+      const x = barX(i), o = r.f || r.app, src = { proto: o.proto, shown: mute(r.f) ? 0 : o.shown || 0 };
+      items.push({ z: x + F0[1], draw: () => { g.globalAlpha = dim(r) ? 0.3 : 1; const h = bar(g, x, F0[1], 0.46, src, td); tags.push([P(x, F0[1], h), r, src, g.globalAlpha]); } });
+    });
+    for (const s of ["left", "right"]) fm[s].forEach((pid, k) => {
+      const [px, py] = peerPos(s, k, fm[s].length); peers.push([pid, px, py]);
+      items.push({ z: px + py, draw: () => { g.globalAlpha = 1; device(g, M.nodes[pid], px, py, 0.85, td, hov === pid); } });
+    });
+    items.sort((a, b) => a.z - b.z).forEach((it) => it.draw());
+    g.globalAlpha = 1;
+    if (live) particles(g, V, scFocus, dt);
+    for (const [pid, px, py] of peers) {                // étiquettes au-dessus des objets
+      const m = M.nodes[pid], p = P(px, py, TOPZ[m.kind] * 0.85);
+      g.globalAlpha = 1; label(g, p[0], p[1] - 10, m.label, m.up === false ? "injoignable" : null, m.up === false ? OFF : m.col);
+    }
+    const p = P(F0[0], F0[1], TOPZ[n.kind] * 1.55);
+    label(g, p[0], p[1] - 14, n.label, sub2(n), n.up === false ? OFF : n.col);
+    for (const [q, r, src, a] of tags) {
+      const o = r.f || r.app, name = r.f ? flowName(r.f) : r.app.name, on = src.shown > 300, pc = protoCol(src.proto);
+      g.globalAlpha = a;
+      pill(g, q[0], q[1] - 15, on ? `${name} · ${rateTxt(src.shown, o.est)}` : name, { size: 11, dot: pc, border: rgba(pc, 0.55), col: on ? "#f5f5f7" : "#98989f" });
+    }
+    g.globalAlpha = 1;
+    FOCUS_PICK = peers.map(([pid, px, py]) => [pid, P(px, py, TOPZ[M.nodes[pid].kind] * 0.4), M.nodes[pid].kind === "room" ? 60 : 44]);
+  }
+
+  /* ---------- transitions : fondu et zoom entre deux scènes (maquette, iso.js) ---------- */
+  let focus = null, FM = null, tr = 1, pivot = [W / 2, H / 2], old = null, buf = null;
+  function init() { M = null; LN.clear(); focus = null; FM = null; tr = 1; old = null; }
+  function setModel(m, fm) { M = m; FM = fm || null; }
+  function setFocus(id, fm) {
+    const at = focus && id ? null : id || focus;       // entrée ou sortie : le zoom se fait autour de la machine
+    if (at && GP[at]) { cam(...OVER); pivot = P(GP[at][0], GP[at][1], 0.6); }
+    focus = id; FM = fm || null; tr = CX.REDUCED ? 1 : 0; CX.parts.reset();
+  }
+  function scene(g, V, t, dt, which, live) { if (which) drawFocus(g, V, t, dt, which.id, which.fm, live); else drawOver(g, V, t, dt, live); }
+  function draw(g, V, dt, t) {
+    if (!M) return;
+    const cur = focus ? { id: focus, fm: FM } : null;
+    if (tr >= 1) { old = cur; return scene(g, V, t, dt, cur, true); }
+    tr = Math.min(1, tr + dt / 0.75);
+    const cv = g.canvas; if (!buf) buf = document.createElement("canvas");
+    if (buf.width !== cv.width || buf.height !== cv.height) { buf.width = cv.width; buf.height = cv.height; }
+    const b = buf.getContext("2d"), m = g.getTransform(), e = CX.ease(tr);
+    const comp = (which, a, zoom, live) => {
+      if (a < 0.01) return;
+      b.setTransform(1, 0, 0, 1, 0, 0); b.globalAlpha = 1; b.globalCompositeOperation = "source-over"; b.clearRect(0, 0, buf.width, buf.height); b.setTransform(m);
+      scene(b, V, t, dt, which, live);
+      const px = m.a * pivot[0] + m.e, py = m.d * pivot[1] + m.f;
+      g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = a; g.translate(px, py); g.scale(zoom, zoom); g.translate(-px, -py); g.drawImage(buf, 0, 0); g.restore();
+    };
+    const into = !!cur && !old, out = !cur;              // on entre dans une machine, ou on en sort
+    comp(old, 1 - CX.smooth(0, 0.55, tr), into ? 1 + 0.9 * e : out ? 1 - 0.12 * e : 1, false);
+    comp(cur, CX.smooth(0.4, 1, tr), into ? 0.82 + 0.18 * e : out ? 1.5 - 0.5 * e : 1, tr > 0.5);
+    if (tr >= 1) old = cur;
+  }
   function pick(x, y) {
     if (!M) return null;
     let hit = null, best = 1e9;
+    if (focus) { for (const [id, p, r] of FOCUS_PICK) { const d = Math.hypot(x - p[0], y - p[1]); if (d < r && d < best) { best = d; hit = id; } } return hit; }
     for (const id in GP) {
       const n = M.nodes[id], room = n.kind === "room", p = P(GP[id][0], GP[id][1], TOPZ[n.kind] * 0.45);
       const d = Math.hypot(x - p[0], (y - p[1]) * (room ? 1.7 : 0.8)); if (d < (room ? 96 : 58) && d < best) { best = d; hit = id; }
     }
     return hit;
   }
-  return { init, setModel, draw, pick };
+  return { init, setModel, setFocus, draw, pick };
 })();
