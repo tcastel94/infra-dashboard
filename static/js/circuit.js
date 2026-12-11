@@ -239,8 +239,10 @@ const [CX, Circuit] = (() => {
      « fantôme » (gone : tuile plate, brin au repos, aucun chiffre), au lieu de disparaître et de revenir.
      Les pairs ont une place fixe : le voisinage de la machine (neigh), dans cet ordre, qu'il y ait un échange ou non ; un
      pair inattendu est ajouté à la suite et y reste jusqu'à la fin du focus. Rangée du fond (right) : Internet, routeur,
-     VPS, mobiles ; rangée de devant (left) : les autres. r.ends : le ou les pairs d'une ligne (deux pour un flux en transit
-     par le routeur) ; live : pairs qui ont un échange visible. st : état du focus (focusState), neuf à chaque ouverture. */
+     VPS, mobiles ; rangée de devant (left) : les autres machines ; îlots (rooms) : troisième groupe, à part des machines,
+     toujours dans l'ordre lan1 … lan6 (la place d'un îlot ne dépend que de son numéro). r.ends : le ou les pairs d'une
+     ligne (deux pour un flux en transit par le routeur) ; live : pairs qui ont un échange visible. st : état du focus
+     (focusState), neuf à chaque ouverture. */
   const NEIGH = { homelab: ["internet", "box", "vps", "mobile", "nas", "clawhost"], nas: ["internet", "box", "homelab", "clawhost", "ha"],
     clawhost: ["homelab", "nas"], box: ["internet", "homelab", "nas"], internet: ["homelab", "nas"], ha: ["nas"], vps: ["homelab"], mobile: ["homelab"] };
   /* voisinage d'un nœud, dans un ordre fixe. `fm` : la carte des flux (ou le modèle de travail) ; ses îlots s'ajoutent, dans
@@ -282,9 +284,10 @@ const [CX, Circuit] = (() => {
     }
     const base = neigh(M, id).filter((p) => M.nodes[p]), known = new Set(base.concat(st.extra));
     for (const r of rows) for (const p of r.ends) if (p !== id && M.nodes[p] && !known.has(p)) { known.add(p); st.extra.push(p); }
-    const all = base.concat(st.extra), live = {};
+    const all = base.concat(st.extra.filter((p) => M.nodes[p])), live = {};   // un pair disparu de la carte (îlot rangé autrement) n'est plus dessiné
     for (const r of rows) if (!r.gone && Math.max(r.rate, st.rank.ema[r.key] || 0) >= CALM.floor) for (const p of r.ends) live[p] = true;
-    return { id, rows, left: all.filter((p) => !BACKROW.includes(p)), right: all.filter((p) => BACKROW.includes(p)), live };
+    return { id, rows, left: all.filter((p) => !BACKROW.includes(p) && !isIslet(p)), right: all.filter((p) => BACKROW.includes(p)),
+      rooms: ISLETS.filter((p) => all.includes(p)), live };
   }
 
   /* ------------------------------------------------------------------ paquets (maquette, data.js : partStep)
@@ -419,7 +422,8 @@ const [CX, Circuit] = (() => {
     /* état pour les contrôles : `subs` = seconde ligne affichée sous chaque machine de la scène (null si rien), `at` = point
        où cliquer chaque machine cliquable, en pixels du canevas, `rows` = les barres du focus dans l'ordre affiché,
        `bars` = les barres de chaque serveur dans la vue d'ensemble, dans l'ordre affiché, `rooms` = les îlots dessinés,
-       `labels` = le rectangle [x, y, largeur, hauteur] de l'étiquette de chaque nœud de la vue d'ensemble, en pixels du canevas */
+       `labels` = le rectangle [x, y, largeur, hauteur] de l'étiquette de chaque nœud dessiné (vue d'ensemble ; dans un
+       focus : chaque pair et la machine ouverte), en pixels du canevas */
     stats() {
       const V = this.V, at = {}, A = CX.Iso.anchors(), bars = {}, labels = {}, L = CX.Iso.labels();
       for (const id in A) at[id] = [A[id][0] * V.s + V.ox, A[id][1] * V.s + V.oy];

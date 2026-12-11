@@ -268,10 +268,11 @@ function flApps(fm, id) {
       + `<small class="fl-as">${esc(sub.join(" · "))}</small>${url ? `<a class="fl-ao" href="${esc(url)}" target="_blank" rel="noopener">ouvrir</a>` : ""}</li>`;
   }).join("") + "</ol>";
 }
-/* « Parle avec » : le voisinage de la machine, à place fixe (CX.neigh, le même que sur la scène : ses pairs, puis pour le
-   homelab et le NAS les îlots de la carte), puis les autres pairs vus
-   depuis l'ouverture du focus. Le débit n'est écrit que s'il y a un échange en ce moment ; sinon la pastille est en retrait.
-   Un échange avec une machine injoignable n'a pas de chiffre (comme sa piste, dessinée au repos). */
+/* « Parle avec » : le voisinage de la machine, à place fixe (CX.neigh, le même que sur la scène), puis les autres pairs vus
+   depuis l'ouverture du focus ; les machines d'abord, puis les îlots (pour le homelab et le NAS), dans l'ordre lan1 … lan6.
+   Le débit n'est écrit que s'il y a un échange en ce moment (« ≈ » s'il est estimé) ; sinon la pastille est en retrait,
+   jamais « au repos » ni « 0 o/s ». Un échange avec une machine injoignable n'a pas de chiffre (comme sa piste, dessinée
+   au repos). Le libellé d'un îlot (nom saisi par l'utilisateur) passe par esc(). */
 function flPeers(fm, id) {
   const acc = {}, nodes = fm.nodes || {}, off = (x) => (nodes[x] || {}).up === false, known = (p) => flNode(p, fm).length > 0;
   for (const f of fm.flows || []) {
@@ -284,7 +285,8 @@ function flPeers(fm, id) {
   }
   const base = CX.neigh(fm, id).filter(known);
   for (const p of Object.keys(acc).sort()) if (!base.includes(p) && !FL_CALM.peers.includes(p)) FL_CALM.peers.push(p);
-  const ids = base.concat(FL_CALM.peers.filter((p) => !base.includes(p)));
+  const all = base.concat(FL_CALM.peers.filter((p) => !base.includes(p)));
+  const ids = all.filter((p) => !CX.isIslet(p)).concat(CX.ISLETS.filter((p) => all.includes(p)));
   if (!ids.length) return fm.waiting ? "" : `<p class="fl-none">${FL_NONE}</p>`;
   return ids.map((p) => { const col = flNode(p, fm)[2], c = acc[p] || { rate: 0, est: false }, sure = !fm.waiting && !off(id) && !off(p), show = sure && c.rate >= FL_IDLE_RATE;
     return `<button type="button" class="fl-pc${sure && !show ? " fl-quiet" : ""}" data-id="${esc(p)}" style="--c:${col}"${sure && !show ? ' title="aucun échange en ce moment"' : ""}><i></i>${esc(flNodeLabel(fm, p))}${show ? ` <b>${esc(flRate(c.rate, c.est))}</b>` : ""}</button>`; }).join("");

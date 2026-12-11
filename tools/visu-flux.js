@@ -536,31 +536,56 @@ async function check(name, fn) {
     assert(r.drop[1] === "a,b,c" && r.drop[2] === "a,c", `sans garde, un absent part tout de suite : ${r.drop.join(" / ")}`);
   });
 
+  /* les six îlots du jeu « calme », dans l'ordre de leurs emplacements */
+  const ISLETS6 = ["lan1", "lan2", "lan3", "lan4", "lan5", "lan6"];
+  const NEAR = { homelab: ["internet", "box", "vps", "mobile", "nas", "clawhost"], nas: ["internet", "box", "homelab", "clawhost", "ha"] };
   await check("relevés changeants : le focus garde ses pairs à leur place et ses barres dans l'ordre", async () => {
-    await goto(page, "/?demo=calme#flows/homelab");
-    await flowsReady(page);
-    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
-    await focusIs(page, "homelab");
-    await page.waitForTimeout(1500);                          // fin du zoom d'entrée
-    const snaps = await churn(page, 10, () => {
-      const s = FLOW_CIRCUIT.stats();
-      return { rows: s.rows.join(" "), at: Object.keys(s.at).sort().map((k) => `${k}:${Math.round(s.at[k][0])},${Math.round(s.at[k][1])}`).join(" "),
-        apps: [...document.querySelectorAll("#fl-apps .fl-an")].map((e) => e.textContent).join(" "),
-        peers: [...document.querySelectorAll("#fl-peers [data-id]")].map((e) => e.dataset.id).join(" ") };
-    });
-    const col = (k) => snaps.map((s) => s[k]);
-    assert(snaps[0].rows.split(" ").length === 8, `le focus du homelab n'a pas 8 barres : ${snaps[0].rows}`);
-    assert(changes(col("at")) === 0, `les pairs changent de place d'un relevé à l'autre : ${[...new Set(col("at"))].join(" / ")}`);
-    assert(changes(col("rows")) === 0, `les barres changent d'ordre ${changes(col("rows"))} fois en 10 relevés : ${[...new Set(col("rows"))].join(" / ")}`);
-    assert(changes(col("peers")) === 0, `« Parle avec » change ${changes(col("peers"))} fois en 10 relevés : ${[...new Set(col("peers"))].join(" / ")}`);
-    assert(changes(col("apps")) === 0, `« Ses applications » change d'ordre ${changes(col("apps"))} fois en 10 relevés : ${[...new Set(col("apps"))].join(" / ")}`);
-    // tout le voisinage du homelab est là, qu'il y ait un échange ou non, et chaque voisin est cliquable
-    const peers = snaps[0].peers.split(" "), at = snaps[0].at;
-    for (const p of ["internet", "box", "vps", "mobile", "nas", "clawhost", "lan1", "lan2", "lan3", "lan4", "lan5", "lan6"]) {
-      assert(peers.includes(p), `« Parle avec » sans ${p} : ${snaps[0].peers}`);
-      assert(at.includes(p + ":"), `voisin ${p} absent de la scène : ${at}`);
+    for (const id of ["homelab", "nas"]) {
+      await goto(page, `/?demo=calme#flows/${id}`);
+      await flowsReady(page);
+      await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+      await focusIs(page, id);
+      await page.waitForTimeout(1500);                          // fin du zoom d'entrée
+      const snaps = await churn(page, 10, () => {
+        const s = FLOW_CIRCUIT.stats(), M = FLOW_CIRCUIT.M, isl = s.rooms;
+        return { rows: s.rows.join(" "), at: Object.keys(s.at).sort().map((k) => `${k}:${Math.round(s.at[k][0])},${Math.round(s.at[k][1])}`).join(" "),
+          apps: [...document.querySelectorAll("#fl-apps .fl-an")].map((e) => e.textContent).join(" "),
+          peers: [...document.querySelectorAll("#fl-peers [data-id]")].map((e) => e.dataset.id).join(" "),
+          rooms: isl.join(" "), present: isl.map((k) => M.nodes[k].present + ":" + M.nodes[k].rate).join(","),
+          labels: isl.map((k) => (s.labels[k] ? `${k}:${Math.round(s.labels[k][0])},${Math.round(s.labels[k][1])}` : k + ":?")).join(" ") };
+      });
+      const col = (k) => snaps.map((s) => s[k]);
+      if (id === "homelab") assert(snaps[0].rows.split(" ").length === 8, `le focus du homelab n'a pas 8 barres : ${snaps[0].rows}`);
+      assert(changes(col("present")) > 0, `focus ${id} : le jeu de relevés ne fait pas varier la présence ni le débit des îlots`);
+      assert(changes(col("at")) === 0, `focus ${id} : les pairs changent de place d'un relevé à l'autre : ${[...new Set(col("at"))].join(" / ")}`);
+      assert(changes(col("rows")) === 0, `focus ${id} : les barres changent d'ordre ${changes(col("rows"))} fois en 10 relevés : ${[...new Set(col("rows"))].join(" / ")}`);
+      assert(changes(col("peers")) === 0, `focus ${id} : « Parle avec » change ${changes(col("peers"))} fois en 10 relevés : ${[...new Set(col("peers"))].join(" / ")}`);
+      assert(changes(col("apps")) === 0, `focus ${id} : « Ses applications » change d'ordre ${changes(col("apps"))} fois en 10 relevés : ${[...new Set(col("apps"))].join(" / ")}`);
+      // les six îlots forment le troisième groupe, dans l'ordre de leurs numéros ; ni eux ni leurs étiquettes ne bougent
+      assert(changes(col("rooms")) === 0 && snaps[0].rooms === ISLETS6.join(" "), `focus ${id} : îlots dessinés ${[...new Set(col("rooms"))].join(" / ")}`);
+      assert(changes(col("labels")) === 0 && !snaps[0].labels.includes("?"), `focus ${id} : étiquettes des îlots ${[...new Set(col("labels"))].join(" / ")}`);
+      // tout le voisinage est là, qu'il y ait un échange ou non, et chaque voisin est cliquable
+      const peers = snaps[0].peers.split(" "), at = snaps[0].at;
+      for (const p of NEAR[id].concat(ISLETS6)) {
+        assert(peers.includes(p), `focus ${id} : « Parle avec » sans ${p} : ${snaps[0].peers}`);
+        assert(at.includes(p + ":"), `focus ${id} : voisin ${p} absent de la scène : ${at}`);
+      }
+      // place fixe donnée par le numéro : lan4 reste à la quatrième place quand il ne reste que quatre îlots (ou deux)
+      const where = () => page.evaluate(() => { const a = FLOW_CIRCUIT.stats().at; return Object.fromEntries(Object.keys(a).map((k) => [k, a[k].map(Math.round).join(",")])); });
+      const full = await where();
+      for (const gone of [["lan5", "lan6"], ["lan1", "lan2", "lan5", "lan6"]]) {
+        await withMap(page, `const g = ${JSON.stringify(gone)}; for (const k of g) delete fm.nodes[k];
+          fm.tracks = fm.tracks.filter((t) => !g.includes(t.a) && !g.includes(t.b)); fm.flows = fm.flows.filter((f) => !f.path.some((p) => g.includes(p)));
+          fm.devices = fm.devices.filter((d) => !g.includes(d.islet));`);
+        await page.waitForTimeout(1200);
+        const s = await stats(page), now = await where(), left = ISLETS6.filter((k) => !gone.includes(k));
+        assert(s.rooms.join(" ") === left.join(" "), `focus ${id} sans ${gone} : îlots dessinés ${s.rooms}`);
+        const moved = Object.keys(now).filter((k) => now[k] !== full[k]);
+        assert(!moved.length, `focus ${id} sans ${gone} : ${moved.map((k) => `${k} ${full[k]} -> ${now[k]}`).join(", ")} ont changé de place`);
+        await restoreMap(page);
+      }
+      if (id === "homelab") await shot(page, "focus-homelab-1500");
     }
-    await shot(page, "focus-homelab-1500");
   });
 
   await check("relevés changeants : vue d'ensemble, barres des serveurs et « Les plus bavardes » sans va-et-vient", async () => {
@@ -723,19 +748,23 @@ async function check(name, fn) {
     await restoreMap(page);
   });
 
-  await check("clic sur un îlot dans le canevas : survol, puis le mode « Réseau local » s'ouvre (provisoire)", async () => {
-    await goto(page, "/?demo=calme#flows");
-    await flowsReady(page);
-    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
-    await page.waitForFunction(() => FLOW_CIRCUIT.stats().at.lan4, null, { timeout: 5000 });
-    const at = (await stats(page)).at.lan4, r = await page.$eval("#fl-stage canvas", (c) => { const b = c.getBoundingClientRect(); return { l: b.left, t: b.top }; });
-    await page.mouse.move(r.l + at[0], r.t + at[1]);
-    await page.waitForTimeout(200);
-    const s2 = await stats(page);                              // la caméra suit un peu la souris : on vise le point recalculé
-    assert(s2.hover === "lan4", `survol de l'îlot : stats().hover = ${s2.hover}`);
-    await page.mouse.click(r.l + s2.at.lan4[0], r.t + s2.at.lan4[1]);
-    await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
-    assert((await hash(page)) === "#flows/lan4" && (await stats(page)).focus === null, `adresse après le clic : ${await hash(page)}`);
+  // dans un focus, un clic sur un îlot fait la même chose que dans la vue d'ensemble (même adresse #flows/lanN)
+  await check("clic sur un îlot dans le canevas (vue d'ensemble, puis focus du homelab) : survol, puis le mode « Réseau local » s'ouvre (provisoire)", async () => {
+    for (const [from, isl] of [["", "lan4"], ["/homelab", "lan5"]]) {
+      await goto(page, "/?demo=calme#flows" + from);
+      await flowsReady(page);
+      await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+      if (from) { await focusIs(page, "homelab"); await page.waitForTimeout(1500); }
+      await page.waitForFunction((k) => FLOW_CIRCUIT.stats().at[k], isl, { timeout: 5000 });
+      const at = (await stats(page)).at[isl], r = await page.$eval("#fl-stage canvas", (c) => { const b = c.getBoundingClientRect(); return { l: b.left, t: b.top }; });
+      await page.mouse.move(r.l + at[0], r.t + at[1]);
+      await page.waitForTimeout(200);
+      const s2 = await stats(page);                              // la caméra suit un peu la souris : on vise le point recalculé
+      assert(s2.hover === isl, `survol de l'îlot ${isl}${from ? " dans le focus" : ""} : stats().hover = ${s2.hover}`);
+      await page.mouse.click(r.l + s2.at[isl][0], r.t + s2.at[isl][1]);
+      await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
+      assert((await hash(page)) === "#flows/" + isl && (await stats(page)).focus === null, `adresse après le clic${from ? " dans le focus" : ""} : ${await hash(page)}`);
+    }
   });
 
   await check("« Les plus bavardes » : destinataire îlot (libellé de la carte) ou « autre destination »", async () => {
@@ -754,6 +783,90 @@ async function check(name, fn) {
     assert(r.ilot === "NAS Unraid → Salon · SMB", `destinataire îlot : ${r.ilot}`);
     assert(r.autre === "NAS Unraid → autre destination · SMB", `destinataire « autre » : ${r.autre}`);
     assert(r.hostile.includes("<u>Salon</u>") && r.tags === 0, `libellé d'îlot lu comme du HTML : ${r.hostile}`);
+  });
+
+  /* ---- îlots parmi les pairs d'une machine (focus du homelab ou du NAS) ---- */
+  for (const width of [1500, 1280, 1000]) {
+    const p2 = await openPage({ width, height: 900 });
+    await check(`focus Homelab avec six îlots (${width} px) : aucune étiquette de pair n'en recouvre une autre`, async () => {
+      await goto(p2, "/?demo=calme#flows/homelab");
+      await flowsReady(p2);
+      await p2.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+      await focusIs(p2, "homelab");
+      await p2.waitForFunction(() => (FLOW_CIRCUIT.stats().rooms || []).length === 6, null, { timeout: 5000 });
+      await p2.waitForTimeout(1500);                          // fin du zoom d'entrée
+      const s = await stats(p2);
+      // une étiquette par pair (les 6 machines voisines du homelab, les 6 îlots) et celle de la machine ouverte
+      const want = ["homelab"].concat(NEAR.homelab, ISLETS6);
+      assert(want.every((k) => s.labels[k]) && Object.keys(s.labels).length === want.length,
+        `stats().labels du focus : ${Object.keys(s.labels).join(" ")} (attendu ${want.join(" ")})`);
+      const bad = overlaps(s.labels);
+      assert(!bad.length, `étiquettes qui se recouvrent : ${bad.join(", ")}`);
+      const cv = await p2.$eval("#fl-stage canvas", (c) => { const b = c.getBoundingClientRect(); return [b.width, b.height]; });
+      for (const id of Object.keys(s.labels)) {
+        const [x, y, w, h] = s.labels[id];
+        assert(x >= 0 && y >= 0 && x + w <= cv[0] && y + h <= cv[1], `étiquette de ${id} hors de la scène : ${[x, y, w, h].map(Math.round)}`);
+      }
+      // la place d'un îlot suit son numéro (de gauche à droite), et aucun îlot ne dit « au repos » ni « 0 o/s »
+      const xs = ISLETS6.map((k) => s.at[k][0]);
+      assert(xs.every((x, i) => !i || x > xs[i - 1]), `îlots non rangés dans l'ordre de leurs numéros : ${xs.map(Math.round)}`);
+      assert(!ISLETS6.some((k) => /au repos|0 o\/s/.test(s.subs[k] || "")), `un îlot du focus dit « au repos » ou « 0 o/s » : ${ISLETS6.map((k) => s.subs[k]).join(" | ")}`);
+      const [sw, iw] = await p2.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+      assert(sw <= iw, `scrollWidth ${sw} > innerWidth ${iw}`);
+      await shot(p2, `focus-homelab-ilots-${width}`);
+    });
+    await p2.context().close();
+  }
+
+  await check("Parle avec : les îlots après les machines, les calmes en retrait", async () => {
+    /* pastilles de « Parle avec » : identifiant, texte, classe de retrait, titre, éléments enfants ; débit attendu de chaque
+       îlot avec la machine ouverte (somme de leurs flux, estimée si l'un l'est) et pairs vifs de la scène */
+    const read = (id) => page.evaluate((id) => {
+      const exp = {};
+      for (const f of flowsData().flows) {
+        const isl = f.path.find((p) => /^lan[1-6]$/.test(p));
+        if (!isl || !f.path.includes(id)) continue;
+        const e = exp[isl] || (exp[isl] = { rate: 0, est: false }); e.rate += f.rate; e.est = e.est || !!f.est;
+      }
+      return { exp, live: Object.keys(FLOW_CIRCUIT.FM.live), pills: [...document.querySelectorAll("#fl-peers [data-id]")].map((b) => ({ id: b.dataset.id,
+        t: b.textContent.replace(/\s+/g, " ").trim(), quiet: b.classList.contains("fl-quiet"), title: b.getAttribute("title"), kids: [...b.children].map((c) => c.tagName).join(",") })) };
+    }, id);
+    for (const id of ["homelab", "nas"]) {
+      await goto(page, `/?demo=calme#flows/${id}`);
+      await flowsReady(page);
+      await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+      await focusIs(page, id);
+      await page.waitForTimeout(600);
+      const r = await read(id), ids = r.pills.map((p) => p.id), isl = ids.filter((p) => /^lan/.test(p));
+      // les machines d'abord, puis les îlots dans l'ordre de leurs numéros
+      assert(isl.join(" ") === ISLETS6.join(" ") && ids.slice(ids.length - 6).join(" ") === ISLETS6.join(" "), `focus ${id} : ordre de « Parle avec » ${ids.join(" ")}`);
+      for (const p of r.pills.filter((x) => /^lan/.test(x.id))) {
+        const e = r.exp[p.id] || { rate: 0, est: false }, quiet = e.rate < 300;
+        assert(!/au repos|0 o\/s/.test(p.t), `focus ${id} : pastille ${p.id} « ${p.t} »`);
+        if (quiet) {
+          assert(p.quiet && p.title === "aucun échange en ce moment" && p.kids === "I", `focus ${id} : îlot ${p.id} sans échange, pastille « ${p.t} » (classe ${p.quiet}, titre ${p.title}, ${p.kids})`);
+          assert(!r.live.includes(p.id), `focus ${id} : îlot ${p.id} sans échange compté vif sur la scène`);
+        } else {
+          assert(!p.quiet && !p.title && p.kids === "I,B" && /[kM]o\/s$/.test(p.t) && p.t.includes("≈") === e.est,
+            `focus ${id} : îlot ${p.id} qui échange (${e.est ? "estimé" : "mesuré"}), pastille « ${p.t} » (classe ${p.quiet}, titre ${p.title}, ${p.kids})`);
+          assert(r.live.includes(p.id), `focus ${id} : îlot ${p.id} qui échange, en retrait sur la scène`);
+        }
+      }
+      assert(Object.keys(r.exp).some((k) => r.exp[k].rate >= 300) && ISLETS6.some((k) => !(r.exp[k] && r.exp[k].rate >= 300)), `focus ${id} : le jeu n'a pas d'îlot vif et d'îlot calme`);
+    }
+    // nom de pièce hostile (jeu « sature ») : écrit tel quel, sans créer d'élément ; un îlot calme garde son titre
+    await goto(page, "/?demo=sature#flows/nas");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await focusIs(page, "nas");
+    await page.waitForTimeout(600);
+    const s = await read("nas"), h = s.pills.find((p) => p.id === "lan1"), sp = s.pills.find((p) => p.id === "lan3");
+    assert(h && h.t.startsWith('a<b>&"c ≈ ') && h.kids === "I,B", `pastille de la pièce au nom hostile : ${h && h.t} (${h && h.kids})`);
+    assert(sp && sp.t === "Sans pièce" && sp.quiet && sp.title === "aucun échange en ce moment", `pastille « Sans pièce » : ${sp && sp.t}`);
+    // une pastille d'îlot ouvre ce que la vue d'ensemble ouvre pour lui (le mode « Réseau local », provisoire)
+    await page.click('#fl-peers [data-id="lan2"]');
+    await page.waitForSelector("#fl-lan", { state: "visible", timeout: 5000 });
+    assert((await hash(page)) === "#flows/lan2" && (await stats(page)).focus === null, `adresse après la pastille : ${await hash(page)}`);
   });
 
   await check("« Parle avec », Échap (et seulement lui), « ← Vue d'ensemble »", async () => {

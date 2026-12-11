@@ -59,7 +59,7 @@ CX.Iso = (() => {
   const EST = [9, 6];                                    // tirets d'un brin dont le débit est estimé
 
   let M = null, SUBS = {};          // SUBS : seconde ligne affichée sous chaque machine de la scène courante (contrôles)
-  let LBL = {}, ROOMS = [];        // LBL : cadre [x, y, largeur, hauteur] de chaque étiquette de la vue d'ensemble ; ROOMS : îlots dessinés
+  let LBL = {}, ROOMS = [];        // LBL : cadre [x, y, largeur, hauteur] de chaque étiquette de la scène courante (vue d'ensemble ou focus) ; ROOMS : îlots dessinés
   /* nœuds de la vue d'ensemble : les machines, puis les îlots que la carte envoie (un emplacement sans îlot reste vide) */
   const drawn = () => Object.keys(GP).filter((id) => M.nodes[id]);
   /* texte raccourci par « … » pour tenir dans `max` pixels (police déjà posée sur g) */
@@ -455,16 +455,29 @@ CX.Iso = (() => {
 
   /* ---------- focus sur une machine (maquette, iso.js : buildFocus, drawFocus) ----------
      La machine en grand à gauche (F0), ses lignes en barres à sa droite (une par flux, ou par application sans flux), ses
-     pairs en deux rangées : au fond (côté « right ») et devant (côté « left »). Chaque brin part de la barre et rejoint son
-     pair ; un flux en transit (routeur) en a deux. Mêmes règles que la vue d'ensemble : tirets seulement si le débit est
-     estimé, rien de chiffré pour un flux d'une machine injoignable, une ligne gardée en « fantôme » ou une carte en attente.
+     pairs en deux rangées : au fond (côté « right ») et devant (côté « left ») ; pour le homelab et le NAS, les îlots
+     forment un troisième groupe (« rooms ») : une rangée de petites dalles devant à droite, chacune à l'emplacement de son
+     numéro. Chaque brin part de la barre et rejoint son pair ; un flux en transit (routeur) en a deux. Mêmes règles que
+     la vue d'ensemble : tirets seulement si le débit est estimé, rien de chiffré pour un flux d'une machine injoignable,
+     une ligne gardée en « fantôme » ou une carte en attente.
      Rien ne saute d'un relevé à l'autre : les pairs ont une place fixe (focusModel), et quand une barre change de rang,
      arrive ou s'en va, barres, couloirs et brins glissent vers leur nouvelle place (glide). */
   const F0 = [4, 5], BACK = 1.4, FRONT = 8.6;
+  /* troisième groupe : six emplacements fixes (x du premier, pas, rangée), échelle d'une dalle (× RK, celle de la vue
+     d'ensemble étant 1) ; s'il y a des îlots, les machines de devant se resserrent à gauche (début, longueur) */
+  const HOUSE = { x: 9.6, dx: 1.04, y: 8.55, k: 0.45, left: [4.8, 3.4] };
   const barX = (i) => 6 + i * 0.95;
-  function peerPos(side, k, m) { const a = side === "right" ? 7 : 6; return [m === 1 ? a + 2.75 : a + k * (5.5 / (m - 1)), side === "right" ? BACK : FRONT]; }
+  /* place d'un pair : k = son rang dans sa rangée de m pairs ; pour un îlot (rooms), k = son numéro moins un : sa place ne
+     dépend que de lui, qu'il y ait deux îlots ou six. packed : le focus a des îlots. */
+  function peerPos(side, k, m, packed) {
+    if (side === "rooms") return [HOUSE.x + k * HOUSE.dx, HOUSE.y];
+    const [a, span] = side === "right" ? [7, 5.5] : packed ? HOUSE.left : [6, 5.5];
+    return [m === 1 ? a + span / 2 : a + k * (span / (m - 1)), side === "right" ? BACK : FRONT];
+  }
   let FS = {}, BX = {}, FOCUS_PICK = [], focusId = null;   // FS[flux] : ses brins dans le sens path[0] -> dernier nœud (fwd : brin parcouru de la barre vers le pair) ; BX[ligne] : abscisse de sa barre
-  /* PP[pair] = sa position sur la grille. Les couloirs sont comptés par côté dans l'ordre des lignes, comme dans la maquette. */
+  /* PP[pair] = sa position sur la grille. Les couloirs sont comptés par côté dans l'ordre des lignes, comme dans la maquette ;
+     un îlot, devant comme les machines de devant, prend un couloir de devant (même compteur : deux couloirs ne se
+     superposent jamais). */
   function buildFocus(id, fm, dt, PP) {
     const out = [], lane = { left: 0, right: 0 }, arr = {};
     FS = {}; BX = {};
@@ -495,11 +508,12 @@ CX.Iso = (() => {
   function drawFocus(g, V, t, dt, id, fm, live) {
     const [dx, dy] = par(V); cam(136, 388 - dx, 14 - dy);
     focusId = id;
-    const PP = {}, peers = [], fade = {};
-    for (const s of ["left", "right"]) fm[s].forEach((pid, k) => {
-      const [px, py] = peerPos(s, k, fm[s].length), p = [glide(`${id}|peer|${pid}`, px, dt), py];
+    const PP = {}, peers = [], fade = {}, groups = { left: fm.left, right: fm.right, rooms: fm.rooms || [] }, packed = groups.rooms.length > 0;
+    for (const s in groups) groups[s].forEach((pid, k) => {
+      const [px, py] = peerPos(s, s === "rooms" ? CX.ISLETS.indexOf(pid) : k, groups[s].length, packed), p = [glide(`${id}|peer|${pid}`, px, dt), py];
       PP[pid] = p; peers.push([pid, p[0], p[1]]);
     });
+    const peerK = (pid) => (M.nodes[pid].kind === "room" ? HOUSE.k : 0.85);   // échelle d'un pair : machine, ou petite dalle
     for (const r of fm.rows) fade[r.key] = glide(`${id}|in|${r.key}`, 1, dt, 0);   // une ligne qui arrive apparaît en fondu
     const FL = buildFocus(id, fm, dt, PP), n = M.nodes[id], hov = V.hover, td = CX.REDUCED ? 0 : t;
     const mute = (f) => M.waiting || n.up === false || (f ? f.dead : false);      // pas de chiffre
@@ -510,6 +524,12 @@ CX.Iso = (() => {
     gridFloor(g);
     const nc = n.up === false ? OFF : n.col;
     quad(g, P(2.5, 3.75), P(14, 3.75), P(14, 6.25), P(2.5, 6.25), rgba(nc, 0.04), rgba(nc, 0.3));   // la carte de la machine (éteinte si injoignable)
+    if (packed) {   // la maison : un sol à peine marqué, du premier emplacement à celui du dernier îlot ; son bord arrière reste
+                    // derrière le dernier couloir de devant possible (8 lignes : y = 6,45 + 7 × 0,24 = 8,13)
+      const last = CX.ISLETS.indexOf(groups.rooms[groups.rooms.length - 1]), rc = M.nodes[groups.rooms[0]].col;
+      const x0 = HOUSE.x - 0.55, x1 = HOUSE.x + last * HOUSE.dx + 0.55, y0 = HOUSE.y - 0.37, y1 = HOUSE.y + 0.45;
+      quad(g, P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1), rgba(rc, 0.03), rgba(rc, 0.2));
+    }
     for (const it of FL) {
       const f = it.f, a = (dim({ f }) ? 0.13 : 1) * fade[it.key], w = mute(f) ? 0 : strandW(f.shown);
       if (w <= 0) idle(g, it.L, a, f.est && !mute(f) ? EST : null);
@@ -523,32 +543,37 @@ CX.Iso = (() => {
       items.push({ z: x + F0[1], draw: () => { g.globalAlpha = (dim(r) ? 0.3 : 1) * fade[r.key]; const h = bar(g, x, F0[1], 0.46, src, td); tags.push([P(x, F0[1], h), r, src, g.globalAlpha]); } });
     }
     for (const [pid, px, py] of peers) {
-      // un pair sans échange en ce moment reste à sa place, en retrait ; injoignable : `device` l'éteint déjà
+      // un pair sans échange en ce moment (machine ou îlot) reste à sa place, en retrait ; injoignable : `device` l'éteint déjà
       const quiet = !fm.live[pid] && M.nodes[pid].up !== false && !M.waiting;
       pa[pid] = glide(`${id}|pa|${pid}`, quiet && hov !== pid ? 0.5 : 1, dt);
-      items.push({ z: px + py, draw: () => { g.globalAlpha = pa[pid]; device(g, M.nodes[pid], px, py, 0.85, td, hov === pid); } });
+      items.push({ z: px + py, draw: () => { g.globalAlpha = pa[pid]; device(g, M.nodes[pid], px, py, peerK(pid), td, hov === pid); } });
     }
     items.sort((a, b) => a.z - b.z).forEach((it) => it.draw());
     g.globalAlpha = 1;
     if (live) particles(g, V, scFocus, dt);
-    const subs = {};
-    for (const [pid, px, py] of peers) {                // étiquettes au-dessus des objets
-      const m = M.nodes[pid], p = P(px, py, TOPZ[m.kind] * 0.85);
+    const subs = {}, lbl = {}, box1 = (r) => [r[0] - r[2] / 2, r[1], r[2], r[3]];
+    /* étiquettes au-dessus des objets. Un îlot : son nom seul (raccourci), calé à gauche au-dessus de sa dalle : dans
+       l'escalier des îlots, il s'étend vers la droite, côté libre, au lieu de mordre sur la dalle précédente */
+    for (const [pid, px, py] of peers) {
+      const m = M.nodes[pid], room = m.kind === "room", p = P(px, py, TOPZ[m.kind] * peerK(pid));
       subs[pid] = m.up === false ? "injoignable" : null;
-      g.globalAlpha = 0.4 + 0.6 * pa[pid]; label(g, p[0], p[1] - 10, m.label, subs[pid], m.up === false ? OFF : m.col);
+      g.font = `600 13px ${SANS}`;
+      const l1 = room ? fit(g, m.label, ROOM_NAME) : m.label, x = room ? p[0] + labelW(g, l1, subs[pid]) / 2 - 20 : p[0];
+      g.globalAlpha = 0.4 + 0.6 * pa[pid];
+      lbl[pid] = box1(label(g, x, p[1] - 10, l1, subs[pid], m.up === false ? OFF : m.col));
     }
     g.globalAlpha = 1;
     const p = P(F0[0], F0[1], TOPZ[n.kind] * 1.55);
     subs[id] = sub2(n);
-    label(g, p[0], p[1] - 14, n.label, subs[id], n.up === false ? OFF : n.col);
-    if (live) { SUBS = subs; LBL = {}; ROOMS = peers.map((x) => x[0]).filter((pid) => M.nodes[pid].kind === "room"); }
+    lbl[id] = box1(label(g, p[0], p[1] - 14, n.label, subs[id], n.up === false ? OFF : n.col));
+    if (live) { SUBS = subs; LBL = lbl; ROOMS = groups.rooms.slice(); }
     for (const [q, r, src, a] of tags) {
       const o = r.f || r.app, name = r.f ? flowName(r.f) : r.app.name, on = src.shown > 300, pc = protoCol(src.proto);
       g.globalAlpha = a;
       pill(g, q[0], q[1] - 15, on ? `${name} · ${rateTxt(src.shown, o.est)}` : name, { size: 11, dot: pc, border: rgba(pc, 0.55), col: on ? "#f5f5f7" : "#98989f" });
     }
     g.globalAlpha = 1;
-    FOCUS_PICK = peers.map(([pid, px, py]) => [pid, P(px, py, TOPZ[M.nodes[pid].kind] * 0.4), M.nodes[pid].kind === "room" ? 60 : 44]);
+    FOCUS_PICK = peers.map(([pid, px, py]) => [pid, P(px, py, TOPZ[M.nodes[pid].kind] * 0.4), M.nodes[pid].kind === "room" ? 48 : 44]);
   }
 
   /* ---------- transitions : fondu et zoom entre deux scènes (maquette, iso.js) ---------- */
