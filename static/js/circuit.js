@@ -41,7 +41,14 @@ const [CX, Circuit] = (() => {
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
     return (SPR[col] = c);
   }
-  function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+  /* rectangle arrondi ; repli tracé à la main pour les navigateurs sans `roundRect` */
+  function rr(g, x, y, w, h, r) {
+    g.beginPath();
+    if (typeof g.roundRect === "function") { g.roundRect(x, y, w, h, r); return; }
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  }
   /* petite étiquette arrondie centrée sur (x, y) ; renvoie sa largeur */
   function pill(g, x, y, txt, o = {}) {
     const fs = o.size || 11.5, padX = o.pad || 8, hh = fs + 9;
@@ -70,8 +77,9 @@ const [CX, Circuit] = (() => {
     ["nas", "clawhost"], ["nas", "ha"], ["homelab", "vps"], ["homelab", "mobile"], ["homelab", "lan"], ["nas", "lan"]];
 
   /* M.nodes[id] : nœud de la carte + kind (objet dessiné) + col + port ; M.edges[id] : pistes, brins côte à côte ;
-     M.flows : flux + edges (pistes dans l'ordre du chemin) + shown (débit affiché) ; M.bars[serveur] : ses 4 applications
-     les plus bavardes ; M.top : premier du classement. `prev` (modèle précédent) garde les débits affichés. */
+     M.flows : flux + edges (pistes dans l'ordre du chemin) + shown (débit affiché) ; M.apps[id].rate : ce qui quitte la
+     machine quand on sait le séparer (`out`), sinon tout son débit, comme le panneau ; M.bars[serveur] : ses 4 applications
+     les plus bavardes sur cette valeur ; M.top : premier du classement. `prev` (modèle précédent) garde les débits affichés. */
   function model(fm, prev) {
     const ok = !!fm && typeof fm === "object", src = ok ? fm : {};
     const nodes0 = src.nodes || {}, ports = src.ports || {};
@@ -108,7 +116,7 @@ const [CX, Circuit] = (() => {
     }
     for (const a of src.apps || []) {
       if (!a || !DRAW[a.host]) continue;
-      const rate = num(a.rate), old = prev && prev.apps[a.id], peers = (a.peers || []).slice().sort((x, y) => (y.rate || 0) - (x.rate || 0));
+      const rate = num(a.out) ?? num(a.rate), old = prev && prev.apps[a.id], peers = (a.peers || []).slice().sort((x, y) => (y.rate || 0) - (x.rate || 0));
       M.apps[a.id] = { ...a, rate, proto: peers.length ? peers[0].proto : "tcp", shown: rate == null ? null : old && old.shown != null ? old.shown : rate };
     }
     for (const h of ["homelab", "nas", "clawhost"]) {
@@ -277,19 +285,29 @@ const [CX, Circuit] = (() => {
       V.hoverApp = this.mouse ? null : s.app || null;
       V.hoverFlow = this.mouse ? null : s.flow || null;
     }
+    /* une image ; une erreur est gardée ici (signalée une seule fois dans la console) : la boucle partagée de flows.js
+       s'arrêterait sinon pour toutes les vues animées */
     frame(dt, t) {
       this.frames++;
       const g = this.g, V = this.V;
-      step(this.M, dt);
-      g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
-      g.clearRect(0, 0, this.cv.width, this.cv.height);
-      g.setTransform(V.dpr * V.s, 0, 0, V.dpr * V.s, V.dpr * V.ox, V.dpr * V.oy);
-      CX.Iso.draw(g, V, dt, t);
+      try {
+        step(this.M, dt);
+        g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+        g.clearRect(0, 0, this.cv.width, this.cv.height);
+        g.setTransform(V.dpr * V.s, 0, 0, V.dpr * V.s, V.dpr * V.ox, V.dpr * V.oy);
+        CX.Iso.draw(g, V, dt, t);
+      } catch (e) {
+        g.setLineDash([]); g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+        if (!this.failed) { this.failed = true; console.error("Flux live : erreur de dessin", e); }
+      }
     }
+    /* état pour les contrôles : `subs` = seconde ligne affichée sous chaque machine de la scène (null si rien), `at` = point
+       où cliquer chaque machine cliquable, en pixels du canevas */
     stats() {
-      const V = this.V;
+      const V = this.V, at = {}, A = CX.Iso.anchors();
+      for (const id in A) at[id] = [A[id][0] * V.s + V.ox, A[id][1] * V.s + V.oy];
       return { tracks: Object.keys(this.M.edges).length, particles: parts.list.length, frames: this.frames, focus: this.focus,
-        hover: V.hover || V.hoverApp || V.hoverFlow || null, reduced: CX.REDUCED, ports: { ...this.M.ports } };
+        hover: V.hover || V.hoverApp || V.hoverFlow || null, reduced: CX.REDUCED, ports: { ...this.M.ports }, subs: CX.Iso.subs(), at };
     }
   }
 

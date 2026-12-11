@@ -93,7 +93,9 @@ const FL_NODES = [["internet", "Internet", "#AEAEB2"], ["box", "Routeur", "#4A9E
 const flProto = (p) => PROTO[p] || PROTO.tcp;
 /* nom d'une entrée du classement ou d'un contributeur : l'application sans « binhex- », sinon le libellé du protocole */
 const flName = (x) => (x && x.name ? String(x.name).replace(/^binhex-/, "") : flProto(x && x.proto)[1]);
-const flNodeLabel = (fm, id) => (((fm || {}).nodes || {})[id] || {}).label || (FL_NODES.find((n) => n[0] === id) || [])[1] || id;
+/* entrée de FL_NODES d'un nœud : [id, libellé de repli, couleur] ; [] s'il n'en a pas */
+const flNode = (id) => FL_NODES.find((n) => n[0] === id) || [];
+const flNodeLabel = (fm, id) => (((fm || {}).nodes || {})[id] || {}).label || flNode(id)[1] || id;
 /* débit sous lequel circuit.js ne dessine plus de brin (strandW) : la ligne du classement est alors seulement atténuée */
 const FL_IDLE_RATE = 300;
 const FL_NONE = "aucun flux mesuré en ce moment";
@@ -150,10 +152,11 @@ function flLinks(fm) {
     }
     const pct = p.load * 100, shown = pct < 1 ? "moins de 1" : String(Math.min(100, Math.round(pct)));
     const col = FL_STATE_COL[p.state] || FL_STATE_COL.ok, word = FL_STATE[p.state];
-    const of = id === "fibre" ? "de la fibre" : `de ${p.cap ? Math.round((p.cap * 8) / 1e6) / 1000 : 1} Gb/s`;
+    // capacité écrite seulement si la carte la donne (jamais inventée)
+    const of = id === "fibre" ? " de la fibre" : flFin(p.cap) && p.cap > 0 ? ` de ${Math.round((p.cap * 8) / 1e6) / 1000} Gb/s` : "";
     return `<li class="fl-lk" style="--c:${col}"><div class="fl-l1"><span>${esc(FL_PORT[id])}</span>${word ? `<span class="fl-chip">${word}</span>` : ""}</div>
       <div class="fl-gauge"><u style="width:${Math.min(100, Math.max(pct, 1)).toFixed(1)}%"></u></div>
-      <div class="fl-l2"><span>${p.est ? "≈ " : ""}${shown} % ${of}</span>${top}</div></li>`;
+      <div class="fl-l2"><span>${p.est ? "≈ " : ""}${shown} %${of}</span>${top}</div></li>`;
   }).join("");
 }
 function flProtos(fm) {
@@ -227,7 +230,7 @@ function flApps(fm, id) {
   if (id === "clawhost") return '<p class="fl-none">applications non mesurées : seuls ses échanges avec les autres serveurs sont visibles</p>';
   const val = (a) => (a.state === "unmeasured" ? -1 : flFin(a.out) ? a.out : flFin(a.rate) ? a.rate : -1);
   const apps = (fm.apps || []).filter((a) => a && a.host === id).sort((x, y) => val(y) - val(x) || (flName(x) < flName(y) ? -1 : 1));
-  if (!apps.length) return fm.waiting ? "" : '<p class="fl-none">aucune application relevée</p>';
+  if (!apps.length) return '<p class="fl-none">aucune application relevée</p>';
   return '<ol class="fl-arows">' + apps.map((a) => {
     const rate = a.state === "unmeasured" ? "non mesurée" : a.state === "idle" ? "au repos" : flRate(flFin(a.out) ? a.out : a.rate || 0, a.est);
     const peers = (a.peers || []).slice().sort((x, y) => (y.rate || 0) - (x.rate || 0))
@@ -255,11 +258,11 @@ function flPeers(fm, id) {
   }
   const ids = Object.keys(acc).sort((a, b) => acc[b].rate - acc[a].rate || (a < b ? -1 : 1));
   if (!ids.length) return fm.waiting ? "" : `<p class="fl-none">${FL_NONE}</p>`;
-  return ids.map((p) => { const col = (FL_NODES.find((x) => x[0] === p) || [])[2], c = acc[p], show = !fm.waiting && !off(id) && !off(p) && c.rate >= FL_IDLE_RATE;
+  return ids.map((p) => { const col = flNode(p)[2], c = acc[p], show = !fm.waiting && !off(id) && !off(p) && c.rate >= FL_IDLE_RATE;
     return `<button type="button" class="fl-pc" data-id="${esc(p)}" style="--c:${col}"><i></i>${esc(flNodeLabel(fm, p))}${show ? ` <b>${esc(flRate(c.rate, c.est))}</b>` : ""}</button>`; }).join("");
 }
 function flowsFocusRail(fm, id) {
-  const n = ((fm || {}).nodes || {})[id] || {}, col = (FL_NODES.find((x) => x[0] === id) || [])[2];
+  const n = ((fm || {}).nodes || {})[id] || {}, col = flNode(id)[2];
   setHTML($("#fl-fhead"), `<span class="fl-fdot" style="--c:${col}"></span><h3>${esc(flNodeLabel(fm, id))}</h3>${n.up === false ? '<span class="fl-chip fl-off">injoignable</span>' : ""}`);
   fm = fm || { waiting: true };
   setHTML($("#fl-tiles"), flTiles(fm, id));
@@ -267,7 +270,7 @@ function flowsFocusRail(fm, id) {
   $("#fl-apps-box").hidden = !FL_SERVERS.includes(id);
   setHTML($("#fl-apps"), FL_SERVERS.includes(id) ? flApps(fm, id) : "");
   setHTML($("#fl-peers"), flPeers(fm, id));
-  setHTML($("#fl-more"), (FLOW_MORE[id] || []).map(([l, v]) => `<a href="#${v}"${["homelab", "nas", "clawhost"].includes(id) && v === "machines" ? ` data-host="${id}"` : ""}>${esc(l)}<span>→</span></a>`).join(""));
+  setHTML($("#fl-more"), (FLOW_MORE[id] || []).map(([l, v]) => `<a href="#${v}"${FL_SERVERS.includes(id) && v === "machines" ? ` data-host="${id}"` : ""}>${esc(l)}<span>→</span></a>`).join(""));
 }
 /* bandeau incrusté dans la scène : instant, débit total, fibre, latence, appareils (une cellule absente quand il n'y a pas de mesure).
    Pendant un focus, seulement « Instant affiché » (et l'attente), sur une ligne : la machine agrandie occupe ce coin, et un

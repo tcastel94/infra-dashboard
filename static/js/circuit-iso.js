@@ -38,7 +38,7 @@ CX.Iso = (() => {
   const OFF = "#636366";                                 // couleur d'un objet éteint (machine injoignable)
   const EST = [9, 6];                                    // tirets d'un brin dont le débit est estimé
 
-  let M = null;
+  let M = null, SUBS = {};          // SUBS : seconde ligne affichée sous chaque machine de la scène courante (contrôles)
   const LN = new Map();            // pistes : « id|protocole » (brin) ou « id| » (axe) -> polyligne écran
 
   /* ---------- géométrie ---------- */
@@ -189,7 +189,13 @@ CX.Iso = (() => {
     if (M.waiting) return null;
     const a = [];
     if (n.kind === "room" && n.present != null) a.push(`${n.present} présents`);
-    if (n.shown != null) a.push(n.rate === 0 && n.shown < 1 && !n.est ? "au repos" : rateTxt(n.shown, n.est));   // estimé : jamais « au repos »
+    if (n.shown != null) {
+      // « au repos » : seulement un serveur dont le port est mesuré. Pour les autres nœuds, le débit est une somme de flux
+      // vus : 0 veut dire « rien de vu », pas « au repos » (leur trafic propre n'est pas mesuré) ; rien n'est écrit.
+      const zero = n.rate === 0 && n.shown < 1 && !n.est, measured = n.type === "server" && n.port && CX.num(n.port.rx) != null;
+      if (!zero) a.push(rateTxt(n.shown, n.est));
+      else if (measured) a.push("au repos");
+    }
     if (n.cpu != null) a.push(`CPU ${Math.round(n.cpu)} %`);
     return a.length ? a.join(" · ") : null;
   }
@@ -222,7 +228,9 @@ CX.Iso = (() => {
   function idle(g, L, a, dash) { g.globalAlpha = a; g.setLineDash(dash || []); trace(g, L); g.strokeStyle = "rgba(255,255,255,.13)"; g.lineWidth = 1; g.stroke(); g.setLineDash([]); }
 
   /* ---------- vue d'ensemble ---------- */
-  function overCam(V) { cam(OVER[0], OVER[1] - (V.mx - W / 2) * 0.012, OVER[2] - (V.my - H / 2) * 0.012); }
+  /* parallaxe : la caméra suit un peu la souris, sauf si les animations sont réduites */
+  const par = (V) => (CX.REDUCED ? [0, 0] : [(V.mx - W / 2) * 0.012, (V.my - H / 2) * 0.012]);
+  function overCam(V) { const [dx, dy] = par(V); cam(OVER[0], OVER[1] - dx, OVER[2] - dy); }
   function buildOver() {
     LN.clear();
     for (const id in M.edges) {
@@ -276,12 +284,13 @@ CX.Iso = (() => {
     }
     g.globalAlpha = 1;
     if (live) particles(g, V, scOver, dt);
-    const tops = {}, taken = [];                       // taken : rectangles déjà occupés (étiquettes, pastilles) [x0, y0, x1, y1]
+    const tops = {}, taken = [], subs = {};            // taken : rectangles déjà occupés (étiquettes, pastilles) [x0, y0, x1, y1]
     const occupy = (cx, cy, w, h) => taken.push([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]);
     for (const id in GP) {                               // étiquettes
       const n = M.nodes[id], p = P(GP[id][0], GP[id][1], TOPZ[n.kind]), o = LABEL_OFF[id] || [0, 0];
       g.globalAlpha = hov && hov !== id ? 0.5 : 1;
-      tops[id] = label(g, p[0] + o[0], p[1] - 12 + o[1], n.label, sub2(n), n.up === false ? OFF : n.col);
+      subs[id] = sub2(n);
+      tops[id] = label(g, p[0] + o[0], p[1] - 12 + o[1], n.label, subs[id], n.up === false ? OFF : n.col);
       const [lx, ly, lw, lh] = tops[id]; occupy(lx, ly + lh / 2, lw, lh);
     }
     for (const [p, app, a] of tags) { g.globalAlpha = a; const txt = `${app.name} · ${rateTxt(app.shown, app.est)}`;
@@ -319,6 +328,7 @@ CX.Iso = (() => {
       pill(g, at[0], at[1], txt, { size: 11.5, dot: pc, border: rgba(pc, 0.55) });
     }
     g.globalAlpha = 1;
+    if (live) SUBS = subs;
     // « en attente de mesures » est dit par le bandeau de la vue (HTML), pas par le dessin
   }
 
@@ -378,7 +388,7 @@ CX.Iso = (() => {
     point(p, s, d) { const { q, fwd } = fseg(p, s); return along(q.L, fwd ? d : q.L.len - d); },
   };
   function drawFocus(g, V, t, dt, id, fm, live) {
-    cam(136, 388 - (V.mx - W / 2) * 0.012, 14 - (V.my - H / 2) * 0.012);
+    const [dx, dy] = par(V); cam(136, 388 - dx, 14 - dy);
     focusId = id;
     const FL = buildFocus(id, fm), n = M.nodes[id], hov = V.hover, td = CX.REDUCED ? 0 : t;
     const mute = (f) => M.waiting || n.up === false || (f ? f.dead : false);      // pas de chiffre
@@ -408,12 +418,16 @@ CX.Iso = (() => {
     items.sort((a, b) => a.z - b.z).forEach((it) => it.draw());
     g.globalAlpha = 1;
     if (live) particles(g, V, scFocus, dt);
+    const subs = {};
     for (const [pid, px, py] of peers) {                // étiquettes au-dessus des objets
       const m = M.nodes[pid], p = P(px, py, TOPZ[m.kind] * 0.85);
-      g.globalAlpha = 1; label(g, p[0], p[1] - 10, m.label, m.up === false ? "injoignable" : null, m.up === false ? OFF : m.col);
+      subs[pid] = m.up === false ? "injoignable" : null;
+      g.globalAlpha = 1; label(g, p[0], p[1] - 10, m.label, subs[pid], m.up === false ? OFF : m.col);
     }
     const p = P(F0[0], F0[1], TOPZ[n.kind] * 1.55);
-    label(g, p[0], p[1] - 14, n.label, sub2(n), n.up === false ? OFF : n.col);
+    subs[id] = sub2(n);
+    label(g, p[0], p[1] - 14, n.label, subs[id], n.up === false ? OFF : n.col);
+    if (live) SUBS = subs;
     for (const [q, r, src, a] of tags) {
       const o = r.f || r.app, name = r.f ? flowName(r.f) : r.app.name, on = src.shown > 300, pc = protoCol(src.proto);
       g.globalAlpha = a;
@@ -425,7 +439,7 @@ CX.Iso = (() => {
 
   /* ---------- transitions : fondu et zoom entre deux scènes (maquette, iso.js) ---------- */
   let focus = null, FM = null, tr = 1, pivot = [W / 2, H / 2], old = null, buf = null;
-  function init() { M = null; LN.clear(); focus = null; FM = null; tr = 1; old = null; }
+  function init() { M = null; LN.clear(); focus = null; FM = null; tr = 1; old = null; SUBS = {}; }
   function setModel(m, fm) { M = m; FM = fm || null; }
   function setFocus(id, fm) {
     const at = focus && id ? null : id || focus;       // entrée ou sortie : le zoom se fait autour de la machine
@@ -453,6 +467,14 @@ CX.Iso = (() => {
     comp(cur, CX.smooth(0.4, 1, tr), into ? 0.82 + 0.18 * e : out ? 1.5 - 0.5 * e : 1, tr > 0.5);
     if (tr >= 1) old = cur;
   }
+  /* points cliquables de la scène courante (coordonnées du monde) : ceux que `pick` reconnaît */
+  function anchors() {
+    const out = {};
+    if (!M) return out;
+    if (focus) { for (const [id, p] of FOCUS_PICK) out[id] = p; return out; }
+    for (const id in GP) out[id] = P(GP[id][0], GP[id][1], TOPZ[M.nodes[id].kind] * 0.45);
+    return out;
+  }
   function pick(x, y) {
     if (!M) return null;
     let hit = null, best = 1e9;
@@ -463,5 +485,5 @@ CX.Iso = (() => {
     }
     return hit;
   }
-  return { init, setModel, setFocus, draw, pick };
+  return { init, setModel, setFocus, draw, pick, anchors, subs: () => ({ ...SUBS }) };
 })();
