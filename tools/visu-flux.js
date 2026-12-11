@@ -352,6 +352,32 @@ async function check(name, fn) {
     assert(claw && !/o\/s/.test(claw), `pastille d'une machine injoignable avec un débit : ${claw}`);
   });
 
+  /* carte modifiée dans la page : le jeu d'exemple courant est remplacé (les rendus suivants le gardent), puis rétabli */
+  const withMap = (page, edit) => page.evaluate((src) => {
+    const fm = JSON.parse(JSON.stringify(FLOW_DEMO)); new Function("fm", src)(fm);
+    window.__flSaved = FLOW_DEMO; FLOW_DEMO = fm; renderFlows(false);
+  }, edit);
+  const restoreMap = (page) => page.evaluate(() => { FLOW_DEMO = window.__flSaved; renderFlows(false); });
+  await check("focus : serveur injoignable avec des applications dans la carte, et carte en attente", async () => {
+    await goto(page, "/?demo=calme#flows/nas");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await focusIs(page, "nas");
+    await withMap(page, "fm.nodes.nas.up = false;");
+    let apps = (await texts(page, "#fl-apps"))[0];
+    assert(apps.includes("machine injoignable : applications non relevées"), `NAS injoignable : ${apps}`);
+    assert(!/Mo\/s|ko\/s|au repos|jellyfin/.test(apps), `NAS injoignable, applications encore listées : ${apps}`);
+    await restoreMap(page);
+    await withMap(page, "fm.waiting = true; fm.apps.forEach((a) => { if (a.host === 'nas') { a.state = 'idle'; a.rate = 0; a.out = 0; } });");
+    await page.waitForTimeout(300);
+    apps = (await texts(page, "#fl-apps"))[0];
+    const peers = (await texts(page, "#fl-peers"))[0] || "";
+    assert(!/au repos|o\/s/.test(apps), `carte en attente, applications : ${apps}`);
+    assert(!/o\/s/.test(peers), `carte en attente, « Parle avec » : ${peers}`);
+    await assertWaitingOnce(page, true);
+    await restoreMap(page);
+  });
+
   await check("« Parle avec », Échap (et seulement lui), « ← Vue d'ensemble »", async () => {
     await goto(page, "/?demo=calme#flows/nas");
     await flowsReady(page);

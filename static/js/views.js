@@ -221,6 +221,9 @@ function flTiles(fm, id) {
 }
 /* applications d'un serveur, toutes, triées par débit ; le texte passe par esc, une adresse ne va que dans un href échappé */
 function flApps(fm, id) {
+  if (fm.waiting) return "";   // carte en attente : les zéros ne sont pas des mesures (le bandeau seul le dit)
+  // machine injoignable : la carte peut garder ses dernières applications et leurs débits, rien n'en est affiché
+  if (((fm.nodes || {})[id] || {}).up === false) return '<p class="fl-none">machine injoignable : applications non relevées</p>';
   if (id === "clawhost") return '<p class="fl-none">applications non mesurées : seuls ses échanges avec les autres serveurs sont visibles</p>';
   const val = (a) => (a.state === "unmeasured" ? -1 : flFin(a.out) ? a.out : flFin(a.rate) ? a.rate : -1);
   const apps = (fm.apps || []).filter((a) => a && a.host === id).sort((x, y) => val(y) - val(x) || (flName(x) < flName(y) ? -1 : 1));
