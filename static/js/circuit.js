@@ -317,6 +317,10 @@ const [CX, Circuit] = (() => {
     for (const it of items) if (Math.max(it.rate, st.peers.ema[it.key] || 0) >= CALM.floor) live[it.key] = true;
     return { id, room: true, rows: [], slots, peers, left: [], right: [], rooms: [], live };
   }
+  /* identité d'un îlot : son libellé (sans la casse) et sa sorte (pièce, famille…). Le serveur numérote les îlots dans
+     l'ordre alphabétique des pièces (flowmap.py) : une pièce ajoutée ou vidée peut donner le numéro de la pièce ouverte à
+     une autre, que l'identité distingue. */
+  const isletKey = (n) => (n ? String(n.label).toLowerCase() + "\n" + String(n.group) : null);
   function focusModel(M, id, st = focusState(), now = CX.now()) {
     if (isIslet(id)) return roomModel(M, id, st, now);
     const cand = {}, kept = st.rank.order.map((key) => st.rows[key]).filter(Boolean);
@@ -411,7 +415,7 @@ const [CX, Circuit] = (() => {
       el.appendChild(this.cv);
       this.g = this.cv.getContext("2d");
       this.V = { hover: null, hoverApp: null, hoverFlow: null, s: 1, ox: 0, oy: 0, dpr: 1, mx: W / 2, my: H / 2 };
-      this.sel = null; this.mouse = null; this.frames = 0; this.focus = null; this.FM = null;
+      this.sel = null; this.mouse = null; this.frames = 0; this.focus = null; this.focusKey = null; this.FM = null;
       this.calmReset();
       this.M = model(null, null);
       CX.Iso.init(); CX.Iso.setModel(this.M); parts.reset();
@@ -444,7 +448,9 @@ const [CX, Circuit] = (() => {
       const now = CX.now();
       this.M = model(fm || null, this.M);
       calmBars(this.M, this.calm.bars, now);
-      if (isIslet(this.focus) && !this.M.nodes[this.focus]) this.setFocus(null);   // la pièce ouverte n'est plus dans la carte (appareils rangés autrement)
+      // la pièce ouverte n'est plus dans la carte, ou son numéro désigne maintenant une autre pièce (appareils rangés
+      // autrement) : vue d'ensemble, sans rien garder de l'ancienne pièce (classements calmes compris)
+      if (isIslet(this.focus) && isletKey(this.M.nodes[this.focus]) !== this.focusKey) this.setFocus(null);
       if (this.focus) this.FM = focusModel(this.M, this.focus, this.calm.focus, now);
       CX.Iso.setModel(this.M, this.FM); parts.rebind(this.M);
       this.applyHover();
@@ -455,6 +461,7 @@ const [CX, Circuit] = (() => {
       id = typeof id === "string" && (Object.hasOwn(DRAW, id) || (isIslet(id) && !!this.M.nodes[id])) ? id : null;
       if (id === this.focus) return;
       this.focus = id; this.mouse = null; this.sel = null; this.applyHover();
+      this.focusKey = isIslet(id) ? isletKey(this.M.nodes[id]) : null;   // la pièce ouverte, pas seulement son numéro
       this.calm.focus = id ? focusState() : null;      // chaque ouverture repart d'un classement neuf
       this.FM = id ? focusModel(this.M, id, this.calm.focus, CX.now()) : null;
       CX.Iso.setFocus(id, this.FM);

@@ -48,7 +48,8 @@ function setFlowFocus(id) {
   if (location.hash !== h) location.hash = h;
 }
 /* grammaire : #flows et #flows/topo -> vue d'ensemble ; #flows/<machine> -> focus ; #flows/lan1 … lan6 -> focus sur la
-   pièce (l'îlot), si la carte l'envoie (sinon : vue d'ensemble, adresse réécrite « #flows », voir applyFlowAddr) ;
+   pièce (l'îlot), si la carte l'envoie (sinon, ou si ce numéro passe à une autre pièce pendant qu'elle est ouverte : vue
+   d'ensemble, adresse réécrite « #flows », voir applyFlowAddr) ;
    #flows/lan -> mode « Réseau local » ; toute autre valeur -> vue d'ensemble */
 const FLOW_FOCUS_IDS = ["internet", "box", "homelab", "nas", "clawhost", "ha", "vps", "mobile"];
 function flowAddr() {
@@ -71,9 +72,15 @@ function applyFlowAddr() {
   /* une pièce que la carte n'envoie pas, ou plus (appareils rangés autrement) : vue d'ensemble, et l'adresse redevient
      « #flows » (location.replace : sans nouvelle entrée d'historique ; `history` est une fonction de core.js). Pas tant que
      la carte n'est pas arrivée, qu'elle attend ses premières mesures ou que le jeu d'exemple demandé se charge : la pièce
-     s'ouvrira à son arrivée. */
-  if (CX.isIslet(a.focus) && !flMapNode(fm, a.focus)) {
+     s'ouvrira à son arrivée. Pendant ce chargement, aucune pièce ne s'ouvre : la même adresse désigne peut-être une autre
+     pièce dans la carte réelle, que le jeu refermerait aussitôt (pièce renumérotée, plus bas). */
+  if (CX.isIslet(a.focus) && (FLOW_DEMO_WAIT || !flMapNode(fm, a.focus))) {
     if (fm && !fm.waiting && !FLOW_DEMO_WAIT && CURRENT === "flows" && location.hash !== "#flows") location.replace("#flows");
+    a.focus = null;
+  } else if (CX.isIslet(a.focus) && a.focus === st.focus && FLOW_CIRCUIT.focus !== a.focus) {
+    /* la pièce ouverte a perdu son numéro (une autre pièce le porte maintenant) : le moteur a refermé son focus
+       (Circuit.setData) ; vue d'ensemble, et l'adresse redevient « #flows » */
+    if (CURRENT === "flows" && location.hash !== "#flows") location.replace("#flows");
     a.focus = null;
   }
   if (a.lan !== st.lan) {

@@ -1195,6 +1195,75 @@ async function check(name, fn) {
     assert(!(await page.$eval("#fl-rail", (e) => e.innerText)).includes("Salon") && !Object.keys(s.subs).some((k) => /^[dg]:/.test(k)), "îlot ouvert disparu : un reste du Salon à l'écran");
     await restoreMap(page);
   });
+
+  /* Le serveur numérote les îlots dans l'ordre alphabétique des pièces (flowmap.py) : une pièce ajoutée ou vidée peut donner
+     le numéro de la pièce ouverte à une autre. Renumérotation complète (nœuds, appareils, pistes, flux, applications, classement) :
+     tout ce qui portait lan3 porte lan4 et inversement, le Salon devient lan3 et la Salle de cinéma lan4. */
+  const RENUM = `const r = JSON.parse(JSON.stringify(fm).replace(/\\blan([34])\\b/g, (m, n) => "lan" + (7 - n)));
+    for (const k of Object.keys(fm)) delete fm[k]; Object.assign(fm, r);`;
+  await check("adresses : le Salon ouvert (#flows/lan4) renuméroté, une autre pièce porte lan4 → vue d'ensemble, adresse « #flows », aucun reste du Salon", async () => {
+    await openRoom(page, "/?demo=calme#flows/lan4", "lan4");
+    await withMap(page, RENUM);
+    assert(await page.evaluate(() => FLOW_DEMO.nodes.lan4.label === "Salle de cinéma" && FLOW_DEMO.nodes.lan3.label === "Salon"), "renumérotation du jeu d'exemple ratée");
+    await focusIs(page, null);
+    await page.waitForFunction(() => location.hash === "#flows", null, { timeout: 5000 });
+    await page.waitForTimeout(900);
+    const s = await stats(page);
+    assert(s.slots.length === 0 && !Object.keys(s.subs).some((k) => /^[dg]:/.test(k)), `pièce renumérotée : objets ${s.slots}, sous-titres ${Object.keys(s.subs)}`);
+    const r = await page.evaluate(() => ({ calm: FLOW_CIRCUIT.calm.focus, view: FLOW_VIEW.focus, aria: document.querySelector("#fl-stage canvas").getAttribute("aria-label"),
+      // lignes affichées du panneau (innerText : une section cachée n'en a pas)
+      lines: [...document.querySelectorAll("#fl-rail section")].filter((x) => x.getClientRects().length).flatMap((x) => x.innerText.split("\n")).map((l) => l.trim()).filter(Boolean),
+      chips: Object.fromEntries([...document.querySelectorAll("#fl-nodes button[data-id^='lan']")].map((b) => [b.dataset.id, b.textContent])) }));
+    assert(r.calm === null && r.view === null && r.aria === "Schéma animé des flux du réseau", `pièce renumérotée : moteur ${JSON.stringify(r.calm)}, vue ${r.view}, canevas ${r.aria}`);
+    assert(!(await page.isVisible("#fl-focus")) && !(await page.isVisible("#fl-back")) && await page.isVisible("#fl-rank"), "pièce renumérotée : la fiche reste affichée");
+    // rien de la fiche du Salon (tuiles, note, appareils) ; le Salon n'est plus cité que comme lan3 : sa pastille dans
+    // « Ouvrir une machine ou une pièce » et ses échanges dans « Les plus bavardes » (« NAS Unraid → Salon · SMB »)
+    const left = r.lines.filter((l) => ["Appareils présents", "Filaire / Wi-Fi", "Temps de réponse moyen", "Grande télé", "Prise du sapin", "Thermostat", "directement vers Internet"].some((w) => l.includes(w))
+      || (l.includes("Salon") && !/^(Salon|.+ → Salon · .+)$/.test(l)));
+    assert(!left.length, `pièce renumérotée : un reste du Salon dans le panneau : ${left.join(" | ")}`);
+    assert((r.chips.lan3 || "").includes("Salon") && (r.chips.lan4 || "").includes("Salle de cinéma"), `pièces proposées : ${JSON.stringify(r.chips)}`);
+    // lan4 rouvert : la Salle de cinéma, avec un classement neuf
+    await page.evaluate(() => { location.hash = "#flows/lan4"; });
+    await focusIs(page, "lan4");
+    await page.waitForSelector("#fl-focus", { state: "visible", timeout: 5000 });
+    const s2 = await stats(page);
+    assert((await texts(page, "#fl-fhead h3"))[0] === "Salle de cinéma" && s2.slots.length === 4 && s2.slots.every((k) => k.startsWith("d:ex-cine-")), `lan4 rouvert : ${s2.slots}`);
+    await restoreMap(page);
+  });
+  await page.context().close();
+
+  /* #flows/lan4 avec un jeu d'exemple qui se charge : tant qu'il n'est pas arrivé, aucune pièce de la carte réelle ne s'ouvre
+     (sa lan4 n'est pas forcément la même pièce) ; à son arrivée, la pièce du jeu s'ouvre et l'adresse reste. Carte « réelle »
+     simulée dans la page : le jeu « calme » renuméroté (sa lan4 est la Salle de cinéma), sans flux continu ; jeu retardé de 1,5 s. */
+  page = await openPage();
+  await check("adresses : #flows/lan4 pendant que le jeu d'exemple se charge → la pièce du jeu s'ouvre à son arrivée, jamais celle de la carte réelle", async () => {
+    const real = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "static", "demo", "flowmap-calme.json"), "utf8").replace(/\blan([34])\b/g, (m, n) => "lan" + (7 - n)));
+    delete real.demo;
+    await page.addInitScript((fake) => {
+      window.EventSource = class { addEventListener() {} close() {} };
+      const f0 = window.fetch.bind(window);
+      window.fetch = async (u, o) => {
+        const url = String(u);
+        if (url.startsWith("/demo/")) { await new Promise((ok) => setTimeout(ok, 1500)); return f0(u, o); }
+        if (url !== "/api/state") return f0(u, o);
+        const j = await (await f0(u, o)).json();
+        j.flowmap = fake;
+        return new Response(JSON.stringify(j), { headers: { "Content-Type": "application/json" } });
+      };
+    }, real);
+    await goto(page, "/?demo=calme#flows/lan4");
+    await flowsReady(page);
+    assert(await page.evaluate(() => !FLOW_DEMO && S.flowmap.nodes.lan4.label === "Salle de cinéma"), "carte réelle simulée absente, ou jeu d'exemple déjà là");
+    await page.waitForTimeout(400);
+    const early = await page.evaluate(() => ({ focus: FLOW_CIRCUIT.stats().focus, hash: location.hash, demo: !!FLOW_DEMO }));
+    assert(!early.demo && early.focus === null && early.hash === "#flows/lan4", `avant le jeu d'exemple : ${JSON.stringify(early)}`);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await focusIs(page, "lan4");
+    await page.waitForSelector("#fl-focus", { state: "visible", timeout: 5000 });
+    await page.waitForTimeout(900);
+    assert((await hash(page)) === "#flows/lan4" && (await texts(page, "#fl-fhead h3"))[0] === "Salon" && (await stats(page)).slots.length === 8,
+      `après le jeu d'exemple : adresse ${await hash(page)}, fiche ${(await texts(page, "#fl-fhead h3"))[0]}`);
+  });
   await page.context().close();
 
   for (const reduced of [false, true]) {
