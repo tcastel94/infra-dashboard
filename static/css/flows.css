@@ -1,22 +1,24 @@
 /* InfraDash — vue « Flux live » : circuit en relief (scène isométrique) et son panneau latéral.
-   Mise en page reprise de la maquette validée : scène 1360 × 850 (16/10) à gauche, panneau à droite ; tout s'empile
-   sous 980 px ; sous 700 px le bandeau est masqué et la scène garde 780 px de large et se fait glisser au doigt. Sélecteurs préfixés `fl-`. */
+   Mise en page reprise de la maquette validée : scène 1360 × 850 (16/10) ; panneau à droite si la vue est assez large,
+   sinon dessous ; sous 700 px le bandeau est masqué et la scène garde 780 px de large et se fait glisser au doigt. Sélecteurs préfixés `fl-`. */
 
 .fl-bar { justify-content: space-between; }
 .fl-demo { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; font-size: 11.5px; font-weight: 600;
   color: var(--amber); background: rgba(255, 159, 10, .12); border: 1px solid rgba(255, 159, 10, .35); white-space: nowrap; }
 .fl-demo[hidden] { display: none; }
 
-.fl-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: stretch; }
+/* Par défaut, scène puis panneau empilés. Côte à côte seulement si la place réellement disponible (celle de la vue, pas de la
+   fenêtre) laisse à la scène environ 1040 px : en dessous, ses étiquettes deviendraient illisibles. */
+#v-flows { container: fl-wrap / inline-size; }
+.fl-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: stretch; }
 .fl-stage { position: relative; aspect-ratio: 1360 / 850; min-width: 0; border-radius: 18px; overflow: hidden; border: 1px solid var(--border);
   background: radial-gradient(120% 90% at 50% 40%, #101014 0%, #08080a 60%, #050506 100%); }
 .fl-stage { container: fl-stage / inline-size; }
 .fl-stage .fl-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .fl-rail { position: relative; min-width: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; }
-/* le contenu du panneau défile dans le cadre, dont la hauteur est celle de la scène */
-.fl-rail-in { position: absolute; inset: 0; overflow-y: auto; padding: 16px 16px 34px; display: flex; flex-direction: column; gap: 20px; scrollbar-width: thin;
-  /* fondu en bas : montre qu'il y a une suite à faire défiler (le bas de la marge intérieure y est entièrement fondu) */
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent); }
+/* empilé : le panneau prend la hauteur de son contenu, ses trois blocs côte à côte tant qu'il y a la place, les boutons des machines dessous */
+.fl-rail-in { padding: 16px 16px 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 20px 24px; align-items: start; }
+.fl-rail-in > section:last-child { grid-column: 1 / -1; }
 .fl-rail h2 { margin: 0 0 9px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
 .fl-rail ol { list-style: none; margin: 0; padding: 0; }
 
@@ -27,13 +29,14 @@
 .fl-hk small { display: block; font-size: 9.5px; line-height: 1.25; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .fl-hk b { display: block; font: 600 13.5px var(--mono, ui-monospace, monospace); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-/* carte en attente : le message prend la place de celui du dessin (qu'il recouvre) */
-.fl-hk-wait { min-width: 230px; }
+/* carte en attente : seul le bandeau le dit (texte lisible par un lecteur d'écran) */
 .fl-hk-wait b { font: 600 12.5px var(--font, system-ui, sans-serif); color: var(--text2); }
 .fl-rows:empty::before, .fl-lks:empty::before, #fl-protos:empty::before { content: "en attente de mesures"; display: block; padding: 4px 8px; color: var(--muted); font-size: 12px; }
 
-/* scène étroite (fenêtre de 981 à 1200 px environ) : le bandeau ne garde que le débit total et la fibre, pour ne pas cacher le dessin */
-@container fl-stage (max-width: 640px) { .fl-hk.fl-hk-x { display: none; } }
+/* le bandeau se règle sur la largeur de la scène : en dessous de 1000 px il ne garde que le débit total et la fibre, en dessous de
+   520 px seul le message d'attente reste ; il ne doit jamais recouvrir une machine, ses barres ou une étiquette */
+@container fl-stage (max-width: 999px) { .fl-hk.fl-hk-x { display: none; } }
+@container fl-stage (max-width: 519px) { .fl-hk:not(.fl-hk-wait) { display: none; } }
 
 /* « Les plus bavardes » */
 .fl-rows { display: flex; flex-direction: column; gap: 3px; }
@@ -44,7 +47,7 @@
 .fl-mg { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font: 700 10.5px var(--font, system-ui, sans-serif); color: var(--c); background: color-mix(in srgb, var(--c) 17%, transparent); }
 .fl-nm { min-width: 0; }
 .fl-nm b { display: block; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fl-nm small { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fl-nm small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: var(--muted); font-size: 11px; line-height: 1.3; }
 .fl-rt { text-align: right; }
 .fl-rt b { display: block; font: 500 12px var(--mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fl-meter { display: block; width: 74px; height: 3px; border-radius: 2px; background: var(--track); margin: 5px 0 0 auto; overflow: hidden; }
@@ -72,12 +75,14 @@ button.fl-pc { font-family: inherit; cursor: pointer; }
 button.fl-pc:hover { border-color: rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .09); }
 .fl-rows li:focus-visible, button.fl-pc:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
-/* grand écran : la scène garde toute la largeur de sa colonne mais sa hauteur est bornée, pour tenir dans la fenêtre */
+/* la scène garde toute la largeur de sa colonne mais sa hauteur est bornée, pour tenir dans la fenêtre */
 @media (min-width: 981px) { .fl-stage { width: 100%; max-height: max(420px, calc(100vh - 190px)); } }
-@media (max-width: 980px) {
-  .fl-wrap { grid-template-columns: minmax(0, 1fr); }
-  /* empilé : le panneau prend la hauteur de son contenu au lieu de défiler dans un cadre */
-  .fl-rail-in { position: static; overflow: visible; padding-bottom: 18px; -webkit-mask-image: none; mask-image: none; }
+@container fl-wrap (min-width: 1380px) {
+  .fl-wrap { grid-template-columns: minmax(0, 1fr) 340px; }
+  /* côte à côte : le panneau a la hauteur de la scène et son contenu défile dedans, avec un fondu en bas qui le montre
+     (le bas de la marge intérieure y est entièrement fondu) */
+  .fl-rail-in { position: absolute; inset: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; padding-bottom: 34px; scrollbar-width: thin;
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent); }
 }
 @media (max-width: 700px) {
   /* Téléphone : réduit à la largeur de l'écran, le schéma serait illisible. On lui garde une largeur fixe et on le fait

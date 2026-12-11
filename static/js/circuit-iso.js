@@ -319,7 +319,7 @@ CX.Iso = (() => {
       pill(g, at[0], at[1], txt, { size: 11.5, dot: pc, border: rgba(pc, 0.55) });
     }
     g.globalAlpha = 1;
-    if (M.waiting) pill(g, 170, 34, "en attente de mesures", { size: 12.5, weight: 600, col: "#c7c7cc", border: "rgba(255,255,255,.22)" });
+    // « en attente de mesures » est dit par le bandeau de la vue (HTML), pas par le dessin
   }
 
   /* ---------- paquets : traits de lumière ; l'étiquette du premier du classement voyage avec les siens ---------- */

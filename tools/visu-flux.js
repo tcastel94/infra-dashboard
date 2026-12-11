@@ -197,7 +197,7 @@ async function check(name, fn) {
   });
   await page.context().close();
 
-  for (const width of [1280, 800, 420]) {
+  for (const width of [1920, 1700, 1500, 1280, 1000, 800, 420]) {
     page = await openPage({ width, height: 900 });
     await check(`largeur ${width} px : pas de débordement de la page`, async () => {
       await goto(page, "/?demo=calme#flows");
@@ -206,17 +206,21 @@ async function check(name, fn) {
       const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
       assert(sw <= iw, `scrollWidth ${sw} > innerWidth ${iw}`);
       await shot(page, `calme-${width}`);
-      if (width < 981) {
-        const [st, ra] = await page.evaluate(() => [document.querySelector("#fl-stage").getBoundingClientRect().bottom, document.querySelector("#fl-rail").getBoundingClientRect().top]);
-        assert(ra > st - 1, `#fl-rail (haut ${ra}) n'est pas sous #fl-stage (bas ${st})`);
+      const [st, ra] = await page.evaluate(() => { const a = document.querySelector("#fl-stage").getBoundingClientRect(), b = document.querySelector("#fl-rail").getBoundingClientRect();
+        return [{ l: a.left, r: a.right, t: a.top, b: a.bottom }, { l: b.left, r: b.right, t: b.top, b: b.bottom }]; });
+      if (width >= 1700) assert(ra.l >= st.r - 1 && ra.t < st.b, `à ${width} px, #fl-rail (${ra.l}, ${ra.t}) n'est pas à droite de #fl-stage (droite ${st.r})`);
+      else assert(ra.t >= st.b - 1, `à ${width} px, #fl-rail (haut ${ra.t}) n'est pas sous #fl-stage (bas ${st.b})`);
+      if (width < 1700 && width > 700) {   // empilé : le panneau n'a pas de défilement interne
+        const [sh, ch] = await page.evaluate(() => { const e = document.querySelector(".fl-rail-in"); return [e.scrollHeight, e.clientHeight]; });
+        assert(sh <= ch + 1, `à ${width} px, le panneau défile (${sh} > ${ch})`);
       }
       if (width === 420) assert(!(await page.isVisible("#fl-hud")), "#fl-hud est visible à 420 px");
       else assert(await page.isVisible("#fl-hud"), `#fl-hud n'est pas visible à ${width} px`);
-      if (width === 1280) {
+      if (width === 1920 || width === 1500) {
         await goto(page, "/?demo=sature#flows");
         await flowsReady(page);
         await page.waitForTimeout(2000);
-        await shot(page, "sature-1280");
+        await shot(page, `sature-${width}`);
       }
     });
     await page.context().close();
