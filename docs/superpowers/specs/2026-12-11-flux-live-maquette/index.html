@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flux live, maquettes animées</title>
+<meta name="claude:search" content="Maquette animée d'un schéma de flux réseau pour un tableau de bord de homelab, en vue isométrique. Une frise des dernières 24 heures permet de revenir en arrière ou de rejouer la journée en accéléré, on allume des calques (latence, destinations Internet) et on clique une machine ou une pièce de la maison pour l'ouvrir en détail, appareil par appareil. Fond sombre, paquets lumineux colorés par protocole, appareils dessinés en relief. Données d'exemple. Aussi appelé topologie réseau, carte des flux, network map.">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="ttl">
+    <h1>Flux live</h1>
+    <p>Maquette animée, circuit en relief <span class="demo">données d'exemple</span></p>
+  </div>
+  <div class="ctl">
+    <div class="grp"><span class="lab" id="lab-lay">Calques</span>
+      <div class="seg" id="seg-lay" role="group" aria-labelledby="lab-lay">
+        <button type="button" data-v="lat" aria-pressed="false">Latence</button>
+        <button type="button" data-v="dest" aria-pressed="false">Destinations Internet</button>
+      </div>
+    </div>
+    <div class="grp"><span class="lab" id="lab-scen">Aller à</span>
+      <div class="seg" id="seg-scen" role="group" aria-labelledby="lab-scen">
+        <button type="button" data-v="0" class="on">Maintenant</button>
+        <button type="button" data-v="1">Sauvegarde de 3 h</button>
+        <button type="button" data-v="2">Pic d'hier soir</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="stage" id="stage" aria-label="Schéma animé des flux">
+    <canvas id="cv"></canvas>
+    <button type="button" class="back" id="back" hidden>← Vue d'ensemble</button>
+    <div class="hud" id="hud" aria-label="Chiffres du réseau"></div>
+    <p class="hint" id="hint">Cliquez une machine ou une pièce pour l'ouvrir</p>
+  </section>
+
+  <section class="tl" id="tl" aria-label="Frise des dernières 24 heures">
+    <div class="tl-top">
+      <p class="tl-cap">Débit total <span>· 24 dernières heures · échelle resserrée pour garder les creux visibles</span></p>
+      <div class="tl-ctl">
+        <button type="button" class="tl-btn" id="tl-play" aria-pressed="false"><i aria-hidden="true">▶</i><span>Rejouer les 24 h</span></button>
+        <p class="tl-read" aria-live="off"><b id="tl-when">16:10</b><small id="tl-ago">en ce moment</small></p>
+        <button type="button" class="tl-btn tl-live on" id="tl-live" aria-pressed="true"><i aria-hidden="true"></i><span>Direct</span></button>
+      </div>
+    </div>
+    <div class="tl-track" id="tl-track">
+      <svg id="tl-svg" viewBox="0 0 288 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <span class="tl-ymax" id="tl-ymax" aria-hidden="true"></span>
+      <div class="tl-evs" id="tl-evs" aria-hidden="true"></div>
+      <div class="tl-after" id="tl-after"></div>
+      <div class="tl-ghost" id="tl-ghost" hidden></div>
+      <div class="tl-head" id="tl-head"><i></i></div>
+      <div class="tl-tip" id="tl-tip" hidden></div>
+      <input type="range" id="tl-range" min="0" max="288" step="1" value="288" aria-label="Instant affiché, sur les dernières 24 heures">
+    </div>
+    <div class="tl-axis" id="tl-axis" aria-hidden="true"></div>
+  </section>
+
+  <aside class="rail" id="rail">
+    <div class="rail-in" id="rail-over">
+      <section><h2>Les plus bavardes <span id="top-when">en ce moment</span></h2><ol class="flows" id="top"></ol></section>
+      <section><h2>Liens les plus chargés</h2><div id="links"></div></section>
+      <section><h2>Par protocole</h2><div class="stack" id="pstack"></div><div class="chips" id="pchips"></div></section>
+    </div>
+    <div class="rail-in" id="rail-focus" hidden>
+      <header class="fhead" id="f-head"></header>
+      <div class="tiles" id="f-tiles"></div>
+      <p class="note warn" id="f-warn" hidden>Les débits précédés de « ≈ » sont estimés. Ce que ces appareils envoient directement vers Internet n'est pas mesuré : ça passe par le routeur, sans traverser tes serveurs.</p>
+      <section><h2 id="f-ttl">Ses applications</h2><ol class="flows" id="f-flows"></ol></section>
+      <section><h2>Parle avec</h2><div class="chips" id="f-peers"></div></section>
+      <section><h2>Aller plus loin</h2><div class="golinks" id="f-links"></div><p class="note" id="f-note" aria-live="polite"></p></section>
+    </div>
+  </aside>
+</main>
+
+<footer class="legend">
+  <span><i class="k k-w"></i>Épaisseur = débit</span>
+  <span><i class="k k-c"></i>Couleur = protocole</span>
+  <span><i class="k k-h"></i>Halo et paquets qui s'entassent = lien chargé</span>
+  <span><i class="k k-t"></i>Étiquette qui voyage = application la plus bavarde</span>
+  <span><i class="k k-e"></i>Tirets et « ≈ » = débit estimé</span>
+  <span><i class="k k-s"></i>Trait orange ou rouge sous la frise = un lien chargé ou saturé à ce moment-là</span>
+</footer>
+
+<script src="data.js"></script>
+<script src="iso.js"></script>
+<script src="main.js"></script>
+</body>
+</html>
