@@ -40,9 +40,14 @@ def _num(x):
     return x
 
 
+_ILOT = re.compile(r"^lan[1-6]$")   # identifiant d'îlot de la carte (rien n'est enregistré par îlot)
+
+
 def flowmap_series(fm):
     """Séries de la carte des flux [(métrique, valeur, étiquettes)] ; fonction pure, [] si la carte est absente ou vide.
-    Une valeur absente (serveur injoignable, port sans mesure) n'est pas écrite : jamais de zéro à sa place."""
+    Une valeur absente (serveur injoignable, port sans mesure) n'est pas écrite : jamais de zéro à sa place.
+    Rien n'est enregistré par îlot : les pistes et les pairs d'îlot sont additionnés sous le nom « lan » du lot 1 ;
+    seul l'identifiant d'un appareil (jamais sa pièce) l'enregistre."""
     if not isinstance(fm, dict) or not fm:
         return []
     out = []
@@ -55,15 +60,25 @@ def flowmap_series(fm):
         load = _num(d(p).get("load"))
         if load is not None:
             out.append(("fm_port_load", load, {"port": port}))
+    ilots = {}   # (piste « <machine>-lan », protocole, sens) -> [somme, estimé]
     for t in l(fm.get("tracks")):
         t = d(t)
+        vers_ilot = isinstance(t.get("b"), str) and _ILOT.match(t["b"]) and isinstance(t.get("a"), str)
         for s in l(t.get("strands")):
             s = d(s)
             for dr in ("ab", "ba"):
                 v = _num(s.get(dr))
-                if v:
+                if not v:
+                    continue
+                if vers_ilot:
+                    acc = ilots.setdefault((f"{t['a']}-lan", s.get("proto"), dr), [0, False])
+                    acc[0] += v
+                    acc[1] = acc[1] or bool(s.get("est"))
+                else:
                     out.append(("fm_strand_bytes", v, {"track": t.get("id"), "proto": s.get("proto"), "dir": dr,
                                                          "est": "1" if s.get("est") else "0"}))
+    for (piste, proto, dr), (v, est) in ilots.items():
+        out.append(("fm_strand_bytes", v, {"track": piste, "proto": proto, "dir": dr, "est": "1" if est else "0"}))
     for a in l(fm.get("apps")):
         a = d(a)
         if a.get("state") != "on":   # ni « au repos » ni « non mesurée » : pas de série
@@ -72,15 +87,37 @@ def flowmap_series(fm):
             v = _num(a.get(dr))
             if v is not None:
                 out.append(("fm_app_bytes", v, {"host": a.get("host"), "app": a.get("name"), "dir": dr}))
+        pairs = {}   # pairs d'îlot additionnés sous « lan » : protocole -> somme
         for p in l(a.get("peers")):
             p = d(p)
             v = _num(p.get("rate"))
-            if v is not None:
+            if v is None:
+                continue
+            if isinstance(p.get("node"), str) and _ILOT.match(p["node"]):
+                pairs[p.get("proto")] = pairs.get(p.get("proto"), 0) + v
+            else:
                 out.append(("fm_app_peer_bytes", v, {"host": a.get("host"), "app": a.get("name"), "peer": p.get("node"), "proto": p.get("proto")}))
+        for proto, v in pairs.items():
+            out.append(("fm_app_peer_bytes", v, {"host": a.get("host"), "app": a.get("name"), "peer": "lan", "proto": proto}))
     for host, v in d(fm.get("unattributed")).items():
         v = _num(v)
         if v is not None:
             out.append(("fm_unattributed_bytes", v, {"host": host}))
+    for dv in l(fm.get("devices")):
+        if not isinstance(dv, dict) or not isinstance(dv.get("id"), str) or not dv["id"]:
+            continue
+        out.append(("fm_dev_present", 1 if dv.get("present") else 0, {"dev": dv["id"]}))
+        liens = {}   # (serveur, protocole, sens) -> [somme, estimé]
+        for lk in l(dv.get("links")):
+            lk = d(lk)
+            for dr in ("ab", "ba"):
+                v = _num(lk.get(dr))
+                if v:
+                    acc = liens.setdefault((lk.get("host"), lk.get("proto"), dr), [0, False])
+                    acc[0] += v
+                    acc[1] = acc[1] or bool(lk.get("est"))
+        for (host, proto, dr), (v, est) in liens.items():
+            out.append(("fm_dev_bytes", v, {"dev": dv["id"], "host": host, "proto": proto, "dir": dr, "est": "1" if est else "0"}))
     return out
 
 

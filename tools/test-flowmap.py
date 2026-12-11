@@ -904,6 +904,47 @@ check("devices n'est pas une liste : aucun îlot, 10 pistes, aucun présent",
 check("sans la clé devices : ancien chemin (nœud lan, ni appareils ni présents)",
       "lan" in flowmap.build(base())["nodes"] and "devices" not in flowmap.build(base()) and "present" not in flowmap.build(base()))
 
+# enregistrement par appareil, rien par îlot
+fm = flowmap.build(maison(nas_peers=dict(SOCK, **{D3: peer({445: [7.0, 3.0]})}), nas_containers=J,
+                          conntrack=[ct(3, D1, "172.18.0.5", 443, "172.18.0.5"), ct(1, PUB1, "172.18.0.5", 443, "172.18.0.5")]))
+s = vm.flowmap_series(fm)
+_, T = by_id(fm)
+etiq = [v for _, _, lb in s for v in lb.values()]
+check("séries d'appareils : aucune étiquette ne porte un îlot ni un nom de pièce",
+      not any(isinstance(v, str) and (re.search(r"(^|-)lan[1-6]$", v) or v in ("Salon", "Bureau")) for v in etiq))
+check("séries d'appareils : le pair d'îlot s'écrit « lan »",
+      any(m == "fm_app_peer_bytes" and lb["peer"] == "lan" for m, _, lb in s))
+tot_nas = sum(st_[1] + st_[2] for k, t in T.items() if re.match(r"nas-lan\d$", k) for st_ in st(t))
+check("séries d'appareils : brins « nas-lan » = somme des pistes nas-lanN",
+      tot_nas > 0 and sum(v for m, v, lb in s if m == "fm_strand_bytes" and lb["track"] == "nas-lan") == tot_nas)
+check("séries d'appareils : somme des fm_dev_bytes = somme des débits d'appareils",
+      sum(v for m, v, _ in s if m == "fm_dev_bytes") == sum(dv["rate"] for dv in fm["devices"]))
+fm1 = flowmap.build(maison(nas_peers={D1: peer({445: [100.0, 10.0]})}))
+s1 = vm.flowmap_series(fm1)
+check("séries d'appareils : la télé avec le NAS en SMB, dans les deux sens, mesurée",
+      ("fm_dev_bytes", 100, {"dev": "ex-tv", "host": "nas", "proto": "smb", "dir": "ab", "est": "0"}) in s1
+      and ("fm_dev_bytes", 10, {"dev": "ex-tv", "host": "nas", "proto": "smb", "dir": "ba", "est": "0"}) in s1)
+pr = {lb["dev"]: v for m, v, lb in s1 if m == "fm_dev_present"}
+check("séries d'appareils : un fm_dev_present par appareil, 0 ou 1, la prise éteinte à 0",
+      len(pr) == len(fm1["devices"]) == 5 and set(pr.values()) <= {0, 1} and pr["ex-prise"] == 0 and pr["ex-tv"] == 1)
+check("séries d'appareils : jamais de fm_dev_bytes à zéro", all(v > 0 for m, v, _ in s if m == "fm_dev_bytes"))
+check("séries d'appareils : les liens d'une même clé sont additionnés, estimé si l'un l'est",
+      vm.flowmap_series({"devices": [{"id": "ex-a", "present": True, "links": [
+          {"host": "nas", "proto": "smb", "ab": 1, "ba": 0, "est": False}, {"host": "nas", "proto": "smb", "ab": 2, "ba": 4, "est": True}]}]})
+      == [("fm_dev_present", 1, {"dev": "ex-a"}),
+          ("fm_dev_bytes", 3, {"dev": "ex-a", "host": "nas", "proto": "smb", "dir": "ab", "est": "1"}),
+          ("fm_dev_bytes", 4, {"dev": "ex-a", "host": "nas", "proto": "smb", "dir": "ba", "est": "1"})])
+check("séries d'appareils : ancien chemin inchangé (sans appareil, nœud lan)",
+      not any(m in ("fm_dev_bytes", "fm_dev_present") for m, _, _ in vm.flowmap_series(flowmap.build(base()))))
+for nom, carte in (("devices n'est pas une liste", {"devices": "x", "tracks": [{"b": "lan1", "strands": "y"}]}),
+                   ("appareils abîmés", {"devices": [None, 3, {"links": "z"}, {"id": 5, "links": []}, {"id": "ex-b", "links": [None, 4, {"ab": "x"}]}]}),
+                   ("apps abîmées", {"apps": [{"state": "on", "peers": [{"node": "lan2", "rate": 5}, None, {"node": 7, "rate": 1}]}]})):
+    try:
+        ok = isinstance(vm.flowmap_series(carte), list)
+    except Exception:   # noqa: BLE001 — le contrôle porte justement sur l'absence d'exception
+        ok = False
+    check(f"séries d'appareils : carte abîmée sans exception ({nom})", ok)
+
 # classement : destinataire hors serveurs injoignables
 SY = [cont("sync", 100, 900, "172.18.0.5")]
 fm = flowmap.build(maison(clawhost={"up": False}, nas_containers=SY,
