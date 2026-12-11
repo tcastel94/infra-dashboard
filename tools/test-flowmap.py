@@ -339,4 +339,75 @@ except Exception:   # noqa: BLE001
     ok = False
 check("clé de port flottante infinie ou NaN : pas d'exception, port inconnu", ok)
 
+# --------------------------------------------------------------------------- synthèses : non attribué, total, protocoles, classement, plus gros contributeur
+fm = flowmap.build(base())
+check("non attribué par serveur : port moins les flux qui y passent",
+      fm["unattributed"] == {"homelab": 3_551_500, "nas": 2_045_500, "clawhost": 98_000})
+x = base()
+x["topology"]["edges"][0] = up("homelab", 1_000, 1_000)
+check("port plus petit que ses flux : non attribué à 0, jamais négatif", flowmap.build(x)["unattributed"]["homelab"] == 0)
+check("débit total : ports moins les échanges entre serveurs comptés une fois", fm["total"] == {"rate": 54_073_500, "est": True})
+check("entrée vide : total nul, trois serveurs à 0",
+      flowmap.build({})["total"] == {"rate": 0, "est": True} and flowmap.build({})["unattributed"] == {"homelab": 0, "nas": 0, "clawhost": 0})
+x = base()
+x["topology"]["edges"] = [e for e in x["topology"]["edges"] if not (e.get("kind") == "uplink" and e["to"] == "nas")]
+fx = flowmap.build(x)
+check("serveur sans port : lu comme 0, entiers", fx["unattributed"]["nas"] == 0 and isinstance(fx["total"]["rate"], int))
+check("répartition par protocole : dans l'ordre, na en dernier",
+      [(p["proto"], p["rate"], p["est"]) for p in fm["protos"]] ==
+      [("smb", 34_420_000, False), ("media", 6_150_000, True), ("tcp", 5_300_000, True), ("https", 2_292_000, True),
+       ("dns", 120_000, True), ("tailscale", 60_000, False), ("domotique", 30_000, False), ("ssh", 6_500, False),
+       ("na", 5_695_000, False)])
+check("entrée vide : aucun protocole, aucun classement", flowmap.build({})["protos"] == [] and flowmap.build({})["rank"] == [])
+check("classement : 12 entrées, par débit puis identifiant",
+      [r["id"] for r in fm["rank"]] == ["h:nas>lan:smb", "nas:jellyfin", "nas:delugevpn", "h:homelab>nas:smb", "h:nas>clawhost:smb",
+                                         "nas:immich", "h:homelab>lan:https", "homelab:adguardhome", "l:homelab>mobile:tailscale",
+                                         "h:homelab>internet:https", "l:nas>ha:domotique", "homelab:unbound"])
+R = {r["id"]: r for r in fm["rank"]}
+jr = R["nas:jellyfin"]
+check("classement : jellyfin, plus gros pair hors voisins",
+      jr["kind"] == "app" and jr["rate"] == 8_200_000 and jr["est"] is True and jr["b"] == "lan" and jr["proto"] == "media"
+      and jr["inner"] is False and jr["a"] == "nas" and jr["host"] == "nas" and jr["name"] == "jellyfin")
+check("classement : immich compte ce qui quitte la machine", R["nas:immich"]["rate"] == 300_000)
+check("classement : un flux mesuré",
+      R["h:nas>lan:smb"] == {"kind": "flux", "id": "h:nas>lan:smb", "name": None, "host": None, "a": "nas", "b": "lan",
+                             "proto": "smb", "rate": 30_100_000, "est": False, "inner": False})
+check("classement : ni non mesuré ni muet", "nas:plex-host" not in R and "nas:muet" not in R and "homelab:speedtest-tracker" not in R)
+x = base()
+x["homelab_containers"][3] = hc("grafana", 500_000, 500_000)
+gr = {r["id"]: r for r in flowmap.build(x)["rank"]}["homelab:grafana"]
+check("classement : application sans destinataire connu, échanges entre conteneurs compris",
+      gr["rate"] == 1_000_000 and gr["est"] is False and gr["inner"] is True and gr["b"] is None and gr["proto"] is None)
+x = base()
+x["nas_containers"][3] = cont("plex-host", 0, 0, "", net_measured=False)
+check("classement : les non mesurés n'y figurent jamais", "nas:plex-host" not in {r["id"] for r in flowmap.build(x)["rank"]})
+
+# plus gros contributeur de chaque port
+check("port du NAS : SMB, tous flux confondus par protocole",
+      fm["ports"]["nas"]["top"] == {"kind": "proto", "name": None, "host": None, "proto": "smb", "rate": 34_420_000, "est": False})
+check("port du homelab : SMB", fm["ports"]["homelab"]["top"]["proto"] == "smb" and fm["ports"]["homelab"]["top"]["rate"] == 4_020_000)
+check("fibre : delugevpn, flux d'une application additionnés",
+      fm["ports"]["fibre"]["top"] == {"kind": "app", "name": "delugevpn", "host": "nas", "proto": "tcp", "rate": 5_000_000, "est": True})
+check("sans flux : pas de plus gros contributeur", flowmap.build({})["ports"]["nas"]["top"] is None)
+x = nu()
+x["nas_peers"] = {}
+x["homelab_peers"] = {}
+x["topology"]["edges"] = x["topology"]["edges"][:3]
+check("sans flux ni lien : plus gros contributeur absent", flowmap.build(x)["ports"]["clawhost"]["top"] is None)
+
+# deux points laissés ouverts par la relecture de la tâche 3
+x = base()
+x["nas_containers"] = [cont("abime", None, "x", "172.18.0.8")]
+x["conntrack"] = []
+try:
+    ab_ = {a["id"]: a for a in flowmap.build(x)["apps"]}["nas:abime"]
+    ok = ab_["rate"] == 0 and ab_["state"] == "idle"
+except Exception:   # noqa: BLE001 — le contrôle porte justement sur l'absence d'exception
+    ok = False
+check("conteneur du NAS mesuré au débit abîmé : au repos, débit nul", ok)
+x = base()
+x["homelab_containers"][0] = dict(hc("adguardhome", 40_000, 60_000), net_measured=False)
+ax = {a["id"]: a for a in flowmap.build(x)["apps"]}["homelab:adguardhome"]
+check("conteneur du homelab explicitement non mesuré : sans chiffre", ax["state"] == "unmeasured" and ax["rate"] is None)
+
 print(f"{NB[0]} tests passés.")

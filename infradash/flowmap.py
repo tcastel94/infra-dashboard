@@ -15,6 +15,8 @@ l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_d
 - Applications : chaque conteneur en marche du NAS et du homelab, ses pairs, le débit qui quitte la machine.
 - Pistes : les 12 conversations dessinées ; chacune additionne, par protocole (« brins »), les flux qui l'empruntent,
   et hérite de la charge de ses bouts.
+- Synthèses : non attribué par serveur, débit total, répartition par protocole, classement (12 au plus) et plus gros
+  contributeur de chaque port. Un port sans mesure compte pour 0 dans les sommes.
 """
 import ipaddress
 import math
@@ -250,6 +252,78 @@ def _apps(inp):
     return apps, aflows
 
 
+# --------------------------------------------------------------------------- synthèses
+def _port_rate(port):
+    """Débit rx + tx d'un port ; un port sans mesure compte pour 0."""
+    return _num(port.get("rx")) + _num(port.get("tx"))
+
+
+def _unattributed(ports, flows):
+    """{serveur: débit du port que les flux dessinés n'expliquent pas}, jamais négatif."""
+    return {h: int(max(0, _port_rate(ports[h]) - sum(f["rate"] for f in flows if h in f["path"]))) for h in SERVERS}
+
+
+def _total(ports, flows):
+    """Débit total : somme des trois ports, moins les échanges entre serveurs (vus par les deux ports), jamais négatif."""
+    inner = sum(f["rate"] for f in flows if f["a"] in SERVERS and f["b"] in SERVERS)
+    return {"rate": int(max(0, sum(_port_rate(ports[h]) for h in SERVERS) - inner)), "est": True}
+
+
+def _protos(flows, unattr):
+    """Débit par protocole (chaque flux compté une fois), décroissant ; « na » (non attribué) en dernier s'il y en a."""
+    acc = {}
+    for f in flows:
+        cur = acc.setdefault(f["proto"], [0, False])
+        cur[0] += f["rate"]
+        cur[1] = cur[1] or f["est"]
+    out = [{"proto": p, "rate": r, "est": e} for p, (r, e) in sorted(acc.items(), key=lambda kv: (-kv[1][0], kv[0]))]
+    na = sum(unattr.values())
+    if na > 0:
+        out.append({"proto": "na", "rate": na, "est": False})
+    return out
+
+
+def _rank(flows, apps):
+    """Classement : applications en marche (ce qui quitte la machine) et flux hôte ou lien, 12 au plus, rate > 0."""
+    rows = []
+    for app in apps:
+        if app["state"] == "unmeasured" or app["rate"] is None:
+            continue
+        rate = app["out"] if app["out"] is not None else app["rate"]
+        if rate <= 0:
+            continue
+        near = None
+        for p in app["peers"]:
+            if p["node"] != "voisins" and (near is None or p["rate"] > near["rate"]):
+                near = p
+        rows.append({"kind": "app", "id": app["id"], "name": app["name"], "host": app["host"], "a": app["host"],
+                     "b": near["node"] if near else None, "proto": near["proto"] if near else None, "rate": rate,
+                     "est": app["est"] if app["out"] is not None else False, "inner": app["out"] is None})
+    for f in flows:
+        if f["kind"] in ("hote", "lien") and f["rate"] > 0:
+            rows.append({"kind": "flux", "id": f["id"], "name": None, "host": None, "a": f["a"], "b": f["b"],
+                         "proto": f["proto"], "rate": f["rate"], "est": f["est"], "inner": False})
+    rows.sort(key=lambda r: (-r["rate"], r["id"]))
+    return rows[:12]
+
+
+def _top(through):
+    """Plus gros contributeur parmi des flux : application (ses flux additionnés) ou protocole ; None si rien ne passe."""
+    groups = {}
+    for f in through:
+        key = ("app", f["host"], f["app"]) if f["app"] else ("proto", None, f["proto"])
+        g = groups.setdefault(key, {"rate": 0, "est": False, "protos": {}})
+        g["rate"] += f["rate"]
+        g["est"] = g["est"] or f["est"]
+        g["protos"][f["proto"]] = g["protos"].get(f["proto"], 0) + f["rate"]
+    if not groups:
+        return None
+    kind, host, name = min(groups, key=lambda k: (-groups[k]["rate"], k[0], k[2]))
+    g = groups[(kind, host, name)]
+    proto = name if kind == "proto" else min(g["protos"], key=lambda p: (-g["protos"][p], p))
+    return {"kind": kind, "name": name if kind == "app" else None, "host": host, "proto": proto, "rate": g["rate"], "est": g["est"]}
+
+
 # --------------------------------------------------------------------------- carte
 def build(inp):
     """Carte des flux à partir des relevés (toutes les clés de `inp` sont facultatives). Voir l'en-tête du module."""
@@ -344,6 +418,10 @@ def build(inp):
         fibre["load"] = max(rx / fibre["cap_rx"], tx / fibre["cap_tx"])
         fibre["state"] = load_state(fibre["load"])
     ports["fibre"] = fibre
+    for h in SERVERS:
+        ports[h]["top"] = _top([f for f in flows if h in f["path"]])
+    fibre["top"] = _top([f for f in flows if f["b"] == "internet"])
+    unattr = _unattributed(ports, flows)
 
     # pistes : brins par protocole, dans le sens de la piste
     tracks = []
@@ -420,4 +498,5 @@ def build(inp):
     waiting = not any((ports[h]["rx"] or 0) + (ports[h]["tx"] or 0) > 0 for h in SERVERS)
     t = _numornone(inp.get("t"))
     return {"t": float(t) if t is not None else 0.0, "waiting": waiting, "nodes": nodes, "ports": ports, "flows": flows, "tracks": tracks,
-            "apps": apps}
+            "apps": apps, "unattributed": unattr, "total": _total(ports, flows), "protos": _protos(flows, unattr),
+            "rank": _rank(flows, apps)}
