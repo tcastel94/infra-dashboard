@@ -1847,25 +1847,36 @@ contacte aucune machine).
   85 % (comparaisons strictes). Le mot d'état s'écrit à côté de la couleur, qui ne porte jamais seule l'information. Le socle d'un serveur
   passe à l'orange ou au rouge avec son port.
 - **« ≈ » et tirets : l'honnêteté des chiffres.** Dès qu'une part d'un chiffre est **estimée**, il s'écrit avec « ≈ » et son trait est dessiné
-  en **tirets** ; un total qui mélange du mesuré et de l'estimé est lui-même estimé. Sont estimés : la part d'un conteneur du NAS (répartie
-  au prorata de ses connexions), le brin DNS du routeur, le trafic de quelques conteneurs connus du code, et toujours la fibre. Ce qui n'est
-  pas mesuré n'a pas de chiffre : la vue écrit « non mesurée », « non mesuré » ou « destinataire non mesuré », jamais « au repos ».
+  en **tirets** ; un total qui mélange du mesuré et de l'estimé est lui-même estimé. Sont estimés : la part d'un conteneur du NAS lorsqu'il
+  parle à plusieurs destinataires (répartie au prorata de ses connexions ; avec un seul destinataire, tout son débit va à lui), le brin DNS
+  du routeur, le trafic de quelques conteneurs connus du code, et toujours la fibre. Ce qui n'est pas mesuré n'a pas de chiffre : la vue
+  écrit « non mesurée », « non mesuré » ou « destinataire non mesuré », jamais « au repos ».
+- **« au repos » est réservé aux serveurs mesurés.** Sous un serveur dont le port est mesuré et ne voit aucun trafic, la scène écrit « au
+  repos ». Sous les autres machines (Internet, routeur, Home Assistant, VPS, mobiles, appareils du réseau local), le débit affiché n'est que
+  la somme des échanges vus avec les serveurs : leur trafic propre n'est pas mesuré, donc rien n'est écrit quand aucun échange n'est vu.
 - **Le panneau, en vue d'ensemble** : « Les plus bavardes » (6 lignes au plus, une ligne affiche toujours son débit), « Liens les plus chargés »
   (les 3 ports les plus chargés, avec le plus gros contributeur de chacun), « Par protocole » (répartition, avec « Non attribué » : la
   part du port que les flux dessinés n'expliquent pas) et les boutons « Ouvrir une machine ».
 - **Le bandeau de chiffres**, en haut à gauche de la scène : « Instant affiché », puis le débit total, « Fibre utilisée par les serveurs »,
-  la latence d'Internet et le nombre d'appareils présents, chacun seulement s'il est mesuré. Tant qu'aucun port n'a de mesure, il écrit
-  une seule fois « en attente de mesures » et les listes du panneau restent vides.
+  la latence d'Internet et le nombre d'appareils présents, chacun seulement s'il est mesuré. Tant qu'aucun serveur n'a de trafic relevé, il
+  écrit une seule fois « en attente de mesures » et les listes du panneau restent vides. Le débit total additionne les ports mesurés ;
+  le port d'un serveur injoignable n'y est pas, et le total ne prétend pas le couvrir.
 - **Le focus** : clique une machine (sur la scène ou dans le panneau) ; la scène zoome sur elle en moins d'une seconde et le panneau devient sa
   fiche : tuiles (processeur, mémoire, température, conteneurs, débit total, charge du port, temps de réponse, paquets perdus, selon ce qui est
   relevé), « Ses applications » pour le homelab et le NAS (la liste complète dans la fiche ; la scène dessine 4 barres d'applications au plus près
-  de chaque serveur en vue d'ensemble, et 8 lignes au plus en focus), « Parle avec » (les autres bouts de ses échanges ; clique l'un d'eux pour passer à lui), « Aller plus loin » (liens vers les vues
+  de chaque serveur en vue d'ensemble, choisies et chiffrées, comme la fiche, sur ce qui quitte la machine quand on sait le séparer, et 8 lignes
+  au plus en focus), « Parle avec » (les autres bouts de ses échanges ; clique l'un d'eux pour passer à lui), « Aller plus loin » (liens vers les vues
   détaillées). Pendant un focus, le bandeau ne garde que « Instant affiché » ; les chiffres globaux reviennent avec la vue d'ensemble.
   `Échap` ou « ← Vue d'ensemble » revient en arrière, sauf si une fenêtre, l'assistant ou un champ de saisie a la main. Le lien « ouvrir »
   d'une application n'existe que pour les conteneurs du NAS dont l'adresse est connue.
 - **Un serveur injoignable** n'affiche ni débit, ni charge, ni applications : la fiche porte « injoignable » et « machine injoignable :
-  applications non relevées ».
-- **Le mode « Réseau local »** (`#flows/lan`, **îlot provisoire** : il disparaîtra quand les pièces arriveront) remplace la scène et le panneau
+  applications non relevées ». Ses derniers relevés restés en mémoire (conteneurs, connexions, pairs) sont ignorés : aucune application, aucun
+  flux parti de lui, aucune ligne au classement, aucune charge de port (« non mesuré » dans « Liens les plus chargés »), aucun processeur ni
+  mémoire sur sa fiche. Les échanges qu'un serveur joignable mesure encore lui-même vers lui restent dans les pistes et les protocoles, mais
+  sans chiffre à l'écran (sa piste est dessinée au repos) et hors du classement. Aucune série `infradash_fm_*` n'est écrite pour lui.
+- **Le mode « Réseau local »** (`#flows/lan`). Sur la scène, les appareils du réseau local forment pour l'instant un seul **îlot** (une dalle
+  qui les regroupe tous) ; cet îlot est **provisoire** : il disparaîtra quand arriveront les **pièces** (le regroupement des appareils par pièce
+  de la maison, prévu au lot 2). Ce mode remplace la scène et le panneau
   par le schéma des appareils du réseau local, comme avant. « ← Vue d'ensemble » ou `Échap` ramène à la vue complète. Le graphique « Trafic des
   machines » et le tableau « Clients du NAS » restent sous la vue.
 - **Jeu d'exemple** : `?demo=calme` ou `?demo=sature` à la fin de l'adresse (avant le `#`) remplace la carte par des chiffres écrits à la main
@@ -1882,6 +1893,10 @@ contacte aucune machine).
 - **Les applications de clawhost ne sont pas relevées** : on ne voit que ses échanges avec les autres serveurs (« applications non mesurées »).
 - **« Fibre utilisée par les serveurs » ne veut pas dire « la fibre est libre »** : c'est la part de la fibre prise par les trois serveurs, mesurée
   contre le dernier test de débit. Les appareils de la maison, eux, n'y sont pas comptés.
+- **Une même conversation peut figurer deux fois au classement** : quand le homelab parle à un conteneur du NAS, la ligne de l'application
+  du NAS (ce qui quitte le NAS) et la ligne du flux « Homelab → NAS » décrivent le même échange. Les pistes, les protocoles, le débit total et
+  le non attribué, eux, ne le comptent qu'une fois (le flux de l'application vers le homelab n'est pas dessiné : il l'est déjà par les
+  sockets du homelab ; le homelab reste cité parmi les destinataires de l'application).
 - **Les pièces, les calques (latence, destinations Internet) et la frise des dernières 24 h ne sont pas là** : ce sont les lots suivants.
 - **La page remonte en haut à chaque changement de focus.**
 
@@ -1889,8 +1904,9 @@ contacte aucune machine).
 
 Rien à configurer. La vue marche **dès le redémarrage du serveur**, avec les relevés déjà collectés. Le serveur écrit aussi, toutes les 15 s,
 des séries `infradash_fm_*` dans VictoriaMetrics (`fm_total_bytes`, `fm_port_load`, `fm_strand_bytes`, `fm_app_bytes`, `fm_app_peer_bytes`,
-`fm_unattributed_bytes`). Rien ne les lit encore : elles s'accumulent pour la future frise des dernières 24 h (lot 4). Les séries
-`flow_bytes`, `container_net_bytes` et `ping_ms` sont inchangées.
+`fm_unattributed_bytes`). Une valeur absente (port non mesuré, serveur injoignable) n'est pas écrite, jamais remplacée par un zéro. Rien
+ne les lit encore : elles s'accumulent pour la future frise des dernières 24 h (lot 4). Les séries `flow_bytes`, `container_net_bytes` et
+`ping_ms` sont inchangées, et une erreur dans les séries de la carte ne les empêche pas de partir.
 
 ### Vérifier après mise en service
 
@@ -1917,8 +1933,9 @@ elle-même : débit total, charge et état de chaque port, les 6 premières lign
 curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; fm=json.load(sys.stdin)["flowmap"]; print("total", fm["total"]); print({k: (v["load"], v["state"]) for k, v in fm["ports"].items()}); [print(r["name"] or r["proto"], r["rate"], "≈" if r["est"] else "") for r in fm["rank"][:6]]; print("non attribué", fm["unattributed"])'
 ```
 
-Attendu : un total, quatre ports (`homelab`, `nas`, `clawhost`, `fibre`) avec une charge entre 0 et 1 et un état (`ok`, `busy`, `sat`) ou `None`
-si le port n'est pas mesuré (la fibre reste `None, None` sans test de débit récent). Des lignes de classement peuvent manquer si rien ne passe.
+Attendu : un total (`None` seulement si aucun port n'est mesuré), quatre ports (`homelab`, `nas`, `clawhost`, `fibre`) avec une charge entre 0 et 1 et un état (`ok`, `busy`, `sat`) ou `None`
+si le port n'est pas mesuré ou si le serveur est injoignable (la fibre reste `None, None` sans test de débit récent). Des lignes de classement
+peuvent manquer si rien ne passe. Le non-attribué d'un port non mesuré vaut `None`.
 
 Les séries pour la future frise (attendre une minute après le redémarrage ; un résultat vide veut dire que rien n'a encore été écrit) :
 
@@ -1942,7 +1959,8 @@ Deux cas, selon l'état de la branche sur le homelab. Dans les deux, relance ens
 git -C ~/infra-dashboard reset --hard <commit noté>
 ```
 
-Si tu ne l'as pas noté, les positions précédentes se lisent ici (la dernière avant le `pull` est celle à reprendre) :
+Si tu ne l'as pas noté, les positions précédentes se lisent ici : celle à reprendre est la ligne `HEAD@{1}` (la position juste avant le
+`pull`), à condition de n'avoir rien fait d'autre dans le dépôt depuis :
 
 ```bash
 git -C ~/infra-dashboard reflog -5
@@ -1965,8 +1983,14 @@ Les séries `infradash_fm_*` déjà écrites peuvent rester dans VictoriaMetrics
 ### Pour le développement (session cloud seulement)
 
 `tools/visu-flux.js` ne lance aucun serveur : il pilote un navigateur de test sur un serveur de test **déjà lancé**, sur les jeux d'exemple, et
-vérifie la mise en page et l'absence d'erreur, jamais les valeurs. Séquence complète, chaque commande sur sa ligne (vérifie d'abord que rien
-n'écoute sur le port 7070) :
+vérifie la mise en page et l'absence d'erreur, jamais les valeurs. Séquence complète, à lancer **à la racine du dépôt**, chaque commande sur
+sa ligne. Vérifie d'abord que rien n'écoute sur le port 7070 : cette commande doit **échouer** (« Couldn't connect ») :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/health
+```
+
+Puis :
 
 ```bash
 INFRADASH_STAGING=1 INFRADASH_HOST=127.0.0.1 python3 -I server.py >/dev/null 2>&1 &
@@ -1976,4 +2000,6 @@ node tools/visu-flux.js <dossier hors dépôt>
 kill "$SRV"
 ```
 
-La dernière ligne de la sortie du contrôle dit « N contrôles passés. ». Cela ne sert jamais sur le homelab.
+La dernière ligne de la sortie du contrôle dit « N contrôles passés. », sans aucune ligne « ÉCHEC ». Parmi ces contrôles : un serveur
+injoignable sans aucun chiffre, la fibre sans test de débit, « au repos » écrit seulement sous un serveur mesuré, et le clic sur une machine
+dans le canevas. Cela ne sert jamais sur le homelab.
