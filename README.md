@@ -1831,7 +1831,7 @@ commande nouvelle sur les machines, aucune dépendance.
   désormais regroupés en pièces (voir « Flux live : pièces et appareils, lot 2 »).
 - Sur la carte d'accueil, les boutons de la topologie s'appellent maintenant « NAS » et « Homelab » (ils s'appelaient « Galaxie NAS » et « Galaxie
   homelab ») et ouvrent `#flows/nas` et `#flows/homelab` ; les libellés de protocole « HTTPS » et « Autre » ont aussi changé là.
-- Les anciennes adresses restent valables.
+- Les autres anciennes adresses restent valables.
 
 **Disposition.** La scène et le panneau sont côte à côte si la vue fait au moins **1380 px** de large ; en dessous, le panneau passe sous la
 scène. Sous 700 px (téléphone), la scène garde sa largeur et se fait glisser au doigt, et le bandeau de chiffres est masqué.
@@ -2077,10 +2077,12 @@ et ne passe jamais dans une commande.
 Il y a **six emplacements** (`lan1` à `lan6`). Trois règles décident de ce qu'ils contiennent :
 
 1. Une pièce garde tous ses appareils, présents ou non. « Salon » et « salon » sont la même pièce.
-2. Les appareils sans pièce restent dans leur famille tant que pièces et familles tiennent à six ; sinon ils forment un seul îlot « Sans pièce ».
-   Un appareil sans pièce n'est gardé que s'il est présent ou vu dans les dernières 24 h.
-3. Si les pièces seules dépassent six, on garde les cinq pièces les plus fournies, et le reste (autres pièces et appareils sans pièce)
-   forme « Le reste de la maison ».
+2. Les appareils sans pièce (présents, ou vus dans les dernières 24 h) restent rangés par famille tant que les pièces et les familles
+   tiennent à six îlots. Si elles ne tiennent pas, mais que les pièces plus un seul îlot « Sans pièce » tiennent à six, ils forment cet
+   îlot « Sans pièce ».
+3. Si le nombre de pièces plus, s'il en reste, un îlot pour les appareils sans pièce dépasse six, on garde les cinq pièces les plus
+   fournies et le reste (autres pièces et appareils sans pièce) forme « Le reste de la maison ». Exemple : six pièces et un seul
+   appareil sans pièce récent donnent déjà cinq pièces et « Le reste de la maison » ; sept pièces et aucun appareil sans pièce aussi.
 
 Les machines déjà dessinées (Homelab, NAS, clawhost, Home Assistant, VPS…) n'entrent dans aucun îlot. Aucun appareil n'est laissé hors
 de la carte.
