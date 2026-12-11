@@ -1,0 +1,1073 @@
+{
+ "apps": [
+  {
+   "est": true,
+   "host": "nas",
+   "id": "nas:jellyfin",
+   "name": "jellyfin",
+   "out": 8200000,
+   "peers": [
+    {
+     "est": true,
+     "node": "lan",
+     "proto": "media",
+     "rate": 6150000
+    },
+    {
+     "est": true,
+     "node": "internet",
+     "proto": "https",
+     "rate": 2050000
+    }
+   ],
+   "rate": 8200000,
+   "rx": 200000,
+   "state": "on",
+   "tx": 8000000,
+   "url": "http://tcastelnas:8096/"
+  },
+  {
+   "est": true,
+   "host": "nas",
+   "id": "nas:delugevpn",
+   "name": "delugevpn",
+   "out": 5000000,
+   "peers": [
+    {
+     "est": true,
+     "node": "internet",
+     "proto": "tcp",
+     "rate": 5000000
+    }
+   ],
+   "rate": 5000000,
+   "rx": 4000000,
+   "state": "on",
+   "tx": 1000000,
+   "url": null
+  },
+  {
+   "est": true,
+   "host": "nas",
+   "id": "nas:immich",
+   "name": "immich",
+   "out": 300000,
+   "peers": [
+    {
+     "est": true,
+     "node": "lan",
+     "proto": "tcp",
+     "rate": 300000
+    },
+    {
+     "est": true,
+     "node": "voisins",
+     "proto": "db",
+     "rate": 100000
+    }
+   ],
+   "rate": 400000,
+   "rx": 100000,
+   "state": "on",
+   "tx": 300000,
+   "url": null
+  },
+  {
+   "est": false,
+   "host": "nas",
+   "id": "nas:plex-host",
+   "name": "plex-host",
+   "out": null,
+   "peers": [],
+   "rate": null,
+   "rx": null,
+   "state": "unmeasured",
+   "tx": null,
+   "url": null
+  },
+  {
+   "est": false,
+   "host": "nas",
+   "id": "nas:muet",
+   "name": "muet",
+   "out": null,
+   "peers": [],
+   "rate": 0,
+   "rx": 0,
+   "state": "idle",
+   "tx": 0,
+   "url": null
+  },
+  {
+   "est": true,
+   "host": "homelab",
+   "id": "homelab:adguardhome",
+   "name": "adguardhome",
+   "out": 100000,
+   "peers": [
+    {
+     "est": true,
+     "node": "box",
+     "proto": "dns",
+     "rate": 100000
+    }
+   ],
+   "rate": 100000,
+   "rx": 40000,
+   "state": "on",
+   "tx": 60000,
+   "url": null
+  },
+  {
+   "est": true,
+   "host": "homelab",
+   "id": "homelab:unbound",
+   "name": "unbound",
+   "out": 20000,
+   "peers": [
+    {
+     "est": true,
+     "node": "internet",
+     "proto": "dns",
+     "rate": 20000
+    }
+   ],
+   "rate": 20000,
+   "rx": 15000,
+   "state": "on",
+   "tx": 5000,
+   "url": null
+  },
+  {
+   "est": true,
+   "host": "homelab",
+   "id": "homelab:speedtest-tracker",
+   "name": "speedtest-tracker",
+   "out": 0,
+   "peers": [
+    {
+     "est": true,
+     "node": "internet",
+     "proto": "https",
+     "rate": 0
+    }
+   ],
+   "rate": 0,
+   "rx": 0,
+   "state": "idle",
+   "tx": 0,
+   "url": null
+  },
+  {
+   "est": false,
+   "host": "homelab",
+   "id": "homelab:grafana",
+   "name": "grafana",
+   "out": null,
+   "peers": [],
+   "rate": 10000,
+   "rx": 2000,
+   "state": "on",
+   "tx": 8000,
+   "url": null
+  }
+ ],
+ "demo": "calme",
+ "flows": [
+  {
+   "a": "homelab",
+   "ab": 60000,
+   "app": "adguardhome",
+   "b": "box",
+   "ba": 40000,
+   "est": true,
+   "host": "homelab",
+   "id": "a:homelab:adguardhome>box:dns",
+   "kind": "app",
+   "path": [
+    "homelab",
+    "box"
+   ],
+   "proto": "dns",
+   "rate": 100000
+  },
+  {
+   "a": "homelab",
+   "ab": 5000,
+   "app": "unbound",
+   "b": "internet",
+   "ba": 15000,
+   "est": true,
+   "host": "homelab",
+   "id": "a:homelab:unbound>internet:dns",
+   "kind": "app",
+   "path": [
+    "homelab",
+    "box",
+    "internet"
+   ],
+   "proto": "dns",
+   "rate": 20000
+  },
+  {
+   "a": "nas",
+   "ab": 1000000,
+   "app": "delugevpn",
+   "b": "internet",
+   "ba": 4000000,
+   "est": true,
+   "host": "nas",
+   "id": "a:nas:delugevpn>internet:tcp",
+   "kind": "app",
+   "path": [
+    "nas",
+    "box",
+    "internet"
+   ],
+   "proto": "tcp",
+   "rate": 5000000
+  },
+  {
+   "a": "nas",
+   "ab": 225000,
+   "app": "immich",
+   "b": "lan",
+   "ba": 75000,
+   "est": true,
+   "host": "nas",
+   "id": "a:nas:immich>lan:tcp",
+   "kind": "app",
+   "path": [
+    "nas",
+    "lan"
+   ],
+   "proto": "tcp",
+   "rate": 300000
+  },
+  {
+   "a": "nas",
+   "ab": 2000000,
+   "app": "jellyfin",
+   "b": "internet",
+   "ba": 50000,
+   "est": true,
+   "host": "nas",
+   "id": "a:nas:jellyfin>internet:https",
+   "kind": "app",
+   "path": [
+    "nas",
+    "box",
+    "internet"
+   ],
+   "proto": "https",
+   "rate": 2050000
+  },
+  {
+   "a": "nas",
+   "ab": 6000000,
+   "app": "jellyfin",
+   "b": "lan",
+   "ba": 150000,
+   "est": true,
+   "host": "nas",
+   "id": "a:nas:jellyfin>lan:media",
+   "kind": "app",
+   "path": [
+    "nas",
+    "lan"
+   ],
+   "proto": "media",
+   "rate": 6150000
+  },
+  {
+   "a": "homelab",
+   "ab": 500,
+   "app": null,
+   "b": "clawhost",
+   "ba": 1500,
+   "est": false,
+   "host": null,
+   "id": "h:homelab>clawhost:ssh",
+   "kind": "hote",
+   "path": [
+    "homelab",
+    "clawhost"
+   ],
+   "proto": "ssh",
+   "rate": 2000
+  },
+  {
+   "a": "homelab",
+   "ab": 2000,
+   "app": null,
+   "b": "internet",
+   "ba": 30000,
+   "est": false,
+   "host": null,
+   "id": "h:homelab>internet:https",
+   "kind": "hote",
+   "path": [
+    "homelab",
+    "box",
+    "internet"
+   ],
+   "proto": "https",
+   "rate": 32000
+  },
+  {
+   "a": "homelab",
+   "ab": 200000,
+   "app": null,
+   "b": "lan",
+   "ba": 10000,
+   "est": false,
+   "host": null,
+   "id": "h:homelab>lan:https",
+   "kind": "hote",
+   "path": [
+    "homelab",
+    "lan"
+   ],
+   "proto": "https",
+   "rate": 210000
+  },
+  {
+   "a": "homelab",
+   "ab": 4000000,
+   "app": null,
+   "b": "nas",
+   "ba": 20000,
+   "est": false,
+   "host": null,
+   "id": "h:homelab>nas:smb",
+   "kind": "hote",
+   "path": [
+    "homelab",
+    "nas"
+   ],
+   "proto": "smb",
+   "rate": 4020000
+  },
+  {
+   "a": "homelab",
+   "ab": 1000,
+   "app": null,
+   "b": "nas",
+   "ba": 3500,
+   "est": false,
+   "host": null,
+   "id": "h:homelab>nas:ssh",
+   "kind": "hote",
+   "path": [
+    "homelab",
+    "nas"
+   ],
+   "proto": "ssh",
+   "rate": 4500
+  },
+  {
+   "a": "nas",
+   "ab": 250000,
+   "app": null,
+   "b": "clawhost",
+   "ba": 50000,
+   "est": false,
+   "host": null,
+   "id": "h:nas>clawhost:smb",
+   "kind": "hote",
+   "path": [
+    "nas",
+    "clawhost"
+   ],
+   "proto": "smb",
+   "rate": 300000
+  },
+  {
+   "a": "nas",
+   "ab": 30000000,
+   "app": null,
+   "b": "lan",
+   "ba": 100000,
+   "est": false,
+   "host": null,
+   "id": "h:nas>lan:smb",
+   "kind": "hote",
+   "path": [
+    "nas",
+    "lan"
+   ],
+   "proto": "smb",
+   "rate": 30100000
+  },
+  {
+   "a": "homelab",
+   "ab": 50000,
+   "app": null,
+   "b": "mobile",
+   "ba": 5000,
+   "est": false,
+   "host": null,
+   "id": "l:homelab>mobile:tailscale",
+   "kind": "lien",
+   "path": [
+    "homelab",
+    "mobile"
+   ],
+   "proto": "tailscale",
+   "rate": 55000
+  },
+  {
+   "a": "homelab",
+   "ab": 4000,
+   "app": null,
+   "b": "vps",
+   "ba": 1000,
+   "est": false,
+   "host": null,
+   "id": "l:homelab>vps:tailscale",
+   "kind": "lien",
+   "path": [
+    "homelab",
+    "vps"
+   ],
+   "proto": "tailscale",
+   "rate": 5000
+  },
+  {
+   "a": "nas",
+   "ab": 20000,
+   "app": null,
+   "b": "ha",
+   "ba": 10000,
+   "est": false,
+   "host": null,
+   "id": "l:nas>ha:domotique",
+   "kind": "lien",
+   "path": [
+    "nas",
+    "ha"
+   ],
+   "proto": "domotique",
+   "rate": 30000
+  }
+ ],
+ "nodes": {
+  "box": {
+   "est": true,
+   "kind": "net",
+   "label": "Routeur",
+   "loss": 0,
+   "ms": 0.4,
+   "rate": 7202000,
+   "up": null
+  },
+  "clawhost": {
+   "cpu": 29,
+   "est": false,
+   "kind": "server",
+   "label": "clawhost",
+   "loss": 0,
+   "mem": 52,
+   "ms": 0.5,
+   "rate": 400000,
+   "up": true
+  },
+  "ha": {
+   "est": false,
+   "kind": "vm",
+   "label": "Home Assistant",
+   "rate": 30000,
+   "up": null
+  },
+  "homelab": {
+   "containers": 4,
+   "cpu": 6,
+   "est": false,
+   "kind": "server",
+   "label": "Homelab",
+   "mem": 41,
+   "rate": 8000000,
+   "temp": 47,
+   "up": true
+  },
+  "internet": {
+   "est": true,
+   "kind": "net",
+   "label": "Internet",
+   "loss": 0,
+   "ms": 9.0,
+   "rate": 7102000,
+   "up": null
+  },
+  "lan": {
+   "est": true,
+   "kind": "islet",
+   "label": "Appareils du réseau local",
+   "present": 23,
+   "rate": 36760000,
+   "up": null
+  },
+  "mobile": {
+   "est": false,
+   "kind": "remote",
+   "label": "Mobiles",
+   "rate": 55000,
+   "up": null
+  },
+  "nas": {
+   "containers": 5,
+   "cpu": 16,
+   "est": false,
+   "kind": "server",
+   "label": "NAS Unraid",
+   "loss": 0,
+   "mem": 63,
+   "ms": 0.4,
+   "rate": 50000000,
+   "up": true
+  },
+  "vps": {
+   "est": false,
+   "kind": "remote",
+   "label": "VPS",
+   "rate": 5000,
+   "up": true
+  }
+ },
+ "ports": {
+  "clawhost": {
+   "cap": 125000000,
+   "est": false,
+   "load": 0.0024,
+   "rx": 300000,
+   "state": "ok",
+   "top": {
+    "est": false,
+    "host": null,
+    "kind": "proto",
+    "name": null,
+    "proto": "smb",
+    "rate": 300000
+   },
+   "tx": 100000
+  },
+  "fibre": {
+   "cap_rx": 100000000.0,
+   "cap_tx": 50000000.0,
+   "est": true,
+   "load": 0.06014,
+   "rx": 4095000,
+   "state": "ok",
+   "top": {
+    "est": true,
+    "host": "nas",
+    "kind": "app",
+    "name": "delugevpn",
+    "proto": "tcp",
+    "rate": 5000000
+   },
+   "tx": 3007000
+  },
+  "homelab": {
+   "cap": 125000000,
+   "est": false,
+   "load": 0.048,
+   "rx": 2000000,
+   "state": "ok",
+   "top": {
+    "est": false,
+    "host": null,
+    "kind": "proto",
+    "name": null,
+    "proto": "smb",
+    "rate": 4020000
+   },
+   "tx": 6000000
+  },
+  "nas": {
+   "cap": 125000000,
+   "est": false,
+   "load": 0.36,
+   "rx": 5000000,
+   "state": "ok",
+   "top": {
+    "est": false,
+    "host": null,
+    "kind": "proto",
+    "name": null,
+    "proto": "smb",
+    "rate": 34420000
+   },
+   "tx": 45000000
+  }
+ },
+ "protos": [
+  {
+   "est": false,
+   "proto": "smb",
+   "rate": 34420000
+  },
+  {
+   "est": true,
+   "proto": "media",
+   "rate": 6150000
+  },
+  {
+   "est": true,
+   "proto": "tcp",
+   "rate": 5300000
+  },
+  {
+   "est": true,
+   "proto": "https",
+   "rate": 2292000
+  },
+  {
+   "est": true,
+   "proto": "dns",
+   "rate": 120000
+  },
+  {
+   "est": false,
+   "proto": "tailscale",
+   "rate": 60000
+  },
+  {
+   "est": false,
+   "proto": "domotique",
+   "rate": 30000
+  },
+  {
+   "est": false,
+   "proto": "ssh",
+   "rate": 6500
+  },
+  {
+   "est": false,
+   "proto": "na",
+   "rate": 5695000
+  }
+ ],
+ "rank": [
+  {
+   "a": "nas",
+   "b": "lan",
+   "est": false,
+   "host": null,
+   "id": "h:nas>lan:smb",
+   "inner": false,
+   "kind": "flux",
+   "name": null,
+   "proto": "smb",
+   "rate": 30100000
+  },
+  {
+   "a": "nas",
+   "b": "lan",
+   "est": true,
+   "host": "nas",
+   "id": "nas:jellyfin",
+   "inner": false,
+   "kind": "app",
+   "name": "jellyfin",
+   "proto": "media",
+   "rate": 8200000
+  },
+  {
+   "a": "nas",
+   "b": "internet",
+   "est": true,
+   "host": "nas",
+   "id": "nas:delugevpn",
+   "inner": false,
+   "kind": "app",
+   "name": "delugevpn",
+   "proto": "tcp",
+   "rate": 5000000
+  },
+  {
+   "a": "homelab",
+   "b": "nas",
+   "est": false,
+   "host": null,
+   "id": "h:homelab>nas:smb",
+   "inner": false,
+   "kind": "flux",
+   "name": null,
+   "proto": "smb",
+   "rate": 4020000
+  },
+  {
+   "a": "nas",
+   "b": "clawhost",
+   "est": false,
+   "host": null,
+   "id": "h:nas>clawhost:smb",
+   "inner": false,
+   "kind": "flux",
+   "name": null,
+   "proto": "smb",
+   "rate": 300000
+  },
+  {
+   "a": "nas",
+   "b": "lan",
+   "est": true,
+   "host": "nas",
+   "id": "nas:immich",
+   "inner": false,
+   "kind": "app",
+   "name": "immich",
+   "proto": "tcp",
+   "rate": 300000
+  },
+  {
+   "a": "homelab",
+   "b": "lan",
+   "est": false,
+   "host": null,
+   "id": "h:homelab>lan:https",
+   "inner": false,
+   "kind": "flux",
+   "name": null,
+   "proto": "https",
+   "rate": 210000
+  },
+  {
+   "a": "homelab",
+   "b": "box",
+   "est": true,
+   "host": "homelab",
+   "id": "homelab:adguardhome",
+   "inner": false,
+   "kind": "app",
+   "name": "adguardhome",
+   "proto": "dns",
+   "rate": 100000
+  },
+  {
+   "a": "homelab",
+   "b": "mobile",
+   "est": false,
+   "host": null,
+   "id": "l:homelab>mobile:tailscale",
+   "inner": false,
+   "kind": "flux",
+   "name": null,
+   "proto": "tailscale",
+   "rate": 55000
+  },
+  {
+   "a": "homelab",
+   "b": "internet",
+   "est": false,
+   "host": null,
+   "id": "h:homelab>internet:https",
+   "inner": false,
+   "kind": "flux",
+   "name": null,
+   "proto": "https",
+   "rate": 32000
+  },
+  {
+   "a": "nas",
+   "b": "ha",
+   "est": false,
+   "host": null,
+   "id": "l:nas>ha:domotique",
+   "inner": false,
+   "kind": "flux",
+   "name": null,
+   "proto": "domotique",
+   "rate": 30000
+  },
+  {
+   "a": "homelab",
+   "b": "internet",
+   "est": true,
+   "host": "homelab",
+   "id": "homelab:unbound",
+   "inner": false,
+   "kind": "app",
+   "name": "unbound",
+   "proto": "dns",
+   "rate": 20000
+  }
+ ],
+ "t": 0,
+ "total": {
+  "est": true,
+  "rate": 54073500
+ },
+ "tracks": [
+  {
+   "a": "internet",
+   "ab": 4095000,
+   "b": "box",
+   "ba": 3007000,
+   "est": true,
+   "id": "internet-box",
+   "load": 0.06014,
+   "rate": 7102000,
+   "state": "ok",
+   "strands": [
+    {
+     "ab": 4000000,
+     "ba": 1000000,
+     "est": true,
+     "proto": "tcp"
+    },
+    {
+     "ab": 80000,
+     "ba": 2002000,
+     "est": true,
+     "proto": "https"
+    },
+    {
+     "ab": 15000,
+     "ba": 5000,
+     "est": true,
+     "proto": "dns"
+    }
+   ]
+  },
+  {
+   "a": "box",
+   "ab": 85000,
+   "b": "homelab",
+   "ba": 67000,
+   "est": true,
+   "id": "box-homelab",
+   "load": 0.048,
+   "rate": 152000,
+   "state": "ok",
+   "strands": [
+    {
+     "ab": 55000,
+     "ba": 65000,
+     "est": true,
+     "proto": "dns"
+    },
+    {
+     "ab": 30000,
+     "ba": 2000,
+     "est": false,
+     "proto": "https"
+    }
+   ]
+  },
+  {
+   "a": "box",
+   "ab": 4050000,
+   "b": "nas",
+   "ba": 3000000,
+   "est": true,
+   "id": "box-nas",
+   "load": 0.36,
+   "rate": 7050000,
+   "state": "ok",
+   "strands": [
+    {
+     "ab": 4000000,
+     "ba": 1000000,
+     "est": true,
+     "proto": "tcp"
+    },
+    {
+     "ab": 50000,
+     "ba": 2000000,
+     "est": true,
+     "proto": "https"
+    }
+   ]
+  },
+  {
+   "a": "box",
+   "ab": 0,
+   "b": "clawhost",
+   "ba": 0,
+   "est": false,
+   "id": "box-clawhost",
+   "load": 0.0024,
+   "rate": 0,
+   "state": "ok",
+   "strands": []
+  },
+  {
+   "a": "homelab",
+   "ab": 4001000,
+   "b": "nas",
+   "ba": 23500,
+   "est": false,
+   "id": "homelab-nas",
+   "load": 0.36,
+   "rate": 4024500,
+   "state": "ok",
+   "strands": [
+    {
+     "ab": 4000000,
+     "ba": 20000,
+     "est": false,
+     "proto": "smb"
+    },
+    {
+     "ab": 1000,
+     "ba": 3500,
+     "est": false,
+     "proto": "ssh"
+    }
+   ]
+  },
+  {
+   "a": "homelab",
+   "ab": 500,
+   "b": "clawhost",
+   "ba": 1500,
+   "est": false,
+   "id": "homelab-clawhost",
+   "load": 0.048,
+   "rate": 2000,
+   "state": "ok",
+   "strands": [
+    {
+     "ab": 500,
+     "ba": 1500,
+     "est": false,
+     "proto": "ssh"
+    }
+   ]
+  },
+  {
+   "a": "nas",
+   "ab": 250000,
+   "b": "clawhost",
+   "ba": 50000,
+   "est": false,
+   "id": "nas-clawhost",
+   "load": 0.36,
+   "rate": 300000,
+   "state": "ok",
+   "strands": [
+    {
+     "ab": 250000,
+     "ba": 50000,
+     "est": false,
+     "proto": "smb"
+    }
+   ]
+  },
+  {
+   "a": "nas",
+   "ab": 20000,
+   "b": "ha",
+   "ba": 10000,
+   "est": false,
+   "id": "nas-ha",
+   "load": 0.36,
+   "rate": 30000,
+   "state": "ok",
+   "strands": [
+    {
+     "ab": 20000,
+     "ba": 10000,
+     "est": false,
+     "proto": "domotique"
+    }
+   ]
+  },
+  {
+   "a": "homelab",
+   "ab": 4000,
+   "b": "vps",
+   "ba": 1000,
+   "est": false,
+   "id": "homelab-vps",
+   "load": null,
+   "rate": 5000,
+   "state": null,
+   "strands": [
+    {
+     "ab": 4000,
+     "ba": 1000,
+     "est": false,
+     "proto": "tailscale"
+    }
+   ]
+  },
+  {
+   "a": "homelab",
+   "ab": 50000,
+   "b": "mobile",
+   "ba": 5000,
+   "est": false,
+   "id": "homelab-mobile",
+   "load": null,
+   "rate": 55000,
+   "state": null,
+   "strands": [
+    {
+     "ab": 50000,
+     "ba": 5000,
+     "est": false,
+     "proto": "tailscale"
+    }
+   ]
+  },
+  {
+   "a": "homelab",
+   "ab": 200000,
+   "b": "lan",
+   "ba": 10000,
+   "est": false,
+   "id": "homelab-lan",
+   "load": 0.048,
+   "rate": 210000,
+   "state": "ok",
+   "strands": [
+    {
+     "ab": 200000,
+     "ba": 10000,
+     "est": false,
+     "proto": "https"
+    }
+   ]
+  },
+  {
+   "a": "nas",
+   "ab": 36225000,
+   "b": "lan",
+   "ba": 325000,
+   "est": true,
+   "id": "nas-lan",
+   "load": 0.36,
+   "rate": 36550000,
+   "state": "ok",
+   "strands": [
+    {
+     "ab": 30000000,
+     "ba": 100000,
+     "est": false,
+     "proto": "smb"
+    },
+    {
+     "ab": 6000000,
+     "ba": 150000,
+     "est": true,
+     "proto": "media"
+    },
+    {
+     "ab": 225000,
+     "ba": 75000,
+     "est": true,
+     "proto": "tcp"
+    }
+   ]
+  }
+ ],
+ "unattributed": {
+  "clawhost": 98000,
+  "homelab": 3551500,
+  "nas": 2045500
+ },
+ "waiting": false
+}

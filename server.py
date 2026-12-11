@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from infradash import (actions, agenda, ai, alerts, architect, chat, claw, egress, forecast, homelab, journal, lan, logs_ai, model, nas, netscan,  # noqa: E402
+from infradash import (actions, agenda, ai, alerts, architect, chat, claw, egress, flowmap, forecast, homelab, journal, lan, logs_ai, model, nas, netscan,  # noqa: E402
                        maint, network, night, pilot, ports, remedy, scores, tgbot, todo, vm, vulns, watch)
 from infradash.config import ALLOWED_NETS, LISTEN_HOST, LISTEN_PORT, STATIC_DIR  # noqa: E402
 from infradash.runner import loop  # noqa: E402
@@ -56,6 +56,7 @@ def _vulns_body():
 
 def derived_fast():
     STATE.set("derived", "topology", model.build_topology())
+    STATE.set("derived", "flowmap", flowmap.build(flowmap.inputs()))   # après la topologie : une erreur ici ne la prive pas
 
 
 def derived_slow():
@@ -119,7 +120,8 @@ LIVE_SLOWER = ("nas_containers", "homelab_containers")  # envoyées une fois sur
 
 def payload(full, tick=0):
     snap = STATE.snapshot()
-    out = {"t": time.time(), "live": snap.get("live", {}), "topology": snap.get("derived", {}).get("topology"), "build": BUILD}
+    out = {"t": time.time(), "live": snap.get("live", {}), "topology": snap.get("derived", {}).get("topology"),
+           "flowmap": snap.get("derived", {}).get("flowmap"), "build": BUILD}
     for k in list(out["live"]):
         if k.startswith("_") or k in LIVE_NEVER or (k in LIVE_SLOWER and not full and tick % 3):
             del out["live"][k]

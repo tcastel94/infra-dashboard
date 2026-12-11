@@ -1,7 +1,7 @@
 /* InfraDash — noyau : état, flux SSE, navigation, formatage, petits composants graphiques */
 "use strict";
 
-const S = { live: {}, slow: {}, derived: {}, topology: null, events: [], collectors: {}, t: 0, ready: false };
+const S = { live: {}, slow: {}, derived: {}, topology: null, flowmap: null, events: [], collectors: {}, t: 0, ready: false };
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -312,6 +312,7 @@ function apply(msg, full) {
   S.t = msg.t;
   S.live = Object.assign({}, S.live, msg.live || {});  // fusion : certaines clés ne sont pas envoyées à chaque fois
   if (msg.topology) S.topology = msg.topology;
+  if (msg.flowmap) S.flowmap = msg.flowmap;
   if (full) { S.slow = msg.slow || {}; S.derived = msg.derived || {}; S.events = msg.events || []; S.collectors = msg.collectors || {}; S.uptime = msg.uptime; }
   if (full && msg.build) {   // nouvelle version déployée : rechargement, sinon l'ancien code reste en mémoire dans l'onglet
     if (S.build && msg.build !== S.build) S.reload = true; else S.build = msg.build;

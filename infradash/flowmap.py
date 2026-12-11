@@ -17,11 +17,15 @@ l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_d
   et hérite de la charge de ses bouts.
 - Synthèses : non attribué par serveur, débit total, répartition par protocole, classement (12 au plus) et plus gros
   contributeur de chaque port. Un port sans mesure compte pour 0 dans les sommes.
+
+`inputs()` est la seule fonction du module qui lit `STATE` et l'horloge : elle rassemble les relevés déjà collectés.
 """
 import ipaddress
 import math
+import time
 
 from .config import FLOW_DNS_APP, FLOW_WAN_APPS, HOSTS, KNOWN_IPS, LAN_PREFIX, LOAD_BUSY, LOAD_SAT, PORT_CAPACITY, PORT_PROTO
+from .state import STATE
 from .util import is_private, is_tailscale
 
 SERVERS = ("homelab", "nas", "clawhost")
@@ -322,6 +326,21 @@ def _top(through):
     g = groups[(kind, host, name)]
     proto = name if kind == "proto" else min(g["protos"], key=lambda p: (-g["protos"][p], p))
     return {"kind": kind, "name": name if kind == "app" else None, "host": host, "proto": proto, "rate": g["rate"], "est": g["est"]}
+
+
+# --------------------------------------------------------------------------- lecture de l'état
+def inputs():
+    """Relevés déjà collectés, dans la forme attendue par `build` (seule lecture de `STATE` et de l'horloge du module)."""
+    live = lambda k: STATE.get("live", k)   # noqa: E731
+    devices = _list(_dict(STATE.get("slow", "lan_inventory")).get("devices"))
+    return {"t": time.time(), "homelab": live("homelab"), "nas": live("nas"), "clawhost": live("clawhost"),
+            "homelab_peers": live("homelab_peers"), "nas_peers": live("nas_peers"),
+            "homelab_containers": live("homelab_containers"), "nas_containers": live("nas_containers"),
+            "conntrack": live("nas_conntrack"), "latency": live("latency"),
+            "speedtest": STATE.get("slow", "speedtest"),
+            "links": _dict(STATE.get("slow", "homepage_links")).get("links"),
+            "lan_present": sum(1 for d in devices if isinstance(d, dict) and d.get("alive") and not d.get("infra")),
+            "topology": STATE.get("derived", "topology")}
 
 
 # --------------------------------------------------------------------------- carte

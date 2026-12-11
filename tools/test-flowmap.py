@@ -4,7 +4,8 @@ sur des exemples écrits à la main. Aucune machine contactée.
 
 @author : Jeff Pomponne
 
-Lancer :  python3 -I tools/test-flowmap.py
+Lancer :  python3 -I tools/test-flowmap.py          (vérifie aussi que les jeux d'exemple de static/demo sont à jour)
+          python3 -I tools/test-flowmap.py --demo   (réécrit les deux jeux d'exemple)
 Sortie :  une ligne par test, code retour 1 au premier échec (utilisable comme test de non-régression).
 """
 import json
@@ -12,7 +13,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from infradash import flowmap, procfs  # noqa: E402
+from infradash import flowmap, procfs, vm  # noqa: E402
+from infradash.state import STATE  # noqa: E402
 from infradash.config import HOSTS  # noqa: E402
 
 NB = [0]   # nombre de contrôles passés
@@ -409,5 +411,88 @@ x = base()
 x["homelab_containers"][0] = dict(hc("adguardhome", 40_000, 60_000), net_measured=False)
 ax = {a["id"]: a for a in flowmap.build(x)["apps"]}["homelab:adguardhome"]
 check("conteneur du homelab explicitement non mesuré : sans chiffre", ax["state"] == "unmeasured" and ax["rate"] is None)
+
+# --------------------------------------------------------------------------- publication, séries enregistrées, jeux d'exemple
+def sature():
+    """base() avec le port du NAS et la fibre saturés, clawhost injoignable et un conteneur au nom hostile."""
+    x = base()
+    x["topology"]["edges"][1] = up("nas", 5_000_000, 110_000_000)
+    x["nas_peers"][D2] = peer({445: [90_000_000, 100_000]})
+    x["speedtest"] = {"download": 40e6, "upload": 20e6}
+    x["clawhost"] = {"up": False}
+    x["nas_containers"] = x["nas_containers"] + [cont('a<b>&"c', 1_000, 2_000, "172.18.0.8")]
+    return x
+
+
+# lecture de l'état (en mémoire : aucun fichier écrit)
+fm0 = flowmap.build(flowmap.inputs())
+check("état vide : carte sans exception, en attente, 12 pistes", fm0["waiting"] is True and len(fm0["tracks"]) == 12)
+STATE.set("live", "nas_peers", base()["nas_peers"])
+check("inputs() relit les pairs du NAS publiés dans l'état", flowmap.inputs()["nas_peers"] == base()["nas_peers"])
+STATE.set("live", "nas_conntrack", base()["conntrack"])
+STATE.set("slow", "lan_inventory", {"devices": [{"alive": True, "infra": None}, {"alive": True, "infra": "nas"}, {"alive": False, "infra": None}]})
+check("inputs() : conntrack du NAS et appareils présents hors infrastructure",
+      flowmap.inputs()["conntrack"] == base()["conntrack"] and flowmap.inputs()["lan_present"] == 1)
+
+# lignes de métriques
+check("_line : nombre sans étiquette", vm._line("fm_total_bytes", 5, {}) == "infradash_fm_total_bytes 5.0")
+check("_line : valeur absente", vm._line("x", None, {}) is None)
+check("_line : valeur non numérique", vm._line("x", "abc", {}) is None)
+check("_line : nom hostile assaini", vm._line("fm_app_bytes", 1, {"app": 'a<b>&"c'}) == 'infradash_fm_app_bytes{app="a_b___c"} 1.0')
+check("_line : étiquettes multiples", vm._line("m", 2, {"a": "x", "b": "y"}) == 'infradash_m{a="x",b="y"} 2.0')
+
+s = vm.flowmap_series(flowmap.build(base()))
+check("série : débit total", ("fm_total_bytes", 54_073_500, {}) in s)
+check("série : charge du port du NAS", ("fm_port_load", 0.36, {"port": "nas"}) in s)
+check("série : brin SMB du NAS vers le réseau local", ("fm_strand_bytes", 30_000_000, {"track": "nas-lan", "proto": "smb", "dir": "ab", "est": "0"}) in s)
+check("série : brin média estimé", ("fm_strand_bytes", 6_000_000, {"track": "nas-lan", "proto": "media", "dir": "ab", "est": "1"}) in s)
+check("série : émission de jellyfin", ("fm_app_bytes", 8_000_000, {"host": "nas", "app": "jellyfin", "dir": "tx"}) in s)
+check("série : part de jellyfin vers le réseau local", ("fm_app_peer_bytes", 6_150_000, {"host": "nas", "app": "jellyfin", "peer": "lan", "proto": "media"}) in s)
+check("série : part d'immich vers les voisins", ("fm_app_peer_bytes", 100_000, {"host": "nas", "app": "immich", "peer": "voisins", "proto": "db"}) in s)
+check("série : non attribué du NAS", ("fm_unattributed_bytes", 2_045_500, {"host": "nas"}) in s)
+check("séries : 4 charges de port", sum(1 for m, _, _ in s if m == "fm_port_load") == 4)
+x = base()
+x["speedtest"] = {}
+check("séries : 3 charges de port sans test de débit", sum(1 for m, _, _ in vm.flowmap_series(flowmap.build(x)) if m == "fm_port_load") == 3)
+check("séries : ni application non mesurée ni au repos",
+      not any(l.get("app") in ("plex-host", "muet") for _, _, l in s))
+check("séries : toutes numériques", all(isinstance(v, (int, float)) for _, v, _ in s))
+check("séries : carte absente ou vide", vm.flowmap_series(None) == [] and vm.flowmap_series({}) == [])
+
+# situation saturée
+fs = flowmap.build(sature())
+check("saturé : port du NAS saturé", fs["ports"]["nas"]["state"] == "sat")
+check("saturé : fibre saturée", fs["ports"]["fibre"]["state"] == "sat")
+check("saturé : clawhost injoignable", fs["nodes"]["clawhost"]["up"] is False)
+check("saturé : application au nom hostile présente", any(a["name"] == 'a<b>&"c' for a in fs["apps"]))
+
+# jeux d'exemple figés (générés par le code, jamais écrits à la main)
+DEMO_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "demo")
+
+
+def demo_text(name, situation):
+    fm = flowmap.build(situation)
+    fm["t"] = 0
+    fm["demo"] = name
+    return json.dumps(fm, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+
+
+DEMOS = {"calme": base, "sature": sature}
+if "--demo" in sys.argv:
+    os.makedirs(DEMO_DIR, exist_ok=True)
+    for name, fn in DEMOS.items():
+        with open(os.path.join(DEMO_DIR, f"flowmap-{name}.json"), "w", encoding="utf-8") as f:
+            f.write(demo_text(name, fn()))
+    print("jeux d'exemple écrits dans static/demo")
+for name, fn in DEMOS.items():
+    path = os.path.join(DEMO_DIR, f"flowmap-{name}.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            have = f.read()
+    except OSError:
+        have = None
+    check(f"jeu d'exemple « {name} » présent", have is not None)
+    check(f"jeu d'exemple « {name} » à jour (sinon : jeu d'exemple périmé : relancer avec --demo)", have == demo_text(name, fn()))
+    check(f"jeu d'exemple « {name} » sans adresse IP du réseau", "192.168." not in have and "172.18." not in have)
 
 print(f"{NB[0]} tests passés.")

@@ -1,5 +1,6 @@
 """VictoriaMetrics : envoi des métriques du NAS/clawhost (écriture additive) et lecture de l'historique."""
 import json
+import math
 import re
 import time
 import urllib.parse
@@ -15,18 +16,73 @@ def _l(v):
     return _LBL.sub("_", str(v))[:80]
 
 
+def _line(metric, value, labels):
+    """Ligne `infradash_<métrique>{étiquettes} <valeur>` (sans accolades sans étiquette) ; None si la valeur n'est pas un nombre."""
+    if value is None:
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not labels:
+        return f"infradash_{metric} {v}"
+    lb = ",".join(f'{k}="{_l(x)}"' for k, x in labels.items())
+    return f"infradash_{metric}{{{lb}}} {v}"
+
+
+def _num(x):
+    """Nombre fini, ou None (les booléens n'en sont pas)."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+        return None
+    return x
+
+
+def flowmap_series(fm):
+    """Séries de la carte des flux [(métrique, valeur, étiquettes)] ; fonction pure, [] si la carte est absente ou vide."""
+    if not isinstance(fm, dict) or not fm:
+        return []
+    out = []
+    d = lambda x: x if isinstance(x, dict) else {}   # noqa: E731
+    l = lambda x: x if isinstance(x, list) else []   # noqa: E731
+    out.append(("fm_total_bytes", _num(d(fm.get("total")).get("rate")) or 0, {}))
+    for port, p in d(fm.get("ports")).items():
+        load = _num(d(p).get("load"))
+        if load is not None:
+            out.append(("fm_port_load", load, {"port": port}))
+    for t in l(fm.get("tracks")):
+        t = d(t)
+        for s in l(t.get("strands")):
+            s = d(s)
+            for dr in ("ab", "ba"):
+                v = _num(s.get(dr))
+                if v:
+                    out.append(("fm_strand_bytes", v, {"track": t.get("id"), "proto": s.get("proto"), "dir": dr,
+                                                         "est": "1" if s.get("est") else "0"}))
+    for a in l(fm.get("apps")):
+        a = d(a)
+        if a.get("state") != "on":   # ni « au repos » ni « non mesurée » : pas de série
+            continue
+        for dr in ("rx", "tx"):
+            v = _num(a.get(dr))
+            if v is not None:
+                out.append(("fm_app_bytes", v, {"host": a.get("host"), "app": a.get("name"), "dir": dr}))
+        for p in l(a.get("peers")):
+            p = d(p)
+            v = _num(p.get("rate"))
+            if v is not None:
+                out.append(("fm_app_peer_bytes", v, {"host": a.get("host"), "app": a.get("name"), "peer": p.get("node"), "proto": p.get("proto")}))
+    for host, v in d(fm.get("unattributed")).items():
+        out.append(("fm_unattributed_bytes", _num(v) or 0, {"host": host}))
+    return out
+
+
 def push():
     lines = []
 
     def g(metric, value, **labels):
-        if value is None:
-            return
-        try:
-            v = float(value)
-        except (TypeError, ValueError):
-            return
-        lb = ",".join(f'{k}="{_l(x)}"' for k, x in labels.items())
-        lines.append(f"infradash_{metric}{{{lb}}} {v}")
+        line = _line(metric, value, labels)
+        if line is not None:
+            lines.append(line)
 
     for host in ("nas", "homelab"):
         m = STATE.get("live", host) or {}
@@ -83,6 +139,7 @@ def push():
             g("probe_ms", p.get("ms"), host="clawhost", port=p["port"], probe=p["name"])
     for k, v in (STATE.get("live", "latency") or {}).items():
         g("ping_ms", v.get("ms"), host=k)
+        g("ping_loss_percent", v.get("loss"), host=k)
     dns = STATE.get("live", "dns") or {}
     g("dns_ms", dns.get("ms") if dns.get("ok") else None, host="homelab")
     for e in (STATE.get("slow", "public") or {}).get("endpoints", []):
@@ -94,6 +151,10 @@ def push():
         g("backup_last_size_bytes", c.get("last_size"), chain=c["id"])
     for e in (STATE.get("derived", "topology") or {}).get("edges", []):
         g("flow_bytes", e["ab"] + e["ba"], src=e["from"], dst=e["to"], proto=e["proto"])
+    fm = STATE.get("derived", "flowmap")
+    if isinstance(fm, dict) and 0 <= time.time() - (_num(fm.get("t")) or 0) < 30:   # carte récente seulement
+        for metric, value, labels in flowmap_series(fm):
+            g(metric, value, **labels)
     if not lines:
         return
     req = urllib.request.Request(f"{VM_URL}/api/v1/import/prometheus", data=("\n".join(lines) + "\n").encode(), method="POST")
