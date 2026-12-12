@@ -2218,17 +2218,22 @@ VictoriaMetrics, aucune dépendance. Une seule commande fixe est envoyée au rou
 
 ### Où le voir
 
-- **Réseau local** (`#lan`), liste : le badge de liaison devient « Wi-Fi · Répéteur · 12 ms » (ou « Wi-Fi · point d'accès à confirmer · 12 ms »).
-  Un nouveau filtre, **« Via le répéteur »**, ne garde que les appareils présents accrochés à un répéteur.
+- **Réseau local** (`#lan`), liste : le badge de liaison devient « Wi-Fi · Répéteur · 12 ms ». Quand le point d'accès n'est pas connu, le badge reste
+  « Wi-Fi · 12 ms » et une seconde pastille grise, juste après, dit « point d'accès à confirmer » (elle passe à la ligne si la place manque :
+  sur grand écran, la version en une seule pastille débordait de la fiche de l'appareil). Un appareil hors ligne n'affiche pas de point d'accès.
+  Un nouveau filtre, **« Via le répéteur »**, ne garde que les appareils présents accrochés à un répéteur ; le bouton n'apparaît que si le routeur est configuré.
 - **Réseau local**, fiche d'un appareil en Wi-Fi : la ligne « Point d'accès : Répéteur · 5 GHz · signal -62 dBm (relevé il y a 40 s) », ou
   « Point d'accès : à confirmer ».
 - **Réseau local**, tuile « Ethernet / Wi-Fi » : le pied de la tuile donne le compte par point d'accès, par exemple « Box 1 · Répéteur 1 · 1 à confirmer »,
-  suivi de « · routeur non relu » quand la dernière lecture du routeur a échoué.
+  suivi de « · routeur non relu » quand la dernière lecture du routeur a échoué. Le compte par point d'accès vient après le compte des
+  liaisons indéterminées : « 0 liaison(s) indéterminée(s) · Box 1 · Répéteur 1 · 1 à confirmer ».
 - **Flux live**, focus d'une pièce (`#flows/lanN`) : la seconde ligne d'un objet devient « Wi-Fi répéteur · 30 Mo/s » ou « Wi-Fi box · … » ;
   la tuile « Filaire / Wi-Fi » affiche par exemple « 2 / 9 » avec, dessous, « Box 3 · Répéteur 5 · 1 à confirmer » ; la liste « Appareils »
   écrit « Wi-Fi répéteur · 12 ms » ou « Wi-Fi · point d'accès à confirmer · … ». Un groupe (« Prises ×3 ») garde sa seconde ligne d'avant.
   Sur la scène, un appareil « à confirmer » n'affiche que « Wi-Fi ».
-- Le collecteur figure dans la liste des collecteurs sous « Routeur : point d'accès Wi-Fi des appareils (60 s) ».
+- Le collecteur figure dans la page **Diagnostics** (groupe « Journal » du menu), section « Santé des collecteurs », sous « Routeur : point d'accès
+  Wi-Fi des appareils (60 s) ». Sa pastille y dit « erreur » (avec la phrase d'erreur dessous) quand le routeur n'a pas pu être relu, et
+  « non configuré » tant que `router.json` n'existe pas.
 - Sans routeur, avec un jeu d'exemple : `http://127.0.0.1:7070/?demo=calme#flows/lan4` montre le Salon avec des appareils sur la box, sur le
   répéteur et « à confirmer ».
 
@@ -2237,14 +2242,16 @@ VictoriaMetrics, aucune dépendance. Une seule commande fixe est envoyée au rou
 - **Qui est qui.** Dans la liste du routeur, le nœud dont l'adresse MAC est celle du routeur s'appelle « Box » ; les autres sont « Répéteur » (s'il y en a
   plusieurs : « Répéteur 1 », « Répéteur 2 », dans l'ordre des adresses MAC). Si aucun nœud ne correspond à l'adresse du routeur, on ne devine pas :
   ils s'appellent « Point d'accès 1 », « Point d'accès 2 ».
-- **Bande et signal.** Les bandes viennent d'une table fixe (« 2,4 GHz », « 5 GHz », « 6 GHz ») ; un signal hors de -100 à 0 dBm est ignoré. Aucun texte
+- **Bande et signal.** Les bandes viennent d'une table fixe (« 2,4 GHz », « 5 GHz », « 6 GHz ») ; un signal hors de -100 à -1 dBm est ignoré. Aucun texte
   venu du routeur n'est affiché tel quel. Le signal n'apparaît que dans la fiche de « Réseau local », jamais sur la scène.
 - **Source de la liaison.** Quand le relevé est en service, il passe juste après le réglage manuel : un client rangé dans une bande est « Wi-Fi », un
   client filaire du nœud est « Ethernet ». Ordre complet : manuel > routeur > interface locale > indices.
+- **Wi-Fi avant filaire.** Un appareil présent à la fois dans une bande Wi-Fi d'un nœud et dans les clients filaires d'un autre (itinérance, branchement
+  récent) est rangé en Wi-Fi sur le nœud où sa bande est lue ; le filaire ne l'emporte que s'il n'apparaît dans aucune bande.
 - **Prudence.** Routeur configuré mais injoignable, relevé de plus de 3 minutes (180 s), ou appareil en Wi-Fi absent du relevé : « point d'accès à
   confirmer », jamais l'ancien nœud. Routeur non configuré : affichage d'avant (« Wi-Fi » seul), sans « à confirmer » partout. Un appareil
-  filaire n'affiche rien de plus.
-- **Erreurs publiées** (`slow.wifi.error`, visibles dans le détail des collecteurs) : « routeur injoignable », « liste des clients illisible (AiMesh
+  filaire n'affiche rien de plus, et un appareil hors ligne non plus (la fiche dit déjà « hors ligne »).
+- **Erreurs publiées** (`slow.wifi.error`, visibles dans Diagnostics, « Santé des collecteurs », ligne « wifi », ou par le `curl` de « Vérifier ») : « routeur injoignable », « liste des clients illisible (AiMesh
   désactivé ?) », « clé SSH du routeur absente : créez ~/.ssh/infradash_router (voir README) », ou une phrase commençant par « fichier de réglage du
   routeur » si `router.json` est incorrect.
 
@@ -2252,7 +2259,8 @@ VictoriaMetrics, aucune dépendance. Une seule commande fixe est envoyée au rou
 
 À faire une fois, sur le homelab (`jeff@192.168.2.4`) puis dans l'interface du routeur. La clé ne doit **jamais** être posée sans sa
 restriction : elle ouvre uniquement la commande fixe ci-dessus, avec `no-port-forwarding` et `no-pty`. Une clé sans `command="…"` donnerait
-un accès d'administration complet au routeur.
+un accès d'administration complet au routeur. L'ordre compte : le serveur ne se sert de la clé qu'une fois `router.json` créé, donc le fichier
+de réglage vient en dernier, après la preuve de la restriction.
 
 1. Créer la clé dédiée, sans phrase de passe :
 
@@ -2268,28 +2276,35 @@ printf 'command="cat /tmp/clientlist.json; echo; echo @@mac; nvram get lan_hwadd
 
 Colle la ligne affichée, **sur une nouvelle ligne**, dans l'interface du routeur (Administration → Système → Service, « Clés autorisées »).
 **Ne touche pas aux clés déjà présentes** : NetScan en utilise une. Si l'interface refuse ou retire le préfixe `command="…"`, **retire tout de
-suite cette clé et n'utilise pas la fonction** (voir « Pièges »).
+suite cette clé et n'utilise pas la fonction** (voir « Pièges »). Vérifie aussi, dans la même interface, que l'accès SSH est limité au réseau
+local (« LAN only »).
 
-3. Créer le fichier de réglage (remplace `ADMIN` par le compte administrateur du routeur ; le port est 2211 par défaut, ajoute `"port": …` s'il
-   diffère) :
+3. Preuve de la restriction (remplace `ADMIN` par le compte administrateur du routeur ; le port est 2211 par défaut). Cette commande enregistre aussi
+   la clé d'hôte du routeur dans le `~/.ssh/known_hosts` du serveur. `-o BatchMode=yes` est nécessaire : sans lui, si la clé n'est pas acceptée,
+   ssh se rabat sur une demande de mot de passe, et une connexion par mot de passe afficherait « restriction-absente », une fausse alerte.
+
+```bash
+ssh -i ~/.ssh/infradash_router -p 2211 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new ADMIN@192.168.2.1 'echo restriction-absente' | head -c 300
+```
+
+Attendu : le début du JSON de la liste des clients, **jamais** `restriction-absente`. Si ce mot s'affiche, la restriction n'est pas appliquée :
+retire la clé dans l'interface du routeur tout de suite. Ne passe à l'étape suivante qu'une fois la restriction prouvée.
+
+4. Créer le fichier de réglage (remplace `ADMIN` par le même compte ; ajoute `"port": …` si le port diffère de 2211) :
 
 ```bash
 mkdir -p ~/.config/infradash && printf '{"user": "ADMIN"}\n' > ~/.config/infradash/router.json && chmod 600 ~/.config/infradash/router.json
 ```
 
-4. Preuve de la restriction (remplace `ADMIN` ; cette commande enregistre aussi la clé d'hôte du routeur dans le `~/.ssh/known_hosts` que le serveur utilise) :
-
-```bash
-ssh -i ~/.ssh/infradash_router -p 2211 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new ADMIN@192.168.2.1 'echo restriction-absente' | head -c 300
-```
-
-Attendu : le début du JSON de la liste des clients, **jamais** `restriction-absente`. Si ce mot s'affiche, la restriction n'est pas appliquée :
-retire la clé dans l'interface du routeur tout de suite.
-
-5. Pas de redémarrage à prévoir : le prochain passage du collecteur (10 s après le démarrage, puis chaque minute) lit `router.json`. Pour
-   forcer, relance le serveur comme ci-dessous.
+5. Une fois le code à jour (voir « Vérifier »), le relevé démarre dans la minute qui suit la création de `router.json`, sans redémarrage.
 
 ### Vérifier
+
+Avant le `git pull`, note le commit en place (utile pour le retour arrière) :
+
+```bash
+git -C ~/infra-dashboard rev-parse --short HEAD
+```
 
 ```bash
 cd ~/infra-dashboard && git pull origin claude/clever-turing-fofzeh
@@ -2310,7 +2325,8 @@ curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; w=(json
 ```
 
 Attendu : `ok '' [{'label': 'Box', 'wifi': …, 'wired': …}, {'label': 'Répéteur', …}]`. `off` veut dire que `router.json` n'existe pas ; `error`
-s'accompagne de la phrase d'erreur (voir « Pièges »).
+s'accompagne de la phrase d'erreur (voir « Pièges »). Dans l'interface (Diagnostics, « Santé des collecteurs »), la ligne « wifi » dit « non
+configuré » dans le premier cas et « erreur », avec la même phrase, dans le second.
 
 ```bash
 curl -fsS http://127.0.0.1:7070/api/lan/inventory | python3 -c 'import json,sys,collections; d=json.load(sys.stdin).get("devices") or []; print(collections.Counter(((x.get("ap") or {}).get("node", "-"), (x.get("ap") or {}).get("band")) for x in d if x.get("alive")))'
@@ -2332,22 +2348,29 @@ rm ~/.config/infradash/router.json
 ```
 
 Au passage suivant du collecteur, l'état redevient `off` et l'affichage revient à « Wi-Fi » seul. La clé privée `~/.ssh/infradash_router` peut
-rester ou être supprimée ; elle n'ouvre plus rien. Pour revenir aussi au code d'avant, note le commit en place (`git -C ~/infra-dashboard rev-parse --short HEAD`) avant le `git pull`, puis `git reset --hard <commit noté>`, comme pour les lots précédents.
+rester ou être supprimée ; elle n'ouvre plus rien. Pour revenir aussi au code d'avant, utilise le commit noté dans « Vérifier » avant le `git pull` : `git reset --hard <commit noté>`, comme pour les lots précédents.
 
 ### Pièges
 
 - **L'interface du routeur refuse ou retire `command="…"`** : retire la clé aussitôt, ne l'utilise pas, ne pose **jamais** la clé sans cette restriction
-  (elle serait une clé d'administration), et ne l'ajoute pas par un autre chemin. Reviens vers l'auteur du projet avant de continuer.
+  (elle serait une clé d'administration), et ne l'ajoute pas par un autre chemin. Ne pas utiliser la fonction, et en reparler dans une session Claude Code sur ce dépôt.
 - **La clé porte `command="…"`, `no-port-forwarding` et `no-pty`** : recopie la ligne affichée à l'étape 2 en entier, sur sa propre ligne, sans
   modifier ni supprimer les clés déjà là (NetScan s'en sert).
 - **Routeur ou firmware sans `/tmp/clientlist.json`** (AiMesh désactivé, autre modèle) : l'erreur est « liste des clients illisible (AiMesh
   désactivé ?) » et les appareils restent « point d'accès à confirmer ».
 - **Adresse MAC du routeur qui ne correspond à aucun nœud** : les nœuds s'appellent « Point d'accès 1 » et « Point d'accès 2 » au lieu de « Box » et
-  « Répéteur ». Envoie la sortie de la commande de l'étape 4, adresses MAC masquées.
+  « Répéteur ». Compare toi-même les deux derniers octets des adresses affichées par cette commande (même clé et mêmes options que la preuve ;
+  elle n'affiche que des adresses masquées, en minuscules) : les nœuds, puis le routeur.
+
+```bash
+ssh -T -i ~/.ssh/infradash_router -p 2211 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new ADMIN@192.168.2.1 | python3 -c 'import json,sys;j,_,m=sys.stdin.read().partition("@@mac");f=lambda x:"…:"+":".join(x.strip().lower().split(":")[-2:]);print("nœuds :",*[f(k) for k in json.loads(j)]);print("routeur :",f(m))'
+```
+
+  La commande imposée par la clé s'exécute quoi qu'on demande : aucune commande à distance n'est donc ajoutée.
 - **Compte du routeur** : seuls des caractères simples sont acceptés dans `router.json` (32 au plus, sans espace, sans `@`, sans tiret en tête).
   Un fichier incorrect donne l'erreur « fichier de réglage du routeur … » et aucun SSH n'est lancé.
-- **Clé de l'étape 4 et clé d'hôte** : la commande de preuve doit réussir une fois à la main, sinon le serveur (qui utilise `BatchMode`) n'aura pas
-  la clé d'hôte du routeur et affichera « routeur injoignable ».
+- **Clé d'hôte** : rien à faire de plus. Le serveur enregistre lui-même la clé d'hôte du routeur à la première connexion
+  (`StrictHostKeyChecking=accept-new`), comme la commande de preuve de l'étape 3.
 - **Session cloud** : le routeur y est injoignable, donc « non configuré » (sans `router.json`) ou « à confirmer ». C'est attendu.
 
 ### Ce que la fonction ne fait pas
