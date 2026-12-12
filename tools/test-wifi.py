@@ -258,4 +258,35 @@ check("retour arrière : statut off, t et clients effacés",
       etat()["status"] == "off" and etat()["t"] is None and wifi.snapshot()["clients"] == {}
       and wifi.snapshot()["configured"] is False and wifi.snapshot()["t"] is None)
 
+# --------------------------------------------------------------------------- rattachement aux appareils (lan : fonctions pures seulement)
+from infradash import lan  # noqa: E402
+
+REP = {"node": "Répéteur", "band": "5 GHz", "rssi": -62, "wired": False}
+FIL = {"node": "Box", "band": None, "rssi": None, "wired": True}
+D10 = {"mac": "02:00:00:00:00:10"}
+lk = lan.classify_link(D10, None, None, ap=REP)
+check("liaison : client Wi-Fi du répéteur, source routeur, forte",
+      lk["type"] == "wifi" and lk["source"] == "routeur" and lk["confidence"] == "forte"
+      and lk["evidence"] == ["routeur : client Wi-Fi de Répéteur (5 GHz)"])
+lk = lan.classify_link(D10, None, None, ap=dict(REP, band=None))
+check("liaison : sans bande, pas de parenthèses", lk["evidence"] == ["routeur : client Wi-Fi de Répéteur"])
+lk = lan.classify_link(D10, None, None, ap=FIL)
+check("liaison : fiche filaire", lk["type"] == "wired" and lk["evidence"] == ["routeur : branché par câble sur Box"])
+lk = lan.classify_link(D10, None, "wired", ap=REP)
+check("liaison : le réglage manuel gagne", lk["type"] == "wired" and lk["source"] == "manuel")
+lk = lan.classify_link(D10, None, None, {"type": "wired", "speed_mbps": 2500, "iface": "eth0"}, ap=FIL)
+check("liaison : le routeur passe avant l'interface locale, vitesse reprise",
+      lk["source"] == "routeur" and lk["speed_mbps"] == 2500)
+lk = lan.classify_link({"mac": "02:00:00:00:00:11"}, None, None, ap=None)
+check("liaison : sans fiche, comportement inchangé", lk["source"] == "indices")
+
+SNAP_OK = {"configured": True, "fresh": True, "t": 1765540000.0, "clients": {}}
+check("ap : fiche Wi-Fi publiée",
+      lan._ap_field("wifi", REP, SNAP_OK) == {"node": "Répéteur", "band": "5 GHz", "rssi": -62, "t": 1765540000.0})
+check("ap : appareil filaire, aucun", lan._ap_field("wired", REP, SNAP_OK) is None)
+check("ap : Wi-Fi sans fiche, routeur configuré : à confirmer", lan._ap_field("wifi", None, SNAP_OK) == {"node": None})
+check("ap : Wi-Fi sans fiche, routeur non configuré : aucun", lan._ap_field("wifi", None, {"configured": False}) is None)
+check("ap : fiche filaire pour un appareil classé Wi-Fi : à confirmer", lan._ap_field("wifi", FIL, SNAP_OK) == {"node": None})
+check("ap : relevé sans clés, pas d'exception", lan._ap_field("wifi", REP, {})["t"] is None and lan._ap_field("wifi", None, {}) is None)
+
 print(f"{NB[0]} tests passés.")

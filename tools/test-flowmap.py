@@ -51,10 +51,10 @@ up = lambda to, rx, tx: {"from": "box", "to": to, "ab": rx, "ba": tx, "proto": "
 ts = lambda to, ab, ba: {"from": "homelab", "to": to, "ab": ab, "ba": ba, "proto": "tailscale", "kind": "tailscale", "estimated": False}
 
 
-def dev(mac, name=None, room="", cat="Autres", ip=None, alive=True, icon="unknown", infra=None, conn="", ms=None, last_seen=None):
+def dev(mac, name=None, room="", cat="Autres", ip=None, alive=True, icon="unknown", infra=None, conn="", ms=None, last_seen=None, ap=""):
     """Appareil du réseau local, au format de lan.roster()."""
     return {"mac": mac, "ip": ip, "name": name if name is not None else mac, "icon": icon, "cat": cat, "room": room, "alive": alive,
-            "infra": infra, "conn": conn, "ms": ms, "last_seen": last_seen}
+            "infra": infra, "conn": conn, "ms": ms, "last_seen": last_seen, "ap": ap}
 
 
 def base():
@@ -706,7 +706,13 @@ check("pièce : appareil absent, nom et dernière vue du registre", ro[2]["name"
 check("pièce : registre vide", lan._roster([], {}) == [] and lan._roster(None, None) == [])
 check("pièce : entrées abîmées ignorées (ligne qui n'est pas un dictionnaire, registre qui n'en est pas un), appareil réduit aux valeurs par défaut",
       lan._roster(["x", {"mac": "aa"}], {"bb": "y"}) == [{"mac": "aa", "ip": None, "name": "Appareil inconnu", "icon": "unknown", "cat": "Autres", "room": "",
-                                                          "alive": False, "infra": None, "conn": "", "ms": None, "last_seen": None}])
+                                                          "alive": False, "infra": None, "conn": "", "ap": "", "ms": None, "last_seen": None}])
+inv_ap = [{"mac": "ap-1", "ap": {"node": "Répéteur", "band": "5 GHz", "rssi": -62, "t": 1.0}}, {"mac": "ap-2", "ap": {"node": None}},
+          {"mac": "ap-3", "ap": None}, {"mac": "ap-4"}, {"mac": "ap-5", "ap": {"node": ""}}, {"mac": "ap-6", "ap": "Box"}]
+ro_ap = {r["mac"]: r["ap"] for r in lan._roster(inv_ap, {"ap-7": {"room": "Cave"}})}
+check("pièce : ap, nom du nœud / « ? » à confirmer / vide", ro_ap["ap-1"] == "Répéteur" and ro_ap["ap-2"] == "?" and ro_ap["ap-3"] == "" and ro_ap["ap-4"] == "")
+check("pièce : ap, nœud vide à confirmer, valeur non dictionnaire ignorée, registre seul vide",
+      ro_ap["ap-5"] == "?" and ro_ap["ap-6"] == "" and ro_ap["ap-7"] == "")
 
 # --------------------------------------------------------------------------- îlots du réseau local (pièces, familles, fusions)
 NOW = 1_000_000.0
@@ -776,7 +782,7 @@ junk = flowmap.islets(["x", 3, {"mac": 3}, {"mac": "a", "room": 5, "cat": 7, "al
 check("entrée abîmée présente : valeurs par défaut",
       junk == [{"id": "lan1", "label": "Autres", "group": "family",
                 "devices": [{"id": "a", "ip": "", "name": "Appareil inconnu", "icon": "unknown", "cat": "Autres", "room": "", "alive": True,
-                             "infra": None, "conn": "", "ms": None}]}])
+                             "infra": None, "conn": "", "ms": None, "ap": ""}]}])
 check("doublon d'identifiant : le premier gagne", isl([dev("a", name="un", room="X"), dev("a", name="deux", room="Y")]) == [("lan1", "X", "room", ["a"])])
 check("alive : seul True compte", isl([dev("a", alive=1, last_seen=None)]) == [])
 check("infra qui n'est pas un texte : ramené à None, appareil rangé normalement",
@@ -821,11 +827,23 @@ check("présents : somme des îlots", fm["present"] == 4 and isinstance(fm["pres
 check("appareils : dans l'ordre des îlots puis de leurs appareils",
       [d["id"] for d in fm["devices"]] == ["ex-pc", "ex-prise", "ex-tv", "ex-tel", "ex-enceinte"])
 check("appareil : clés publiées, sans adresse",
-      all(sorted(d) == sorted(["id", "name", "icon", "cat", "room", "islet", "present", "conn", "ms", "rate", "est", "links"]) for d in fm["devices"]))
+      all(sorted(d) == sorted(["id", "name", "icon", "cat", "room", "islet", "present", "conn", "ap", "ms", "rate", "est", "links"]) for d in fm["devices"]))
+check("appareil : ap vide par défaut", all(d["ap"] == "" for d in fm["devices"]))
 tv = DV(fm)["ex-tv"]
 check("appareil : fiche recopiée de l'inventaire",
       tv["name"] == "Télé" and tv["icon"] == "tv" and tv["cat"] == "Multimédia" and tv["room"] == "Salon" and tv["islet"] == "lan2"
       and tv["conn"] == "wired" and tv["ms"] == 1.5)
+
+ap_in = maison()
+ap_in["devices"][1]["ap"] = "Répéteur"
+ap_in["devices"][0]["ap"] = "?"
+ap_in["devices"][2]["ap"] = 12
+ap_in["devices"][3]["ap"] = "x" * 33
+ap_in["devices"][4]["ap"] = "y" * 32
+ap_fm = DV(flowmap.build(ap_in))
+check("appareil : ap recopié (nom du nœud, « ? »)", ap_fm["ex-tel"]["ap"] == "Répéteur" and ap_fm["ex-tv"]["ap"] == "?")
+check("appareil : ap non chaîne ou de plus de 32 caractères devient vide, 32 caractères admis",
+      ap_fm["ex-pc"]["ap"] == "" and ap_fm["ex-prise"]["ap"] == "" and ap_fm["ex-enceinte"]["ap"] == "y" * 32)
 
 # sockets des serveurs
 SOCK = {D1: peer({445: [100.0, 10.0]}), D2: peer({445: [50.0, 5.0]})}
@@ -1092,17 +1110,17 @@ def maison_calme():
         dev("ex-cine-projecteur", "Vidéoprojecteur", "Salle de cinéma", MM, icon="tv", conn="wifi", ms=4.4),
         # Salon : 11 appareils dont 3 prises et 2 ampoules ; la console est éteinte ; la télé (jellyfin, immich) et le portable
         # (partage du NAS) échangent avec le NAS
-        dev("ex-salon-ampoule-1", "Ampoule d'angle", "Salon", MC, icon="bulb", conn="wifi", ms=9.0),
-        dev("ex-salon-ampoule-2", "Ampoule du plafond", "Salon", MC, icon="bulb", conn="wifi", ms=11.0),
+        dev("ex-salon-ampoule-1", "Ampoule d'angle", "Salon", MC, icon="bulb", conn="wifi", ms=9.0, ap="Box"),
+        dev("ex-salon-ampoule-2", "Ampoule du plafond", "Salon", MC, icon="bulb", conn="wifi", ms=11.0, ap="Box"),
         dev("ex-salon-console", "Console", "Salon", MM, alive=False, icon="gamepad", conn="wired"),
-        dev("ex-salon-enceinte", "Enceinte", "Salon", MM, icon="speaker", conn="wifi", ms=5.2),
+        dev("ex-salon-enceinte", "Enceinte", "Salon", MM, icon="speaker", conn="wifi", ms=5.2, ap="Box"),
         dev("ex-salon-tele", "Grande télé", "Salon", MM, D1, icon="tv", conn="wired", ms=0.6),
-        dev("ex-salon-portable", "Ordinateur portable", "Salon", ORDI, D2, icon="laptop", conn="wifi", ms=3.4),
-        dev("ex-salon-prise-1", "Prise de la lampe", "Salon", MC, icon="plug", conn="wifi", ms=8.0),
-        dev("ex-salon-prise-2", "Prise de la télé", "Salon", MC, icon="plug", conn="wifi", ms=7.5),
-        dev("ex-salon-prise-3", "Prise du sapin", "Salon", MC, icon="plug", conn="wifi", ms=12.0),
-        dev("ex-salon-tablette", "Tablette", "Salon", MOB, icon="tablet", conn="wifi", ms=4.8),
-        dev("ex-salon-thermostat", "Thermostat", "Salon", MC, icon="thermo", conn="wifi", ms=10.0),
+        dev("ex-salon-portable", "Ordinateur portable", "Salon", ORDI, D2, icon="laptop", conn="wifi", ms=3.4, ap="Répéteur"),
+        dev("ex-salon-prise-1", "Prise de la lampe", "Salon", MC, icon="plug", conn="wifi", ms=8.0, ap="Répéteur"),
+        dev("ex-salon-prise-2", "Prise de la télé", "Salon", MC, icon="plug", conn="wifi", ms=7.5, ap="Répéteur"),
+        dev("ex-salon-prise-3", "Prise du sapin", "Salon", MC, icon="plug", conn="wifi", ms=12.0, ap="Répéteur"),
+        dev("ex-salon-tablette", "Tablette", "Salon", MOB, icon="tablet", conn="wifi", ms=4.8, ap="?"),
+        dev("ex-salon-thermostat", "Thermostat", "Salon", MC, icon="thermo", conn="wifi", ms=10.0, ap="Répéteur"),
         # sans pièce, famille « Maison connectée » : la prise du garage est éteinte, mais vue il y a moins de 24 h
         dev("ex-camera", "Caméra du jardin", "", MC, icon="camera", conn="wifi", ms=15.0),
         dev("ex-pont", "Pont domotique", "", MC, icon="home", conn="wired", ms=0.8),

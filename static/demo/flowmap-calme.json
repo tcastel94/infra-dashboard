@@ -181,6 +181,7 @@
  "demo": "calme",
  "devices": [
   {
+   "ap": "",
    "cat": "Réseau",
    "conn": "wired",
    "est": false,
@@ -195,6 +196,7 @@
    "room": "Bureau"
   },
   {
+   "ap": "",
    "cat": "Autres",
    "conn": "wifi",
    "est": false,
@@ -209,6 +211,7 @@
    "room": "Bureau"
   },
   {
+   "ap": "",
    "cat": "Ordinateurs & serveurs",
    "conn": "wired",
    "est": false,
@@ -242,6 +245,7 @@
    "room": "Bureau"
   },
   {
+   "ap": "",
    "cat": "Ordinateurs & serveurs",
    "conn": "wifi",
    "est": false,
@@ -256,6 +260,7 @@
    "room": "Bureau"
   },
   {
+   "ap": "",
    "cat": "Mobiles",
    "conn": "wifi",
    "est": false,
@@ -270,6 +275,7 @@
    "room": "Chambre"
   },
   {
+   "ap": "",
    "cat": "Multimédia",
    "conn": "wifi",
    "est": false,
@@ -284,6 +290,7 @@
    "room": "Chambre"
   },
   {
+   "ap": "",
    "cat": "Multimédia",
    "conn": "wifi",
    "est": false,
@@ -298,6 +305,7 @@
    "room": "Chambre"
   },
   {
+   "ap": "",
    "cat": "Multimédia",
    "conn": "wired",
    "est": false,
@@ -312,6 +320,7 @@
    "room": "Salle de cinéma"
   },
   {
+   "ap": "",
    "cat": "Multimédia",
    "conn": "wired",
    "est": false,
@@ -326,6 +335,7 @@
    "room": "Salle de cinéma"
   },
   {
+   "ap": "",
    "cat": "Multimédia",
    "conn": "wired",
    "est": true,
@@ -350,6 +360,7 @@
    "room": "Salle de cinéma"
   },
   {
+   "ap": "",
    "cat": "Multimédia",
    "conn": "wifi",
    "est": false,
@@ -364,6 +375,7 @@
    "room": "Salle de cinéma"
   },
   {
+   "ap": "Box",
    "cat": "Maison connectée",
    "conn": "wifi",
    "est": false,
@@ -378,6 +390,7 @@
    "room": "Salon"
   },
   {
+   "ap": "Box",
    "cat": "Maison connectée",
    "conn": "wifi",
    "est": false,
@@ -392,6 +405,7 @@
    "room": "Salon"
   },
   {
+   "ap": "",
    "cat": "Multimédia",
    "conn": "wired",
    "est": false,
@@ -406,6 +420,7 @@
    "room": "Salon"
   },
   {
+   "ap": "Box",
    "cat": "Multimédia",
    "conn": "wifi",
    "est": false,
@@ -420,6 +435,7 @@
    "room": "Salon"
   },
   {
+   "ap": "",
    "cat": "Multimédia",
    "conn": "wired",
    "est": true,
@@ -462,6 +478,7 @@
    "room": "Salon"
   },
   {
+   "ap": "Répéteur",
    "cat": "Ordinateurs & serveurs",
    "conn": "wifi",
    "est": false,
@@ -486,6 +503,7 @@
    "room": "Salon"
   },
   {
+   "ap": "Répéteur",
    "cat": "Maison connectée",
    "conn": "wifi",
    "est": false,
@@ -500,6 +518,7 @@
    "room": "Salon"
   },
   {
+   "ap": "Répéteur",
    "cat": "Maison connectée",
    "conn": "wifi",
    "est": false,
@@ -514,6 +533,7 @@
    "room": "Salon"
   },
   {
+   "ap": "Répéteur",
    "cat": "Maison connectée",
    "conn": "wifi",
    "est": false,
@@ -528,6 +548,7 @@
    "room": "Salon"
   },
   {
+   "ap": "?",
    "cat": "Mobiles",
    "conn": "wifi",
    "est": false,
@@ -542,6 +563,7 @@
    "room": "Salon"
   },
   {
+   "ap": "Répéteur",
    "cat": "Maison connectée",
    "conn": "wifi",
    "est": false,
@@ -556,6 +578,7 @@
    "room": "Salon"
   },
   {
+   "ap": "",
    "cat": "Maison connectée",
    "conn": "wifi",
    "est": false,
@@ -570,6 +593,7 @@
    "room": ""
   },
   {
+   "ap": "",
    "cat": "Maison connectée",
    "conn": "wired",
    "est": false,
@@ -584,6 +608,7 @@
    "room": ""
   },
   {
+   "ap": "",
    "cat": "Maison connectée",
    "conn": "wifi",
    "est": false,
@@ -598,6 +623,7 @@
    "room": ""
   },
   {
+   "ap": "",
    "cat": "Maison connectée",
    "conn": "wifi",
    "est": false,
@@ -612,6 +638,7 @@
    "room": ""
   },
   {
+   "ap": "",
    "cat": "Mobiles",
    "conn": "wifi",
    "est": false,
@@ -626,6 +653,7 @@
    "room": ""
   },
   {
+   "ap": "",
    "cat": "Mobiles",
    "conn": "wifi",
    "est": false,
@@ -650,6 +678,7 @@
    "room": ""
   },
   {
+   "ap": "",
    "cat": "Mobiles",
    "conn": "wifi",
    "est": false,

@@ -12,7 +12,8 @@ l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_d
 - Appareils : chaque échange d'un serveur avec une adresse du réseau local est attribué à l'appareil qui la porte (s'il y
   en a deux, celui qui est présent, puis le plus petit identifiant), donc à son îlot. Une adresse qu'aucun appareil connu
   ne porte n'est dessinée nulle part : elle reste dans le non attribué. Chaque appareil publie ses liens (serveur,
-  protocole, application, débits) ; il est présent s'il est en ligne ou vu en train d'échanger.
+  protocole, application, débits) ; il est présent s'il est en ligne ou vu en train d'échanger. `ap` est le point d'accès
+  Wi-Fi : le nom d'un nœud (« Box », « Répéteur »…), `"?"` (à confirmer) ou `""` ; jamais d'adresse.
   La part d'un appareil dans le débit d'une application du NAS est estimée dès que le conteneur a plus d'un couple
   (pair, protocole), un pair étant un appareil ou une machine : un seul appareil sur deux protocoles suffit.
 - Ports : l'interface de chaque serveur (arêtes `box → serveur` de la topologie) contre sa capacité ; la fibre contre
@@ -648,7 +649,7 @@ def build(inp):
             present = d["alive"] or rate > 0
             n["present"] += present
             devices.append({"id": d["id"], "name": d["name"], "icon": d["icon"], "cat": d["cat"], "room": d["room"],
-                            "islet": i["id"], "present": present, "conn": d["conn"], "ms": d["ms"], "rate": rate,
+                            "islet": i["id"], "present": present, "conn": d["conn"], "ap": d["ap"], "ms": d["ms"], "rate": rate,
                             "est": any(x["est"] for x in links), "links": links})
         nodes[i["id"]] = n
 
@@ -675,10 +676,12 @@ def _device(x):
     icon = x.get("icon")
     ip = x.get("ip")
     infra = x.get("infra")
+    ap = x.get("ap")
     return {"id": mac, "ip": ip if isinstance(ip, str) else "", "name": _text(x.get("name")) or "Appareil inconnu",
             "icon": icon if isinstance(icon, str) and icon else "unknown", "cat": cat if cat in FAMILIES else "Autres",
             "room": _text(x.get("room")), "alive": x.get("alive") is True, "infra": infra if isinstance(infra, str) else None,
-            "conn": conn if conn in _BOTH else "", "ms": _numornone(x.get("ms"))}
+            "conn": conn if conn in _BOTH else "", "ms": _numornone(x.get("ms")),
+            "ap": ap if isinstance(ap, str) and 0 < len(ap) <= 32 else ""}
 
 
 def _sort_key(label):

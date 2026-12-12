@@ -5,7 +5,7 @@
   (SSH, titre de page web). Le sous-réseau n'est pas un paramètre : seul le réseau directement relié au homelab peut être scanné.
 - Registre : data/devices.json (MAC -> nom, icône, famille, note, « de confiance », date de première vue). Au tout premier passage,
   tous les appareils présents sont enregistrés comme « existants » ; les suivants déclenchent un événement « Nouvel appareil ».
-- Liaison : manuel > interface locale (machines suivies) > faisceau d'indices (NetScan, adresse MAC aléatoire, latence et gigue).
+- Liaison : manuel > routeur (client Wi-Fi ou câble, lu sur le routeur) > interface locale (machines suivies) > faisceau d'indices (NetScan, adresse MAC aléatoire, latence et gigue).
   Le débit de liaison Wi-Fi réel n'est connu que du routeur : il n'est jamais inventé.
 Intégration : loop("lan.discover", 300, lan.discover), loop("lan.publish", 15, lan.publish) ; état slow.lan_inventory, slow.lan_scan.
 """
@@ -19,6 +19,7 @@ import subprocess
 import threading
 import time
 
+from . import wifi
 from .config import DATA_DIR, HOSTS, KNOWN_IPS
 from .state import STATE
 
@@ -383,10 +384,17 @@ def _random_mac(mac):
 _WIFI_HINTS = ("espressif", "tuya", "shelly", "xiaomi", "lumi", "dreame", "smart innovation", "watch", "iphone", "ipad", "android", "galaxy", "pixel")
 
 
-def classify_link(d, rtt, ov, host_link=None):
-    """Type de liaison avec ses indices ; jamais de certitude affichée quand les indices divergent."""
+def classify_link(d, rtt, ov, host_link=None, ap=None):
+    """Type de liaison avec ses indices ; jamais de certitude affichée quand les indices divergent.
+    `ap` : fiche du client lue sur le routeur (voir wifi.snapshot), source « routeur » juste après le réglage manuel."""
     if ov:
         return {"type": ov, "source": "manuel", "confidence": "forte", "evidence": ["défini par vous"], "speed_mbps": (host_link or {}).get("speed_mbps")}
+    if ap:
+        if ap.get("wired"):
+            ev, typ = f"routeur : branché par câble sur {ap['node']}", "wired"
+        else:
+            ev, typ = f"routeur : client Wi-Fi de {ap['node']}" + (f" ({ap['band']})" if ap.get("band") else ""), "wifi"
+        return {"type": typ, "source": "routeur", "confidence": "forte", "evidence": [ev], "speed_mbps": (host_link or {}).get("speed_mbps")}
     if host_link:
         return {"type": host_link["type"], "source": "interface locale", "confidence": "forte", "speed_mbps": host_link.get("speed_mbps"),
                 "evidence": [f"interface {host_link.get('iface', '?')} lue sur la machine" + (f", {host_link['speed_mbps']} Mb/s négociés" if host_link.get("speed_mbps") else "")]}
@@ -432,6 +440,15 @@ def classify_link(d, rtt, ov, host_link=None):
 
 
 # --------------------------------------------------------------------------------------------- inventaire publié
+def _ap_field(link_type, rec, snap):
+    """Point d'accès publié d'un appareil : fiche connue, `{"node": None}` (à confirmer) ou None (pas en Wi-Fi / routeur non configuré)."""
+    if link_type != "wifi":
+        return None
+    if rec and not rec.get("wired"):
+        return {"node": rec["node"], "band": rec.get("band"), "rssi": rec.get("rssi"), "t": snap.get("t")}
+    return {"node": None} if snap.get("configured") else None
+
+
 def _base_name(r, d):
     return r.get("name") or d.get("name") or r.get("hostname") or d.get("vendor") or "Appareil inconnu"
 
@@ -477,6 +494,7 @@ def publish():
         if ip and v:
             hl[ip] = dict(v, host=hk)
     fresh = time.time() - scan_t < 900
+    snap = wifi.snapshot()
     out = []
     for mac, d in base.items():
         r = reg.get(mac) or {}
@@ -486,7 +504,8 @@ def publish():
             d["ip"] = h["ip"]
         ports = h.get("ports")
         ban = h.get("banners") or {}
-        link = classify_link(d, h.get("rtt"), r.get("conn") or None, hl.get(d.get("ip")))
+        rec = snap["clients"].get(mac) if snap["fresh"] else None
+        link = classify_link(d, h.get("rtt"), r.get("conn") or None, hl.get(d.get("ip")), ap=rec)
         flags = list(d.get("flags") or [])
         is_new = bool(r) and not r.get("ack") and not r.get("baseline")
         if is_new and "nouveau" not in flags:
@@ -503,7 +522,7 @@ def publish():
             "icon": r.get("icon") or _guess_icon(d, ports), "custom_icon": bool(r.get("icon")), "custom_conn": r.get("conn") or "", "known": known, "trusted": trusted,
             "risk": d.get("risk") or "safe", "risk_score": d.get("risk_score"), "risk_factors": d.get("risk_factors") or [],
             "services": d.get("services") or [], "ports": ri, "banners": {str(k): v for k, v in ban.items()}, "ports_t": h.get("deep_t"),
-            "rtt": h.get("rtt"), "link": link, "ns_conn": d.get("ns_conn"), "ns_mbps": d.get("ns_mbps"), "switch_port": d.get("switch_port"),
+            "rtt": h.get("rtt"), "link": link, "ap": _ap_field(link["type"], rec, snap), "ns_conn": d.get("ns_conn"), "ns_mbps": d.get("ns_mbps"), "switch_port": d.get("switch_port"),
             "random_mac": _random_mac(mac), "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen"), "ips": r.get("ips") or [],
             "note": r.get("note") or "", "room": clean_room(r.get("room")), "is_new": is_new, "flags": flags, "ns_ip": d.get("ns_ip"), "in_ns": d.get("in_ns"), "ns_id": d.get("ns_id"),
             "state": h.get("state")})
@@ -523,9 +542,12 @@ def _roster(inventory, reg):
         link, rtt = d.get("link"), d.get("rtt")
         conn = link.get("type") if isinstance(link, dict) else ""
         avg = rtt.get("avg") if isinstance(rtt, dict) else None
+        ap = d.get("ap")
+        node = ap.get("node") if isinstance(ap, dict) else None
+        ap_s = node if isinstance(node, str) and node else ("?" if isinstance(ap, dict) else "")
         out[str(d["mac"])] = {"mac": str(d["mac"]), "ip": d.get("ip"), "name": str(d.get("name") or "Appareil inconnu"), "icon": str(d.get("icon") or "unknown"),
                               "cat": str(d.get("cat") or "Autres"), "room": clean_room(d.get("room")), "alive": bool(d.get("alive")), "infra": d.get("infra"),
-                              "conn": conn if conn in ("wired", "wifi") else "",
+                              "conn": conn if conn in ("wired", "wifi") else "", "ap": ap_s,
                               "ms": float(avg) if isinstance(avg, (int, float)) and not isinstance(avg, bool) else None,
                               "last_seen": d.get("last_seen")}
     for mac, r in (reg.items() if isinstance(reg, dict) else []):
@@ -534,7 +556,7 @@ def _roster(inventory, reg):
         conn = r.get("conn")
         out[mac] = {"mac": str(mac), "ip": None, "name": str(r.get("name") or r.get("hostname") or "Appareil inconnu"), "icon": str(r.get("icon") or "unknown"),
                     "cat": str(r.get("cat") or "Autres"), "room": clean_room(r.get("room")), "alive": False, "infra": None,
-                    "conn": conn if conn in ("wired", "wifi") else "", "ms": None, "last_seen": r.get("last_seen")}
+                    "conn": conn if conn in ("wired", "wifi") else "", "ap": "", "ms": None, "last_seen": r.get("last_seen")}
     return [out[k] for k in sorted(out)]
 
 
