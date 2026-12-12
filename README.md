@@ -2275,7 +2275,7 @@ printf 'command="cat /tmp/clientlist.json; echo; echo @@mac; nvram get lan_hwadd
 ```
 
 Colle la ligne affichée, **sur une nouvelle ligne**, dans l'interface du routeur (Administration → Système → Service, « Clés autorisées »).
-**Ne touche pas aux clés déjà présentes** : NetScan en utilise une. Si l'interface refuse ou retire le préfixe `command="…"`, **retire tout de
+Si le champ contient déjà des clés, **ne les modifie pas et ne les efface pas** (il peut aussi être vide). Si l'interface refuse ou retire le préfixe `command="…"`, **retire tout de
 suite cette clé et n'utilise pas la fonction** (voir « Pièges »). Vérifie aussi, dans la même interface, que l'accès SSH est limité au réseau
 local (« LAN only »).
 
@@ -2355,7 +2355,7 @@ rester ou être supprimée ; elle n'ouvre plus rien. Pour revenir aussi au code 
 - **L'interface du routeur refuse ou retire `command="…"`** : retire la clé aussitôt, ne l'utilise pas, ne pose **jamais** la clé sans cette restriction
   (elle serait une clé d'administration), et ne l'ajoute pas par un autre chemin. Ne pas utiliser la fonction, et en reparler dans une session Claude Code sur ce dépôt.
 - **La clé porte `command="…"`, `no-port-forwarding` et `no-pty`** : recopie la ligne affichée à l'étape 2 en entier, sur sa propre ligne, sans
-  modifier ni supprimer les clés déjà là (NetScan s'en sert).
+  modifier ni supprimer les clés déjà là, s'il y en a.
 - **Routeur ou firmware sans `/tmp/clientlist.json`** (AiMesh désactivé, autre modèle) : l'erreur est « liste des clients illisible (AiMesh
   désactivé ?) » et les appareils restent « point d'accès à confirmer ».
 - **Adresse MAC du routeur qui ne correspond à aucun nœud** : les nœuds s'appellent « Point d'accès 1 » et « Point d'accès 2 » au lieu de « Box » et
