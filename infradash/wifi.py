@@ -153,7 +153,7 @@ def load_cfg():
     if not isinstance(d, dict):
         return None, "fichier de réglage du routeur : un objet JSON est attendu"
     user = d.get("user")
-    if not isinstance(user, str) or not _USER.match(user):
+    if not isinstance(user, str) or not _USER.fullmatch(user):
         return None, "fichier de réglage du routeur : « user » invalide (1 à 32 caractères : lettres, chiffres, « . », « _ », « - », sans « - » en tête)"
     port = d.get("port", DEFAULT_PORT)
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:

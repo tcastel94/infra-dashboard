@@ -181,7 +181,7 @@ ecrire({"user": "admin", "port": 22})
 check("réglage : port 22", wifi.load_cfg() == ({"user": "admin", "port": 22}, None))
 
 cle(True)
-mauvais = [{"user": "-oProxyCommand=x"}, {"user": "ad min"}, {"user": "a@b"}, {"user": ""}, {"user": "a" * 33}, {"user": 123}, {},
+mauvais = [{"user": "-oProxyCommand=x"}, {"user": "admin\n"}, {"user": "\nadmin"}, {"user": "ad min"}, {"user": "a@b"}, {"user": ""}, {"user": "a" * 33}, {"user": 123}, {},
            {"user": "admin", "port": "22"}, {"user": "admin", "port": True}, {"user": "admin", "port": 0},
            {"user": "admin", "port": 70000}, "{abîmé", "[1, 2]"]
 for m in mauvais:
