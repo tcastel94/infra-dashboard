@@ -1685,7 +1685,8 @@ const NS = { f: "all" };
 function renderLan(first) {
   if (!$("#ns-filter").dataset.init) {
     $("#ns-filter").dataset.init = 1;
-    segment($("#ns-filter"), (b) => { NS.f = b.dataset.f; renderLan(); });
+    // RENDER.lan (et non renderLan) : une fois lan.js chargé, c'est renderLan2 ; appeler le rendu de base ici écraserait la liste filtrée.
+    segment($("#ns-filter"), (b) => { NS.f = b.dataset.f; RENDER.lan(); });
   }
   const ns = SL().netscan || {}, dg = ns.digest || {}, url = esc(ns.url || "http://192.168.2.5:3000");
   const dev = lanDevices().filter((d) => d.alive), todo = dev.filter((d) => !d.known), news = dev.filter((d) => d.flags.includes("nouveau"));
