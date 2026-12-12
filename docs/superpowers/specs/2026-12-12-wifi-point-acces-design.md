@@ -40,8 +40,9 @@ souvent plus lents ou plus instables, et comprendre une latence.
 - **Une seule commande fixe**, définie dans le code :
   `cat /tmp/clientlist.json; echo; echo @@mac; nvram get lan_hwaddr`
   (la même chaîne sert de `command="…"` imposée côté routeur, voir Mise en service).
-- Boucle : `loop("wifi", 60, wifi.run)` ; état publié dans `STATE` (`slow.wifi`) : date du relevé, nœuds, et pour chaque
-  MAC client : nœud, bande, signal.
+- Boucle : `loop("wifi", 60, wifi.run)` ; état publié dans `STATE` (`slow.wifi`) : date du relevé, état, erreur, et pour
+  chaque nœud son nom et ses comptes de clients (sans adresse MAC) ; la fiche de chaque client (nœud, bande, signal)
+  reste dans le module, lue par `lan.py`.
 - **Lecteur pur** `parse(texte) -> dict` (testable sans machine) :
   - JSON invalide, clés inattendues, valeurs absurdes → ignorées, jamais d'exception ;
   - bandes : `2G` → « 2,4 GHz », `5G*` → « 5 GHz », `6G*` → « 6 GHz » ; toute autre clé dont la valeur est une liste de
@@ -101,7 +102,7 @@ souvent plus lents ou plus instables, et comprendre une latence.
   fictives `02:00:00:…`) : format nominal box + répéteur, bandes variées, `wired_mac`, JSON abîmé, `lan_hwaddr` absent
   ou ne correspondant à rien, `rssi` absurde, relevé trop vieux. Ajouté à la ligne de vérification de `CLAUDE.md`.
 - `tools/test-flowmap.py` : `ap` transmis aux îlots ; jeux d'exemple avec quelques appareils sur le répéteur.
-- `tools/visu-flux.js` : sous-ligne « Wi-Fi répéteur », tuile « dont N via le répéteur », « à confirmer » sans relevé.
+- `tools/visu-flux.js` : seconde ligne « Wi-Fi répéteur », tuile « Box N · Répéteur N », « à confirmer » sans relevé.
 
 ## Hors périmètre
 
