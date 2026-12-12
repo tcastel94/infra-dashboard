@@ -85,8 +85,9 @@ démarrage) : la collecte complète (CPU, RAM, réseau, conteneurs) arrive dans 
 crontab -l | grep -v infradash-watchdog | crontab -
 kill "$(cat ~/infra-dashboard/data/infradash.pid)"
 rm -rf ~/infra-dashboard
-# séries VictoriaMetrics (optionnel) :
-curl -s 'http://127.0.0.1:8428/api/v1/admin/tsdb/delete_series?match[]={__name__=~"infradash_.*"}'
+# séries VictoriaMetrics (optionnel, définitif) : envoyées en POST, le sélecteur arrive intact
+# (dans une adresse, curl prendrait les {} et [] pour des motifs et retirerait les accolades)
+curl -s -X POST 'http://127.0.0.1:8428/api/v1/admin/tsdb/delete_series' --data-urlencode 'match[]={__name__=~"infradash_.*"}'
 ```
 
 ## Arborescence
