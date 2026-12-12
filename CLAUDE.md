@@ -14,6 +14,7 @@ Le code tourne normalement **sur le homelab** (`192.168.2.4`, utilisateur `jeff`
 | Homelab (`homelab.py`) | **Piège : données FAUSSES, pas absentes.** `/proc`, `/sys` et `ss` sont lus en local, donc ce sont ceux du conteneur cloud. cAdvisor (`127.0.0.1:8081`) et VictoriaMetrics (`127.0.0.1:8428`) échouent. |
 | Réseau / LAN (`network.py`, `lan.py`) | Le /24 balayé est fixé sur `192.168.2.0/24` : rien ne répond |
 | Vulnérabilités (`vulns.py`) | Inventaire vide ou faux → analyse sans valeur. Les appels OSV.dev / GitHub / endoflife.date passent par le proxy et peuvent être refusés. |
+| Routeur (`wifi.py`, SSH `192.168.2.1:2211`) | Pas de réponse → « non configuré » (sans `router.json`) ou « à confirmer » |
 
 Règles en session cloud :
 - **Ne jamais interpréter les valeurs** affichées (CPU, RAM, conteneurs, ports, notes, alertes) : elles ne décrivent pas l'infra réelle.

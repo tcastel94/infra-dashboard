@@ -20,6 +20,7 @@ Dashboard temps réel du homelab, du NAS Unraid et de clawhost.
 | NAS | SSH root par clé (ControlMaster, une seule connexion) : `/proc`, cgroups, netns des conteneurs, conntrack, `var.ini`/`disks.ini`, Docker, UPS, GPU, capteurs, SMB, crons, User Scripts, NPM | 3 s → 20 min |
 | clawhost | Sondes TCP/HTTP (2211, 18789, 3000, 18790, 8300), ping, Tailscale, sauvegarde nocturne sur le NAS (`/etc`, inventaire) | 10 s → 1 h |
 | Réseau | Tailscale, table ARP, domaines `*.jposyno.eu` (HTTP + TLS), liens Homepage, latences, speedtest (VictoriaMetrics) | 5 s → 30 min |
+| Routeur ASUS | SSH par clé dédiée, commande imposée côté routeur : liste des clients AiMesh (`/tmp/clientlist.json`) et adresse MAC du routeur | 60 s |
 
 Les métriques du NAS et de clawhost sont aussi **écrites dans VictoriaMetrics** (préfixe `infradash_*`, écriture additive via `/api/v1/import/prometheus`) : historique 12 mois et utilisables dans Grafana.
 
@@ -108,6 +109,7 @@ infradash/watch.py     veille : SMART, températures, boucles, Home Assistant, i
 infradash/night.py     opérateur de nuit : faits qualifiés, IA locale, rapport du matin, escalade, remédiation proposée
 infradash/pilot.py     pilote : mandats signés, conditions de signature, décision, boucle, disjoncteur, arrêt d'urgence
 infradash/pilot_enquete.py  enquête du pilote en lecture seule (relevé du conteneur, lignes d'erreur Loki expurgées)
+infradash/wifi.py      point d'accès Wi-Fi de chaque appareil (routeur ASUS, SSH lecture seule)
 tools/                 tests (test-watch.py, test-night.py, test-pilot.py…), banc de l'IA (night-bench.py, bench/), démo (night-demo.py)
 static/                interface (HTML/CSS/JS, ECharts embarqué)
 data/                  journal d'événements persistant, verrou, socket SSH
@@ -133,7 +135,7 @@ NetScan ne lance aucun scan tout seul (`SCAN_INTERVAL_MIN` n'est lu nulle part) 
 - **Bouton « Scanner le réseau »** : balayage du /24 du homelab (ping + résolution ARP du noyau, sans outil externe ni root, ~15 s), latence/gigue/perte, nom DNS inverse ; avec la case « sondage des ports » : 38 ports TCP courants + bannières SSH/web. Le sous-réseau n'est pas un paramètre. Découverte légère automatique toutes les 5 min, sondage de ports toutes les 6 h.
 - **Registre** `data/devices.json` (MAC → nom, icône, famille, note, « de confiance », première vue). Au premier passage tout est enregistré comme existant ; ensuite un appareil jamais vu déclenche l'événement « Nouvel appareil sur le réseau » et le badge « nouveau » jusqu'à ce que vous le validiez (enregistrer sa fiche vaut validation).
 - **Fiche d'appareil** (clic sur une tuile) : nom, 22 icônes, famille, note, confiance, type de liaison forcé ; identité (IP, MAC — « aléatoire » pour le Wi-Fi privé des téléphones —, fabricant, DNS, NetScan), services ouverts avec les ports à risque (Telnet, FTP, RDP, VNC, RTSP, MQTT, ADB…), CVE, historique.
-- **Ethernet / Wi-Fi** : manuel > interface locale lue dans /sys (homelab) ou par SSH (NAS : eth0 2,5 Gb/s) > faisceau d'indices (NetScan, MAC aléatoire, latence et gigue). Chaque fiche liste ses preuves et signale les contradictions. Le débit de liaison Wi-Fi (PHY) et le signal ne sont connus que du routeur : ils ne sont **pas inventés** ; sont affichés le débit négocié des machines câblées, la latence, la gigue et le débit réellement échangé avec le NAS.
+- **Ethernet / Wi-Fi** : manuel > routeur > interface locale lue dans /sys (homelab) ou par SSH (NAS : eth0 2,5 Gb/s) > faisceau d'indices (NetScan, MAC aléatoire, latence et gigue). Chaque fiche liste ses preuves et signale les contradictions. Quand la lecture du routeur est en service (voir « Point d'accès Wi-Fi de chaque appareil (2026-12-12) » plus bas), le point d'accès (box ou répéteur), la bande et le signal viennent du routeur. Le débit de liaison Wi-Fi (PHY) n'est toujours pas affiché, et rien n'est **inventé** ; sont affichés le débit négocié des machines câblées, la latence, la gigue et le débit réellement échangé avec le NAS.
 
 ### Ports (`infradash/ports.py`, vue `#ports`)
 NAS (SSH : `ss -tulnp`, `docker ps -a`, PortBindings), homelab (`ss` + docker-compose) et clawhost (connexion TCP 1-10000 depuis le homelab, son SSH restant restreint). Par port : interface (toutes / LAN / local / Tailscale), service, conteneur propriétaire, publication Internet via NPM. **Ports réservés** par des conteneurs arrêtés et **conflits** (ex. un conteneur arrêté dont le port a été pris : il ne redémarrera plus). **Ports libres** par bande (3000-3999, 8000-8999…) hors plage éphémère du noyau, et recherche `GET /api/ports/free?host=nas&from=8000&to=8099&n=20`.
@@ -2203,3 +2205,156 @@ curl -s -X POST 'http://127.0.0.1:8428/api/v1/admin/tsdb/delete_series' --data-u
 ```
 
 Attendu : aucune sortie. Ensuite, la commande des séries de « Vérifier après mise en service » renvoie une liste vide (`"data":[]`).
+
+## Point d'accès Wi-Fi de chaque appareil (2026-12-12)
+
+Pour chaque appareil en Wi-Fi, « Réseau local » et « Flux live » indiquent maintenant s'il est accroché à la **box** (le routeur ASUS) ou au
+**répéteur** (un nœud AiMesh) : utile pour repérer ce qui passe par le répéteur et comprendre une latence. Une fois par minute, le serveur
+lit sur le routeur, en SSH et en lecture seule, la liste des clients AiMesh (`/tmp/clientlist.json`) et l'adresse MAC du routeur
+(`infradash/wifi.py`). Cela demande **une clé SSH dédiée, posée par toi sur le routeur** : sans elle, rien ne change. **Aucune route HTTP
+nouvelle** (l'état voyage dans `/api/state`, clé `slow.wifi`, et chaque appareil de `/api/lan/inventory` gagne un champ `ap`), rien dans
+VictoriaMetrics, aucune dépendance. Une seule commande fixe est envoyée au routeur, définie dans le code, sur l'hôte fixe `192.168.2.1` :
+`cat /tmp/clientlist.json; echo; echo @@mac; nvram get lan_hwaddr`. Aucune entrée du navigateur n'y arrive.
+
+### Où le voir
+
+- **Réseau local** (`#lan`), liste : le badge de liaison devient « Wi-Fi · Répéteur · 12 ms » (ou « Wi-Fi · point d'accès à confirmer · 12 ms »).
+  Un nouveau filtre, **« Via le répéteur »**, ne garde que les appareils présents accrochés à un répéteur.
+- **Réseau local**, fiche d'un appareil en Wi-Fi : la ligne « Point d'accès : Répéteur · 5 GHz · signal -62 dBm (relevé il y a 40 s) », ou
+  « Point d'accès : à confirmer ».
+- **Réseau local**, tuile « Ethernet / Wi-Fi » : le pied de la tuile donne le compte par point d'accès, par exemple « Box 1 · Répéteur 1 · 1 à confirmer »,
+  suivi de « · routeur non relu » quand la dernière lecture du routeur a échoué.
+- **Flux live**, focus d'une pièce (`#flows/lanN`) : la seconde ligne d'un objet devient « Wi-Fi répéteur · 30 Mo/s » ou « Wi-Fi box · … » ;
+  la tuile « Filaire / Wi-Fi » affiche par exemple « 2 / 9 » avec, dessous, « Box 3 · Répéteur 5 · 1 à confirmer » ; la liste « Appareils »
+  écrit « Wi-Fi répéteur · 12 ms » ou « Wi-Fi · point d'accès à confirmer · … ». Un groupe (« Prises ×3 ») garde sa seconde ligne d'avant.
+  Sur la scène, un appareil « à confirmer » n'affiche que « Wi-Fi ».
+- Le collecteur figure dans la liste des collecteurs sous « Routeur : point d'accès Wi-Fi des appareils (60 s) ».
+- Sans routeur, avec un jeu d'exemple : `http://127.0.0.1:7070/?demo=calme#flows/lan4` montre le Salon avec des appareils sur la box, sur le
+  répéteur et « à confirmer ».
+
+### Ce que ça montre
+
+- **Qui est qui.** Dans la liste du routeur, le nœud dont l'adresse MAC est celle du routeur s'appelle « Box » ; les autres sont « Répéteur » (s'il y en a
+  plusieurs : « Répéteur 1 », « Répéteur 2 », dans l'ordre des adresses MAC). Si aucun nœud ne correspond à l'adresse du routeur, on ne devine pas :
+  ils s'appellent « Point d'accès 1 », « Point d'accès 2 ».
+- **Bande et signal.** Les bandes viennent d'une table fixe (« 2,4 GHz », « 5 GHz », « 6 GHz ») ; un signal hors de -100 à 0 dBm est ignoré. Aucun texte
+  venu du routeur n'est affiché tel quel. Le signal n'apparaît que dans la fiche de « Réseau local », jamais sur la scène.
+- **Source de la liaison.** Quand le relevé est en service, il passe juste après le réglage manuel : un client rangé dans une bande est « Wi-Fi », un
+  client filaire du nœud est « Ethernet ». Ordre complet : manuel > routeur > interface locale > indices.
+- **Prudence.** Routeur configuré mais injoignable, relevé de plus de 3 minutes (180 s), ou appareil en Wi-Fi absent du relevé : « point d'accès à
+  confirmer », jamais l'ancien nœud. Routeur non configuré : affichage d'avant (« Wi-Fi » seul), sans « à confirmer » partout. Un appareil
+  filaire n'affiche rien de plus.
+- **Erreurs publiées** (`slow.wifi.error`, visibles dans le détail des collecteurs) : « routeur injoignable », « liste des clients illisible (AiMesh
+  désactivé ?) », « clé SSH du routeur absente : créez ~/.ssh/infradash_router (voir README) », ou une phrase commençant par « fichier de réglage du
+  routeur » si `router.json` est incorrect.
+
+### Mise en service
+
+À faire une fois, sur le homelab (`jeff@192.168.2.4`) puis dans l'interface du routeur. La clé ne doit **jamais** être posée sans sa
+restriction : elle ouvre uniquement la commande fixe ci-dessus, avec `no-port-forwarding` et `no-pty`. Une clé sans `command="…"` donnerait
+un accès d'administration complet au routeur.
+
+1. Créer la clé dédiée, sans phrase de passe :
+
+```bash
+ssh-keygen -t ed25519 -N "" -C infradash-routeur -f ~/.ssh/infradash_router
+```
+
+2. Afficher la ligne à coller dans le routeur :
+
+```bash
+printf 'command="cat /tmp/clientlist.json; echo; echo @@mac; nvram get lan_hwaddr",no-port-forwarding,no-pty %s\n' "$(cat ~/.ssh/infradash_router.pub)"
+```
+
+Colle la ligne affichée, **sur une nouvelle ligne**, dans l'interface du routeur (Administration → Système → Service, « Clés autorisées »).
+**Ne touche pas aux clés déjà présentes** : NetScan en utilise une. Si l'interface refuse ou retire le préfixe `command="…"`, **retire tout de
+suite cette clé et n'utilise pas la fonction** (voir « Pièges »).
+
+3. Créer le fichier de réglage (remplace `ADMIN` par le compte administrateur du routeur ; le port est 2211 par défaut, ajoute `"port": …` s'il
+   diffère) :
+
+```bash
+mkdir -p ~/.config/infradash && printf '{"user": "ADMIN"}\n' > ~/.config/infradash/router.json && chmod 600 ~/.config/infradash/router.json
+```
+
+4. Preuve de la restriction (remplace `ADMIN` ; cette commande enregistre aussi la clé d'hôte du routeur dans le `~/.ssh/known_hosts` que le serveur utilise) :
+
+```bash
+ssh -i ~/.ssh/infradash_router -p 2211 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new ADMIN@192.168.2.1 'echo restriction-absente' | head -c 300
+```
+
+Attendu : le début du JSON de la liste des clients, **jamais** `restriction-absente`. Si ce mot s'affiche, la restriction n'est pas appliquée :
+retire la clé dans l'interface du routeur tout de suite.
+
+5. Pas de redémarrage à prévoir : le prochain passage du collecteur (10 s après le démarrage, puis chaque minute) lit `router.json`. Pour
+   forcer, relance le serveur comme ci-dessous.
+
+### Vérifier
+
+```bash
+cd ~/infra-dashboard && git pull origin claude/clever-turing-fofzeh
+```
+
+```bash
+kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
+```
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/health
+```
+
+Attends une minute, puis l'état du collecteur et les points d'accès connus :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; w=(json.load(sys.stdin).get("slow") or {}).get("wifi") or {}; print(w.get("status"), repr(w.get("error")), w.get("nodes"))'
+```
+
+Attendu : `ok '' [{'label': 'Box', 'wifi': …, 'wired': …}, {'label': 'Répéteur', …}]`. `off` veut dire que `router.json` n'existe pas ; `error`
+s'accompagne de la phrase d'erreur (voir « Pièges »).
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/lan/inventory | python3 -c 'import json,sys,collections; d=json.load(sys.stdin).get("devices") or []; print(collections.Counter(((x.get("ap") or {}).get("node", "-"), (x.get("ap") or {}).get("band")) for x in d if x.get("alive")))'
+```
+
+Attendu : des comptes par nœud et bande (`'-'` : appareil sans `ap`, par exemple filaire ; `None` comme nœud : « à confirmer »). Tests sans réseau :
+
+```bash
+python3 -I tools/test-wifi.py
+```
+
+### Retour arrière
+
+Retire la ligne de la clé dans l'interface du routeur (Administration → Système → Service, « Clés autorisées »), puis supprime le fichier de
+réglage :
+
+```bash
+rm ~/.config/infradash/router.json
+```
+
+Au passage suivant du collecteur, l'état redevient `off` et l'affichage revient à « Wi-Fi » seul. La clé privée `~/.ssh/infradash_router` peut
+rester ou être supprimée ; elle n'ouvre plus rien. Pour revenir aussi au code d'avant, note le commit en place (`git -C ~/infra-dashboard rev-parse --short HEAD`) avant le `git pull`, puis `git reset --hard <commit noté>`, comme pour les lots précédents.
+
+### Pièges
+
+- **L'interface du routeur refuse ou retire `command="…"`** : retire la clé aussitôt, ne l'utilise pas, ne pose **jamais** la clé sans cette restriction
+  (elle serait une clé d'administration), et ne l'ajoute pas par un autre chemin. Reviens vers l'auteur du projet avant de continuer.
+- **La clé porte `command="…"`, `no-port-forwarding` et `no-pty`** : recopie la ligne affichée à l'étape 2 en entier, sur sa propre ligne, sans
+  modifier ni supprimer les clés déjà là (NetScan s'en sert).
+- **Routeur ou firmware sans `/tmp/clientlist.json`** (AiMesh désactivé, autre modèle) : l'erreur est « liste des clients illisible (AiMesh
+  désactivé ?) » et les appareils restent « point d'accès à confirmer ».
+- **Adresse MAC du routeur qui ne correspond à aucun nœud** : les nœuds s'appellent « Point d'accès 1 » et « Point d'accès 2 » au lieu de « Box » et
+  « Répéteur ». Envoie la sortie de la commande de l'étape 4, adresses MAC masquées.
+- **Compte du routeur** : seuls des caractères simples sont acceptés dans `router.json` (32 au plus, sans espace, sans `@`, sans tiret en tête).
+  Un fichier incorrect donne l'erreur « fichier de réglage du routeur … » et aucun SSH n'est lancé.
+- **Clé de l'étape 4 et clé d'hôte** : la commande de preuve doit réussir une fois à la main, sinon le serveur (qui utilise `BatchMode`) n'aura pas
+  la clé d'hôte du routeur et affichera « routeur injoignable ».
+- **Session cloud** : le routeur y est injoignable, donc « non configuré » (sans `router.json`) ou « à confirmer ». C'est attendu.
+
+### Ce que la fonction ne fait pas
+
+- **Elle ne garde aucun historique du signal** et n'écrit rien dans VictoriaMetrics.
+- **Aucune alerte** du type « appareil sur le répéteur ».
+- **Les appareils filaires branchés sur le répéteur** ne sont pas dessinés comme tels sur la scène.
+- **Elle ne force aucun changement de point d'accès** : elle lit, elle ne règle rien sur le routeur.
+- **Elle n'affiche pas le débit de liaison (PHY)**, seulement la bande et le signal quand le routeur les donne.
+- **Elle ne lit pas l'interface web du routeur** (pas de mot de passe stocké) et n'exécute rien d'autre que la commande fixe.
