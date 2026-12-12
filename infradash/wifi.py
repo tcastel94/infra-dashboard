@@ -37,10 +37,12 @@ DEFAULT_PORT = 2211          # port SSH du routeur ASUS (Dropbear, réglé côt�
 FRESH_S = 180                # au-delà, le relevé n'est plus présenté comme actuel
 _USER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,31}$")   # jamais de « - » en tête : le compte finit dans « compte@hôte »
 
-# Clés de bande du routeur → libellé affiché (table fixe : aucun texte du routeur n'est repris tel quel)
-BANDS = ((re.compile(r"^2G$", re.I), "2,4 GHz"),
-         (re.compile(r"^5G\d*$", re.I), "5 GHz"),
-         (re.compile(r"^6G\d*$", re.I), "6 GHz"))
+# Clés de bande du routeur → libellé affiché (table fixe : aucun texte du routeur n'est repris tel quel).
+# Un suffixe « _N » (ex. « 2G_1 », « 5G1_1 », relevés sur la box de l'utilisateur le 2026-12-12) : la bande reste celle du
+# préfixe. Sans doute un second réseau (invité, objets connectés) ; ce sens n'étant pas documenté, le numéro n'est pas affiché.
+BANDS = ((re.compile(r"^2G(_\d+)?$", re.I), "2,4 GHz"),
+         (re.compile(r"^5G\d*(_\d+)?$", re.I), "5 GHz"),
+         (re.compile(r"^6G\d*(_\d+)?$", re.I), "6 GHz"))
 WIRED = "wired_mac"
 _MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 _RSSI = re.compile(r"^-?\d{1,4}$")

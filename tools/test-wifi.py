@@ -54,6 +54,18 @@ check("bande 5G1 → 5 GHz", b["02:00:00:00:00:30"]["band"] == "5 GHz")
 check("bande 5G2 → 5 GHz", b["02:00:00:00:00:31"]["band"] == "5 GHz")
 check("bande 6G → 6 GHz", b["02:00:00:00:00:32"]["band"] == "6 GHz")
 check("bande inconnue : client gardé, bande None", b["02:00:00:00:00:33"] == {"node": "Box", "band": None, "rssi": -53, "wired": False})
+# Clés relevées sur la box de l'utilisateur (2026-12-12) : la bande, suivie de « _N »
+b = wifi.parse(txt({BOX: {"2G_1": {"02:00:00:00:00:34": {"rssi": "-54"}}, "5G_1": {"02:00:00:00:00:35": {"rssi": "-55"}},
+                          "5G1_1": {"02:00:00:00:00:36": {"rssi": "-56"}}, "6G_2": {"02:00:00:00:00:37": {"rssi": "-57"}},
+                          "2G_": {"02:00:00:00:00:38": {"rssi": "-58"}}, "2G_x": {"02:00:00:00:00:39": {"rssi": "-59"}},
+                          "2G1": {"02:00:00:00:00:3a": {"rssi": "-60"}}}}))["clients"]
+check("bande 2G_1 → 2,4 GHz", b["02:00:00:00:00:34"]["band"] == "2,4 GHz")
+check("bande 5G_1 → 5 GHz", b["02:00:00:00:00:35"]["band"] == "5 GHz")
+check("bande 5G1_1 → 5 GHz", b["02:00:00:00:00:36"]["band"] == "5 GHz")
+check("bande 6G_2 → 6 GHz", b["02:00:00:00:00:37"]["band"] == "6 GHz")
+check("bande « 2G_ » sans numéro : inconnue", b["02:00:00:00:00:38"]["band"] is None)
+check("bande « 2G_x » : inconnue", b["02:00:00:00:00:39"]["band"] is None)
+check("bande « 2G1 » : inconnue (règle inchangée)", b["02:00:00:00:00:3a"]["band"] is None)
 
 # casse des adresses MAC
 maj = {BOX.upper(): {"5G": {"02:00:00:00:00:AA": {"rssi": "-40"}}}}

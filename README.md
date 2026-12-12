@@ -2243,7 +2243,9 @@ VictoriaMetrics, aucune dépendance. Une seule commande fixe est envoyée au rou
   plusieurs : « Répéteur 1 », « Répéteur 2 », dans l'ordre des adresses MAC). Si aucun nœud ne correspond à l'adresse du routeur, on ne devine pas :
   ils s'appellent « Point d'accès 1 », « Point d'accès 2 ».
 - **Bande et signal.** Les bandes viennent d'une table fixe (« 2,4 GHz », « 5 GHz », « 6 GHz ») ; un signal hors de -100 à -1 dBm est ignoré. Aucun texte
-  venu du routeur n'est affiché tel quel. Le signal n'apparaît que dans la fiche de « Réseau local », jamais sur la scène.
+  venu du routeur n'est affiché tel quel. Clés reconnues : `2G`, `5G`, `5G1`, `6G`…, éventuellement suivies de `_1`, `_2`… (relevé sur la box :
+  `2G_1`, `5G_1`, `5G1_1`, sans doute un second réseau, invité ou objets connectés) ; ce numéro n'est pas affiché. Toute autre clé : appareil
+  rattaché à son nœud, sans bande. Le signal n'apparaît que dans la fiche de « Réseau local », jamais sur la scène.
 - **Source de la liaison.** Quand le relevé est en service, il passe juste après le réglage manuel : un client rangé dans une bande est « Wi-Fi », un
   client filaire du nœud est « Ethernet ». Ordre complet : manuel > routeur > interface locale > indices.
 - **Wi-Fi avant filaire.** Un appareil présent à la fois dans une bande Wi-Fi d'un nœud et dans les clients filaires d'un autre (itinérance, branchement

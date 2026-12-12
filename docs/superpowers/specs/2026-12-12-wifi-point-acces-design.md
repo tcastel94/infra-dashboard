@@ -45,7 +45,8 @@ souvent plus lents ou plus instables, et comprendre une latence.
   reste dans le module, lue par `lan.py`.
 - **Lecteur pur** `parse(texte) -> dict` (testable sans machine) :
   - JSON invalide, clés inattendues, valeurs absurdes → ignorées, jamais d'exception ;
-  - bandes : `2G` → « 2,4 GHz », `5G*` → « 5 GHz », `6G*` → « 6 GHz » ; toute autre clé dont la valeur est une liste de
+  - bandes : `2G` → « 2,4 GHz », `5G*` → « 5 GHz », `6G*` → « 6 GHz », avec un suffixe `_N` accepté (`2G_1`, `5G1_1`, relevés sur
+    la box le 2026-12-12) ; toute autre clé dont la valeur est une liste de
     clients → bande absente (le client reste rattaché à son nœud). Aucun texte du routeur n'est affiché tel quel ;
   - `rssi` : entier entre −100 et 0, sinon absent ;
   - MAC normalisées en minuscules ; `wired_mac` → client filaire de ce nœud ;
