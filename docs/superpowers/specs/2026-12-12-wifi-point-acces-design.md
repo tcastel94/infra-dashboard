@@ -44,7 +44,8 @@ souvent plus lents ou plus instables, et comprendre une latence.
   MAC client : nœud, bande, signal.
 - **Lecteur pur** `parse(texte) -> dict` (testable sans machine) :
   - JSON invalide, clés inattendues, valeurs absurdes → ignorées, jamais d'exception ;
-  - bandes : `2G` → « 2,4 GHz », `5G*` → « 5 GHz », `6G` → « 6 GHz », autre → libellé nettoyé ;
+  - bandes : `2G` → « 2,4 GHz », `5G*` → « 5 GHz », `6G*` → « 6 GHz » ; toute autre clé dont la valeur est une liste de
+    clients → bande absente (le client reste rattaché à son nœud). Aucun texte du routeur n'est affiché tel quel ;
   - `rssi` : entier entre −100 et 0, sinon absent ;
   - MAC normalisées en minuscules ; `wired_mac` → client filaire de ce nœud ;
   - nœud dont la MAC égale `lan_hwaddr` (sans casse) → **« Box »** ; les autres → **« Répéteur »** (s'il y en a plusieurs :
@@ -53,7 +54,7 @@ souvent plus lents ou plus instables, et comprendre une latence.
 
 ### Rattachement aux appareils
 
-- `lan.py` : chaque appareil de l'inventaire gagne `ap` = `{"node": "Box"|"Répéteur"|…, "band", "rssi", "age_s"}` quand
+- `lan.py` : chaque appareil de l'inventaire gagne `ap` = `{"node": "Box"|"Répéteur"|…, "band", "rssi", "t"}` (`t` = date du relevé) quand
   le dernier relevé du routeur a moins de 3 minutes et que sa MAC y figure.
 - **Choix du contrôleur** : la liaison relevée par le routeur devient une source de `classify_link`, juste après le
   réglage manuel (« routeur », confiance forte) : client d'une bande → Wi-Fi ; client de `wired_mac` → filaire.
@@ -65,16 +66,20 @@ souvent plus lents ou plus instables, et comprendre une latence.
 - **Réseau local, fiche d'un appareil** : « Point d'accès : Répéteur · 5 GHz · signal −62 dBm (relevé il y a 40 s) ».
   **Liste** : badge « Box » ou « Répéteur » sur les appareils en Wi-Fi ; filtre « via le répéteur ».
 - **Flux live, focus d'une pièce** :
-  - sous-ligne d'un objet : « Wi-Fi répéteur · 4,6 Mo/s » (ou « Wi-Fi box · … ») ; un groupe (« Prises ×3 ») dont les
-    appareils sont sur des nœuds différents dit seulement « Wi-Fi » ;
-  - tuile « Filaire / Wi-Fi » : « 2 / 9 » avec la sous-ligne « dont 4 via le répéteur » ;
-  - liste « Appareils » de la fiche : « Wi-Fi · Répéteur ».
+  - seconde ligne d'un objet : « Wi-Fi répéteur · 4,6 Mo/s » (ou « Wi-Fi box · … ») ; un groupe (« Prises ×3 ») garde
+    sa seconde ligne d'aujourd'hui, qui ne montre pas la liaison ;
+  - tuile « Filaire / Wi-Fi » : « 2 / 9 » avec, dessous, le compte par point d'accès « Box 5 · Répéteur 4 »
+    (suivi de « · 2 à confirmer » s'il y a lieu) ;
+  - liste « Appareils » de la fiche : « Wi-Fi répéteur · 12 ms ».
 - Le signal n'apparaît que dans la fiche « Réseau local » (pas sur la scène).
 
 ### Règles de prudence
 
-- Routeur non configuré, injoignable ou relevé de plus de 3 minutes : un appareil en Wi-Fi affiche « point d'accès à
-  confirmer » ; jamais de supposition. Un appareil en Wi-Fi absent d'un relevé récent : « point d'accès à confirmer ».
+- Routeur non configuré : affichage d'aujourd'hui (« Wi-Fi »), sans mention de point d'accès, pour ne pas couvrir l'écran
+  de « à confirmer » chez qui n'a pas posé la clé.
+- Routeur configuré mais injoignable, relevé de plus de 3 minutes, ou appareil en Wi-Fi absent du relevé : « point
+  d'accès à confirmer » (fiche et liste « Réseau local », liste de la pièce, tuile) ; sur la scène, « Wi-Fi » seul (la
+  seconde ligne y est courte). Jamais de supposition.
 - Un appareil filaire n'affiche rien de plus.
 - Lecture seule : une seule chaîne fixe ; aucune entrée du navigateur ne va au routeur ; aucune route nouvelle.
 - Session cloud : routeur injoignable → « non configuré » ou « à confirmer » ; ne pas « corriger » le collecteur.
