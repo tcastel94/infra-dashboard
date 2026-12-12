@@ -33,7 +33,7 @@
   function linkTag(d) {
     const lk = d.link || {}, t = lk.type || "unknown";
     const bits = [LINK[t]];
-    if (t === "wifi" && d.ap && d.ap.node) bits.push(d.ap.node);
+    if (t === "wifi" && d.ap) bits.push(d.ap.node || "point d'accès à confirmer");
     if (lk.speed_mbps) bits.push(fmtMbps(lk.speed_mbps));
     else if (d.rtt && d.rtt.avg != null && d.alive) bits.push(nf1.format(d.rtt.avg) + " ms");
     return `<span class="tag ${t === "wired" ? "ok" : t === "wifi" ? "info" : "mute"}" title="${esc((lk.evidence || []).join(" · ") || "indices insuffisants")}">${icon(t === "wired" ? "cable" : t === "wifi" ? "wifi" : "unknown")}${esc(bits.join(" · "))}</span>`;
