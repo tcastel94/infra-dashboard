@@ -2363,10 +2363,11 @@ rester ou être supprimée ; elle n'ouvre plus rien. Pour revenir aussi au code 
   elle n'affiche que des adresses masquées, en minuscules) : les nœuds, puis le routeur.
 
 ```bash
-ssh -T -i ~/.ssh/infradash_router -p 2211 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new ADMIN@192.168.2.1 | python3 -c 'import json,sys;j,_,m=sys.stdin.read().partition("@@mac");f=lambda x:"…:"+":".join(x.strip().lower().split(":")[-2:]);print("nœuds :",*[f(k) for k in json.loads(j)]);print("routeur :",f(m))'
+ssh -T -i ~/.ssh/infradash_router -p 2211 -o IdentitiesOnly=yes -o BatchMode=yes "$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/.config/infradash/router.json")))["user"])')@192.168.2.1" | python3 -c 'import json,sys;j,_,m=sys.stdin.read().partition("@@mac");f=lambda x:"…:"+":".join(x.strip().lower().split(":")[-2:]);print("nœuds :",*[f(k) for k in json.loads(j)]);print("routeur :",f(m))'
 ```
 
-  La commande imposée par la clé s'exécute quoi qu'on demande : aucune commande à distance n'est donc ajoutée.
+  Le compte est lu dans `~/.config/infradash/router.json` : rien à remplacer. La commande imposée par la clé s'exécute quoi qu'on
+  demande : aucune commande à distance n'est donc ajoutée. « Permission denied » veut dire que le compte de `router.json` est faux.
 - **Compte du routeur** : seuls des caractères simples sont acceptés dans `router.json` (32 au plus, sans espace, sans `@`, sans tiret en tête).
   Un fichier incorrect donne l'erreur « fichier de réglage du routeur … » et aucun SSH n'est lancé.
 - **Clé d'hôte** : rien à faire de plus. Le serveur enregistre lui-même la clé d'hôte du routeur à la première connexion
