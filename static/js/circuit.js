@@ -251,6 +251,10 @@ const [CX, Circuit] = (() => {
     const on = !!d && (d.present === true || (typeof d.present === "number" && d.present > 0));
     return !on ? "off" : (num(d.rate) || 0) > 0 ? "rate" : blind(nodes).length ? "unsure" : "quiet";
   }
+  /* point d'accès Wi-Fi en minuscules (« Répéteur » → « répéteur ») ; « ? » (à confirmer), vide ou autre type : rien.
+     Liaison d'un appareil : « Wi-Fi » suivi du point d'accès s'il est connu, « filaire », ou rien si elle est inconnue. */
+  const apWord = (ap) => (typeof ap === "string" && ap && ap !== "?" ? ap.toLowerCase() : "");
+  const linkWord = (d) => (!d ? "" : d.conn === "wifi" ? ["Wi-Fi", apWord(d.ap)].filter(Boolean).join(" ") : d.conn === "wired" ? "filaire" : "");
   /* nom d'un groupe d'appareils de même icône (« Prises ×3 ») */
   const PLURAL = { server: "Serveurs", nas: "NAS", pc: "PC", laptop: "Portables", phone: "Téléphones", tablet: "Tablettes", watch: "Montres",
     tv: "Télés", speaker: "Enceintes", camera: "Caméras", printer: "Imprimantes", bulb: "Ampoules", plug: "Prises", thermo: "Thermostats",
@@ -410,7 +414,7 @@ const [CX, Circuit] = (() => {
 
   const CX = { W, H, lerp, clamp, smooth, ease, inten, LIT, strandW, rgba, mix, sprite, rr, pill, heatCol, protoCol, protoName, num,
     BUSY, SAT, STATE_COL, SANS, MONO, model, step, focusModel, parts, Iso: null, steady, steadyState, neigh, isIslet, ISLETS,
-    devState, blind, roomSlots, DEV_WORD,
+    devState, apWord, linkWord, blind, roomSlots, DEV_WORD,
     now: () => performance.now() / 1000,          // horloge des classements calmes, en secondes (les contrôles la remplacent)
     get REDUCED() { return RM.matches; } };
 

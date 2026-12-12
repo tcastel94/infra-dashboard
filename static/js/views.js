@@ -317,7 +317,6 @@ function flPeers(fm, id) {
 /* ---- fiche d'une pièce (un îlot) ---- */
 const FL_ROOM_NOTE = "Les débits précédés de « ≈ » sont estimés. Ce que ces appareils envoient directement vers Internet n'est pas mesuré : ça passe par le routeur, sans traverser tes serveurs. Les requêtes DNS ne sont pas réparties par appareil.";
 const FL_ROOM_MORE = [["Réseau local", "lan"]];
-const FL_CONN = { wifi: "Wi-Fi", wired: "filaire" };
 const flDevName = (d) => (typeof d.name === "string" && d.name ? d.name : "Appareil");   // même repli que le dessin (circuit.js)
 /* appareils d'une pièce : tous, dans l'ordre de la carte (par nom). Un identifiant répété ne compte qu'à sa première
    apparition dans la liste de la carte ; le dessin (circuit.js, model), lui, le range dans l'îlot de plus petit numéro qui
@@ -340,7 +339,7 @@ function flRoomTiles(fm, id) {
     if (flFin(n.rate)) T.push(n.rate > 0 ? ["Débit avec les serveurs", flRate(n.rate, n.est), "", "", FL_BLIND[blind] || ""]
       : ["Débit avec les serveurs", CX.DEV_WORD[blind ? "unsure" : "quiet"]]);
     const wired = devs.filter((d) => d.conn === "wired").length, wifi = devs.filter((d) => d.conn === "wifi").length;
-    if (wired + wifi) T.push(["Filaire / Wi-Fi", `${wired} / ${wifi}`]);
+    if (wired + wifi) T.push(["Filaire / Wi-Fi", `${wired} / ${wifi}`, "", "", apSummary(devs.filter((d) => d.conn === "wifi").map((d) => d.ap))]);
     const ms = devs.filter((d) => d.present === true && flFin(d.ms)).map((d) => d.ms);
     if (ms.length) T.push(["Temps de réponse moyen", flMs(ms.reduce((a, v) => a + v, 0) / ms.length)]);
   }
@@ -359,7 +358,7 @@ function flDevMake() {
 function flDevUpd(li, d, fm) {
   const st = CX.devState(d, fm.nodes), name = flDevName(d), links = (Array.isArray(d.links) ? d.links : []).filter((l) => l && typeof l === "object");
   const top = links.reduce((a, l) => (!a || (flFin(l.rate) ? l.rate : 0) > (flFin(a.rate) ? a.rate : 0) ? l : a), null);
-  const sub = [FL_CONN[d.conn] || "", st !== "off" && flFin(d.ms) ? flMs(d.ms) : ""].filter(Boolean).join(" · ");
+  const sub = [CX.linkWord(d), d.conn === "wifi" && d.ap === "?" ? "point d'accès à confirmer" : "", st !== "off" && flFin(d.ms) ? flMs(d.ms) : ""].filter(Boolean).join(" · ");
   li.style.setProperty("--c", st === "rate" && top ? flProto(top.proto)[0] : FL_ROOM_COL);
   li.classList.toggle("fl-off", st === "off");
   li.querySelector(".fl-mg").textContent = name.slice(0, 2).toUpperCase();

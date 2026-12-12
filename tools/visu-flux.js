@@ -1055,8 +1055,22 @@ async function check(name, fn) {
       assert(l2.some((t) => /hors ligne$/.test(t)), `aucun objet « hors ligne » : ${l2.join(" | ")}`);
       assert(l2.some((t) => /≈ [\d,]+ [kMG]?o\/s$/.test(t)) && l2.some((t) => /· [\d,]+ [kMG]?o\/s$/.test(t)), `débits estimé et mesuré absents : ${l2.join(" | ")}`);
       assert(!l2.some((t) => ZERO.test(t)), `un objet dit « au repos » ou « 0 o/s » : ${l2.join(" | ")}`);
-      assert(s.slots.filter((k) => k.startsWith("d:")).every((k) => /^(Wi-Fi|filaire) · /.test(s.subs[k])), `liaison absente d'un appareil : ${l2.join(" | ")}`);
+      assert(s.slots.filter((k) => k.startsWith("d:")).every((k) => /^(Wi-Fi( [^·]+)?|filaire) · /.test(s.subs[k])), `liaison absente d'un appareil : ${l2.join(" | ")}`);
       assert(/^10\/11 présents · ≈ [\d,]+ Mo\/s$/.test(s.subs.lan4 || ""), `étiquette de la pièce : ${s.subs.lan4}`);
+      // point d'accès Wi-Fi : mot sur la seconde ligne d'un seul appareil, jamais sur un groupe
+      const ids = await p2.evaluate(() => Object.fromEntries(FLOW_CIRCUIT.M.nodes.lan4.devs.map((d) => [d.name, d.id])));
+      const sub = (nom) => s.subs["d:" + ids[nom]] || "";
+      assert(sub("Ordinateur portable").startsWith("Wi-Fi répéteur · "), `seconde ligne de l'ordinateur portable : ${sub("Ordinateur portable")}`);
+      assert(sub("Enceinte").startsWith("Wi-Fi box · "), `seconde ligne de l'enceinte : ${sub("Enceinte")}`);
+      assert(sub("Tablette").startsWith("Wi-Fi · "), `seconde ligne de la tablette (point d'accès à confirmer, rien d'écrit) : ${sub("Tablette")}`);
+      assert(!/box|répéteur/i.test(s.subs["g:plug"] || "") && !/box|répéteur/i.test(s.subs["g:bulb"] || ""), `groupes : ${s.subs["g:plug"]} | ${s.subs["g:bulb"]}`);
+      const tuile = await p2.$$eval("#fl-tiles .fl-tile", (els) => els.map((e) => [...e.querySelectorAll("small, .fl-tv")].map((x) => x.textContent.trim())));
+      const fw = tuile.find((t) => t[0] === "Filaire / Wi-Fi") || [];
+      assert(fw[1] === "2 / 9" && fw[2] === "Box 3 · Répéteur 5 · 1 à confirmer", `tuile « Filaire / Wi-Fi » : ${fw.join(" | ")}`);
+      const lignes = await p2.$$eval("#fl-devs li", (els) => els.map((li) => [li.querySelector(".fl-nm b").textContent, li.querySelector(".fl-nm small").textContent]));
+      const lig = (nom) => (lignes.find((x) => x[0] === nom) || [])[1] || "";
+      assert(lig("Tablette").includes("point d'accès à confirmer"), `ligne « Tablette » : ${lig("Tablette")}`);
+      assert(lig("Ordinateur portable").startsWith("Wi-Fi répéteur") && !lig("Ordinateur portable").includes("à confirmer"), `ligne « Ordinateur portable » : ${lig("Ordinateur portable")}`);
       // fil fantôme, toujours là ; les deux serveurs, seuls cliquables
       assert(s.subs.direct === "direct vers Internet · non mesuré" && s.labels.direct, `pastille du fil fantôme : ${s.subs.direct}`);
       assert(Object.keys(s.at).sort().join(" ") === "homelab nas", `points cliquables : ${Object.keys(s.at).join(" ")}`);
@@ -1175,6 +1189,12 @@ async function check(name, fn) {
     assert(r.aria.includes('a<b>&"c') && !r.failed, `canevas : ${r.aria}`);
     const s = await stats(page);
     assert(/^filaire · ≈ [\d,]+ Mo\/s$/.test(s.subs["d:ex-h-tele"] || ""), `appareil au nom hostile : ${s.subs["d:ex-h-tele"]}`);
+    // sans point d'accès connu (jeu sans `ap`) : ni « répéteur », ni « box », ni « point d'accès », ni sous-ligne de tuile
+    const aps = await page.evaluate(() => ({ lignes: [...document.querySelectorAll("#fl-devs li .fl-nm small")].map((e) => e.textContent),
+      tuile: [...document.querySelectorAll("#fl-tiles .fl-tile")].filter((t) => t.querySelector("small").textContent === "Filaire / Wi-Fi").map((t) => t.querySelectorAll("small").length) }));
+    assert(!aps.lignes.some((t) => /répéteur|box|point d'accès/i.test(t)), `ligne d'appareil avec un point d'accès : ${aps.lignes.join(" | ")}`);
+    assert(!Object.values(s.subs).some((t) => /répéteur|box|point d'accès/i.test(t || "")), `seconde ligne avec un point d'accès : ${Object.values(s.subs).join(" | ")}`);
+    assert(aps.tuile.every((n) => n === 1), `sous-ligne de points d'accès sur la tuile : ${aps.tuile}`);
     await roomLabels(page, s);
   });
 
@@ -1217,7 +1237,7 @@ async function check(name, fn) {
     const s = await stats(page), l2 = s.slots.map((k) => s.subs[k] || "");
     assert(s.focus === "lan4" && s.subs.nas === "injoignable", `NAS de la scène : ${s.subs.nas}`);
     assert(!l2.some((t) => t.includes("rien vers les serveurs")), `NAS injoignable, un objet dit « rien vers les serveurs » : ${l2.join(" | ")}`);
-    assert(s.subs["g:plug"] === "3/3 présents · à confirmer" && s.subs["d:ex-salon-portable"] === "Wi-Fi · à confirmer", `objets sans débit : ${l2.join(" | ")}`);
+    assert(s.subs["g:plug"] === "3/3 présents · à confirmer" && s.subs["d:ex-salon-portable"] === "Wi-Fi répéteur · à confirmer", `objets sans débit : ${l2.join(" | ")}`);
     assert(/^filaire · [\d,]+ [kMG]?o\/s$/.test(s.subs["d:ex-salon-tele"] || ""), `Grande télé (lien mesuré avec le homelab) : ${s.subs["d:ex-salon-tele"]}`);
     assert(l2.some((t) => /hors ligne$/.test(t)) && !l2.some((t) => ZERO.test(t)), `objets : ${l2.join(" | ")}`);
     const rows = await page.$$eval("#fl-devs li", (els) => els.map((li) => li.textContent.replace(/\s+/g, " ").trim()));

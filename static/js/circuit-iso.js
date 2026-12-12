@@ -667,7 +667,7 @@ CX.Iso = (() => {
     const f = box(g, x, y, 0.9, 0.7, 0.2, 0, c);
     slots.forEach((o, i) => led(g, f.L(m > 1 ? 0.14 + i * (0.72 / (m - 1)) : 0.5, 0.5), "#30D158", o.present > 0, 10));
   }
-  /* seconde ligne d'un objet : liaison (« Wi-Fi » ou « filaire », si elle est connue) puis état : son débit avec les
+  /* seconde ligne d'un objet : liaison (« Wi-Fi », « Wi-Fi box », « Wi-Fi répéteur » ou « filaire », si elle est connue) puis état : son débit avec les
      serveurs (« ≈ » si estimé), « rien vers les serveurs » ou « hors ligne » ; un groupe : « 2/3 présents » puis débit ou
      « rien vers les serveurs », ou « hors ligne » si aucun n'est là. Un serveur injoignable (CX.devState) : « à confirmer »
      au lieu de « rien vers les serveurs ». Jamais « au repos » ni « 0 o/s ». Carte en attente : aucun état ni aucun compte
@@ -679,7 +679,7 @@ CX.Iso = (() => {
       if (!o.present) return CX.DEV_WORD.off;
       return `${o.present}/${o.n} présents · ${o.rate > 0 ? val() : CX.DEV_WORD[CX.blind(M.nodes).length ? "unsure" : "quiet"]}`;
     }
-    const d = o.devs[0], st = CX.devState(d, M.nodes), via = d.conn === "wifi" ? "Wi-Fi" : d.conn === "wired" ? "filaire" : "";
+    const d = o.devs[0], st = CX.devState(d, M.nodes), via = CX.linkWord(d);
     const what = M.waiting ? "" : st === "rate" ? val() : CX.DEV_WORD[st];
     return [via, what].filter(Boolean).join(" · ") || null;
   }
