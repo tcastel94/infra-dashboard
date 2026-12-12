@@ -20,6 +20,7 @@ Dashboard temps réel du homelab, du NAS Unraid et de clawhost.
 | NAS | SSH root par clé (ControlMaster, une seule connexion) : `/proc`, cgroups, netns des conteneurs, conntrack, `var.ini`/`disks.ini`, Docker, UPS, GPU, capteurs, SMB, crons, User Scripts, NPM | 3 s → 20 min |
 | clawhost | Sondes TCP/HTTP (2211, 18789, 3000, 18790, 8300), ping, Tailscale, sauvegarde nocturne sur le NAS (`/etc`, inventaire) | 10 s → 1 h |
 | Réseau | Tailscale, table ARP, domaines `*.jposyno.eu` (HTTP + TLS), liens Homepage, latences, speedtest (VictoriaMetrics) | 5 s → 30 min |
+| Routeur ASUS | SSH par clé dédiée, commande imposée côté routeur : liste des clients AiMesh (`/tmp/clientlist.json`) et adresse MAC du routeur | 60 s |
 
 Les métriques du NAS et de clawhost sont aussi **écrites dans VictoriaMetrics** (préfixe `infradash_*`, écriture additive via `/api/v1/import/prometheus`) : historique 12 mois et utilisables dans Grafana.
 
@@ -85,8 +86,9 @@ démarrage) : la collecte complète (CPU, RAM, réseau, conteneurs) arrive dans 
 crontab -l | grep -v infradash-watchdog | crontab -
 kill "$(cat ~/infra-dashboard/data/infradash.pid)"
 rm -rf ~/infra-dashboard
-# séries VictoriaMetrics (optionnel) :
-curl -s 'http://127.0.0.1:8428/api/v1/admin/tsdb/delete_series?match[]={__name__=~"infradash_.*"}'
+# séries VictoriaMetrics (optionnel, définitif) : envoyées en POST, le sélecteur arrive intact
+# (dans une adresse, curl prendrait les {} et [] pour des motifs et retirerait les accolades)
+curl -s -X POST 'http://127.0.0.1:8428/api/v1/admin/tsdb/delete_series' --data-urlencode 'match[]={__name__=~"infradash_.*"}'
 ```
 
 ## Arborescence
@@ -107,6 +109,7 @@ infradash/watch.py     veille : SMART, températures, boucles, Home Assistant, i
 infradash/night.py     opérateur de nuit : faits qualifiés, IA locale, rapport du matin, escalade, remédiation proposée
 infradash/pilot.py     pilote : mandats signés, conditions de signature, décision, boucle, disjoncteur, arrêt d'urgence
 infradash/pilot_enquete.py  enquête du pilote en lecture seule (relevé du conteneur, lignes d'erreur Loki expurgées)
+infradash/wifi.py      point d'accès Wi-Fi de chaque appareil (routeur ASUS, SSH lecture seule)
 tools/                 tests (test-watch.py, test-night.py, test-pilot.py…), banc de l'IA (night-bench.py, bench/), démo (night-demo.py)
 static/                interface (HTML/CSS/JS, ECharts embarqué)
 data/                  journal d'événements persistant, verrou, socket SSH
@@ -132,7 +135,7 @@ NetScan ne lance aucun scan tout seul (`SCAN_INTERVAL_MIN` n'est lu nulle part) 
 - **Bouton « Scanner le réseau »** : balayage du /24 du homelab (ping + résolution ARP du noyau, sans outil externe ni root, ~15 s), latence/gigue/perte, nom DNS inverse ; avec la case « sondage des ports » : 38 ports TCP courants + bannières SSH/web. Le sous-réseau n'est pas un paramètre. Découverte légère automatique toutes les 5 min, sondage de ports toutes les 6 h.
 - **Registre** `data/devices.json` (MAC → nom, icône, famille, note, « de confiance », première vue). Au premier passage tout est enregistré comme existant ; ensuite un appareil jamais vu déclenche l'événement « Nouvel appareil sur le réseau » et le badge « nouveau » jusqu'à ce que vous le validiez (enregistrer sa fiche vaut validation).
 - **Fiche d'appareil** (clic sur une tuile) : nom, 22 icônes, famille, note, confiance, type de liaison forcé ; identité (IP, MAC — « aléatoire » pour le Wi-Fi privé des téléphones —, fabricant, DNS, NetScan), services ouverts avec les ports à risque (Telnet, FTP, RDP, VNC, RTSP, MQTT, ADB…), CVE, historique.
-- **Ethernet / Wi-Fi** : manuel > interface locale lue dans /sys (homelab) ou par SSH (NAS : eth0 2,5 Gb/s) > faisceau d'indices (NetScan, MAC aléatoire, latence et gigue). Chaque fiche liste ses preuves et signale les contradictions. Le débit de liaison Wi-Fi (PHY) et le signal ne sont connus que du routeur : ils ne sont **pas inventés** ; sont affichés le débit négocié des machines câblées, la latence, la gigue et le débit réellement échangé avec le NAS.
+- **Ethernet / Wi-Fi** : manuel > routeur > interface locale lue dans /sys (homelab) ou par SSH (NAS : eth0 2,5 Gb/s) > faisceau d'indices (NetScan, MAC aléatoire, latence et gigue). Chaque fiche liste ses preuves et signale les contradictions. Quand la lecture du routeur est en service (voir « Point d'accès Wi-Fi de chaque appareil (2026-12-12) » plus bas), le point d'accès (box ou répéteur), la bande et le signal viennent du routeur. Le débit de liaison Wi-Fi (PHY) n'est toujours pas affiché, et rien n'est **inventé** ; sont affichés le débit négocié des machines câblées, la latence, la gigue et le débit réellement échangé avec le NAS.
 
 ### Ports (`infradash/ports.py`, vue `#ports`)
 NAS (SSH : `ss -tulnp`, `docker ps -a`, PortBindings), homelab (`ss` + docker-compose) et clawhost (connexion TCP 1-10000 depuis le homelab, son SSH restant restreint). Par port : interface (toutes / LAN / local / Tailscale), service, conteneur propriétaire, publication Internet via NPM. **Ports réservés** par des conteneurs arrêtés et **conflits** (ex. un conteneur arrêté dont le port a été pris : il ne redémarrera plus). **Ports libres** par bande (3000-3999, 8000-8999…) hors plage éphémère du noyau, et recherche `GET /api/ports/free?host=nas&from=8000&to=8099&n=20`.
@@ -1813,3 +1816,571 @@ Le plus rapide : repasser `maj_maison` en ombre (« Repasser en ombre », sans p
 (`touch ~/.config/infradash/pilot.stop`). Pour retirer le code de cette classe : `cd ~/infra-dashboard && git revert -m 1 <commit de
 fusion de la branche>`, puis relancer le serveur ; un créneau déjà déposé deviendrait « périmé » à son heure (mandat non reconnu), sans
 rien exécuter.
+
+## Flux live : circuit en relief, lot 1 (2026-12-11)
+
+La vue **Flux live** (menu Réseau) change de forme : au lieu d'un schéma à plat, elle montre un **circuit en relief**. Chaque machine (Internet,
+routeur, homelab, NAS, clawhost, Home Assistant, VPS, mobiles, appareils du réseau local) est posée sur un plateau, et les échanges entre
+elles passent sur des **pistes** animées. À côté, un panneau donne les mêmes informations en chiffres. Ce lot ne contacte aucune machine de
+plus qu'avant : il lit les relevés déjà collectés. **Aucune route HTTP nouvelle** (la carte voyage dans `/api/state`, clé `flowmap`), aucune
+commande nouvelle sur les machines, aucune dépendance.
+
+### Où le voir
+
+- `#flows` (menu Réseau → Flux live) : la vue d'ensemble, avec la scène en relief et son panneau.
+- `#flows/<machine>` : le **focus** sur une machine, avec `<machine>` parmi `internet`, `box` (le routeur), `homelab`, `nas`, `clawhost`, `ha`,
+  `vps`, `mobile`. Exemple : `http://192.168.2.4:7070/#flows/nas`. Une valeur inconnue ramène à la vue d'ensemble.
+- `#flows/lan` : ancien mode « Réseau local », **supprimé au lot 2** : cette adresse ouvre maintenant la vue d'ensemble. Les appareils sont
+  désormais regroupés en pièces (voir « Flux live : pièces et appareils, lot 2 »).
+- Sur la carte d'accueil, les boutons de la topologie s'appellent maintenant « NAS » et « Homelab » (ils s'appelaient « Galaxie NAS » et « Galaxie
+  homelab ») et ouvrent `#flows/nas` et `#flows/homelab` ; les libellés de protocole « HTTPS » et « Autre » ont aussi changé là.
+- Les autres anciennes adresses restent valables.
+
+**Disposition.** La scène et le panneau sont côte à côte si la vue fait au moins **1380 px** de large ; en dessous, le panneau passe sous la
+scène. Sous 700 px (téléphone), la scène garde sa largeur et se fait glisser au doigt, et le bandeau de chiffres est masqué.
+
+### Ce que la vue montre
+
+La carte est recalculée côté serveur toutes les 3 s à partir des relevés déjà faits (`infradash/flowmap.py`, qui ne lit rien d'autre et ne
+contacte aucune machine).
+
+- **Les pistes sont des conversations.** Il y en a 12 (par exemple Internet ⇄ routeur, routeur ⇄ homelab, homelab ⇄ NAS, NAS ⇄ Home
+  Assistant). Chaque piste se décompose en **brins**, un par protocole (SSH, HTTPS, SMB, DNS, torrent…), dont l'épaisseur suit le débit.
+- **La charge, c'est celle des ports.** Le port de chaque serveur est comparé à sa capacité de **1 Gb/s** (125 000 000 octets par seconde) ;
+  la fibre est comparée au dernier test de débit. Un lien est **fluide** jusqu'à 60 %, **chargé** au-delà de 60 %, **saturé** au-delà de
+  85 % (comparaisons strictes). Le mot d'état s'écrit à côté de la couleur, qui ne porte jamais seule l'information. Le socle d'un serveur
+  passe à l'orange ou au rouge avec son port.
+- **« ≈ » et tirets : l'honnêteté des chiffres.** Dès qu'une part d'un chiffre est **estimée**, il s'écrit avec « ≈ » et son trait est dessiné
+  en **tirets** ; un total qui mélange du mesuré et de l'estimé est lui-même estimé. Sont estimés : la part d'un conteneur du NAS lorsqu'il
+  parle à plusieurs destinataires (répartie au prorata de ses connexions ; avec un seul destinataire, tout son débit va à lui), le brin DNS
+  du routeur, le trafic de quelques conteneurs connus du code, et toujours la fibre. Ce qui n'est pas mesuré n'a pas de chiffre : la vue
+  écrit « non mesurée », « non mesuré » ou « destinataire non mesuré », jamais « au repos ».
+- **« au repos » est réservé aux serveurs mesurés.** Sous un serveur dont le port est mesuré et ne voit aucun trafic, la scène écrit « au
+  repos ». Sous les autres machines (Internet, routeur, Home Assistant, VPS, mobiles, appareils du réseau local), le débit affiché n'est que
+  la somme des échanges vus avec les serveurs : leur trafic propre n'est pas mesuré, donc rien n'est écrit quand aucun échange n'est vu.
+- **Le panneau, en vue d'ensemble** : « Les plus bavardes » (6 lignes au plus, une ligne affiche toujours son débit), « Liens les plus chargés »
+  (les 3 ports les plus chargés, avec le plus gros contributeur de chacun), « Par protocole » (répartition, avec « Non attribué » : la
+  part du port que les flux dessinés n'expliquent pas) et les boutons « Ouvrir une machine » (au lot 2, « Ouvrir une machine ou une pièce »).
+- **Le bandeau de chiffres**, en haut à gauche de la scène : « Instant affiché », puis le débit total, « Fibre utilisée par les serveurs »,
+  la latence d'Internet et le nombre d'appareils présents, chacun seulement s'il est mesuré. Tant qu'aucun serveur n'a de trafic relevé, il
+  écrit une seule fois « en attente de mesures » et les listes du panneau restent vides. Le débit total additionne les ports mesurés ;
+  le port d'un serveur injoignable n'y est pas, et le total ne prétend pas le couvrir.
+- **Le focus** : clique une machine (sur la scène ou dans le panneau) ; la scène zoome sur elle en moins d'une seconde et le panneau devient sa
+  fiche : tuiles (processeur, mémoire, température, conteneurs, débit total, charge du port, temps de réponse, paquets perdus, selon ce qui est
+  relevé), « Ses applications » pour le homelab et le NAS (la liste complète dans la fiche ; la scène dessine 4 barres d'applications au plus près
+  de chaque serveur en vue d'ensemble, choisies et chiffrées, comme la fiche, sur ce qui quitte la machine quand on sait le séparer, et 8 lignes
+  au plus en focus), « Parle avec » (son voisinage, à place fixe ; clique l'un d'eux pour passer à lui), « Aller plus loin » (liens vers les vues
+  détaillées). Pendant un focus, le bandeau ne garde que « Instant affiché » ; les chiffres globaux reviennent avec la vue d'ensemble.
+  `Échap` ou « ← Vue d'ensemble » revient en arrière, sauf si une fenêtre, l'assistant ou un champ de saisie a la main. Le lien « ouvrir »
+  d'une application n'existe que pour les conteneurs du NAS dont l'adresse est connue.
+- **Un écran qui ne s'agite pas** (correctif du 2026-12-11, après la première mise en service). Sur le vrai réseau, les débits bougent à
+  chaque relevé (toutes les 2 s) et un flux tombé à zéro n'est plus envoyé du tout : classer et placer à chaque relevé sur le débit de
+  l'instant faisait changer l'écran en permanence (voisins qui changent de place, barres qui apparaissent et disparaissent). Désormais
+  **la place dit qui c'est, seules les hauteurs et les chiffres bougent** :
+  - en focus, les **voisins ont une place fixe** : Internet, routeur, VPS et mobiles au fond, les autres devant, toujours dans le même
+    ordre, qu'il y ait un échange ou non. Un voisin sans échange en ce moment reste à sa place, **en retrait** (à demi effacé, sans brin),
+    sur la scène comme dans « Parle avec » ; son débit ne s'écrit que s'il y a un échange. Un pair inhabituel s'ajoute à la suite et y reste
+    jusqu'à ce qu'on quitte le focus ;
+  - le **rang** des barres (focus et vue d'ensemble), de « Les plus bavardes » et de « Ses applications » se décide sur un débit **lissé sur
+    une quinzaine de secondes**, plus sur l'instant. Deux voisins n'échangent leurs places que si le second dépasse le premier de moitié,
+    au plus toutes les 5 s ; un nouveau venu prend une place libre en fin de liste (liste pleine : seulement s'il dépasse le plus faible de
+    moitié). Un changement durable est suivi en une dizaine de secondes ; une barre qui change de rang **glisse** vers sa place ;
+  - en focus, un flux absent d'un relevé **garde sa place 20 s**, éteint (tuile plate, nom sans chiffre, brin au repos), au lieu de
+    disparaître et de revenir ; passé ce délai, sa barre s'en va et les suivantes se resserrent.
+
+  Les chiffres, eux, ne sont pas lissés : ils rejoignent la mesure en une seconde environ, comme avant. Conséquence à connaître : pendant
+  quelques secondes, l'ordre affiché peut ne pas être l'ordre exact des débits de l'instant ; c'est voulu. Réglages : `CALM` dans
+  `static/js/circuit.js` ; voisinage de chaque machine : `NEIGH`, au même endroit.
+- **Un serveur injoignable** n'affiche ni débit, ni charge, ni applications : la fiche porte « injoignable » et « machine injoignable :
+  applications non relevées ». Ses derniers relevés restés en mémoire (conteneurs, connexions, pairs) sont ignorés : aucune application, aucun
+  flux parti de lui, aucune ligne au classement, aucune charge de port (« non mesuré » dans « Liens les plus chargés »), aucun processeur ni
+  mémoire sur sa fiche. Les échanges qu'un serveur joignable mesure encore lui-même vers lui restent dans les pistes et les protocoles, mais
+  sans chiffre à l'écran (sa piste est dessinée au repos) et hors du classement. Aucune série `infradash_fm_*` n'est écrite pour lui.
+- **Le mode « Réseau local » n'existe plus** (remplacé au lot 2) : les appareils de la maison ne forment plus un îlot provisoire mais un îlot
+  par pièce ; le tableau « Clients du NAS » a disparu et « Trafic des machines » occupe toute la largeur. Voir la section du lot 2 ci-dessous.
+- **Jeu d'exemple** : `?demo=calme` ou `?demo=sature` à la fin de l'adresse (avant le `#`) remplace la carte par des chiffres écrits à la main
+  et affiche « données d'exemple ». Sert à voir la mise en page ; ne décrit pas le réseau.
+
+### Ce que la vue ne fait pas
+
+- **Le trafic direct des appareils vers Internet n'y est pas** : il ne passe ni par le homelab ni par le NAS, donc aucun relevé ne le voit.
+- **Pas de paquets ni de contenu**, seulement des octets par port et par protocole.
+- **L'UDP hors conteneur n'est pas relevé** : seuls comptent les sockets des serveurs, et les connexions suivies des conteneurs du NAS.
+- **Les conteneurs du homelab n'ont pas de destinataire mesuré**, sauf quelques cas connus du code (le DNS de la maison, le
+  résolveur et le test de débit, dont le trafic est supposé aller vers le routeur ou Internet, donc estimé) ; les autres disent
+  « destinataire non mesuré ».
+- **Les applications de clawhost ne sont pas relevées** : on ne voit que ses échanges avec les autres serveurs (« applications non mesurées »).
+- **« Fibre utilisée par les serveurs » ne veut pas dire « la fibre est libre »** : c'est la part de la fibre prise par les trois serveurs, mesurée
+  contre le dernier test de débit. Les appareils de la maison, eux, n'y sont pas comptés.
+- **Une même conversation peut figurer deux fois au classement** : quand le homelab parle à un conteneur du NAS, la ligne de l'application
+  du NAS (ce qui quitte le NAS) et la ligne du flux « Homelab → NAS » décrivent le même échange. Les pistes, les protocoles, le débit total et
+  le non attribué, eux, ne le comptent qu'une fois (le flux de l'application vers le homelab n'est pas dessiné : il l'est déjà par les
+  sockets du homelab ; le homelab reste cité parmi les destinataires de l'application).
+- **Les calques (latence, destinations Internet) et la frise des dernières 24 h ne sont pas là** : ce sont les lots suivants (les pièces sont au lot 2).
+- **La page remonte en haut à chaque changement de focus.**
+
+### Mise en service progressive
+
+Rien à configurer. La vue marche **dès le redémarrage du serveur**, avec les relevés déjà collectés. Le serveur écrit aussi, toutes les 15 s,
+des séries `infradash_fm_*` dans VictoriaMetrics (`fm_total_bytes`, `fm_port_load`, `fm_strand_bytes`, `fm_app_bytes`, `fm_app_peer_bytes`,
+`fm_unattributed_bytes`). Une valeur absente (port non mesuré, serveur injoignable) n'est pas écrite, jamais remplacée par un zéro. Rien
+ne les lit encore : elles s'accumulent pour la future frise des dernières 24 h (lot 4). Les séries `flow_bytes`, `container_net_bytes` et
+`ping_ms` sont inchangées, et une erreur dans les séries de la carte ne les empêche pas de partir.
+
+### Vérifier après mise en service
+
+Avant de tirer la branche, **note le commit actuellement en place** : c'est ton point de retour si la vue ne te convient pas.
+
+```bash
+git -C ~/infra-dashboard rev-parse --short HEAD
+```
+
+Puis tire la branche :
+
+```bash
+cd ~/infra-dashboard && git pull origin claude/clever-turing-fofzeh
+```
+
+```bash
+kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
+```
+
+Attendre le redémarrage, puis ouvrir `http://192.168.2.4:7070/#flows` (et `#flows/nas`, `#flows/homelab`). En focus, regarder la scène une
+trentaine de secondes : les machines voisines ne doivent **jamais** changer de place, et les barres ne doivent changer d'ordre que rarement,
+en glissant (ce correctif ne touche que l'interface : après le `git pull`, recharger la page suffit, sans redémarrer le serveur). Dans le terminal, la carte
+elle-même : débit total, charge et état de chaque port, les 6 premières lignes du classement (« ≈ » si estimé) et le non-attribué par serveur :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; fm=json.load(sys.stdin)["flowmap"]; print("total", fm["total"]); print({k: (v["load"], v["state"]) for k, v in fm["ports"].items()}); [print(r["name"] or r["proto"], r["rate"], "≈" if r["est"] else "") for r in fm["rank"][:6]]; print("non attribué", fm["unattributed"])'
+```
+
+Attendu : un total (`None` seulement si aucun port n'est mesuré), quatre ports (`homelab`, `nas`, `clawhost`, `fibre`) avec une charge entre 0 et 1 et un état (`ok`, `busy`, `sat`) ou `None`
+si le port n'est pas mesuré ou si le serveur est injoignable (la fibre reste `None, None` sans test de débit récent). Des lignes de classement
+peuvent manquer si rien ne passe. Le non-attribué d'un port non mesuré vaut `None`.
+
+Les séries pour la future frise (attendre une minute après le redémarrage ; un résultat vide veut dire que rien n'a encore été écrit) :
+
+```bash
+curl -fsS 'http://127.0.0.1:8428/api/v1/query?query=infradash_fm_total_bytes'
+```
+
+Tests sans réseau (aucune machine contactée) :
+
+```bash
+python3 -I tools/test-flowmap.py
+```
+
+### Retour arrière
+
+Deux cas, selon l'état de la branche sur le homelab. Dans les deux, relance ensuite le serveur comme plus haut (`kill` du `infradash.pid`).
+
+**Cas 1 : tu as tiré la branche pour l'essayer** (la procédure ci-dessus) et elle n'est pas fusionnée. Reviens au commit noté avant le `git pull` :
+
+```bash
+git -C ~/infra-dashboard reset --hard <commit noté>
+```
+
+Si tu ne l'as pas noté, les positions précédentes se lisent ici : celle à reprendre est la ligne `HEAD@{1}` (la position juste avant le
+`pull`), à condition de n'avoir rien fait d'autre dans le dépôt depuis :
+
+```bash
+git -C ~/infra-dashboard reflog -5
+```
+
+Attention : `reset --hard` **jette les modifications non committées des fichiers suivis par git**. Les dossiers `data/` et `logs/` ne sont pas touchés (git les ignore).
+
+**Cas 2 : la branche a été fusionnée avec un commit de fusion.** Repère ce commit, puis annule-le :
+
+```bash
+git -C ~/infra-dashboard log --merges --oneline | head -3
+```
+
+```bash
+git -C ~/infra-dashboard revert -m 1 <commit de fusion>
+```
+
+Les séries `infradash_fm_*` déjà écrites peuvent rester dans VictoriaMetrics : rien ne les lit.
+
+### Pour le développement (session cloud seulement)
+
+`tools/visu-flux.js` ne lance aucun serveur : il pilote un navigateur de test sur un serveur de test **déjà lancé**, sur les jeux d'exemple, et
+vérifie la mise en page et l'absence d'erreur, jamais les valeurs. Séquence complète, à lancer **à la racine du dépôt**, chaque commande sur
+sa ligne. Vérifie d'abord que rien n'écoute sur le port 7070 : cette commande doit **échouer** (« Couldn't connect ») :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/health
+```
+
+Puis :
+
+```bash
+INFRADASH_STAGING=1 INFRADASH_HOST=127.0.0.1 python3 -I server.py >/dev/null 2>&1 &
+SRV=$!
+until curl -fsS http://127.0.0.1:7070/api/health >/dev/null 2>&1; do sleep 1; done
+node tools/visu-flux.js <dossier hors dépôt>
+kill "$SRV"
+```
+
+La dernière ligne de la sortie du contrôle dit « N contrôles passés. », sans aucune ligne « ÉCHEC ». Parmi ces contrôles : un serveur
+injoignable sans aucun chiffre, la fibre sans test de débit, « au repos » écrit seulement sous un serveur mesuré, et le clic sur une machine
+dans le canevas. Cela ne sert jamais sur le homelab.
+
+## Flux live : pièces et appareils, lot 2 (2026-12-11)
+
+La vue **Flux live** montre maintenant les appareils de la maison **par pièce**. Chaque pièce est un **îlot** posé sur le plateau, relié au
+Homelab et au NAS : ce sont les deux serveurs qui voient ses échanges. On clique un îlot pour l'ouvrir : la scène zoome dessus et le
+panneau donne la fiche de la pièce. Ce lot ne contacte aucune machine de plus qu'avant : il lit l'inventaire de « Réseau local » et les
+relevés déjà collectés. **Aucune route HTTP nouvelle** (la route existante `POST /api/lan/device` accepte un champ `room` en plus, et
+exige toujours l'en-tête `X-InfraDash: 1`), aucune commande nouvelle sur les machines, aucune dépendance.
+
+### Où le voir
+
+- `#flows` : la vue d'ensemble, avec un îlot par pièce (six au plus). Clique un îlot, sur la scène ou dans le panneau, pour l'ouvrir.
+- `#flows/lanN` : le focus sur la pièce rangée à l'emplacement N (de `lan1` à `lan6`). Exemple : `http://192.168.2.4:7070/#flows/lan2`.
+  **L'adresse désigne un emplacement, pas une pièce** : si tu ranges autrement tes appareils, `lan2` peut devenir une autre pièce. Un
+  emplacement vide, ou une valeur inconnue (`lan7`), ramène à la vue d'ensemble. Si un rangement renumérote les îlots pendant qu'une pièce
+  est ouverte, le focus se referme et l'adresse redevient `#flows`.
+- Le texte du panneau indique « Clique une machine ou une pièce pour l'ouvrir » ; les boutons s'appellent « Ouvrir une machine ou une pièce ».
+- Avec un jeu d'exemple (`?demo=calme` ou `?demo=sature`), aucune pièce ne s'ouvre avant l'arrivée du jeu.
+
+### Ce que la vue montre
+
+**La vue d'ensemble.** Chaque îlot porte le nom de la pièce, « 3/4 présents » (appareils présents sur appareils rangés) et son débit avec
+les serveurs. Toutes les dalles ont la même teinte neutre : aucune ne se lit comme une couleur de protocole. Un îlot dont le débit est en
+partie estimé est écrit avec « ≈ » et dessiné en tirets.
+
+**Le focus sur une pièce.**
+
+- **La scène** : le point d'accès de la pièce, puis un objet par appareil, relié à lui. Au-delà de 8 appareils, les appareils de même
+  icône sont regroupés en un objet (« Prises ×3 ») et la scène ne garde que 8 objets, les plus bavards parmi les présents. Chaque objet
+  garde sa place : elle ne dépend ni du débit ni de la présence de l'instant. Le Homelab et le NAS sont devant, à gauche. Un fil
+  fantôme « direct vers Internet · non mesuré » est toujours dessiné. Un appareil et son fil s'allument au même seuil que les pistes
+  (300 o/s).
+- **Quatre états pour un appareil** :
+  - un débit avec les serveurs (« ≈ » s'il est estimé) ;
+  - « rien vers les serveurs » : présent, aucun échange vu. On ne dit jamais « au repos » : l'appareil regarde peut-être une vidéo ;
+  - « à confirmer » : présent, aucun débit mesuré, mais le Homelab ou le NAS est injoignable. Ses échanges avec ce serveur sont
+    inconnus, donc on n'affirme rien ;
+  - « hors ligne ».
+
+  Un appareil vu en train d'échanger est présent, même si l'inventaire le disait absent.
+- **La fiche** : « Appareils présents », « Débit avec les serveurs », « Filaire / Wi-Fi » (répartition), « Temps de réponse moyen », une note
+  sur ce qui n'est pas mesuré, « Appareils » (la liste complète, même au-delà de 8, avec « Wi-Fi · » ou « filaire · »), « Parle avec », puis
+  « Aller plus loin » avec un lien « Réseau local ».
+- **« Débit avec les serveurs »** : le débit de la pièce, ou « rien vers les serveurs » s'il est nul. Si le Homelab ou le NAS est
+  injoignable : « à confirmer » à débit nul ; sinon le débit mesuré, avec « NAS injoignable » (ou « Homelab injoignable ») en dessous.
+- **« Parle avec »** liste toujours les deux serveurs, le Homelab puis le NAS. Celui qui n'échange pas en ce moment est en retrait,
+  sans chiffre.
+- **Sur téléphone**, la scène garde sa largeur et défile au doigt. À l'ouverture d'une pièce, elle défile seule jusqu'aux appareils. Elle
+  le refait si l'écran change de largeur (téléphone tourné, par exemple).
+- La note, mot pour mot : « Les débits précédés de « ≈ » sont estimés. Ce que ces appareils envoient directement vers Internet n'est pas
+  mesuré : ça passe par le routeur, sans traverser tes serveurs. Les requêtes DNS ne sont pas réparties par appareil. »
+
+**Le focus sur une machine.** Les pièces avec lesquelles elle échange forment un troisième groupe de voisins, devant à droite. Un
+destinataire inconnu s'affiche « autre destination ». La machine Tailscale `mobile` s'appelle maintenant « Mobiles (Tailscale) », pour ne
+plus porter le même nom que la famille d'appareils « Mobiles ».
+
+**Sur la page.** La carte « Clients du NAS » a disparu ; « Trafic des machines » occupe toute la largeur. Le bouton « Voir le schéma » de
+« Réseau local » mène à `#flows`.
+
+### Mise en service progressive
+
+Rien à configurer, mais au premier chargement **aucune pièce n'existe encore** : les appareils sont regroupés **par famille** (Réseau, Multimédia, Maison connectée, Mobiles, Ordinateurs & serveurs, Autres). Pour créer une pièce : « Réseau local » (`#lan`) → clique la fiche d'un appareil → champ « Pièce » (texte libre, 32 caractères
+au plus) → Enregistrer. Répète pour chaque appareil de la pièce. Le nom est nettoyé comme celui de l'appareil, stocké, affiché tel quel
+et ne passe jamais dans une commande.
+
+Il y a **six emplacements** (`lan1` à `lan6`). Trois règles décident de ce qu'ils contiennent :
+
+1. Une pièce garde tous ses appareils, présents ou non. « Salon » et « salon » sont la même pièce.
+2. Les appareils sans pièce (présents, ou vus dans les dernières 24 h) restent rangés par famille tant que les pièces et les familles
+   tiennent à six îlots. Si elles ne tiennent pas, mais que les pièces plus un seul îlot « Sans pièce » tiennent à six, ils forment cet
+   îlot « Sans pièce ».
+3. Si le nombre de pièces plus, s'il en reste, un îlot pour les appareils sans pièce dépasse six, on garde les cinq pièces les plus
+   fournies et le reste (autres pièces et appareils sans pièce) forme « Le reste de la maison ». Exemple : six pièces et un seul
+   appareil sans pièce récent donnent déjà cinq pièces et « Le reste de la maison » ; sept pièces et aucun appareil sans pièce aussi.
+
+Tout appareil rangé dans une pièce est sur la carte. Restent hors des îlots :
+
+- les machines déjà dessinées (Homelab, NAS, clawhost, Home Assistant, VPS…) ;
+- un appareil sans pièce absent depuis plus de 24 h ;
+- le trafic d'un appareil sans pièce vu il y a plus de 24 h : il reste dans « Non attribué » du serveur.
+
+Les îlots de familles dépendent donc aussi de cette fenêtre de 24 h. Un téléphone d'invité peut créer un îlot de famille et décaler les
+numéros des îlots suivants (donc leurs adresses `#flows/lanN`).
+
+Le serveur écrit en plus, toutes les 15 s, deux séries dans VictoriaMetrics (voir « Enregistrement »).
+
+### Ce que la vue ne fait pas
+
+- **Le trafic direct d'un appareil vers Internet n'est pas mesuré** : il passe par le routeur, sans traverser les serveurs. Le fil
+  fantôme le rappelle.
+- **Le DNS n'est pas réparti par appareil.**
+- **Un appareil que « Réseau local » ne connaît pas encore n'est pas dessiné** : son trafic n'est rattaché à aucun îlot et reste dans « Non
+  attribué » du serveur. Aucun îlot n'est créé ni déplacé par du trafic.
+- **Les parts d'un conteneur du NAS entre plusieurs appareils sont estimées** : « ≈ ».
+- **L'adresse `#flows/lanN` désigne un emplacement, pas une pièce** (voir plus haut).
+- Les calques et la frise des dernières 24 h restent pour les lots suivants.
+
+### Enregistrement
+
+Deux séries, écrites toutes les 15 s dans VictoriaMetrics, sur le homelab, comme les autres séries de la carte (préfixe `infradash_`) :
+`fm_dev_bytes` (débit d'un appareil avec un serveur ; étiquettes `dev`, `host`, `proto`, `dir` pour le sens, `est` pour estimé) et
+`fm_dev_present` (présence d'un appareil). L'étiquette `dev` est l'adresse MAC de l'appareil. **Rien n'est écrit par îlot**, et le nom d'une pièce ne figure dans aucune étiquette. Rien ne les lit encore : elles servent
+à la future frise (lot 4).
+
+### Vérifier après mise en service
+
+Note d'abord le commit en place, comme pour le lot 1 : c'est ton point de retour.
+
+```bash
+git -C ~/infra-dashboard rev-parse --short HEAD
+```
+
+```bash
+cd ~/infra-dashboard && git pull origin claude/clever-turing-fofzeh
+```
+
+```bash
+kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
+```
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/health
+```
+
+Juste après le redémarrage, l'inventaire de « Réseau local » n'est pas encore publié. Pendant ces premières secondes, les pièces sont
+« hors ligne » et les îlots de familles absents. Un favori `#flows/lanN` qui désigne une famille ramène alors à `#flows`. Quelques
+points `fm_dev_present = 0` peuvent aussi entrer dans l'historique. Attends une minute avant de vérifier.
+
+Les îlots tels que le serveur les voit :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; fm=json.load(sys.stdin)["flowmap"]; print(fm["present"], [(k, v["label"], v["present"], v["total"]) for k, v in fm["nodes"].items() if v["kind"] == "islet"])'
+```
+
+Attendu : le nombre d'appareils présents, puis une liste d'îlots (six au plus : identifiant, nom, présents, total), des familles tant
+qu'aucune pièce n'est saisie. Une liste vide a deux causes possibles. Soit « Réseau local » ne connaît encore aucun appareil. Soit
+son inventaire n'est pas encore publié : c'est le cas dans les premières secondes après un redémarrage, quand la carte est encore « en
+attente de mesures ». Relance la commande une minute plus tard.
+
+Le champ `room` est accepté par la route existante (l'adresse MAC ci-dessous est fictive) :
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{"mac":"02:00:00:00:00:01","room":"Salon"}' http://127.0.0.1:7070/api/lan/device
+```
+
+Attendu : `403`. La requête n'a volontairement pas l'en-tête `X-InfraDash: 1` : c'est la preuve que la route reste protégée, et rien n'est écrit.
+
+Les séries (attendre une minute après le redémarrage ; un résultat vide veut dire que rien n'a encore été écrit) :
+
+```bash
+curl -fsS 'http://127.0.0.1:8428/api/v1/series?match[]=infradash_fm_dev_present' | head -c 400
+```
+
+Puis ouvrir `http://192.168.2.4:7070/#flows`, cliquer un îlot, et regarder la scène une trentaine de secondes : aucun appareil ni îlot ne doit
+changer de place. Tests sans réseau :
+
+```bash
+python3 -I tools/test-flowmap.py
+```
+
+### Retour arrière
+
+Reviens au commit noté avant le `git pull`, puis relance le serveur comme plus haut :
+
+```bash
+git -C ~/infra-dashboard reset --hard <commit noté>
+```
+
+`reset --hard` jette les modifications non committées des fichiers suivis ; `data/` et `logs/` ne sont pas touchés. Le champ `room` resté dans
+`data/devices.json` est ignoré par l'ancienne version. Les séries `fm_dev_bytes` et `fm_dev_present` déjà écrites peuvent rester : elles ne
+gênent rien.
+
+Leur étiquette `dev` est l'adresse MAC d'un appareil. Pour retirer ces adresses de l'historique, tu peux purger les deux séries
+(facultatif). La purge est **définitive**. Fais-la après le retour arrière : tant que la version de ce lot tourne, elle les réécrit
+toutes les 15 s.
+
+```bash
+curl -s -X POST 'http://127.0.0.1:8428/api/v1/admin/tsdb/delete_series' --data-urlencode 'match[]={__name__=~"infradash_fm_dev_.*"}'
+```
+
+Attendu : aucune sortie. Ensuite, la commande des séries de « Vérifier après mise en service » renvoie une liste vide (`"data":[]`).
+
+## Point d'accès Wi-Fi de chaque appareil (2026-12-12)
+
+Pour chaque appareil en Wi-Fi, « Réseau local » et « Flux live » indiquent maintenant s'il est accroché à la **box** (le routeur ASUS) ou au
+**répéteur** (un nœud AiMesh) : utile pour repérer ce qui passe par le répéteur et comprendre une latence. Une fois par minute, le serveur
+lit sur le routeur, en SSH et en lecture seule, la liste des clients AiMesh (`/tmp/clientlist.json`) et l'adresse MAC du routeur
+(`infradash/wifi.py`). Cela demande **une clé SSH dédiée, posée par toi sur le routeur** : sans elle, rien ne change. **Aucune route HTTP
+nouvelle** (l'état voyage dans `/api/state`, clé `slow.wifi`, et chaque appareil de `/api/lan/inventory` gagne un champ `ap`), rien dans
+VictoriaMetrics, aucune dépendance. Une seule commande fixe est envoyée au routeur, définie dans le code, sur l'hôte fixe `192.168.2.1` :
+`cat /tmp/clientlist.json; echo; echo @@mac; nvram get lan_hwaddr`. Aucune entrée du navigateur n'y arrive.
+
+### Où le voir
+
+- **Réseau local** (`#lan`), liste : le badge de liaison devient « Wi-Fi · Répéteur · 12 ms ». Quand le point d'accès n'est pas connu, le badge reste
+  « Wi-Fi · 12 ms » et une seconde pastille grise, juste après, dit « point d'accès à confirmer » (elle passe à la ligne si la place manque :
+  sur grand écran, la version en une seule pastille débordait de la fiche de l'appareil). Un appareil hors ligne n'affiche pas de point d'accès.
+  Un nouveau filtre, **« Via le répéteur »**, ne garde que les appareils présents accrochés à un répéteur ; le bouton n'apparaît que si le routeur est configuré.
+- **Réseau local**, fiche d'un appareil en Wi-Fi : la ligne « Point d'accès : Répéteur · 5 GHz · signal -62 dBm (relevé il y a 40 s) », ou
+  « Point d'accès : à confirmer ».
+- **Réseau local**, tuile « Ethernet / Wi-Fi » : le pied de la tuile donne le compte par point d'accès, par exemple « Box 1 · Répéteur 1 · 1 à confirmer »,
+  suivi de « · routeur non relu » quand la dernière lecture du routeur a échoué. Le compte par point d'accès vient après le compte des
+  liaisons indéterminées : « 0 liaison(s) indéterminée(s) · Box 1 · Répéteur 1 · 1 à confirmer ».
+- **Flux live**, focus d'une pièce (`#flows/lanN`) : la seconde ligne d'un objet devient « Wi-Fi répéteur · 30 Mo/s » ou « Wi-Fi box · … » ;
+  la tuile « Filaire / Wi-Fi » affiche par exemple « 2 / 9 » avec, dessous, « Box 3 · Répéteur 5 · 1 à confirmer » ; la liste « Appareils »
+  écrit « Wi-Fi répéteur · 12 ms » ou « Wi-Fi · point d'accès à confirmer · … ». Un groupe (« Prises ×3 ») garde sa seconde ligne d'avant.
+  Sur la scène, un appareil « à confirmer » n'affiche que « Wi-Fi ».
+- Le collecteur figure dans la page **Diagnostics** (groupe « Journal » du menu), section « Santé des collecteurs », sous « Routeur : point d'accès
+  Wi-Fi des appareils (60 s) ». Sa pastille y dit « erreur » (avec la phrase d'erreur dessous) quand le routeur n'a pas pu être relu, et
+  « non configuré » tant que `router.json` n'existe pas.
+- Sans routeur, avec un jeu d'exemple : `http://127.0.0.1:7070/?demo=calme#flows/lan4` montre le Salon avec des appareils sur la box, sur le
+  répéteur et « à confirmer ».
+
+### Ce que ça montre
+
+- **Qui est qui.** Dans la liste du routeur, le nœud dont l'adresse MAC est celle du routeur s'appelle « Box » ; les autres sont « Répéteur » (s'il y en a
+  plusieurs : « Répéteur 1 », « Répéteur 2 », dans l'ordre des adresses MAC). Si aucun nœud ne correspond à l'adresse du routeur, on ne devine pas :
+  ils s'appellent « Point d'accès 1 », « Point d'accès 2 ».
+- **Bande et signal.** Les bandes viennent d'une table fixe (« 2,4 GHz », « 5 GHz », « 6 GHz ») ; un signal hors de -100 à -1 dBm est ignoré. Aucun texte
+  venu du routeur n'est affiché tel quel. Clés reconnues : `2G`, `5G`, `5G1`, `6G`…, éventuellement suivies de `_1`, `_2`… (relevé sur la box :
+  `2G_1`, `5G_1`, `5G1_1`, sans doute un second réseau, invité ou objets connectés) ; ce numéro n'est pas affiché. Toute autre clé : appareil
+  rattaché à son nœud, sans bande. Le signal n'apparaît que dans la fiche de « Réseau local », jamais sur la scène.
+- **Source de la liaison.** Quand le relevé est en service, il passe juste après le réglage manuel : un client rangé dans une bande est « Wi-Fi », un
+  client filaire du nœud est « Ethernet ». Ordre complet : manuel > routeur > interface locale > indices.
+- **Wi-Fi avant filaire.** Un appareil présent à la fois dans une bande Wi-Fi d'un nœud et dans les clients filaires d'un autre (itinérance, branchement
+  récent) est rangé en Wi-Fi sur le nœud où sa bande est lue ; le filaire ne l'emporte que s'il n'apparaît dans aucune bande.
+- **Prudence.** Routeur configuré mais injoignable, relevé de plus de 3 minutes (180 s), ou appareil en Wi-Fi absent du relevé : « point d'accès à
+  confirmer », jamais l'ancien nœud. Routeur non configuré : affichage d'avant (« Wi-Fi » seul), sans « à confirmer » partout. Un appareil
+  filaire n'affiche rien de plus, et un appareil hors ligne non plus (la fiche dit déjà « hors ligne »).
+- **Erreurs publiées** (`slow.wifi.error`, visibles dans Diagnostics, « Santé des collecteurs », ligne « wifi », ou par le `curl` de « Vérifier ») : « routeur injoignable », « liste des clients illisible (AiMesh
+  désactivé ?) », « clé SSH du routeur absente : créez ~/.ssh/infradash_router (voir README) », ou une phrase commençant par « fichier de réglage du
+  routeur » si `router.json` est incorrect.
+
+### Mise en service
+
+À faire une fois, sur le homelab (`jeff@192.168.2.4`) puis dans l'interface du routeur. La clé ne doit **jamais** être posée sans sa
+restriction : elle ouvre uniquement la commande fixe ci-dessus, avec `no-port-forwarding` et `no-pty`. Une clé sans `command="…"` donnerait
+un accès d'administration complet au routeur. L'ordre compte : le serveur ne se sert de la clé qu'une fois `router.json` créé, donc le fichier
+de réglage vient en dernier, après la preuve de la restriction.
+
+1. Créer la clé dédiée, sans phrase de passe :
+
+```bash
+ssh-keygen -t ed25519 -N "" -C infradash-routeur -f ~/.ssh/infradash_router
+```
+
+2. Afficher la ligne à coller dans le routeur :
+
+```bash
+printf 'command="cat /tmp/clientlist.json; echo; echo @@mac; nvram get lan_hwaddr",no-port-forwarding,no-pty %s\n' "$(cat ~/.ssh/infradash_router.pub)"
+```
+
+Colle la ligne affichée, **sur une nouvelle ligne**, dans l'interface du routeur (Administration → Système → Service, « Clés autorisées »).
+Si le champ contient déjà des clés, **ne les modifie pas et ne les efface pas** (il peut aussi être vide). Si l'interface refuse ou retire le préfixe `command="…"`, **retire tout de
+suite cette clé et n'utilise pas la fonction** (voir « Pièges »). Vérifie aussi, dans la même interface, que l'accès SSH est limité au réseau
+local (« LAN only »).
+
+3. Preuve de la restriction (remplace `ADMIN` par le compte administrateur du routeur ; le port est 2211 par défaut). Cette commande enregistre aussi
+   la clé d'hôte du routeur dans le `~/.ssh/known_hosts` du serveur. `-o BatchMode=yes` est nécessaire : sans lui, si la clé n'est pas acceptée,
+   ssh se rabat sur une demande de mot de passe, et une connexion par mot de passe afficherait « restriction-absente », une fausse alerte.
+
+```bash
+ssh -i ~/.ssh/infradash_router -p 2211 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new ADMIN@192.168.2.1 'echo restriction-absente' | head -c 300
+```
+
+Attendu : le début du JSON de la liste des clients, **jamais** `restriction-absente`. Si ce mot s'affiche, la restriction n'est pas appliquée :
+retire la clé dans l'interface du routeur tout de suite. Ne passe à l'étape suivante qu'une fois la restriction prouvée.
+
+4. Créer le fichier de réglage (remplace `ADMIN` par le même compte ; ajoute `"port": …` si le port diffère de 2211) :
+
+```bash
+mkdir -p ~/.config/infradash && printf '{"user": "ADMIN"}\n' > ~/.config/infradash/router.json && chmod 600 ~/.config/infradash/router.json
+```
+
+5. Une fois le code à jour (voir « Vérifier »), le relevé démarre dans la minute qui suit la création de `router.json`, sans redémarrage.
+
+### Vérifier
+
+Avant le `git pull`, note le commit en place (utile pour le retour arrière) :
+
+```bash
+git -C ~/infra-dashboard rev-parse --short HEAD
+```
+
+```bash
+cd ~/infra-dashboard && git pull origin claude/clever-turing-fofzeh
+```
+
+```bash
+kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
+```
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/health
+```
+
+Attends une minute, puis l'état du collecteur et les points d'accès connus :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; w=(json.load(sys.stdin).get("slow") or {}).get("wifi") or {}; print(w.get("status"), repr(w.get("error")), w.get("nodes"))'
+```
+
+Attendu : `ok '' [{'label': 'Box', 'wifi': …, 'wired': …}, {'label': 'Répéteur', …}]`. `off` veut dire que `router.json` n'existe pas ; `error`
+s'accompagne de la phrase d'erreur (voir « Pièges »). Dans l'interface (Diagnostics, « Santé des collecteurs »), la ligne « wifi » dit « non
+configuré » dans le premier cas et « erreur », avec la même phrase, dans le second.
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/lan/inventory | python3 -c 'import json,sys,collections; d=json.load(sys.stdin).get("devices") or []; print(collections.Counter(((x.get("ap") or {}).get("node", "-"), (x.get("ap") or {}).get("band")) for x in d if x.get("alive")))'
+```
+
+Attendu : des comptes par nœud et bande (`'-'` : appareil sans `ap`, par exemple filaire ; `None` comme nœud : « à confirmer »). Tests sans réseau :
+
+```bash
+python3 -I tools/test-wifi.py
+```
+
+### Retour arrière
+
+Retire la ligne de la clé dans l'interface du routeur (Administration → Système → Service, « Clés autorisées »), puis supprime le fichier de
+réglage :
+
+```bash
+rm ~/.config/infradash/router.json
+```
+
+Au passage suivant du collecteur, l'état redevient `off` et l'affichage revient à « Wi-Fi » seul. La clé privée `~/.ssh/infradash_router` peut
+rester ou être supprimée ; elle n'ouvre plus rien. Pour revenir aussi au code d'avant, utilise le commit noté dans « Vérifier » avant le `git pull` : `git reset --hard <commit noté>`, comme pour les lots précédents.
+
+### Pièges
+
+- **L'interface du routeur refuse ou retire `command="…"`** : retire la clé aussitôt, ne l'utilise pas, ne pose **jamais** la clé sans cette restriction
+  (elle serait une clé d'administration), et ne l'ajoute pas par un autre chemin. Ne pas utiliser la fonction, et en reparler dans une session Claude Code sur ce dépôt.
+- **La clé porte `command="…"`, `no-port-forwarding` et `no-pty`** : recopie la ligne affichée à l'étape 2 en entier, sur sa propre ligne, sans
+  modifier ni supprimer les clés déjà là, s'il y en a.
+- **Routeur ou firmware sans `/tmp/clientlist.json`** (AiMesh désactivé, autre modèle) : l'erreur est « liste des clients illisible (AiMesh
+  désactivé ?) » et les appareils restent « point d'accès à confirmer ».
+- **Adresse MAC du routeur qui ne correspond à aucun nœud** : les nœuds s'appellent « Point d'accès 1 » et « Point d'accès 2 » au lieu de « Box » et
+  « Répéteur ». Compare toi-même les deux derniers octets des adresses affichées par cette commande (même clé et mêmes options que la preuve ;
+  elle n'affiche que des adresses masquées, en minuscules) : les nœuds, puis le routeur.
+
+```bash
+ssh -T -i ~/.ssh/infradash_router -p 2211 -o IdentitiesOnly=yes -o BatchMode=yes "$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/.config/infradash/router.json")))["user"])')@192.168.2.1" | python3 -c 'import json,sys;j,_,m=sys.stdin.read().partition("@@mac");f=lambda x:"…:"+":".join(x.strip().lower().split(":")[-2:]);print("nœuds :",*[f(k) for k in json.loads(j)]);print("routeur :",f(m))'
+```
+
+  Le compte est lu dans `~/.config/infradash/router.json` : rien à remplacer. La commande imposée par la clé s'exécute quoi qu'on
+  demande : aucune commande à distance n'est donc ajoutée. « Permission denied » veut dire que le compte de `router.json` est faux.
+- **Compte du routeur** : seuls des caractères simples sont acceptés dans `router.json` (32 au plus, sans espace, sans `@`, sans tiret en tête).
+  Un fichier incorrect donne l'erreur « fichier de réglage du routeur … » et aucun SSH n'est lancé.
+- **Clé d'hôte** : rien à faire de plus. Le serveur enregistre lui-même la clé d'hôte du routeur à la première connexion
+  (`StrictHostKeyChecking=accept-new`), comme la commande de preuve de l'étape 3.
+- **Session cloud** : le routeur y est injoignable, donc « non configuré » (sans `router.json`) ou « à confirmer ». C'est attendu.
+
+### Ce que la fonction ne fait pas
+
+- **Elle ne garde aucun historique du signal** et n'écrit rien dans VictoriaMetrics.
+- **Aucune alerte** du type « appareil sur le répéteur ».
+- **Les appareils filaires branchés sur le répéteur** ne sont pas dessinés comme tels sur la scène.
+- **Elle ne force aucun changement de point d'accès** : elle lit, elle ne règle rien sur le routeur.
+- **Elle n'affiche pas le débit de liaison (PHY)**, seulement la bande et le signal quand le routeur les donne.
+- **Elle ne lit pas l'interface web du routeur** (pas de mot de passe stocké) et n'exécute rien d'autre que la commande fixe.

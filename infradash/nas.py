@@ -4,7 +4,7 @@ import re
 import time
 
 from .config import CONTAINER_INFO, HOSTS
-from .procfs import SECTIONS_CMD, HostMetrics, split_sections
+from .procfs import SECTIONS_CMD, HostMetrics, agg_peers, split_sections
 from .ssh import SSH
 from .state import STATE
 from .util import RateTracker, Ring, redact
@@ -96,14 +96,15 @@ def fast():
     for name, c in CTX["containers"].items():
         st = cstats.get(c["id"][:12], {})
         pid = str(CTX["pids"].get(name, ""))
-        nr = netrate.get(pid) if c.get("netmode") not in ("host",) and CTX["netns_owner"].get(pid) == name else None
+        measured = c.get("netmode") not in ("host",) and CTX["netns_owner"].get(pid) == name
+        nr = netrate.get(pid) if measured else None
         h = CHIST.setdefault(name, {"cpu": Ring(120), "net": Ring(120)})
         if c["state"] == "running":
             h["cpu"].add(now, st.get("cpu", 0))
             h["net"].add(now, round(nr[0] + nr[1]) if nr else 0)
         desc, cat = CONTAINER_INFO.get(name, ("", "autre"))
         clist.append({**c, "cpu": st.get("cpu", 0), "mem": st.get("mem", 0),
-                      "rx": round(nr[0]) if nr else 0, "tx": round(nr[1]) if nr else 0,
+                      "net_measured": bool(measured), "rx": round(nr[0]) if nr else 0, "tx": round(nr[1]) if nr else 0,
                       "rx_total": nr[2] if nr else 0, "tx_total": nr[3] if nr else 0,
                       "desc": c.get("desc") or desc, "cat": cat,
                       "spark": [v for _, v in h["cpu"].list()[-40:]], "nspark": [v for _, v in h["net"].list()[-40:]]})
@@ -112,7 +113,7 @@ def fast():
     STATE.set("live", "nas", m)
     STATE.set("live", "nas_containers", clist)
     # Flux TCP du NAS (sockets hôte)
-    agg = {}
+    rows = []
     for line in sec.get("ss", []):
         p = line.split()
         if len(p) != 4:
@@ -124,13 +125,9 @@ def fast():
         k = f"{pip}|{lport}|{pport}"
         ro = RATES.rate("so" + k, int(p[2] or 0), now)
         ri = RATES.rate("si" + k, int(p[3] or 0), now)
-        a = agg.setdefault(pip, {"out": 0.0, "in": 0.0, "conns": 0, "ports": {}})
-        a["out"] += ro
-        a["in"] += ri
-        a["conns"] += 1
         lp, pp = int(lport) if lport.isdigit() else 99999, int(pport) if pport.isdigit() else 99999
-        svc = min(lp, pp)
-        a["ports"][svc] = a["ports"].get(svc, 0) + 1
+        rows.append((pip, lp, pp, ro, ri))
+    agg = agg_peers(rows)
     STATE.set("live", "nas_peers", agg)
 
 

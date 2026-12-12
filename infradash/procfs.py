@@ -145,3 +145,23 @@ def parse_ss_peers(text):
         else:
             i += 1
     return peers
+
+
+def agg_peers(rows):
+    """Agrège des sockets TCP par pair : rows = (pip, lport, pport, débit sortant, débit entrant) déjà calculés.
+
+    Rend {pip: {"out", "in", "conns", "ports": {service: nombre}, "pbytes": {service: [sortant, entrant]}}},
+    le service étant le plus petit des deux ports.
+    """
+    agg = {}
+    for pip, lport, pport, out, in_ in rows:
+        a = agg.setdefault(pip, {"out": 0.0, "in": 0.0, "conns": 0, "ports": {}, "pbytes": {}})
+        a["out"] += out
+        a["in"] += in_
+        a["conns"] += 1
+        svc = min(lport, pport)
+        a["ports"][svc] = a["ports"].get(svc, 0) + 1
+        pb = a["pbytes"].setdefault(svc, [0.0, 0.0])
+        pb[0] += out
+        pb[1] += in_
+    return agg

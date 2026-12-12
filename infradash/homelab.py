@@ -8,7 +8,7 @@ import urllib.request
 from datetime import datetime
 
 from .config import CADVISOR_URL, CONTAINER_INFO, HOMELAB_CONTAINER_SCHEDULES, HOMELAB_STATIC_CRONS
-from .procfs import HostMetrics, parse_ss_peers, read_local_sections
+from .procfs import HostMetrics, agg_peers, parse_ss_peers, read_local_sections
 from .state import STATE
 from .util import TZ, RateTracker, Ring, redact, run
 
@@ -52,17 +52,11 @@ def fast():
     # Flux TCP établis (pairs + octets)
     peers = parse_ss_peers(run(["ss", "-tniH", "state", "established"], timeout=5))
     now = time.time()
-    agg = {}
+    rows = []
     for (pip, lport, pport), (bout, bin_) in peers.items():
         k = f"{pip}|{lport}|{pport}"
-        ro = SSRATES.rate("o" + k, bout, now)
-        ri = SSRATES.rate("i" + k, bin_, now)
-        a = agg.setdefault(pip, {"out": 0.0, "in": 0.0, "conns": 0, "ports": {}})
-        a["out"] += ro
-        a["in"] += ri
-        a["conns"] += 1
-        svc = lport if lport < pport else pport
-        a["ports"][svc] = a["ports"].get(svc, 0) + 1
+        rows.append((pip, lport, pport, SSRATES.rate("o" + k, bout, now), SSRATES.rate("i" + k, bin_, now)))
+    agg = agg_peers(rows)
     STATE.set("live", "homelab_peers", agg)
 
 

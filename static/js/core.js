@@ -1,7 +1,7 @@
 /* InfraDash — noyau : état, flux SSE, navigation, formatage, petits composants graphiques */
 "use strict";
 
-const S = { live: {}, slow: {}, derived: {}, topology: null, events: [], collectors: {}, t: 0, ready: false };
+const S = { live: {}, slow: {}, derived: {}, topology: null, flowmap: null, events: [], collectors: {}, t: 0, ready: false };
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -9,10 +9,10 @@ const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* palette sobre : couleurs système (iOS, thème sombre), toujours en #rrggbb (les moteurs y ajoutent une opacité hexadécimale) */
 const PROTO = {
-  lan: ["#4A9EFF", "LAN"], uplink: ["#4A9EFF", "LAN"], smb: ["#FF9F0A", "SMB"], ssh: ["#30D158", "SSH"], https: ["#64D2FF", "HTTPS / WAN"],
+  lan: ["#4A9EFF", "LAN"], uplink: ["#4A9EFF", "LAN"], smb: ["#FF9F0A", "SMB"], ssh: ["#30D158", "SSH"], https: ["#64D2FF", "HTTPS"],
   http: ["#8EC5FF", "HTTP"], dns: ["#FFD60A", "DNS"], tailscale: ["#BF5AF2", "Tailscale"], media: ["#FF375F", "Média"],
   db: ["#AC8E68", "Base de données"], metrics: ["#66D4CF", "Métriques"], ai: ["#7D7AFF", "IA / OpenClaw"], domotique: ["#A3D977", "Domotique"],
-  probe: ["#8E8E93", "Sondes"], tcp: ["#7F9CC4", "TCP"], torrent: ["#F2785C", "Torrent"],
+  probe: ["#8E8E93", "Sondes"], tcp: ["#7F9CC4", "Autre"], torrent: ["#F2785C", "Torrent"], ftp: ["#F7A8D8", "FTP"], na: ["#6E7681", "Non attribué"],
 };
 const CAT_COLOR = {
   media: "#FF375F", download: "#FF9F0A", apps: "#4A9EFF", db: "#AC8E68", infra: "#BF5AF2", ia: "#7D7AFF", dev: "#30D158",
@@ -37,6 +37,13 @@ const HOST_LABEL = { homelab: "Homelab", nas: "NAS", clawhost: "clawhost", tails
 /* ---------- formatage ---------- */
 const nf1 = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
 const nf0 = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 });
+// Compte par point d'accès : "Box" d'abord, puis les autres noms (ordre français), puis "N à confirmer" ("?"). Autres valeurs ignorées.
+function apSummary(aps) {
+  const c = {}; let q = 0;
+  (aps || []).forEach((a) => { if (a === "?") q++; else if (typeof a === "string" && a) c[a] = (c[a] || 0) + 1; });
+  const names = Object.keys(c).sort((x, y) => (x === "Box" ? -1 : y === "Box" ? 1 : x.localeCompare(y, "fr")));
+  return [...names.map((n) => `${n} ${nf0.format(c[n])}`), ...(q ? [`${nf0.format(q)} à confirmer`] : [])].join(" · ");
+}
 function fmtBytes(b, dec = 1) {
   if (b == null || isNaN(b)) return "–";
   const u = ["o", "ko", "Mo", "Go", "To", "Po"];
@@ -312,6 +319,7 @@ function apply(msg, full) {
   S.t = msg.t;
   S.live = Object.assign({}, S.live, msg.live || {});  // fusion : certaines clés ne sont pas envoyées à chaque fois
   if (msg.topology) S.topology = msg.topology;
+  if (msg.flowmap) S.flowmap = msg.flowmap;
   if (full) { S.slow = msg.slow || {}; S.derived = msg.derived || {}; S.events = msg.events || []; S.collectors = msg.collectors || {}; S.uptime = msg.uptime; }
   if (full && msg.build) {   // nouvelle version déployée : rechargement, sinon l'ancien code reste en mémoire dans l'onglet
     if (S.build && msg.build !== S.build) S.reload = true; else S.build = msg.build;

@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/css/lan.css">
 <link rel="stylesheet" href="/css/chat.css">
 <link rel="stylesheet" href="/css/today.css">
+<link rel="stylesheet" href="/css/flows.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -101,7 +102,7 @@
         <div class="card"><h2>À faire <span class="r hint" id="td-todo-sub"></span></h2><div id="td-todo"></div></div>
         <div class="td-side">
           <div class="card td-flux"><h2>Flux live <span class="r hint">temps réel · particules au débit réel</span></h2><div class="topo small" id="td-topo"></div>
-            <div class="td-flux-btns"><a class="btn small ghost" href="#flows">Agrandir</a><a class="btn small ghost" href="#flows/nas">Galaxie NAS</a><a class="btn small ghost" href="#flows/homelab">Galaxie homelab</a><a class="btn small ghost" href="#containers">Port Docker</a><a class="btn small ghost" href="#egress">Carte du monde</a></div></div>
+            <div class="td-flux-btns"><a class="btn small ghost" href="#flows">Agrandir</a><a class="btn small ghost" href="#flows/nas">NAS</a><a class="btn small ghost" href="#flows/homelab">Homelab</a><a class="btn small ghost" href="#containers">Port Docker</a><a class="btn small ghost" href="#egress">Carte du monde</a></div></div>
           <div class="card"><h2>Depuis hier <span class="r hint" id="td-digest-sub"></span></h2><div id="td-digest"></div></div>
           <div class="card"><h2>Cette nuit <span class="r hint">tâches lourdes des 14 prochaines heures</span></h2><div id="td-night"></div></div>
           <div class="card"><h2>Créneaux proposés <span class="r hint" id="td-maint-sub"></span></h2><div id="td-maint"></div></div>
@@ -112,22 +113,34 @@
 
     <!-- ================= FLUX ================= -->
     <section class="view" id="v-flows">
-      <div class="toolbar">
-        <div class="seg" id="flow-mode"><button data-m="topo" class="on">Topologie</button><button data-m="nas">Galaxie NAS</button><button data-m="homelab">Galaxie homelab</button><button data-m="lan">Réseau local</button></div>
-        <div class="seg" id="flow-opts"><button data-o="labels" class="on">Débits</button><button data-o="turbo">Turbo ×4</button></div>
-        <span class="hint" id="flow-hint">Particules proportionnelles au débit réel (échelle log). Survolez un lien ou un nœud.</span>
+      <div class="toolbar fl-bar">
+        <button type="button" class="btn small ghost fl-back" id="fl-back" hidden>← Vue d'ensemble</button>
+        <span class="hint" id="fl-hint">Clique une machine ou une pièce pour l'ouvrir</span>
+        <span class="fl-demo" id="fl-demo" hidden>données d'exemple</span>
       </div>
-      <div class="grid g-main">
-        <div class="card flush" style="display:flex"><div class="topo" id="flow-topo" style="flex:1"></div></div>
-        <div class="card">
-          <h2>Flux actifs <span class="r hint" id="flow-total"></span></h2>
-          <div id="flow-list" class="scroll" style="max-height:640px"></div>
+      <div class="fl-wrap" id="fl-wrap">
+        <div class="fl-stage" id="fl-stage">
+          <div class="fl-hud" id="fl-hud" aria-label="Chiffres du réseau"></div>
         </div>
+        <aside class="fl-rail" id="fl-rail" aria-label="Chiffres des flux">
+          <div class="fl-rail-in">
+            <section class="fl-over"><h2>Les plus bavardes</h2><ol class="fl-rows" id="fl-rank"></ol><p class="fl-none" id="fl-rank-none" hidden></p></section>
+            <section class="fl-over"><h2>Liens les plus chargés</h2><ol class="fl-lks" id="fl-links"></ol></section>
+            <section class="fl-over"><h2>Par protocole</h2><div id="fl-protos"></div></section>
+            <section class="fl-focus" id="fl-focus" hidden>
+              <div class="fl-fhead" id="fl-fhead"></div>
+              <div class="fl-fgrid">
+                <div class="fl-tiles" id="fl-tiles"></div>
+                <div id="fl-apps-box"><h2>Ses applications</h2><div id="fl-apps"></div></div>
+                <div id="fl-devs-box" hidden><h2>Appareils</h2><ol class="fl-rows" id="fl-devs"></ol></div>
+                <div><h2>Parle avec</h2><div class="fl-chips" id="fl-peers"></div><h2 class="fl-h2b">Aller plus loin</h2><div class="fl-more" id="fl-more"></div></div>
+              </div>
+            </section>
+            <section><h2>Ouvrir une machine ou une pièce</h2><div class="fl-chips" id="fl-nodes"></div></section>
+          </div>
+        </aside>
       </div>
-      <div class="grid g2 mt">
-        <div class="card"><h2>Trafic des machines <span class="r hint">temps réel</span></h2><div class="chart" id="ch-net-live"></div></div>
-        <div class="card"><h2>Clients du NAS <span class="r hint">conntrack, flux actifs</span></h2><div id="flow-clients"></div></div>
-      </div>
+      <div class="card mt"><h2>Trafic des machines <span class="r hint">temps réel</span></h2><div class="chart" id="ch-net-live"></div></div>
     </section>
 
     <!-- ================= MACHINES ================= -->
@@ -315,9 +328,9 @@
           <label class="lan-deep" title="Teste une quarantaine de ports TCP courants sur chaque appareil présent et lit les bannières SSH / web"><input type="checkbox" id="lan-deep" checked> avec sondage des ports</label>
           <span class="hint" id="lan-scan-msg"></span>
           <span class="spacer"></span>
-          <div class="seg" id="ns-filter"><button data-f="all" class="on">En ligne</button><button data-f="new">Nouveaux</button><button data-f="todo">À identifier</button><button data-f="wifi">Wi-Fi</button><button data-f="wired">Ethernet</button><button data-f="off">Hors ligne</button></div>
+          <div class="seg" id="ns-filter"><button data-f="all" class="on">En ligne</button><button data-f="new">Nouveaux</button><button data-f="todo">À identifier</button><button data-f="wifi">Wi-Fi</button><button data-f="rep">Via le répéteur</button><button data-f="wired">Ethernet</button><button data-f="off">Hors ligne</button></div>
           <input class="search" id="lan-search" placeholder="Nom, IP, MAC, fabricant…">
-          <a class="btn ghost small" href="#flows/lan" id="ns-schema">Voir le schéma</a>
+          <a class="btn ghost small" href="#flows" id="ns-schema">Voir le schéma</a>
         </div>
         <div id="lan-progress"></div>
         <div id="ns-devices"></div></div>
@@ -426,6 +439,8 @@
 <script src="/vendor/echarts.min.js"></script>
 <script src="/js/core.js"></script>
 <script src="/js/flows.js"></script>
+<script src="/js/circuit.js"></script>
+<script src="/js/circuit-iso.js"></script>
 <script src="/js/port.js"></script>
 <script src="/js/worldmap.js"></script>
 <script src="/js/views.js"></script>

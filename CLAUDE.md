@@ -14,6 +14,7 @@ Le code tourne normalement **sur le homelab** (`192.168.2.4`, utilisateur `jeff`
 | Homelab (`homelab.py`) | **Piège : données FAUSSES, pas absentes.** `/proc`, `/sys` et `ss` sont lus en local, donc ce sont ceux du conteneur cloud. cAdvisor (`127.0.0.1:8081`) et VictoriaMetrics (`127.0.0.1:8428`) échouent. |
 | Réseau / LAN (`network.py`, `lan.py`) | Le /24 balayé est fixé sur `192.168.2.0/24` : rien ne répond |
 | Vulnérabilités (`vulns.py`) | Inventaire vide ou faux → analyse sans valeur. Les appels OSV.dev / GitHub / endoflife.date passent par le proxy et peuvent être refusés. |
+| Routeur (`wifi.py`, SSH `192.168.2.1:2211`) | Pas de réponse → « non configuré » (sans `router.json`) ou « à confirmer » |
 
 Règles en session cloud :
 - **Ne jamais interpréter les valeurs** affichées (CPU, RAM, conteneurs, ports, notes, alertes) : elles ne décrivent pas l'infra réelle.
@@ -33,7 +34,7 @@ for f in static/js/*.js; do node --check "$f" || echo "ÉCHEC $f"; done
 bash -n run.sh install-autostart.sh tools/clawhost-ro-setup.sh
 
 # Règles de veille, opérateur de nuit et créneaux de maintenance : exemples écrits à la main, ni machine ni IA contactée
-python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py
+python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-wifi.py
 ```
 
 Le banc de l'IA (`tools/night-bench.py`) interroge l'Ollama du NAS : il ne tourne que sur le homelab, jamais dans le cloud.
@@ -51,6 +52,8 @@ INFRADASH_STAGING=1 INFRADASH_HOST=127.0.0.1 python3 -I server.py
 - `INFRADASH_HOST=127.0.0.1` : le port 7070 n'est pas exposé sur toutes les interfaces.
 - Ouvrir `http://127.0.0.1:7070` (Playwright préinstallé). Le contrôle d'en-tête `Host` accepte les IP et `localhost`.
 - L'écran est « dégradé » : on vérifie la mise en page et l'absence d'erreur JS, pas les valeurs.
+- Vue « Flux live » avec un jeu d'exemple (chiffres écrits à la main, aucune machine contactée) : `http://127.0.0.1:7070/?demo=calme#flows`, ou `?demo=sature` ; focus sur une pièce : `http://127.0.0.1:7070/?demo=calme#flows/lan4`.
+- Contrôle visuel de « Flux live » (serveur de test lancé, session cloud seulement, jamais sur le homelab) : `node tools/visu-flux.js <dossier hors dépôt>` ; la dernière ligne doit dire « N contrôles passés. », sans aucune ligne « ÉCHEC ».
 - Arrêter le serveur et ne rien committer de `data/` ni `logs/` (déjà dans `.gitignore`).
 
 ## Validation sur le homelab (à donner à l'utilisateur)
