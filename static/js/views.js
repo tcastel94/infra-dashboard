@@ -1149,9 +1149,15 @@ function renderInsights() {
     "nas.sched": "NAS crons, User Scripts, NPM", "nas.backups": "Inventaire des sauvegardes", "nas.claw_etc": "clawhost /etc (sauvegarde)", "clawhost.probes": "clawhost sondes (10 s)",
     "net.tailscale": "Tailscale", "net.lan": "Voisins ARP", "net.latency": "Latences", "net.public": "Domaines publics + TLS", "net.wan": "IP publique", "net.speedtest": "Speedtest (VictoriaMetrics)",
     "derived.fast": "Calcul des flux", "derived.slow": "Planning, sauvegardes, diagnostics", "vm.push": "Écriture VictoriaMetrics" };
-  setHTML($("#in-coll"), `<tr><th>Collecteur</th><th>État</th><th class="num">Durée</th><th class="num">Exéc.</th><th>Dernière</th></tr>` + Object.entries(S.collectors || {}).sort().map(([k, v]) =>
-    `<tr><td>${esc(names[k] || k)}<div class="cell-sub mono">${esc(k)}</div>${v.last_error && !v.ok ? `<div class="cell-sub" style="color:var(--crit)">${esc(v.last_error)}</div>` : ""}</td><td><span class="tag ${v.ok ? "ok" : "crit"}">${v.ok ? "ok" : "erreur"}</span></td>
-    <td class="num">${v.dur_ms != null ? v.dur_ms + " ms" : "–"}</td><td class="num">${v.runs}${v.errors ? `<div class="cell-sub">${v.errors} err.</div>` : ""}</td><td class="cell-sub">${ago(v.last)}</td></tr>`).join(""));
+  // Le relevé du routeur ne lève jamais d'exception : l'état réel est dans SL().wifi (erreur, ou « non configuré »).
+  const wf = SL().wifi, wfErr = wf && wf.status === "error", wfOff = !wf || wf.status === "off";
+  setHTML($("#in-coll"), `<tr><th>Collecteur</th><th>État</th><th class="num">Durée</th><th class="num">Exéc.</th><th>Dernière</th></tr>` + Object.entries(S.collectors || {}).sort().map(([k, v]) => {
+    const w = k === "wifi";
+    const err = w ? (wfErr ? wf.error || "erreur du relevé" : "") : (v.last_error && !v.ok ? v.last_error : "");
+    const tag = w && wfErr ? ["crit", "erreur"] : w && wfOff ? ["mute", "non configuré"] : v.ok ? ["ok", "ok"] : ["crit", "erreur"];
+    return `<tr><td>${esc(names[k] || k)}<div class="cell-sub mono">${esc(k)}</div>${err ? `<div class="cell-sub" style="color:var(--crit)">${esc(err)}</div>` : ""}</td><td><span class="tag ${tag[0]}">${tag[1]}</span></td>
+    <td class="num">${v.dur_ms != null ? v.dur_ms + " ms" : "–"}</td><td class="num">${v.runs}${v.errors ? `<div class="cell-sub">${v.errors} err.</div>` : ""}</td><td class="cell-sub">${ago(v.last)}</td></tr>`;
+  }).join(""));
 }
 function renderJournal() {
   if (!$("#jr-filter").dataset.init) { $("#jr-filter").dataset.init = 1; segment($("#jr-filter"), (b) => { UI.jrHost = b.dataset.h; renderJournal(); }); }

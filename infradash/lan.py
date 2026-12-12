@@ -440,9 +440,9 @@ def classify_link(d, rtt, ov, host_link=None, ap=None):
 
 
 # --------------------------------------------------------------------------------------------- inventaire publié
-def _ap_field(link_type, rec, snap):
-    """Point d'accès publié d'un appareil : fiche connue, `{"node": None}` (à confirmer) ou None (pas en Wi-Fi / routeur non configuré)."""
-    if link_type != "wifi":
+def _ap_field(link_type, rec, snap, alive):
+    """Point d'accès publié d'un appareil : fiche connue, `{"node": None}` (à confirmer) ou None (pas en Wi-Fi, hors ligne, routeur non configuré)."""
+    if link_type != "wifi" or not alive:
         return None
     if rec and not rec.get("wired"):
         return {"node": rec["node"], "band": rec.get("band"), "rssi": rec.get("rssi"), "t": snap.get("t")}
@@ -522,7 +522,7 @@ def publish():
             "icon": r.get("icon") or _guess_icon(d, ports), "custom_icon": bool(r.get("icon")), "custom_conn": r.get("conn") or "", "known": known, "trusted": trusted,
             "risk": d.get("risk") or "safe", "risk_score": d.get("risk_score"), "risk_factors": d.get("risk_factors") or [],
             "services": d.get("services") or [], "ports": ri, "banners": {str(k): v for k, v in ban.items()}, "ports_t": h.get("deep_t"),
-            "rtt": h.get("rtt"), "link": link, "ap": _ap_field(link["type"], rec, snap), "ns_conn": d.get("ns_conn"), "ns_mbps": d.get("ns_mbps"), "switch_port": d.get("switch_port"),
+            "rtt": h.get("rtt"), "link": link, "ap": _ap_field(link["type"], rec, snap, bool(d.get("alive"))), "ns_conn": d.get("ns_conn"), "ns_mbps": d.get("ns_mbps"), "switch_port": d.get("switch_port"),
             "random_mac": _random_mac(mac), "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen"), "ips": r.get("ips") or [],
             "note": r.get("note") or "", "room": clean_room(r.get("room")), "is_new": is_new, "flags": flags, "ns_ip": d.get("ns_ip"), "in_ns": d.get("in_ns"), "ns_id": d.get("ns_id"),
             "state": h.get("state")})

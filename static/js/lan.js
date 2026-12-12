@@ -33,10 +33,10 @@
   function linkTag(d) {
     const lk = d.link || {}, t = lk.type || "unknown";
     const bits = [LINK[t]];
-    if (t === "wifi" && d.ap) bits.push(d.ap.node || "point d'accès à confirmer");
+    if (t === "wifi" && d.ap && d.ap.node) bits.push(d.ap.node);
     if (lk.speed_mbps) bits.push(fmtMbps(lk.speed_mbps));
     else if (d.rtt && d.rtt.avg != null && d.alive) bits.push(nf1.format(d.rtt.avg) + " ms");
-    return `<span class="tag ${t === "wired" ? "ok" : t === "wifi" ? "info" : "mute"}" title="${esc((lk.evidence || []).join(" · ") || "indices insuffisants")}">${icon(t === "wired" ? "cable" : t === "wifi" ? "wifi" : "unknown")}${esc(bits.join(" · "))}</span>`;
+    return `<span class="tag ${t === "wired" ? "ok" : t === "wifi" ? "info" : "mute"}" title="${esc((lk.evidence || []).join(" · ") || "indices insuffisants")}">${icon(t === "wired" ? "cable" : t === "wifi" ? "wifi" : "unknown")}${esc(bits.join(" · "))}</span>${t === "wifi" && d.ap && !d.ap.node ? '<span class="tag mute">point d\'accès à confirmer</span>' : ""}`;
   }
   // Ligne « Point d'accès » de la fiche (Wi-Fi seulement) ; le nom du nœud est échappé.
   function apLine(d, lk) {
@@ -115,6 +115,12 @@
       $("#ns-devices").addEventListener("click", (e) => { const c = e.target.closest("[data-mac]"); if (c) openDevice(c.dataset.mac); });
     }
     baseRenderLan(first);
+    // « Via le répéteur » n'a de sens que si le relevé du routeur est en service.
+    const wfOff = !SL().wifi || SL().wifi.status === "off", repBtn = $('#ns-filter button[data-f="rep"]');
+    if (repBtn) {
+      repBtn.hidden = wfOff;
+      if (wfOff && LU.f === "rep") { LU.f = "all"; $$("#ns-filter button").forEach((x) => x.classList.toggle("on", x.dataset.f === "all")); }
+    }
     const all = inv();
     if (!all.length) { setHTML($("#ns-devices"), '<div class="empty">Inventaire en cours de construction (premier scan dans quelques secondes)…</div>'); renderProgress(); return; }
     const live = all.filter((d) => d.alive), lc = (SL().lan_inventory || {}).link_counts || {}, bad = lanBad();
@@ -176,7 +182,7 @@
       <dt>Débit avec le NAS</dt><dd>${cl ? `${fmtRate(cl.rx + cl.tx)} <span class="cell-sub">(↓ ${fmtRate(cl.rx)} · ↑ ${fmtRate(cl.tx)})</span>` : "aucun échange en cours"}</dd>
       <dt>Débit NetScan</dt><dd>${d.ns_mbps ? nf1.format(d.ns_mbps) + " Mb/s" : "non mesuré"}${d.switch_port ? ` · port switch ${esc(d.switch_port)}` : ""}</dd>
     </dl>
-    ${lk.type === "wifi" || lk.type === "unknown" ? `<div class="hint mt">Le débit de liaison Wi-Fi (PHY) n'est connu que du routeur : InfraDash ne l'invente pas.${d.ap ? "" : " Le point d'accès et le signal s'affichent une fois le relevé du routeur en service (README)."}</div>` : ""}
+    ${lk.type === "wifi" || lk.type === "unknown" ? `<div class="hint mt">Le débit de liaison Wi-Fi (PHY) n'est connu que du routeur : InfraDash ne l'invente pas.${(SL().wifi && SL().wifi.status !== "off") ? "" : " Le point d'accès et le signal s'affichent une fois le relevé du routeur en service (README)."}</div>` : ""}
     <h3>Réseau</h3>
     <dl class="dd"><dt>Adresse IP</dt><dd class="mono">${esc(d.ip || "—")}${d.ips && d.ips.length > 1 ? ` <span class="cell-sub">déjà vue : ${esc(d.ips.filter((x) => x !== d.ip).join(", "))}</span>` : ""}</dd>
       <dt>Adresse MAC</dt><dd class="mono">${esc(d.mac)}${d.random_mac ? ' <span class="tag mute" title="Bit « administré localement » : téléphones et montres changent d\'adresse par réseau Wi-Fi">aléatoire</span>' : ""}</dd>

@@ -73,6 +73,24 @@ dbl = wifi.parse(txt({BOX: {"wired_mac": {cl: {}}, "5G": {cl: {"rssi": "-61"}}}}
 check("Wi-Fi et filaire du même nœud : l'entrée Wi-Fi", dbl["clients"][cl] == {"node": "Box", "band": "5 GHz", "rssi": -61, "wired": False})
 check("Wi-Fi et filaire : comptes sans doublon", [(n["wifi"], n["wired"]) for n in dbl["nodes"]] == [(1, 0)])
 
+# filaire sur un nœud, Wi-Fi sur un autre : le Wi-Fi l'emporte, quel que soit l'ordre des MAC
+cw = "02:00:00:00:00:41"
+for nom, filaire, wifi_n in (("box filaire, répéteur Wi-Fi", BOX, REP), ("répéteur filaire, box Wi-Fi", REP, BOX)):
+    mix = wifi.parse(txt({filaire: {"wired_mac": {cw: {}}}, wifi_n: {"5G": {cw: {"rssi": "-66"}}}}))
+    lib = {BOX: "Box", REP: "Répéteur"}
+    check(f"filaire d'un nœud, Wi-Fi d'un autre ({nom}) : Wi-Fi",
+          mix["clients"][cw] == {"node": lib[wifi_n], "band": "5 GHz", "rssi": -66, "wired": False})
+    check(f"filaire d'un nœud, Wi-Fi d'un autre ({nom}) : comptes",
+          sorted((n["label"], n["wifi"], n["wired"]) for n in mix["nodes"]) == sorted([(lib[wifi_n], 1, 0), (lib[filaire], 0, 0)]))
+fil2 = wifi.parse(txt({BOX: {"wired_mac": {cw: {}}}, REP: {"wired_mac": {cw: {}}}}))
+check("filaire sur deux nœuds : une entrée, plus petite MAC", fil2["clients"][cw]["node"] == "Box" and fil2["clients"][cw]["wired"] is True)
+plaf = {BOX: {"wired_mac": {"02:00:00:%02x:%02x:01" % (i // 256, i % 256): {} for i in range(wifi.MAX_CLIENTS)}},
+        REP: {"5G": {"02:00:00:%02x:%02x:02" % (i // 256, i % 256): {"rssi": "-50"} for i in range(30)}}}
+pl = wifi.parse(txt(plaf))
+check("plafond avec deux passes : MAX_CLIENTS, Wi-Fi d'abord",
+      len(pl["clients"]) == wifi.MAX_CLIENTS and sum(1 for v in pl["clients"].values() if not v["wired"]) == 30)
+check("plafond avec deux passes : comptes cohérents", sum(n["wifi"] + n["wired"] for n in pl["nodes"]) == wifi.MAX_CLIENTS)
+
 # étiquettes des nœuds
 deux = wifi.parse(txt({REP2: {}, REP: {}, BOX: {}}))
 check("deux répéteurs numérotés dans l'ordre des MAC",
@@ -282,11 +300,15 @@ check("liaison : sans fiche, comportement inchangé", lk["source"] == "indices")
 
 SNAP_OK = {"configured": True, "fresh": True, "t": 1765540000.0, "clients": {}}
 check("ap : fiche Wi-Fi publiée",
-      lan._ap_field("wifi", REP, SNAP_OK) == {"node": "Répéteur", "band": "5 GHz", "rssi": -62, "t": 1765540000.0})
-check("ap : appareil filaire, aucun", lan._ap_field("wired", REP, SNAP_OK) is None)
-check("ap : Wi-Fi sans fiche, routeur configuré : à confirmer", lan._ap_field("wifi", None, SNAP_OK) == {"node": None})
-check("ap : Wi-Fi sans fiche, routeur non configuré : aucun", lan._ap_field("wifi", None, {"configured": False}) is None)
-check("ap : fiche filaire pour un appareil classé Wi-Fi : à confirmer", lan._ap_field("wifi", FIL, SNAP_OK) == {"node": None})
-check("ap : relevé sans clés, pas d'exception", lan._ap_field("wifi", REP, {})["t"] is None and lan._ap_field("wifi", None, {}) is None)
+      lan._ap_field("wifi", REP, SNAP_OK, True) == {"node": "Répéteur", "band": "5 GHz", "rssi": -62, "t": 1765540000.0})
+check("ap : appareil filaire, aucun", lan._ap_field("wired", REP, SNAP_OK, True) is None)
+check("ap : Wi-Fi sans fiche, routeur configuré : à confirmer", lan._ap_field("wifi", None, SNAP_OK, True) == {"node": None})
+check("ap : Wi-Fi sans fiche, routeur non configuré : aucun", lan._ap_field("wifi", None, {"configured": False}, True) is None)
+check("ap : fiche filaire pour un appareil classé Wi-Fi : à confirmer", lan._ap_field("wifi", FIL, SNAP_OK, True) == {"node": None})
+check("ap : relevé sans clés, pas d'exception", lan._ap_field("wifi", REP, {}, True)["t"] is None and lan._ap_field("wifi", None, {}, True) is None)
+
+check("ap : appareil hors ligne avec fiche : aucune mention", lan._ap_field("wifi", REP, SNAP_OK, False) is None)
+check("ap : appareil hors ligne sans fiche, routeur configuré : aucune mention", lan._ap_field("wifi", None, SNAP_OK, False) is None)
+check("ap : appareil en ligne sans fiche : à confirmer", lan._ap_field("wifi", None, SNAP_OK, True) == {"node": None})
 
 print(f"{NB[0]} tests passés.")

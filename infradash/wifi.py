@@ -89,7 +89,7 @@ def parse(text):
 
     Ne lève jamais d'exception ; texte inexploitable → {"ok": False, "nodes": [], "clients": {}}.
     Un client vu par plusieurs nœuds ou à la fois en Wi-Fi et en filaire n'a qu'une entrée : la première rencontrée,
-    nœuds par ordre de MAC, bandes dans l'ordre des clés puis « wired_mac » en dernier.
+    d'abord les bandes de tous les nœuds (ordre des MAC, puis des clés), ensuite seulement les « wired_mac » de tous les nœuds.
     """
     try:
         if not isinstance(text, str) or not text.strip():
@@ -112,24 +112,25 @@ def parse(text):
         labels = _labels(macs, router)
         nodes = {m: {"mac": m, "label": labels[m], "wifi": 0, "wired": 0} for m in macs}
         clients = {}
-        for m in macs:
-            node = found[m]
-            keys = [k for k in node if k != WIRED] + ([WIRED] if WIRED in node else [])
-            for k in keys:
-                group = node[k]
-                if not isinstance(group, dict):
-                    continue
-                wired = k == WIRED
-                band = None if wired else _band(str(k))
-                for craw, info in group.items():
-                    c = _mac(craw)
-                    if not c or c in clients:
+        # deux passes : le Wi-Fi de n'importe quel nœud passe avant le filaire de n'importe quel nœud
+        for passe_filaire in (False, True):
+            for m in macs:
+                node = found[m]
+                for k in [k for k in node if (k == WIRED) == passe_filaire]:
+                    group = node[k]
+                    if not isinstance(group, dict):
                         continue
-                    if len(clients) >= MAX_CLIENTS:
-                        break
-                    rssi = None if wired or not isinstance(info, dict) else _rssi(info.get("rssi"))
-                    clients[c] = {"node": labels[m], "band": band, "rssi": rssi, "wired": wired}
-                    nodes[m]["wired" if wired else "wifi"] += 1
+                    wired = passe_filaire
+                    band = None if wired else _band(str(k))
+                    for craw, info in group.items():
+                        c = _mac(craw)
+                        if not c or c in clients:
+                            continue
+                        if len(clients) >= MAX_CLIENTS:
+                            break
+                        rssi = None if wired or not isinstance(info, dict) else _rssi(info.get("rssi"))
+                        clients[c] = {"node": labels[m], "band": band, "rssi": rssi, "wired": wired}
+                        nodes[m]["wired" if wired else "wifi"] += 1
         return {"ok": True, "nodes": [nodes[m] for m in macs], "clients": clients}
     except Exception:  # noqa: BLE001 — le lecteur ne doit jamais faire tomber le collecteur
         return dict(_ECHEC, nodes=[], clients={})
