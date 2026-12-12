@@ -33,9 +33,20 @@
   function linkTag(d) {
     const lk = d.link || {}, t = lk.type || "unknown";
     const bits = [LINK[t]];
+    if (t === "wifi" && d.ap && d.ap.node) bits.push(d.ap.node);
     if (lk.speed_mbps) bits.push(fmtMbps(lk.speed_mbps));
     else if (d.rtt && d.rtt.avg != null && d.alive) bits.push(nf1.format(d.rtt.avg) + " ms");
     return `<span class="tag ${t === "wired" ? "ok" : t === "wifi" ? "info" : "mute"}" title="${esc((lk.evidence || []).join(" · ") || "indices insuffisants")}">${icon(t === "wired" ? "cable" : t === "wifi" ? "wifi" : "unknown")}${esc(bits.join(" · "))}</span>`;
+  }
+  // Ligne « Point d'accès » de la fiche (Wi-Fi seulement) ; le nom du nœud est échappé.
+  function apLine(d, lk) {
+    if (lk.type !== "wifi" || !d.ap) return "";
+    const a = d.ap;
+    if (!a.node) return '<div class="cell-sub">Point d\'accès : à confirmer</div>';
+    const bits = [a.node];
+    if (a.band) bits.push(a.band);
+    if (a.rssi != null) bits.push(`signal ${nf0.format(a.rssi)} dBm`);
+    return `<div class="cell-sub">Point d'accès : ${esc(bits.join(" · "))}${a.t ? ` (relevé ${esc(ago(a.t))})` : ""}</div>`;
   }
   function devCard(d) {
     const bad = lanBad().has(d.mac), risky = (d.ports || []).some((p) => p.risk);
@@ -89,6 +100,7 @@
     else if (LU.f === "new") out = out.filter((d) => d.is_new);
     else if (LU.f === "todo") out = out.filter((d) => d.alive && !d.known);
     else if (LU.f === "wifi") out = out.filter((d) => d.alive && d.link.type === "wifi");
+    else if (LU.f === "rep") out = out.filter((d) => d.alive && d.ap && typeof d.ap.node === "string" && d.ap.node.startsWith("Répéteur"));
     else if (LU.f === "wired") out = out.filter((d) => d.alive && d.link.type === "wired");
     else if (LU.f === "off") out = out.filter((d) => !d.alive);
     if (q) out = out.filter((d) => [d.name, d.ip, d.mac, d.vendor, d.hostname, d.cat, d.note].some((x) => String(x || "").toLowerCase().includes(q)));
@@ -107,10 +119,12 @@
     if (!all.length) { setHTML($("#ns-devices"), '<div class="empty">Inventaire en cours de construction (premier scan dans quelques secondes)…</div>'); renderProgress(); return; }
     const live = all.filter((d) => d.alive), lc = (SL().lan_inventory || {}).link_counts || {}, bad = lanBad();
     const dg = (SL().netscan || {}).digest || {};
+    const wf = SL().wifi, apTxt = apSummary(live.map((d) => (d.ap ? d.ap.node || "?" : "")));
+    const ethFoot = `${nf0.format(lc.unknown || 0)} liaison(s) indéterminée(s)${apTxt ? " · " + esc(apTxt) : ""}${wf && wf.status === "error" ? " · routeur non relu" : ""}`;
     setHTML($("#ns-kpis"), [
       ["Appareils présents", nf0.format(live.length), `${all.length - live.length} connus hors ligne`, "var(--teal)"],
       ["Nouveaux", nf0.format(all.filter((d) => d.is_new).length), "jamais vus avant, à valider", all.some((d) => d.is_new) ? "var(--warn)" : "var(--ok)"],
-      ["Ethernet / Wi-Fi", `${nf0.format(lc.wired || 0)} / ${nf0.format(lc.wifi || 0)}`, `${nf0.format(lc.unknown || 0)} liaison(s) indéterminée(s)`, "var(--blue)"],
+      ["Ethernet / Wi-Fi", `${nf0.format(lc.wired || 0)} / ${nf0.format(lc.wifi || 0)}`, ethFoot, "var(--blue)"],
       ["À identifier", nf0.format(live.filter((d) => !d.known).length), "sans nom validé ni confiance", live.some((d) => !d.known) ? "var(--warn)" : "var(--ok)"],
       ["Alertes", nf0.format(new Set([...bad, ...live.filter((d) => (d.ports || []).some((p) => p.risk)).map((d) => d.mac)]).size), `${nf0.format((dg.active || []).length)} CVE confirmée(s) · ports à risque`, bad.size ? "var(--crit)" : "var(--ok)"],
     ].map(([l, v, f, a]) => `<div class="card kpi" style="--accent:${a}"><div class="lbl">${l}</div><div class="val">${v}</div><div class="foot">${f}</div></div>`).join(""));
@@ -154,7 +168,7 @@
     <label class="chk"><input type="checkbox" id="dv-trust" ${d.trusted ? "checked" : ""}> Appareil de confiance (reconnu, il ne remonte plus comme « à identifier »)</label>
     <div class="dr-actions"><button class="btn primary" data-save>Enregistrer</button><button class="btn ghost" data-reset>Nom automatique</button><span class="dr-msg" id="dv-msg" role="status"></span></div>
     <h3>Liaison réseau</h3>
-    <div class="link-big">${icon(lk.type === "wired" ? "cable" : lk.type === "wifi" ? "wifi" : "unknown")}<div><b>${esc(LINK[lk.type] || "Indéterminée")}</b>${lk.speed_mbps ? ` · <b>${fmtMbps(lk.speed_mbps)}</b> négociés` : ""}<div class="cell-sub">source : ${esc(lk.source || "?")} · confiance ${esc(lk.confidence || "?")}</div></div></div>
+    <div class="link-big">${icon(lk.type === "wired" ? "cable" : lk.type === "wifi" ? "wifi" : "unknown")}<div><b>${esc(LINK[lk.type] || "Indéterminée")}</b>${lk.speed_mbps ? ` · <b>${fmtMbps(lk.speed_mbps)}</b> négociés` : ""}<div class="cell-sub">source : ${esc(lk.source || "?")} · confiance ${esc(lk.confidence || "?")}</div>${apLine(d, lk)}</div></div>
     ${(lk.evidence || []).length ? `<ul class="ev-list">${lk.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
     <dl class="dd mt">
       <dt>Latence</dt><dd>${rtt.avg != null ? `${nf1.format(rtt.avg)} ms (min ${nf1.format(rtt.min)} · max ${nf1.format(rtt.max)})` : d.state === "LOCAL" ? "machine locale" : d.alive ? "ne répond pas au ping" : "–"}</dd>
@@ -162,7 +176,7 @@
       <dt>Débit avec le NAS</dt><dd>${cl ? `${fmtRate(cl.rx + cl.tx)} <span class="cell-sub">(↓ ${fmtRate(cl.rx)} · ↑ ${fmtRate(cl.tx)})</span>` : "aucun échange en cours"}</dd>
       <dt>Débit NetScan</dt><dd>${d.ns_mbps ? nf1.format(d.ns_mbps) + " Mb/s" : "non mesuré"}${d.switch_port ? ` · port switch ${esc(d.switch_port)}` : ""}</dd>
     </dl>
-    ${lk.type === "wifi" || lk.type === "unknown" ? '<div class="hint mt">Le débit de liaison Wi-Fi (PHY) et le signal ne sont connus que du routeur : InfraDash ne les invente pas.</div>' : ""}
+    ${lk.type === "wifi" || lk.type === "unknown" ? `<div class="hint mt">Le débit de liaison Wi-Fi (PHY) n'est connu que du routeur : InfraDash ne l'invente pas.${d.ap ? "" : " Le point d'accès et le signal s'affichent une fois le relevé du routeur en service (README)."}</div>` : ""}
     <h3>Réseau</h3>
     <dl class="dd"><dt>Adresse IP</dt><dd class="mono">${esc(d.ip || "—")}${d.ips && d.ips.length > 1 ? ` <span class="cell-sub">déjà vue : ${esc(d.ips.filter((x) => x !== d.ip).join(", "))}</span>` : ""}</dd>
       <dt>Adresse MAC</dt><dd class="mono">${esc(d.mac)}${d.random_mac ? ' <span class="tag mute" title="Bit « administré localement » : téléphones et montres changent d\'adresse par réseau Wi-Fi">aléatoire</span>' : ""}</dd>

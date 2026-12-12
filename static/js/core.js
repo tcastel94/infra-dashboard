@@ -37,6 +37,13 @@ const HOST_LABEL = { homelab: "Homelab", nas: "NAS", clawhost: "clawhost", tails
 /* ---------- formatage ---------- */
 const nf1 = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
 const nf0 = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 });
+// Compte par point d'accès : "Box" d'abord, puis les autres noms (ordre français), puis "N à confirmer" ("?"). Autres valeurs ignorées.
+function apSummary(aps) {
+  const c = {}; let q = 0;
+  (aps || []).forEach((a) => { if (a === "?") q++; else if (typeof a === "string" && a) c[a] = (c[a] || 0) + 1; });
+  const names = Object.keys(c).sort((x, y) => (x === "Box" ? -1 : y === "Box" ? 1 : x.localeCompare(y, "fr")));
+  return [...names.map((n) => `${n} ${nf0.format(c[n])}`), ...(q ? [`${nf0.format(q)} à confirmer`] : [])].join(" · ");
+}
 function fmtBytes(b, dec = 1) {
   if (b == null || isNaN(b)) return "–";
   const u = ["o", "ko", "Mo", "Go", "To", "Po"];
