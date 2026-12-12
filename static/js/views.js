@@ -1146,7 +1146,7 @@ function renderInsights() {
   const ins = (D().insights || []).filter((i) => UI.inLevel === "all" || i.level === UI.inLevel);
   setHTML($("#in-list"), ins.map(insightHTML).join("") || '<div class="empty">Rien dans cette catégorie</div>');
   const names = { "homelab.fast": "Homelab /proc (2 s)", "homelab.containers": "Homelab cAdvisor (5 s)", "homelab.slow": "Homelab crons/timers/montages", "homelab.dns": "Test DNS AdGuard",
-    "homelab.apt": "Mises à jour apt (simulation)", "nas.fast": "NAS /proc + cgroups + sockets (3 s)", "nas.slow": "NAS Docker, disques, UPS, GPU", "nas.conntrack": "NAS conntrack (10 s)",
+    "homelab.apt": "Mises à jour apt (simulation)", "nas.fast": "NAS /proc + cgroups + sockets (3 s)", "nas.slow": "NAS Docker, disques, UPS, GPU", "nas.conntrack": "NAS conntrack (10 s)", "wifi": "Routeur : point d'accès Wi-Fi des appareils (60 s)",
     "nas.sched": "NAS crons, User Scripts, NPM", "nas.backups": "Inventaire des sauvegardes", "nas.claw_etc": "clawhost /etc (sauvegarde)", "clawhost.probes": "clawhost sondes (10 s)",
     "net.tailscale": "Tailscale", "net.lan": "Voisins ARP", "net.latency": "Latences", "net.public": "Domaines publics + TLS", "net.wan": "IP publique", "net.speedtest": "Speedtest (VictoriaMetrics)",
     "derived.fast": "Calcul des flux", "derived.slow": "Planning, sauvegardes, diagnostics", "vm.push": "Écriture VictoriaMetrics" };

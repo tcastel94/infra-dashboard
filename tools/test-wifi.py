@@ -10,6 +10,7 @@ Sortie :  une ligne par test, code retour 1 au premier échec (utilisable comme 
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from infradash import wifi  # noqa: E402
@@ -118,5 +119,143 @@ gros = {BOX: {"5G": {"02:00:00:%02x:%02x:00" % (i // 256, i % 256): {"rssi": "-5
 g = wifi.parse(txt(gros))
 check("plafond : exactement MAX_CLIENTS gardés", len(g["clients"]) == wifi.MAX_CLIENTS)
 check("plafond : comptes cohérents", g["nodes"][0]["wifi"] == wifi.MAX_CLIENTS)
+
+# --- collecte : réglage, SSH factice, état publié (aucune machine contactée, STATE en mémoire) ---
+import tempfile  # noqa: E402
+from infradash.state import STATE  # noqa: E402
+
+TMP = tempfile.mkdtemp()
+wifi.CFG_FILE = os.path.join(TMP, "router.json")
+wifi.RO_KEY = os.path.join(TMP, "infradash_router")
+CREES, REPONSE = [], {"texte": None, "err": ""}
+
+
+class FauxSSH:
+    def __init__(self, user, host, port=22, key=None):
+        self.user, self.host, self.port, self.key = user, host, port, key
+        self.last_error = ""
+        self.commandes = []
+        CREES.append(self)
+
+    def run(self, command, timeout=15):
+        self.commandes.append(command)
+        self.last_error = REPONSE["err"]
+        return REPONSE["texte"]
+
+
+wifi.SSH = FauxSSH
+
+
+def ecrire(contenu):
+    with open(wifi.CFG_FILE, "w") as f:
+        f.write(contenu if isinstance(contenu, str) else J(contenu))
+
+
+def cle(presente=True):
+    if presente:
+        open(wifi.RO_KEY, "w").close()
+    elif os.path.exists(wifi.RO_KEY):
+        os.remove(wifi.RO_KEY)
+
+
+def reinit():
+    wifi._S["ssh"].clear()
+    wifi._S["t"], wifi._S["clients"], wifi._S["configured"] = None, {}, False
+    del CREES[:]
+    REPONSE.update(texte=None, err="")
+
+
+def etat():
+    return STATE.get("slow", "wifi", None)
+
+
+reinit()
+check("réglage absent : (None, None)", wifi.load_cfg() == (None, None))
+wifi.run()
+check("réglage absent : statut off", etat()["status"] == "off" and etat()["nodes"] == [] and etat()["t"] is None)
+check("réglage absent : aucun SSH, non configuré", CREES == [] and wifi.snapshot()["configured"] is False)
+
+ecrire({"user": "admin"})
+check("réglage : compte seul, port par défaut", wifi.load_cfg() == ({"user": "admin", "port": 2211}, None))
+ecrire({"user": "admin", "port": 22})
+check("réglage : port 22", wifi.load_cfg() == ({"user": "admin", "port": 22}, None))
+
+cle(True)
+mauvais = [{"user": "-oProxyCommand=x"}, {"user": "ad min"}, {"user": "a@b"}, {"user": ""}, {"user": "a" * 33}, {"user": 123}, {},
+           {"user": "admin", "port": "22"}, {"user": "admin", "port": True}, {"user": "admin", "port": 0},
+           {"user": "admin", "port": 70000}, "{abîmé", "[1, 2]"]
+for m in mauvais:
+    reinit()
+    ecrire(m)
+    cfg, err = wifi.load_cfg()
+    wifi.run()
+    check(f"réglage refusé {str(m)[:40]!r}", cfg is None and isinstance(err, str) and err and CREES == []
+          and etat()["status"] == "error" and wifi.snapshot()["configured"] is False)
+check("réglage refusé : 32 caractères acceptés", (ecrire({"user": "a" * 32}), wifi.load_cfg())[1][1] is None)
+
+# clé absente
+reinit()
+ecrire({"user": "admin"})
+cle(False)
+wifi.run()
+check("clé absente : erreur nommant la clé", etat()["status"] == "error" and "infradash_router" in etat()["error"])
+check("clé absente : aucun SSH, configuré", CREES == [] and wifi.snapshot()["configured"] is True)
+
+# relevé nominal
+cle(True)
+REPONSE["texte"] = txt(nominal)
+t0 = time.time()
+wifi.run()
+t1 = time.time()
+e = etat()
+check("nominal : statut ok", e["status"] == "ok" and e["error"] == "" and t0 <= e["t"] <= t1)
+check("nominal : nœuds sans MAC", e["nodes"] == [{"label": "Box", "wifi": 2, "wired": 1}, {"label": "Répéteur", "wifi": 1, "wired": 0}])
+check("nominal : aucune MAC publiée", "02:00:00:00" not in J(e))
+check("nominal : SSH sur l'hôte fixe avec la commande fixe",
+      len(CREES) == 1 and CREES[0].host == "192.168.2.1" and CREES[0].commandes == [wifi.CMD]
+      and CREES[0].user == "admin" and CREES[0].port == 2211 and CREES[0].key == wifi.RO_KEY)
+t = e["t"]
+s = wifi.snapshot(now=t + 179)
+check("fraîcheur : 179 s", s["fresh"] is True and s["configured"] is True and s["t"] == t)
+check("fraîcheur : 181 s", wifi.snapshot(now=t + 181)["fresh"] is False)
+avant = wifi.snapshot()["clients"]
+check("snapshot : clients du relevé", avant["02:00:00:00:00:20"]["node"] == "Répéteur" and len(avant) == 4)
+
+# routeur injoignable
+REPONSE.update(texte=None, err="timeout")
+wifi.run()
+e = etat()
+check("injoignable : erreur avec cause", e["status"] == "error" and e["error"] == "routeur injoignable : timeout")
+check("injoignable : t du dernier bon relevé, clients gardés", e["t"] == t and wifi.snapshot()["clients"] == avant)
+REPONSE["err"] = "x" * 500
+wifi.run()
+check("injoignable : cause tronquée à 200", etat()["error"] == "routeur injoignable : " + "x" * 200)
+REPONSE["err"] = ""
+wifi.run()
+check("injoignable : sans cause", etat()["error"] == "routeur injoignable")
+
+# texte illisible, et liste vide ({} : AiMesh désactivé)
+for texte, nom in (("", "vide"), ("{}\n@@mac\n" + BOX + "\n", "objet vide")):
+    REPONSE["texte"] = texte
+    wifi.run()
+    e = etat()
+    check(f"illisible ({nom}) : message", e["status"] == "error" and e["error"] == "liste des clients illisible (AiMesh désactivé ?)")
+    check(f"illisible ({nom}) : relevé précédent gardé", e["t"] == t and wifi.snapshot()["clients"] == avant)
+
+# un seul SSH par réglage, un nouveau si le port change
+REPONSE["texte"] = txt(nominal)
+wifi.run()
+wifi.run()
+check("cache : un seul SSH pour le même réglage", len(CREES) == 1 and etat()["status"] == "ok")
+ecrire({"user": "admin", "port": 22})
+wifi.run()
+check("cache : port changé, nouveau SSH", len(CREES) == 2 and CREES[1].port == 22)
+
+# retour arrière : le fichier disparaît, plus rien de périmé
+os.remove(wifi.CFG_FILE)
+wifi.run()
+check("retour arrière : statut off, t et clients effacés",
+      etat()["status"] == "off" and etat()["t"] is None and wifi.snapshot()["clients"] == {}
+      and wifi.snapshot()["configured"] is False and wifi.snapshot()["t"] is None)
 
 print(f"{NB[0]} tests passés.")
