@@ -16,8 +16,8 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from infradash import (actions, agenda, ai, alerts, architect, chat, claw, egress, flowmap, forecast, homelab, journal, lan, logs_ai, model, nas, netscan,  # noqa: E402
-                       maint, network, night, pilot, ports, remedy, scores, tgbot, todo, vm, vulns, watch, wifi)
+from infradash import (actions, agenda, ai, alerts, architect, chat, claw, egress, flowmap, forecast, homelab, journal, lan, logs_ai, media, model, nas, netscan,  # noqa: E402
+                       maint, network, night, pilot, ports, remedy, scores, tgbot, todo, vm, vulns, watch, widget, wifi)
 from infradash.config import ALLOWED_NETS, LISTEN_HOST, LISTEN_PORT, STATIC_DIR  # noqa: E402
 from infradash.runner import loop  # noqa: E402
 from infradash.state import STATE  # noqa: E402
@@ -92,6 +92,7 @@ def start_collectors():
     loop("vulns", 600, vulns.run, initial_delay=40)
     loop("netscan", 60, netscan.run, initial_delay=15)
     loop("wifi", 60, wifi.run, initial_delay=10)   # routeur : point d'accès Wi-Fi des appareils (SSH lecture seule)
+    loop("media", 300, media.run, initial_delay=22)   # dernier téléchargement (Sonarr / Radarr, lecture seule ; inactif sans arr.json)
     loop("actions", 30, actions.publish, initial_delay=8)
     loop("forecast", 600, forecast.run, initial_delay=50)
     loop("egress", 30, egress.run, initial_delay=20)
@@ -246,6 +247,8 @@ class Handler(BaseHTTPRequestHandler):
                 if md is None:
                     return self._send(404, '{"error":"aucun rapport"}')
                 return self._send(200, md, "text/markdown; charset=utf-8", {"Cache-Control": "no-store"})
+            if p.rstrip("/") == "/api/widget":   # résumé pour le widget iPhone (lecture seule, voir infradash/widget.py)
+                return self._send(200, json.dumps(widget.build(), default=str, ensure_ascii=False), extra={"Cache-Control": "no-store"})
             if p == "/api/health":
                 return self._send(200, json.dumps({"ok": True, "uptime": time.time() - STARTED}))
             if p in ("/", "/index.html"):

@@ -73,6 +73,9 @@ KNOWN_IPS = {
     "192.168.2.164": ("ha-old", "Home Assistant (ancienne IP)"),
 }
 
+# Machines du widget iPhone (infradash/widget.py) suivies par leur seule présence sur le réseau local
+WIDGET_IPS = {"tempo": "192.168.2.6", "pc": "192.168.2.8"}
+
 # Ports bien connus -> protocole (couleur des flux)
 PORT_PROTO = {
     22: "ssh", 2211: "ssh", 2222: "ssh", 445: "smb", 139: "smb", 53: "dns", 80: "http", 443: "https",
