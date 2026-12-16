@@ -75,6 +75,16 @@ check("réseau : en ligne", r["online"] == 3)
 check("réseau : nouveaux présents ou vus depuis moins de 24 h, sans ceux de confiance", [i["ip"] for i in r["items"]] == ["192.0.2.2", "192.0.2.3"])
 check("réseau : inventaire trop vieux = None", widget.lan(D, False, NOW) is None)
 
+noms = {"Galaxy-Tab-A7": "Galaxy-Tab-A7", "Fabricant Radio Solutions Co.,Ltd. (02:00:00:00:00:10)": "Fabricant Radio Solutions", "android-5.home": "android-5",
+        "0a1b2c3d-be00-b1d7-584c-000000000000.home": None, "02:00:00:00:00:10": None, "Appareil inconnu": None, "": None}
+for brut, attendu in noms.items():
+    check(f"réseau : nom « {brut[:24]} »", widget.device({"name": brut}) == attendu)
+check("réseau : les appareils présents passent avant les absents, même plus anciens",
+      widget.lan([dev("192.0.2.7", is_new=True, alive=False, first_seen=NOW - 10), dev("192.0.2.8", is_new=True, first_seen=NOW - 9e5)], True, NOW)["items"][0]["ip"] == "192.0.2.8")
+titre = lambda s: widget._short({"key": "x", "title": s})  # noqa: E731
+check("problèmes : pluriels lisibles", titre("3 domaine(s) public(s) en erreur") == "3 domaines publics en erreur" and titre("1 domaine(s) public(s) en erreur") == "1 domaine public en erreur")
+check("problèmes : suffixe technique retiré", widget.nice("paperless-webserver") == "Paperless" and widget.nice("ao-match-web") == "Ao-match-web")
+
 # --------------------------------------------------------------------------------------- téléchargements
 SERIE = {"records": [{"date": "2026-12-16T20:32:00Z", "sourceTitle": "brut", "series": {"title": "Le phare"}, "episode": {"seasonNumber": 1, "episodeNumber": 4}}]}
 FILM = {"records": [{"date": "2026-12-15T20:32:00Z", "movie": {"title": "Un film", "year": 2024}}]}

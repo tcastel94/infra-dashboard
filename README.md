@@ -2416,18 +2416,25 @@ curl -fsS https://homelab-netnode.<tailnet>.ts.net/api/widget | python3 -m json.
 
 ### Dernier téléchargement (facultatif)
 
-`infradash/media.py` lit l'historique de Sonarr et Radarr toutes les 5 min (GET seulement). Les clés API se trouvent dans chaque appli,
-Settings → General. Sans ce fichier, la fonction est éteinte :
+`infradash/media.py` lit l'historique de Sonarr et Radarr toutes les 5 min (GET seulement). Sans `~/.config/infradash/arr.json`, la fonction
+est éteinte. Ce script lit les clés API dans les `config.xml` du NAS, les essaie et crée le fichier (mode 600), sans jamais les afficher :
 
 ```bash
-install -m 600 /dev/null ~/.config/infradash/arr.json && vi ~/.config/infradash/arr.json
+python3 -I tools/arr-setup.py
 ```
+
+Port différent de celui par défaut : `--sonarr http://192.168.2.3:8990`. À la main, le format est :
 
 ```json
 {"sonarr": {"url": "http://192.168.2.3:8989", "key": "…"}, "radarr": {"url": "http://192.168.2.3:7878", "key": "…"}}
 ```
 
-Pris en compte au passage suivant, sans redémarrage. Les ports ci-dessus sont ceux par défaut : à vérifier dans Unraid.
+Pris en compte au passage suivant, sans redémarrage.
+
+### Appareils inconnus
+
+Un appareil compte comme inconnu tant que sa fiche n'a jamais été modifiée dans « Réseau local ». Le nommer, le classer ou le marquer « de
+confiance » le retire du widget.
 
 ### Tests
 

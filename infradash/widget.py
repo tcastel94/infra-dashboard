@@ -28,14 +28,28 @@ def nice(name):
     short = next((s for p, s in _PKG if name.startswith(p)), None)
     if short:
         return short
-    n = re.sub(r"-\d+$", "", re.sub(r"^binhex-", "", name))[:24]
+    n = re.sub(r"[-_](?:web)?server$", "", re.sub(r"-\d+$", "", re.sub(r"^binhex-", "", name)))[:24]
     return n[:1].upper() + n[1:]
 
 
 def _short(a):
-    """Titre court d'une alerte."""
+    """Titre court d'une alerte : « 3 domaine(s) public(s) en erreur » -> « 3 domaines publics en erreur »."""
     m = _CONTAINER.match(str(a.get("key") or ""))
-    return f"{nice(m.group(1))} {_STATE_FR[m.group(2)]}" if m else re.sub(r" \((?:SSH|AdGuard)\)", "", str(a.get("title") or "Alerte"))[:120]
+    if m:
+        return f"{nice(m.group(1))} {_STATE_FR[m.group(2)]}"
+    t = re.sub(r" \((?:SSH|AdGuard)\)", "", str(a.get("title") or "Alerte"))
+    n = re.match(r"\d+", t)
+    return re.sub(r"\(s\)", "s" if n and int(n.group()) > 1 else "", t)[:120]
+
+
+def device(d):
+    """Nom court d'un appareil, ou None s'il n'en a pas d'utile (identifiant technique) : le widget affiche alors son adresse IP."""
+    n = re.sub(r"\s*\([0-9A-Fa-f:]{17}\)$", "", str(d.get("name") or ""))                 # « Fabricant (60:32:…) »
+    n = re.sub(r"\.(?:home|lan|local)$", "", n)
+    n = re.sub(r"[\s,]+(?:Co\.?|Ltd\.?|Inc\.?|GmbH|Corp\.?|Limited)\b.*$", "", n, flags=re.I).strip()
+    if not n or "inconnu" in n.lower() or re.match(r"^[0-9a-f]{8}-[0-9a-f]{4}-", n, re.I) or re.match(r"^(?:[0-9a-f]{2}[:-]){5}", n, re.I):
+        return None
+    return n if len(n) <= 28 else n[:27].rstrip() + "…"
 
 
 def machines(live, devices, lan_ok):
@@ -74,9 +88,9 @@ def lan(devices, lan_ok, now):
     if not lan_ok:
         return None
     new = sorted((d for d in devices if d.get("is_new") and not d.get("trusted")
-                  and (d.get("alive") or now - (d.get("last_seen") or 0) < NEW_KEEP_S)), key=lambda d: -(d.get("first_seen") or 0))
+                  and (d.get("alive") or now - (d.get("last_seen") or 0) < NEW_KEEP_S)), key=lambda d: (not d.get("alive"), -(d.get("first_seen") or 0)))   # présents d'abord
     return {"online": sum(1 for d in devices if d.get("alive")), "unknown": len(new),
-            "items": [{"name": d.get("name") or "Appareil inconnu", "ip": d.get("ip"), "since": d.get("first_seen"),
+            "items": [{"name": device(d) or "Appareil inconnu", "ip": d.get("ip"), "since": d.get("first_seen"),
                        "online": bool(d.get("alive"))} for d in new[:MAX_PROBLEMS]]}
 
 
