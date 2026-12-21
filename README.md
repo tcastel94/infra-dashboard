@@ -2698,8 +2698,15 @@ switch tel que la carte le publie :
 curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; print(json.load(sys.stdin)["flowmap"]["switch"]["state"])'
 ```
 
-Attendu : `ok` (`stale` : relevé de plus de 45 s ou en erreur ; `off` : switch jamais relevé, `switch.json` absent). Ensuite, la veille de Home
-Assistant :
+Attendu : `ok` (`stale` : relevé de plus de 45 s ou en erreur ; `off` : switch jamais relevé, `switch.json` absent). Ensuite, pour chaque pièce :
+débit, « ≈ », appareils au chemin inconnu, débit par serveur (« Parle avec ») et accord des deux :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; fm=json.load(sys.stdin)["flowmap"]; [print(k, n["label"], n["rate"], "≈" if n["est"] else "", n.get("hidden"), n.get("peers"), sum((n.get("peers") or {}).values()) == n["rate"]) for k, n in fm["nodes"].items() if n["kind"] == "islet"]'
+```
+
+Attendu : `True` en fin de chaque ligne (la somme de `peers` est le débit de la pièce), et « ≈ » sur toute pièce dont `hidden` dépasse 0.
+Ensuite, la veille de Home Assistant :
 
 ```bash
 curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; s=json.load(sys.stdin)["slow"]["watch"]["ha"]; print(s.get("url"), s.get("ok"), s.get("fails"))'
@@ -2741,8 +2748,11 @@ Si `--keep` refuse (un fichier du lot est aussi modifié localement), arrête-to
   Wi-Fi du routeur), seule une pièce dont **aucun** appareil n'a de chemin connu affiche « chemin à confirmer ». Dans une pièce qui a déjà un câble
   connu, un appareil sans rattachement n'est pas dessiné (jamais sur un câble qui n'est pas le sien) : son trafic avec les serveurs est compté dans le
   débit de la pièce, marqué « ≈ », et la fiche de la pièce affiche « 1 appareil au chemin inconnu : trafic compté, non dessiné » (ou « N appareils
-  … »). **C'est permanent pour un appareil filaire sans `switch.json`** (branché sur le routeur ou sur le switch) : le routeur range parmi ses clients
-  « filaires » tout ce qui est derrière ses ports, ce renseignement est donc ignoré, et seul le switch dirait où il est branché.
+  … »). Les pastilles « Parle avec » de la pièce le comptent aussi : chacune donne alors le trafic de ses appareils avec ce serveur, appareils non
+  dessinés compris, marqué « ≈ » (champ `peers` du nœud de la pièce, dans le `flowmap` de `/api/state` : {serveur: octets/s}, dont la somme est
+  le débit de la pièce). **C'est permanent pour un appareil filaire sans `switch.json`** (branché sur le routeur ou sur le switch) : le routeur
+  range parmi ses clients « filaires » tout ce qui est derrière ses ports, ce renseignement est donc ignoré, et seul le switch dirait où il est
+  branché.
 - **« Wi-Fi de la box » couvre aussi les ports du routeur.** Avec `switch.json`, un appareil branché directement sur un port du routeur est vu par le
   switch sur son port de rôle « routeur » : il est rattaché à la box, et son câble (`box-lanN`) s'appelle « Wi-Fi de la box » même s'il n'a pas de Wi-Fi.
 - **Routeur non configuré (`router.json` absent) et port 15.** Sans la liste des nœuds du routeur, le port 15 reste un port d'« appareils » : ses

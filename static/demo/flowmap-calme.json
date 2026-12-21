@@ -1138,6 +1138,10 @@
    "hidden": 0,
    "kind": "islet",
    "label": "Bureau",
+   "peers": {
+    "homelab": 80000,
+    "nas": 930000
+   },
    "present": 4,
    "rate": 1010000,
    "total": 4,
@@ -1149,6 +1153,7 @@
    "hidden": 0,
    "kind": "islet",
    "label": "Chambre",
+   "peers": {},
    "present": 0,
    "rate": 0,
    "total": 3,
@@ -1160,6 +1165,9 @@
    "hidden": 0,
    "kind": "islet",
    "label": "Salle de cinéma",
+   "peers": {
+    "nas": 2733334
+   },
    "present": 5,
    "rate": 2733334,
    "total": 5,
@@ -1171,6 +1179,10 @@
    "hidden": 0,
    "kind": "islet",
    "label": "Salon",
+   "peers": {
+    "homelab": 210000,
+    "nas": 34500000
+   },
    "present": 10,
    "rate": 34710000,
    "total": 11,
@@ -1182,6 +1194,7 @@
    "hidden": 0,
    "kind": "islet",
    "label": "Maison connectée",
+   "peers": {},
    "present": 3,
    "rate": 0,
    "total": 4,
@@ -1193,6 +1206,9 @@
    "hidden": 0,
    "kind": "islet",
    "label": "Mobiles",
+   "peers": {
+    "homelab": 54000
+   },
    "present": 3,
    "rate": 54000,
    "total": 3,

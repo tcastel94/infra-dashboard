@@ -706,6 +706,10 @@
    "hidden": 0,
    "kind": "islet",
    "label": "a<b>&\"c",
+   "peers": {
+    "homelab": 210000,
+    "nas": 6450000
+   },
    "present": 1,
    "rate": 6660000,
    "total": 2,
@@ -717,6 +721,9 @@
    "hidden": 0,
    "kind": "islet",
    "label": "Salon",
+   "peers": {
+    "nas": 90100000
+   },
    "present": 2,
    "rate": 90100000,
    "total": 2,
@@ -728,6 +735,7 @@
    "hidden": 0,
    "kind": "islet",
    "label": "Sans pièce",
+   "peers": {},
    "present": 4,
    "rate": 0,
    "total": 5,

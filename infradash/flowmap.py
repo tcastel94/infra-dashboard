@@ -27,8 +27,10 @@ l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_d
   confirmer » de sa pièce ; dans une pièce qui a des câbles connus, ses conversations ne sont pas dessinées (elles restent
   dans ses liens d'appareil) : jamais un appareil sur un câble qui n'est pas le sien. Son trafic avec les serveurs (la somme
   de ses liens d'appareil) compte pourtant dans le débit du nœud de sa pièce, alors estimé (`est`), et la pièce publie le
-  nombre de ces appareils au chemin inconnu qui échangent (`hidden`, 0 s'il n'y en a aucun). Les arcs Tailscale vers le VPS
-  et les mobiles sont logiques (chemin `[homelab, vps]`), non routés.
+  nombre de ces appareils au chemin inconnu qui échangent (`hidden`, 0 s'il n'y en a aucun). Le même débit, réparti par
+  serveur, est publié dans `peers` ({machine: octets/s}, pour « Parle avec » ; leur somme est le débit de la pièce) : flux
+  dessinés par machine d'origine, plus les liens d'appareil des appareils au chemin inconnu, par machine. Les arcs Tailscale
+  vers le VPS et les mobiles sont logiques (chemin `[homelab, vps]`), non routés.
 - Ports : l'interface de chaque serveur (arêtes `box → serveur` de la topologie) contre sa capacité ; pour clawhost, son
   port du switch quand il est frais dans les deux sens (mesure réelle, capacité = vitesse du port), sinon l'estimation
   d'aujourd'hui ; la fibre contre le dernier test de débit.
@@ -823,10 +825,15 @@ def build(inp):
 
     # îlots et appareils : un appareil vu en train d'échanger est présent, même si l'inventaire le dit absent. Débit d'un îlot :
     # ses flux dessinés, plus le trafic avec les serveurs de ses appareils au chemin inconnu (pas dessinés, arbitrage 3 ; même
-    # source que leurs liens d'appareil) : l'îlot est alors estimé et compte ces appareils (`hidden`)
+    # source que leurs liens d'appareil) : l'îlot est alors estimé et compte ces appareils (`hidden`). Le même débit, par
+    # serveur (`peers`, pour « Parle avec ») : flux dessinés par machine d'origine, liens des appareils au chemin inconnu par
+    # machine ; sa somme est toujours le débit de l'îlot
     devices = []
     for i in isl:
         through = [f for f in flows if f["b"] == i["id"]]
+        peers = {}
+        for f in through:
+            peers[f["a"]] = peers.get(f["a"], 0) + f["rate"]
         n = {"label": i["label"], "kind": "islet", "group": i["group"], "up": None, "rate": sum(f["rate"] for f in through),
              "est": any(f["est"] for f in through), "present": 0, "total": len(i["devices"]), "hidden": 0}
         for d in i["devices"]:
@@ -843,9 +850,12 @@ def build(inp):
                 n["hidden"] += 1
                 n["rate"] += rate
                 n["est"] = True
+                for x in links:
+                    peers[x["host"]] = peers.get(x["host"], 0) + x["rate"]
             devices.append({"id": d["id"], "name": d["name"], "icon": d["icon"], "cat": d["cat"], "room": d["room"],
                             "islet": i["id"], "present": present, "conn": d["conn"], "ap": d["ap"], "ms": d["ms"], "rate": rate,
                             "est": any(x["est"] for x in links), "links": links})
+        n["peers"] = dict(sorted(peers.items()))
         nodes[i["id"]] = n
 
     waiting = not any((ports[h]["rx"] or 0) + (ports[h]["tx"] or 0) > 0 for h in SERVERS)

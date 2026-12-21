@@ -1555,6 +1555,52 @@ async function check(name, fn) {
     await restoreMap(page);
   });
 
+  /* « Parle avec » d'une pièce qui compte des appareils au chemin inconnu : le débit de chaque serveur est celui de la carte
+     (`peers`, même source que le débit de la pièce, leur trafic compris), « ≈ » ; sans eux, la somme des flux dessinés,
+     inchangée (même avec `peers` modifié) ; `peers` abîmé : la somme des flux dessinés, « ≈ », rien de créé */
+  await check("« Parle avec » d'une pièce : avec un appareil au chemin inconnu, le homelab porte toute la somme, « ≈ »", async () => {
+    await openRoom(page, "/?demo=calme#flows/lan4", "lan4");
+    const PLUS = 500000;
+    const read = () => page.evaluate((plus) => {
+      const fm = flowsData(), drawn = { homelab: { rate: 0, est: false }, nas: { rate: 0, est: false } };
+      for (const f of fm.flows) if (f.path.includes("lan4") && drawn[f.path[0]]) { const e = drawn[f.path[0]]; e.rate += f.rate; e.est = e.est || !!f.est; }
+      const txt = (v, est) => (est ? "≈ " : "") + fmtRate(v), n = fm.nodes.lan4;
+      const chip = (p) => { const b = document.querySelector(`#fl-peers [data-id="${p}"]`);
+        return b ? { v: b.querySelector("b") ? b.querySelector("b").textContent : null, kids: [...b.querySelectorAll("*")].map((e) => e.tagName).join(",") } : null; };
+      return { focus: FLOW_CIRCUIT.focus, hl: chip("homelab"), nas: chip("nas"), drawnHl: txt(drawn.homelab.rate, drawn.homelab.est),
+        drawnNas: txt(drawn.nas.rate, drawn.nas.est), estHl: txt(drawn.homelab.rate, true), estNas: txt(drawn.nas.rate, true),
+        fullHl: txt(drawn.homelab.rate + plus, true), room: txt(n.rate, true),
+        agree: n.peers && typeof n.peers === "object" && n.peers.homelab + n.peers.nas === n.rate };
+    }, PLUS);
+    let r = await read();
+    assert(r.focus === "lan4" && r.hl && r.nas && r.hl.v === r.drawnHl && !r.drawnHl.startsWith("≈") && r.nas.v === r.drawnNas && r.agree,
+      `jeu « calme » (aucun appareil caché) : homelab « ${r.hl && r.hl.v} » (attendu ${r.drawnHl}), NAS « ${r.nas && r.nas.v} » (attendu ${r.drawnNas})`);
+    // un appareil au chemin inconnu qui échange 500 000 o/s avec le homelab : débit de la pièce et `peers` les comptent (flowmap.py)
+    await withMap(page, `fm.nodes.lan4.hidden = 1; fm.nodes.lan4.est = true; fm.nodes.lan4.peers.homelab += ${PLUS}; fm.nodes.lan4.rate += ${PLUS};`);
+    await page.waitForTimeout(300);
+    r = await read();
+    const tiles = await tileRows(page);
+    assert(r.focus === "lan4" && r.hl.v === r.fullHl && r.hl.v !== r.estHl && r.hl.kids === "I,B",
+      `appareil caché : homelab « ${r.hl.v} » au lieu de « ${r.fullHl} » (flux dessinés seuls : ${r.estHl})`);
+    assert(r.nas.v === r.estNas && r.agree && tileOf(tiles, "Débit avec les serveurs") === r.room,
+      `appareil caché : NAS « ${r.nas.v} » (attendu ${r.estNas}), débit de la pièce « ${tileOf(tiles, "Débit avec les serveurs")} » (attendu ${r.room})`);
+    await restoreMap(page);
+    // aucun appareil caché : `peers` n'est pas lu, les pastilles restent la somme des flux dessinés
+    await withMap(page, `fm.nodes.lan4.peers.homelab += ${PLUS};`);
+    await page.waitForTimeout(150);
+    r = await read();
+    assert(r.hl.v === r.drawnHl && r.nas.v === r.drawnNas, `aucun appareil caché, \`peers\` modifié : homelab « ${r.hl.v} », NAS « ${r.nas.v} »`);
+    await restoreMap(page);
+    for (const bad of ['{ homelab: "<b>x</b>", nas: -5 }', '"<b>x</b>"', "[1, 2]", "null"]) {
+      await withMap(page, `fm.nodes.lan4.hidden = 1; fm.nodes.lan4.peers = ${bad};`);
+      await page.waitForTimeout(150);
+      r = await read();
+      assert(r.hl.v === r.estHl && r.nas.v === r.estNas && r.hl.kids === "I,B" && r.nas.kids === "I,B",
+        `\`peers\` = ${bad} : homelab « ${r.hl.v} » (${r.hl.kids}), NAS « ${r.nas.v} » (${r.nas.kids})`);
+      await restoreMap(page);
+    }
+  });
+
   await check("jeu « sature » : pièce et appareil aux noms hostiles, texte inerte", async () => {
     await openRoom(page, "/?demo=sature#flows/lan1", "lan1");
     const r = await page.evaluate(() => ({ h3: document.querySelector("#fl-fhead h3").textContent, kids: document.querySelectorAll("#fl-fhead h3 *").length,

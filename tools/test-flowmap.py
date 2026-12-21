@@ -364,6 +364,9 @@ check("appareil sans rattachement : son lien d'appareil reste, il est présent, 
 check("appareil sans rattachement qui parle : compté dans le débit de la pièce (non dessiné), « ≈ », un appareil au chemin inconnu",
       fx["nodes"]["lan1"]["rate"] == flowmap.build(nu())["nodes"]["lan1"]["rate"] + 10_000
       and fx["nodes"]["lan1"]["est"] is True and fx["nodes"]["lan1"]["hidden"] == 1)
+check("appareil sans rattachement qui parle : « Parle avec » de la pièce, le NAS compte son trafic, le homelab inchangé",
+      fx["nodes"]["lan1"]["peers"] == dict(flowmap.build(nu())["nodes"]["lan1"]["peers"], nas=flowmap.build(nu())["nodes"]["lan1"]["peers"]["nas"] + 10_000)
+      and sum(fx["nodes"]["lan1"]["peers"].values()) == fx["nodes"]["lan1"]["rate"])
 x["nas_peers"].pop("192.168.2.56")
 fx = flowmap.build(x)
 check("appareil sans rattachement muet : débit et « est » de la pièce inchangés, aucun appareil au chemin inconnu",
@@ -397,6 +400,8 @@ check("pièce mixte (F1) : liens d'appareil publiés (télé 210 000, téléphon
       and DV(fx)["ex-phone"]["rate"] == 6_000)
 check("pièce mixte (F1) : débit de la pièce = trafic avec les serveurs de ses deux appareils (216 000), « ≈ », un appareil au chemin inconnu",
       n1["rate"] == 216_000 == sum(d["rate"] for d in fx["devices"] if d["islet"] == "lan1") and n1["est"] is True and n1["hidden"] == 1)
+check("pièce mixte (F1) : « Parle avec » de la pièce, par serveur, sur la même source que son débit (homelab 216 000)",
+      n1["peers"] == {"homelab": 216_000} and sum(n1["peers"].values()) == n1["rate"])
 # la même pièce, la télé seule (scénario B) : pièce sans rattachement, la télé est dessinée sur le câble « chemin à confirmer »
 x["devices"] = [x["devices"][0]] + base()["devices"][2:]
 x["attach"] = {}
@@ -409,6 +414,21 @@ check("télé seule, sans rattachement (F1) : dessinée sur « chemin à confirm
 n1 = flowmap.build(nu())["nodes"]["lan1"]
 check("pièce entièrement rattachée : débit = flux dessinés, « est » inchangé, aucun appareil caché",
       n1["rate"] == sum(f["rate"] for f in flowmap.build(nu())["flows"] if f["b"] == "lan1") and n1["est"] is False and not n1.get("hidden"))
+
+
+def drawn_peers(fm, iid):
+    """Débit des flux dessinés vers l'îlot, par machine d'origine (ce que « Parle avec » additionne sans appareil caché)."""
+    acc = {}
+    for f in fm["flows"]:
+        if f["b"] == iid:
+            acc[f["a"]] = acc.get(f["a"], 0) + f["rate"]
+    return dict(sorted(acc.items()))
+
+
+fb = flowmap.build(nu())
+check("pièces entièrement rattachées : « Parle avec » = flux dessinés par serveur, leur somme = débit de la pièce",
+      all(n["peers"] == drawn_peers(fb, k) and sum(n["peers"].values()) == n["rate"] and n["hidden"] == 0
+          for k, n in fb["nodes"].items() if n["kind"] == "islet") and fb["nodes"]["lan1"]["peers"])
 
 # appareils dessinés comme objets : le switch (son adresse), le répéteur (MAC de nœud), Home Assistant (son adresse)
 devs = [dev("ex-sw", "Switch D-Link", "", "Réseau", SWI),

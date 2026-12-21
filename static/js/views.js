@@ -332,7 +332,10 @@ function flApps(fm, id) {
    Le débit n'est écrit que s'il y a un échange en ce moment, au seuil d'allumage de la scène (CX.LIT) ou au-dessus (« ≈ »
    s'il est estimé) ; sinon la pastille est en retrait,
    jamais « au repos » ni « 0 o/s ». Un échange avec une machine injoignable n'a pas de chiffre (comme sa piste, dessinée
-   au repos). Le libellé d'un îlot (nom saisi par l'utilisateur) passe par esc(). */
+   au repos). Le libellé d'un îlot (nom saisi par l'utilisateur) passe par esc().
+   Pièce qui compte des appareils au chemin inconnu (`hidden`, flHiddenN) : le débit de chaque serveur est celui de la carte
+   (`peers`, même source que le débit de la pièce : flux dessinés et trafic de ces appareils, non dessiné), toujours « ≈ » ;
+   sans eux, la somme des flux dessinés, comme avant. */
 function flPeers(fm, id) {
   const acc = {}, nodes = fm.nodes || {}, off = (x) => (nodes[x] || {}).up === false, known = (p) => flNode(p, fm).length > 0;
   for (const f of fm.flows || []) {
@@ -341,6 +344,15 @@ function flPeers(fm, id) {
       if (p === id || !known(p)) continue;
       const c = acc[p] || (acc[p] = { rate: 0, est: false });
       if (flFin(f.rate)) c.rate += f.rate; c.est = c.est || !!f.est;
+    }
+  }
+  const room = CX.isIslet(id) ? flMapNode(fm, id) : null;
+  if (room && flHiddenN(room)) {
+    const pe = room.peers && typeof room.peers === "object" && !Array.isArray(room.peers) ? room.peers : {};
+    for (const p of FL_ROOM_PEERS.filter(known)) {
+      const c = acc[p] || (acc[p] = { rate: 0, est: false });
+      if (flFin(pe[p]) && pe[p] >= 0) c.rate = pe[p];
+      c.est = true;
     }
   }
   const base = (CX.isIslet(id) ? FL_ROOM_PEERS : CX.neigh(fm, id)).filter(known);
@@ -379,10 +391,13 @@ function flRoomDevs(fm, id) {
    quand la carte compte des appareils au chemin inconnu (`hidden` : sans rattachement dans une pièce dont les câbles sont
    connus, leur trafic est dans le débit de la pièce, « ≈ », mais pas dessiné), une ligne courte le dit (flHidden). */
 const FL_BLIND = { homelab: "Homelab injoignable", nas: "NAS injoignable", "homelab nas": "Homelab et NAS injoignables" };
-/* « 1 appareil au chemin inconnu : … », « 2 appareils … » ; rien si la carte n'en compte aucun (ou une valeur qui n'est pas
-   un nombre) */
+/* nombre d'appareils au chemin inconnu d'une pièce : 0 si la carte n'en compte aucun (ou une valeur qui n'est pas un nombre) */
+function flHiddenN(n) {
+  return flFin(n.hidden) && n.hidden >= 1 ? Math.floor(n.hidden) : 0;
+}
+/* « 1 appareil au chemin inconnu : … », « 2 appareils … » ; rien sans eux */
 function flHidden(n) {
-  const k = flFin(n.hidden) && n.hidden >= 1 ? Math.floor(n.hidden) : 0;
+  const k = flHiddenN(n);
   return k ? `${k} appareil${k > 1 ? "s" : ""} au chemin inconnu : trafic compté, non dessiné` : "";
 }
 function flRoomTiles(fm, id) {
