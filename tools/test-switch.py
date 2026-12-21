@@ -342,4 +342,150 @@ except ValueError:
     interdit = True
 check("udp : requête de type interdit → ValueError", interdit)
 
+
+# ================================================================ switch.py : calculs purs (sans réseau)
+import json  # noqa: E402
+import tempfile  # noqa: E402
+
+from infradash import switch  # noqa: E402
+
+_TMP = tempfile.mkdtemp()
+_CFG = os.path.join(_TMP, "switch.json")
+switch.CFG_FILE = _CFG
+ILLISIBLE = "communauté illisible dans switch.json"
+
+
+def ecrire_cfg(contenu):
+    with open(_CFG, "w", encoding="utf-8") as f:
+        f.write(contenu if isinstance(contenu, str) else json.dumps(contenu))
+
+
+check("switch : hôte fixe de KNOWN_IPS, port 161", switch.HOST == "192.168.2.2" and switch.PORT == 161)
+check("switch : constantes du plan", (switch.FAST_S, switch.SLOW_EVERY, switch.STALE_S, switch.DOWN_S, switch.ERR_WINDOW_S,
+                                      switch.ERR_JOURNAL_MIN, switch.WALK_MAX_ROWS, switch.WALK_MAX_S)
+      == (15, 4, 45, 180, 3600, 10, 2048, 5.0))
+check("switch : OID", switch.IF_IN == (1, 3, 6, 1, 2, 1, 2, 2, 1, 10) and switch.QFDB_PORT == (1, 3, 6, 1, 2, 1, 17, 7, 1, 2, 2, 1, 2)
+      and switch.SYS_UPTIME == (1, 3, 6, 1, 2, 1, 1, 3, 0))
+
+# --- load_cfg
+check("cfg : fichier absent → (None, None)", switch.load_cfg() == (None, None))
+for com in ("exemple", "p@ss!#1", "a" * 64):
+    ecrire_cfg({"community": com})
+    check(f"cfg : communauté acceptée ({len(com)} car.)", switch.load_cfg() == ({"community": com}, None))
+for nom, contenu in (("65 caractères", {"community": "a" * 65}), ("espace", {"community": "ex emple"}),
+                     ("vide", {"community": ""}), ("non ASCII", {"community": "é"}), ("nombre", {"community": 123}),
+                     ("clé absente", {"autre": "x"}), ("JSON abîmé", "{community: "), ("JSON liste", ["exemple"])):
+    ecrire_cfg(contenu)
+    cfg, err = switch.load_cfg()
+    check(f"cfg : refusée ({nom}), message sans la valeur", cfg is None and err == ILLISIBLE)
+
+# --- port_number
+check("port_number : « Port 15 »", switch.port_number("D-Link Corporation DGS-1100-16 HW B1 firmware 1.00 Port 15", 15) == 15)
+check("port_number : nombre final, espaces ignorés", switch.port_number("Port 3 ", 9) == 3)
+check("port_number : sans nombre → ifIndex", switch.port_number("CPU", 50) == 50)
+check("port_number : 0 ou > 999 → ifIndex", switch.port_number("Port 0", 7) == 7 and switch.port_number("Port 1000", 7) == 7)
+
+# --- rate_mbps
+check("rate : 1 Mb/s", switch.rate_mbps(1_000_000, 2_875_000, 15.0, 1000, False) == 1.0)
+check("rate : tour de compteur", switch.rate_mbps(2 ** 32 - 1_000, 1_874_000, 15.0, 1000, False) == 1.0)
+check("rate : précédent inconnu → None", switch.rate_mbps(None, 5, 15.0, 1000, False) is None)
+check("rate : valeur courante inconnue → None", switch.rate_mbps(5, None, 15.0, 1000, False) is None)
+check("rate : redémarrage → None", switch.rate_mbps(1_000, 9_000_000, 15.0, 1000, True) is None)
+check("rate : dt 46 → None", switch.rate_mbps(0, 1000, 46.0, 1000, False) is None)
+check("rate : dt 0 → None", switch.rate_mbps(0, 1000, 0, 1000, False) is None)
+check("rate : au-dessus de 1,05 × vitesse → None", switch.rate_mbps(0, 2_000_000_000, 15.0, 1000, False) is None)
+check("rate : vitesse inconnue ou 0 → pas de plafond",
+      switch.rate_mbps(0, 2_000_000_000, 15.0, None, False) == 1066.667 and switch.rate_mbps(0, 2_000_000_000, 15.0, 0, False) == 1066.667)
+
+# --- fdb_map
+M = lambda n: "02:00:00:00:00:%02x" % n  # noqa: E731
+R = switch.FDB_PORT
+Q = switch.QFDB_PORT
+check("fdb : Bridge", switch.fdb_map([(R + (2, 0, 0, 0, 0, 10), 7)], R, 6, {7: 7}, {7: 7}) == {M(10): 7})
+check("fdb : Q-BRIDGE (index de 7 nombres)", switch.fdb_map([(Q + (1, 2, 0, 0, 0, 0, 10), 7)], Q, 7, {7: 7}, {7: 7}) == {M(10): 7})
+check("fdb : port du pont traduit en numéro affiché", switch.fdb_map([(R + (2, 0, 0, 0, 0, 10), 3)], R, 6, {3: 9}, {9: 5}) == {M(10): 5})
+lignes = [(R + (2, 0, 0, 0, 0, 1), 0),                    # port du pont 0
+          (R + (2, 0, 0, 0, 0, 2), 99),                   # port du pont inconnu
+          (R + (2, 0, 0, 0, 3), 7),                       # index de 5 nombres
+          (R + (2, 0, 0, 0, 0, 0, 4), 7),                 # index de 7 nombres pour un index_len de 6
+          (R + (2, 0, 0, 0, 256, 5), 7),                  # nombre > 255
+          (R + (2, 0, 0, 0, 0, 6), 7)]                    # seule bonne ligne
+check("fdb : lignes abîmées ignorées, le reste gardé", switch.fdb_map(lignes, R, 6, {7: 7}, {7: 7}) == {M(6): 7})
+check("fdb : index de 8 nombres ignoré", switch.fdb_map([(Q + (1, 2, 0, 0, 0, 0, 0, 10), 7)], Q, 7, {7: 7}, {7: 7}) == {})
+check("fdb : OID hors de la racine ignoré", switch.fdb_map([((1, 3, 6, 1, 9, 2, 0, 0, 0, 0, 10), 7)], R, 6, {7: 7}, {7: 7}) == {})
+
+# --- context
+BOX, REP, AP = M(1), M(2), M(3)
+inv = [{"mac": M(1).upper(), "infra": "box", "known": True, "name": "Box", "room": ""},
+       {"mac": M(20), "infra": "nas", "known": True, "name": "NAS", "room": "Salon"},
+       {"mac": M(21), "infra": "homelab", "known": True, "name": "Homelab", "room": "Salon"},
+       {"mac": M(22), "infra": "clawhost", "known": True, "name": "clawhost", "room": ""},
+       {"mac": M(23), "infra": "ha", "known": True, "name": "Home Assistant", "room": ""},
+       {"mac": M(30), "infra": None, "known": True, "name": "PC", "room": "Bureau"},
+       {"mac": M(31), "infra": "pc", "known": False, "name": "PC fixe", "room": "Bureau"},
+       "n'importe quoi", {"infra": "nas"}, {"mac": 5}]
+ctx = switch.context(inv, {BOX: "Box", REP: "Répéteur", AP: "Point d'accès 1"})
+check("context : routeur (infra box, nœud Box)", ctx["router"] == {M(1)})
+check("context : répéteurs", ctx["repeaters"] == {REP})
+check("context : « Point d'accès N » nulle part", AP not in ctx["router"] | ctx["repeaters"])
+check("context : machines", ctx["machines"] == {M(20), M(21), M(22), M(23)})
+check("context : pc n'est pas une machine, known suit l'inventaire", M(31) not in ctx["machines"] and M(30) in ctx["known"] and M(31) not in ctx["known"])
+check("context : noms et pièces", ctx["names"][M(20)] == {"name": "NAS", "room": "Salon"})
+vide = switch.context(None, None)
+check("context : inventaire et nœuds absents → ensembles vides",
+      vide == {"router": set(), "repeaters": set(), "machines": set(), "known": set(), "names": {}})
+check("context : répéteurs numérotés", switch.context([], {M(5): "Répéteur 2"})["repeaters"] == {M(5)})
+
+# --- port_roles
+UP = {n: True for n in range(1, 10)}
+UP[9] = False
+macs = {1: [M(1), M(20)], 2: [REP, M(30)], 3: [M(20), M(90)], 4: [M(30), M(31)], 5: [M(91)], 6: [], 9: [M(30)]}
+roles = switch.port_roles(macs, UP, ctx)
+check("rôles : routeur prioritaire sur machine", roles[1] == "routeur")
+check("rôles : répéteur", roles[2] == "répéteur")
+check("rôles : machine + inconnue → machine", roles[3] == "machine")
+check("rôles : appareils connus", roles[4] == "appareils")
+check("rôles : seulement des inconnues", roles[5] == "inconnu")
+check("rôles : actif sans MAC → silencieux", roles[6] == "silencieux")
+check("rôles : éteint → None même avec des MAC", roles[9] is None)
+check("rôles : port absent de up → None", switch.port_roles({12: [M(30)]}, {}, ctx)[12] is None)
+check("rôles : contexte vide, jamais routeur ni répéteur", switch.port_roles({1: [M(1)]}, {1: True}, vide)[1] == "inconnu")
+
+# --- device_links
+lk = switch.device_links(macs, roles, ctx)
+check("liens : MAC du routeur → direct", lk[M(1)] == {"port": 1, "role": "direct", "others": 1})
+lk1 = switch.device_links({1: [M(1), M(20)]}, {1: "routeur"}, ctx)
+check("liens : machine sur le port routeur → routeur", lk1[M(20)] == {"port": 1, "role": "routeur", "others": 1})
+lk2 = switch.device_links({2: [REP, M(30)]}, {2: "répéteur"}, ctx)
+check("liens : répéteur direct, client → répéteur", lk2[REP]["role"] == "direct" and lk2[M(30)] == {"port": 2, "role": "répéteur", "others": 1})
+lk3 = switch.device_links({5: [M(91)]}, {5: "inconnu"}, ctx)
+check("liens : seule MAC du port → direct", lk3[M(91)] == {"port": 5, "role": "direct", "others": 0})
+lk4 = switch.device_links({4: [M(30), M(31), M(32)]}, {4: "appareils"}, ctx)
+check("liens : trois MAC sur un port « appareils » → partagé", all(v == {"port": 4, "role": "partagé", "others": 2} for v in lk4.values()) and len(lk4) == 3)
+lk5 = switch.device_links({8: [M(n) for n in range(40, 54)]}, {8: "inconnu"}, vide)
+check("liens : contexte vide, 14 MAC → toutes partagé, aucune direct", len(lk5) == 14 and all(v["role"] == "partagé" and v["others"] == 13 for v in lk5.values()))
+check("liens : port éteint ou rôle None → aucune entrée", switch.device_links({9: [M(30)]}, {9: None}, ctx) == {})
+check("liens : rôle absent → aucune entrée", switch.device_links({9: [M(30)]}, {}, ctx) == {})
+
+# --- port_label
+check("label : routeur", switch.port_label("routeur", [M(1)], ctx) == "Routeur")
+check("label : répéteur", switch.port_label("répéteur", [REP], ctx) == "Répéteur")
+check("label : éteint", switch.port_label(None, [], ctx) == "Éteint")
+check("label : silencieux", switch.port_label("silencieux", [], ctx) == "Silencieux")
+check("label : machine → nom d'inventaire (première MAC triée)", switch.port_label("machine", [M(21), M(20), M(90)], ctx) == "NAS")
+check("label : un appareil connu → son nom", switch.port_label("appareils", [M(30)], ctx) == "PC")
+ctx2 = switch.context([{"mac": M(n), "known": True, "name": "T%d" % n, "room": "Salle de cinéma"} for n in (60, 61, 62)]
+                      + [{"mac": M(63), "known": True, "name": "X", "room": "Cave"}], None)
+check("label : trois appareils de la même pièce", switch.port_label("appareils", [M(60), M(61), M(62)], ctx2) == "Salle de cinéma · 3")
+check("label : pièces différentes", switch.port_label("appareils", [M(60), M(61), M(63)], ctx2) == "3 appareils")
+check("label : une inconnue", switch.port_label("inconnu", [M(91)], ctx) == "Inconnu")
+check("label : deux inconnues", switch.port_label("inconnu", [M(91), M(92)], ctx) == "2 adresses inconnues")
+ctx3 = switch.context([{"mac": M(70), "known": True, "name": "N" * 50, "room": ""}], None)
+check("label : coupé à 32 caractères", len(switch.port_label("appareils", [M(70)], ctx3)) == 32)
+
+# --- clean_descr
+check("clean_descr : imprimables, espaces réduits", switch.clean_descr(b"DGS-1100-16\x00\x07  Gigabit\r\n") == "DGS-1100-16 Gigabit")
+check("clean_descr : 64 caractères au plus", len(switch.clean_descr("x" * 200)) == 64)
+check("clean_descr : type inattendu → vide", switch.clean_descr(None) == "")
+
 print(f"{NB[0]} tests passés.")

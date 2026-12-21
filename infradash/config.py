@@ -64,6 +64,7 @@ HOSTS = {
 # Autres équipements connus (topologie)
 KNOWN_IPS = {
     "192.168.2.1": ("box", "Routeur / Box"),
+    "192.168.2.2": ("switch", "Switch D-Link"),
     "192.168.2.3": ("nas", "NAS Unraid"),
     "192.168.2.4": ("homelab", "Homelab"),
     "192.168.2.5": ("clawhost", "clawhost"),
