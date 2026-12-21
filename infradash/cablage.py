@@ -1,5 +1,7 @@
 """Câblage réel : rattachement des appareils, mémoire, câbles des pièces et chemin d'une conversation — module pur.
 
+@author : Jeff Pomponne
+
 Rôle : dire par où chaque appareil du réseau local est branché (un port du switch, le Wi-Fi de la box, le répéteur), en
 déduire les câbles à dessiner vers chaque pièce, et le chemin unique d'une conversation dans l'arbre du réseau. Aucune
 lecture de machine, aucun fichier, aucune horloge : les relevés déjà publiés (switch, routeur, inventaire) arrivent en
@@ -61,7 +63,7 @@ def _via_node(node, wired):
     return {"via": "repeater", "port": None}
 
 
-def attach_one(mac, ap, sw, wifi):
+def attach_one(mac, ap, sw, wifi, wired=False):
     """Rattachement connu d'un appareil, `{"via", "port"}`, ou `None`."""
     if not isinstance(mac, str) or not mac:
         return None
@@ -83,7 +85,7 @@ def attach_one(mac, ap, sw, wifi):
     if role == "routeur":
         return {"via": "box", "port": None}
     if isinstance(ap, str) and ap not in ("", "?"):
-        return _via_node(ap, False)
+        return _via_node(ap, bool(wired))
     return None
 
 
@@ -96,7 +98,7 @@ def attach_all(devices, sw, wifi):
         if not isinstance(d, dict):
             continue
         mac = d.get("mac")
-        r = attach_one(mac, d.get("ap"), sw, wifi)
+        r = attach_one(mac, d.get("ap"), sw, wifi, wired=(d.get("conn") == "wired"))
         if r:
             out[mac] = r
     return out
@@ -119,8 +121,10 @@ def room_cables(isl, attach):
         if not isinstance(i, dict) or not isinstance(i.get("id"), str):
             continue
         vias, ports = set(), set()
-        for d in i.get("devices") or []:
-            a = _dict(attach.get(_dict(d).get("id")))
+        devs = i.get("devices")
+        for d in devs if isinstance(devs, (list, tuple)) else []:
+            did = _dict(d).get("id")
+            a = _dict(attach.get(did)) if isinstance(did, str) else {}
             if a.get("via") in VIAS:
                 vias.add(a["via"])
                 if a["via"] == "switch" and isinstance(a.get("port"), int):
@@ -134,6 +138,8 @@ def room_cables(isl, attach):
 
 def _up(node, via):
     """Nœud et ses ancêtres jusqu'à la racine, ou `[]` si le nœud est inconnu."""
+    if not isinstance(node, str):
+        return []
     chain = [node]
     if node in PARENT:
         pass
@@ -152,7 +158,8 @@ def _up(node, via):
 
 def route(a, b, via=None):
     """Chemin unique entre deux nœuds de l'arbre ; `via` sert quand `b` est une pièce `lanN`. Inconnu → `[]`."""
-    ca, cb = _up(a, via if a not in PARENT else None), _up(b, via)
+    via = via if isinstance(via, str) else None
+    ca, cb = _up(a, via), _up(b, via)
     if not ca or not cb:
         return []
     common = next((n for n in ca if n in cb), None)

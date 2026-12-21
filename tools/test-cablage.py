@@ -92,6 +92,14 @@ check("attach_all : connus seulement", r == {m(1): {"via": "switch", "port": 16}
 check("attach_all : snapshots vides", cablage.attach_all([D(m(1), "Box")], None, {}) == {m(1): {"via": "box", "port": None}})
 check("attach_all : entrée abîmée", cablage.attach_all(None, SW, WF) == {} and cablage.attach_all([D(m(1))], "x", 3) == {})
 
+# source 5 : câble de la box ignoré
+check("ap Box + câble : ignoré", A(m(20), "Box", SW0, wf({}), wired=True) is None)
+check("ap Répéteur + câble : répéteur", A(m(20), "Répéteur", SW0, wf({}), wired=True) == {"via": "repeater", "port": None})
+check("ap Box + Wi-Fi : box", A(m(20), "Box", SW0, wf({}), wired=False) == {"via": "box", "port": None})
+dv = lambda mac, ap, conn: {"mac": mac, "ap": ap, "conn": conn}  # noqa: E731
+r = cablage.attach_all([dv(m(30), "Box", "wired"), dv(m(31), "Box", "wifi"), dv(m(32), "Répéteur", "wired")], SW0, wf({}))
+check("attach_all : Box filaire absent", m(30) not in r and r[m(31)]["via"] == "box" and r[m(32)]["via"] == "repeater")
+
 # remember
 mem = {}
 check("remember : ajout", cablage.remember(mem, {m(1): {"via": "box", "port": None}}) is mem and mem[m(1)]["via"] == "box")
@@ -119,6 +127,9 @@ check("room_cables : port sans doublon", rc2["lan1"]["ports"] == [8])
 check("room_cables : appareil hors îlot ignoré", 1 not in rc["lan1"]["ports"])
 check("room_cables : entrée abîmée", cablage.room_cables(None, att) == {} and cablage.room_cables([5, {"id": "lan1"}], None)["lan1"]["unsure"])
 
+check("room_cables : devices non itérable", cablage.room_cables([{"id": "lan1", "devices": 5}], att)["lan1"]["unsure"])
+check("room_cables : id d'appareil en liste", cablage.room_cables([{"id": "lan1", "devices": [{"id": [1]}]}], att)["lan1"]["unsure"])
+
 # route
 R = cablage.route
 check("route : homelab-nas", R("homelab", "nas") == ["homelab", "switch", "box", "nas"])
@@ -133,6 +144,7 @@ check("route : homelab vers pièce du switch", R("homelab", "lan1", "switch") ==
 check("route : pièce sans via", R("homelab", "lan1") == [])
 check("route : via invalide", R("homelab", "lan1", "vps") == [] and R("homelab", "lan1", None) == [])
 check("route : nœud inconnu", R("homelab", "vps") == [] and R("zzz", "nas") == [])
+check("route : arguments abîmés", R(["x"], "nas") == [] and R("nas", {}) == [] and R(None, None) == [] and R("nas", "lan1", ["x"]) == [])
 check("route : même nœud", R("nas", "nas") == ["nas"])
 
 # pureté du module
