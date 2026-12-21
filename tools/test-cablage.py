@@ -181,6 +181,12 @@ r46 = SR(st(PORTS, t=954.0), 1000.0)
 check("switch_rates : relevé de 46 s, débits inconnus (None), ports, rôles et capacités gardés",
       r46[2]["rx"] is None and r46[2]["tx"] is None and r46[8]["rx"] is None and r46[2]["role"] == "routeur" and r46[2]["cap"] == 125_000_000
       and r46[8]["macs"] == [m(1), m(2)])
+check("switch_rates : relevé daté 3 s après l'heure courante (léger décalage d'horloge), frais",
+      SR(st(PORTS, t=1003.0), 1000.0)[2]["rx"] == 1_000_000 and SR(st(PORTS, t=1005.0), 1000.0)[2]["tx"] == 500_000
+      and cablage.switch_block(st(PORTS, t=1003.0), 1000.0)["state"] == "ok")
+check("switch_rates : relevé daté 60 s après l'heure courante (horloge fausse), pas frais : débits inconnus, bloc « stale »",
+      SR(st(PORTS, t=1060.0), 1000.0)[2]["rx"] is None and SR(st(PORTS, t=1006.0), 1000.0)[2]["tx"] is None
+      and cablage.switch_block(st(PORTS, t=1060.0), 1000.0)["state"] == "stale")
 check("switch_rates : statut « error », débits inconnus", SR(st(PORTS, status="error"), 1000.0)[2]["rx"] is None
       and SR(st(PORTS, status="error"), 1000.0)[2]["tx"] is None)
 check("switch_rates : heure du relevé ou heure courante inconnue, débits inconnus",

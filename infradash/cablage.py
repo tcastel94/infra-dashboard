@@ -31,7 +31,8 @@ arbre dont la racine est la box ; le chemin entre deux bouts est unique.
 
 Mesures des câbles (spec § 6) : le switch publie des Mb/s vus de lui-même (`rx_mbps` = reçu par le switch sur ce port) ;
 `switch_rates` les convertit en octets/s (× `MBPS`) et juge seule leur fraîcheur à partir de l'heure courante qu'on lui
-passe : relevé de plus de `STALE_S` secondes, ou statut autre que « ok » → débits `None` (« à confirmer », jamais 0).
+passe : relevé de plus de `STALE_S` secondes, daté de plus de `AHEAD_S` secondes après l'heure courante, ou statut autre
+que « ok » → débits `None` (« à confirmer », jamais 0).
 `orient` ramène un port au sens d'une piste (`ab` = du bout `a` vers le bout `b`), `switch_block` donne l'état publié des
 ports (sans aucune MAC), `na_strand` le brin gris « non attribué » d'un câble mesuré.
 """
@@ -178,6 +179,7 @@ def route(a, b, via=None):
 # --------------------------------------------------------------------------- mesures des câbles (spec § 6)
 MBPS = 125_000              # 1 Mb/s en octets par seconde
 STALE_S = 45                # égal à switch.STALE_S : relevé plus vieux → débits inconnus
+AHEAD_S = 5                 # relevé daté d'au plus 5 s après l'heure courante : frais (léger décalage d'horloge)
 DEFAULT_SPEED_MBPS = 1000   # vitesse d'un port inconnue (ou 0) : 1 Gb/s
 
 
@@ -208,14 +210,15 @@ def _speed(x):
 
 
 def _fresh(state, now):
-    """Vrai si l'état du switch a le statut « ok » et date d'au plus STALE_S secondes avant `now`. Un relevé daté après
-    `now` (publié entre la lecture de l'horloge et celle de l'état) est frais."""
+    """Vrai si l'état du switch a le statut « ok » et date d'au plus STALE_S secondes avant `now`. Un relevé daté d'au plus
+    AHEAD_S secondes après `now` (publié entre la lecture de l'horloge et celle de l'état, léger décalage) est frais ; plus
+    loin dans le futur, l'heure n'est pas digne de confiance : pas frais."""
     t = state.get("t")
     if state.get("status") != "ok" or isinstance(t, bool) or isinstance(now, bool):
         return False
     try:
         return isinstance(t, (int, float)) and isinstance(now, (int, float)) and math.isfinite(t) and math.isfinite(now) \
-            and now - t <= STALE_S
+            and -AHEAD_S <= now - t <= STALE_S
     except OverflowError:
         return False
 
@@ -236,8 +239,8 @@ def _ports(state):
 def switch_rates(state, now):
     """Débits des ports allumés, en octets/s vus du switch : `{n: {"rx", "tx", "cap", "role", "macs"}}`.
 
-    `rx` = reçu par le switch sur ce port ; `rx`/`tx` valent None si le relevé a plus de STALE_S secondes, si son statut
-    n'est pas « ok » ou si le switch ne les a pas calculés. `cap` : vitesse du port (inconnue ou 0 → DEFAULT_SPEED_MBPS).
+    `rx` = reçu par le switch sur ce port ; `rx`/`tx` valent None si le relevé a plus de STALE_S secondes (ou est daté de
+    plus de AHEAD_S secondes après `now`), si son statut n'est pas « ok » ou si le switch ne les a pas calculés. `cap` : vitesse du port (inconnue ou 0 → DEFAULT_SPEED_MBPS).
     Les ports, rôles et MAC d'un relevé périmé restent (les câbles déjà connus gardent leur numéro de port)."""
     state = _dict(state)
     fresh = _fresh(state, now)
