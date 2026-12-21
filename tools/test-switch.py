@@ -867,4 +867,21 @@ check("wifi : node_macs lu par le switch", wifi.node_macs() == {BOX: "Box", REP:
 switch.time, switch.snmp.udp_query, switch.read_slow = _time0, _udp0, _slow0
 
 
+# ---------------------------------------------------------------- port du switch sur chaque appareil (lan._sw_field)
+from infradash import lan  # noqa: E402
+
+SWM = "02:00:00:00:00:21"
+ENTREE = {"port": 16, "role": "direct", "others": 0}
+check("sw : relevé frais, MAC présente → port, rôle, autres",
+      lan._sw_field(SWM, {"fresh": True, "links": {SWM: dict(ENTREE)}}) == ENTREE)
+check("sw : relevé pas frais → None", lan._sw_field(SWM, {"fresh": False, "links": {SWM: dict(ENTREE)}}) is None)
+check("sw : MAC absente de la table → None", lan._sw_field(SWM, {"fresh": True, "links": {}}) is None)
+check("sw : snap vide → None, sans exception", lan._sw_field(SWM, {}) is None)
+check("sw : MAC en majuscules dans l'inventaire → trouvée (clé en minuscules)",
+      lan._sw_field(SWM.upper(), {"fresh": True, "links": {SWM: dict(ENTREE)}}) == ENTREE)
+_copie = lan._sw_field(SWM, {"fresh": True, "links": {SWM: ENTREE}})
+_copie["port"] = 99
+check("sw : dictionnaire renvoyé indépendant du snapshot", ENTREE["port"] == 16)
+
+
 print(f"{NB[0]} tests passés.")
