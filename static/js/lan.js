@@ -49,15 +49,20 @@
     return `<div class="cell-sub">Point d'accès : ${esc(bits.join(" · "))}${a.t ? ` (relevé ${esc(ago(a.t))})` : ""}</div>`;
   }
   // Ligne « Switch » de la fiche (champ sw, relevé SNMP) ; valeurs lues comme sur les tuiles de la carte, « à confirmer » si absentes.
+  /* péremption du relevé du switch, côté navigateur (le serveur peut rester ~1 min sans publier) : > 45 s débits « à confirmer », > 180 s « injoignable » */
+  const SW_DOWN_ERR = "switch injoignable (aucune réponse SNMP)";
+  function swStale(sw) { return sw && sw.t != null && now() - sw.t > 45; }
+  function swDead(sw) { return !!sw && ((sw.t != null && now() - sw.t > 180) || (sw.t == null && sw.status === "error" && sw.error === SW_DOWN_ERR)); }
   function swLine(d) {
     const sw = d.sw;
     if (!sw || sw.port == null) return "";
     const n = esc(sw.port);
     if (sw.role === "routeur" || sw.role === "répéteur") return `<div class="cell-sub">Switch : derrière le port ${n} (${esc(sw.role)})</div>`;
     if (sw.role === "partagé") return `<div class="cell-sub">Switch : port ${n}, avec ${esc(sw.others)} autre${sw.others > 1 ? "s" : ""} appareil${sw.others > 1 ? "s" : ""} (petit switch ou point d'accès en aval ?)</div>`;
-    const p = ((SL().switch || {}).ports || []).find((x) => x.n === sw.port) || {};
-    const rate = (v) => (v == null ? "à confirmer" : swRate(v));
-    return `<div class="cell-sub">Switch : port ${n} · ${p.speed_mbps != null ? esc(fmtMbps(p.speed_mbps)) : "à confirmer"} · reçu ${esc(rate(p.rx_mbps))} · émis ${esc(rate(p.tx_mbps))}</div>`;
+    const cur = SL().switch || {}, stale = swStale(cur);
+    const p = (cur.ports || []).find((x) => x.n === sw.port) || {};
+    const rate = (v) => (v == null || stale ? "à confirmer" : swRate(v));
+    return `<div class="cell-sub" title="vu du switch : reçu = envoyé par l'appareil">Switch : port ${n} · ${p.speed_mbps != null ? esc(fmtMbps(p.speed_mbps)) : "à confirmer"} · reçu ${esc(rate(p.rx_mbps))} · émis ${esc(rate(p.tx_mbps))}</div>`;
   }
   function devCard(d) {
     const bad = lanBad().has(d.mac), risky = (d.ports || []).some((p) => p.risk);
@@ -133,8 +138,8 @@
     if (SW.demo) return Object.assign({}, SW.demo, { t: now() });
     return SL().switch;
   }
-  function swTile(p) {
-    const rates = !p.up ? "" : p.rx_mbps == null || p.tx_mbps == null ? '<span class="sw-rate">à confirmer</span>' : `<span class="sw-rate">reçu ${esc(swRate(p.rx_mbps))}</span><span class="sw-rate">émis ${esc(swRate(p.tx_mbps))}</span>`;
+  function swTile(p, stale) {
+    const rates = !p.up ? "" : stale || p.rx_mbps == null || p.tx_mbps == null ? '<span class="sw-rate">à confirmer</span>' : `<span class="sw-rate">reçu ${esc(swRate(p.rx_mbps))}</span><span class="sw-rate">émis ${esc(swRate(p.tx_mbps))}</span>`;
     const err = p.errors_hour >= 1 ? `<span class="tag warn" title="erreurs en réception sur la dernière heure">${nf0.format(p.errors_hour)} err./h</span>` : "";
     return `<button class="sw-port ${p.up ? "up" : "down"} ${err ? "err" : ""} ${SW.sel === p.n ? "on" : ""}" data-port="${p.n}" title="vu du switch : reçu = envoyé par l'appareil">
       <span class="sw-n"><i class="dot ${p.up ? "ok" : ""}"></i>${nf0.format(p.n)}${p.up && p.speed_mbps ? `<small>${esc(fmtMbps(p.speed_mbps))}</small>` : ""}</span>
@@ -143,7 +148,12 @@
   function swDetail(p) {
     let body;
     if (!p.up) body = '<div class="cell-sub">Port éteint.</div>';
-    else if (p.role === "routeur" || p.role === "répéteur") body = `<div class="cell-sub">${nf0.format((p.macs || []).length)} appareils vus derrière ce port</div>`;
+    else if (p.role === "routeur" || p.role === "répéteur") {
+      // le routeur ou le répéteur lui-même (lien « direct » sur ce port) n'est pas « derrière » le port
+      const own = new Set(inv().filter((d) => d.sw && d.sw.role === "direct" && d.sw.port === p.n).map((d) => String(d.mac).toLowerCase()));
+      const k = (p.macs || []).filter((m) => !own.has(String(m).toLowerCase())).length;
+      body = `<div class="cell-sub">${k === 0 ? "aucun appareil vu" : k === 1 ? "1 appareil vu" : nf0.format(k) + " appareils vus"} derrière ce port</div>`;
+    }
     else if (!(p.macs || []).length) body = '<div class="cell-sub">Aucune adresse vue sur ce port.</div>';
     else {
       const byMac = {}; inv().forEach((d) => { byMac[String(d.mac).toLowerCase()] = d; });
@@ -167,23 +177,23 @@
     const sw = swData();
     if (!sw || sw.status === "off" || (sw.status !== "ok" && sw.status !== "error")) { card.hidden = true; return; }
     card.hidden = false;
-    const err = sw.status === "error", dead = err && (!sw.t || now() - sw.t > 180);
+    const err = sw.status === "error", dead = swDead(sw), stale = swStale(sw);
     const bits = [];
     if (sw.model) bits.push(esc(sw.model));
-    if (dead) bits.push(sw.t ? `injoignable depuis ${hhmm(sw.t)}` : "injoignable");
+    if (dead) bits.push(sw.t != null ? `injoignable depuis ${hhmm(sw.t)}` : "injoignable");
     else {
-      bits.push(`relevé ${esc(ago(sw.t))}`);
+      if (sw.t != null) bits.push(`relevé ${esc(ago(sw.t))}`);
       if (err) bits.push(esc(sw.error || "erreur"));
-      else bits.push(`traversant le switch : ${sw.total_mbps == null ? "à confirmer" : esc(swRate(sw.total_mbps))}`);
+      else bits.push(`traversant le switch : ${stale || sw.total_mbps == null ? "à confirmer" : esc(swRate(sw.total_mbps))}`);
     }
     if (!err && sw.fdb_complete === false) bits.push("table MAC incomplète");
     const ports = (sw.ports || []).slice().sort((a, b) => a.n - b.n);
     if (SW.sel != null && !ports.some((p) => p.n === SW.sel)) SW.sel = null;
-    const row = (cls, odd) => `<div class="sw-row ${cls}">${ports.filter((p) => (p.n % 2 === 1) === odd).map(swTile).join("")}</div>`;
+    const row = (cls, odd) => `<div class="sw-row ${cls}">${ports.filter((p) => (p.n % 2 === 1) === odd).map((p) => swTile(p, stale)).join("")}</div>`;
     const sel = ports.find((p) => p.n === SW.sel);
     setHTML(card, `<h2>Switch <span class="r hint" id="sw-head">${bits.join(" · ")}</span></h2>
       ${SW.demo ? '<div class="hint" id="sw-demo">données d\'exemple</div>' : ""}
-      <div class="sw-wrap ${err ? "off" : ""}"><div class="sw-face">${ports.length ? row("top", true) + row("bottom", false) : ""}</div></div>${sel ? swDetail(sel) : ""}`);
+      <div class="sw-wrap ${err || dead ? "off" : ""}"><div class="sw-face">${ports.length ? row("top", true) + row("bottom", false) : ""}</div></div>${sel ? swDetail(sel) : ""}`);
   }
   function renderLan2(first) {
     if (!$("#lan-scan-btn").dataset.init) {
@@ -260,7 +270,7 @@
       <dt>Latence</dt><dd>${rtt.avg != null ? `${nf1.format(rtt.avg)} ms (min ${nf1.format(rtt.min)} · max ${nf1.format(rtt.max)})` : d.state === "LOCAL" ? "machine locale" : d.alive ? "ne répond pas au ping" : "–"}</dd>
       <dt>Gigue</dt><dd>${rtt.jitter != null ? nf1.format(rtt.jitter) + " ms" : "–"}${rtt.loss ? ` · perte ${nf0.format(rtt.loss)} %` : ""}</dd>
       <dt>Débit avec le NAS</dt><dd>${cl ? `${fmtRate(cl.rx + cl.tx)} <span class="cell-sub">(↓ ${fmtRate(cl.rx)} · ↑ ${fmtRate(cl.tx)})</span>` : "aucun échange en cours"}</dd>
-      <dt>Débit NetScan</dt><dd>${d.ns_mbps ? nf1.format(d.ns_mbps) + " Mb/s" : "non mesuré"}${d.switch_port ? ` · port switch ${esc(d.switch_port)}${d.sw ? "" : " (NetScan)"}` : ""}</dd>
+      <dt>Débit NetScan</dt><dd>${d.ns_mbps ? nf1.format(d.ns_mbps) + " Mb/s" : "non mesuré"}${d.switch_port && !d.sw ? ` · port switch ${esc(d.switch_port)} (NetScan)` : ""}</dd>
     </dl>
     ${lk.type === "wifi" || lk.type === "unknown" ? `<div class="hint mt">Le débit de liaison Wi-Fi (PHY) n'est connu que du routeur : InfraDash ne l'invente pas.${(SL().wifi && SL().wifi.status !== "off") ? "" : " Le point d'accès et le signal s'affichent une fois le relevé du routeur en service (README)."}</div>` : ""}
     <h3>Réseau</h3>

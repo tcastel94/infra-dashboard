@@ -2399,11 +2399,14 @@ gagne un champ `sw`), rien dans VictoriaMetrics, aucune dépendance, aucun outil
 ### Où le voir
 
 - **Réseau local** (`#lan`), carte « Switch » : 16 tuiles en deux rangées (ports impairs en haut, pairs en bas), avec le libellé, la vitesse et les débits
-  de chaque port ; un clic déplie le détail du port. L'en-tête donne le débit total « traversant le switch ».
+  de chaque port ; un clic déplie le détail du port. L'en-tête donne le débit total « traversant le switch ». Le navigateur applique lui-même la péremption :
+  relevé de plus de 45 s, débits et total « à confirmer » ; de plus de 180 s, « injoignable depuis HH:MM » et carte grisée (le serveur peut rester une minute
+  sans publier quand le switch perd des réponses). Une erreur de réglage (« communauté illisible… ») s'affiche telle quelle, pas comme « injoignable ».
 - **Réseau local**, fiche d'un appareil, sous « Point d'accès » : la ligne « Switch ». Appareil seul sur son port : « Switch : port 16 · 1 Gb/s · reçu
   1,2 Mb/s · émis 2,6 Mb/s ». Port partagé : « Switch : port 8, avec 2 autres appareils (petit switch ou point d'accès en aval ?) ». Appareil vu
   derrière le routeur ou le répéteur : « Switch : derrière le port 2 (routeur) » ou « (répéteur) ». La ligne « Débit NetScan » garde son port, suivi de
-  « (NetScan) » tant que le switch ne donne pas le sien.
+  « (NetScan) » seulement tant que le switch ne donne pas le sien (sinon seule la ligne « Switch » donne le port). Sur la ligne « Switch », survoler les débits
+  rappelle « vu du switch : reçu = envoyé par l'appareil ».
 - **Diagnostics** (`#insights`, « Santé des collecteurs »), ligne « switch » : « Switch : ports, débits et table MAC (15 s) », avec « non configuré » tant que
   `switch.json` n'existe pas, ou « erreur » et la phrase d'erreur.
 - Sans switch, avec un jeu d'exemple : `http://127.0.0.1:7070/?demo=calme#lan` ou `?demo=sature`.
@@ -2430,11 +2433,11 @@ gagne un champ `sw`), rien dans VictoriaMetrics, aucune dépendance, aucun outil
 1. Dans l'interface du switch : **Management → SNMP → SNMP Global Settings**, activer SNMP ; créer une communauté **en lecture seule** (Read Only), avec un
    nom de ton choix (de 1 à 64 caractères imprimables, sans espace) ; **supprimer la communauté « private »**, en lecture-écriture, laissée par défaut.
    Puis **Save → Save Configuration** : sur ce D-Link, « Apply » seul ne conserve rien après un redémarrage.
-2. Sur le homelab, écrire le fichier de réglage en mode 600. La commande te demande la communauté sans l'afficher ; elle ne passe ni par l'écran,
+2. Sur le homelab, écrire le fichier de réglage en mode 600 (`umask` ne change pas les droits d'un fichier qui existe déjà : le `chmod 600` final s'en charge). La commande te demande la communauté sans l'afficher ; elle ne passe ni par l'écran,
    ni par l'historique du shell, ni par la ligne de commande d'un processus (`printf` est interne au shell ; `python3` lit la valeur sur son entrée standard) :
 
 ```bash
-( umask 077; mkdir -p ~/.config/infradash; IFS= read -rs -p "Communauté SNMP en lecture seule : " c; echo; printf '%s' "$c" | python3 -c 'import json,sys; print(json.dumps({"community": sys.stdin.read()}))' > ~/.config/infradash/switch.json; unset c )
+( umask 077; mkdir -p ~/.config/infradash; IFS= read -rs -p "Communauté SNMP en lecture seule : " c; echo; printf '%s' "$c" | python3 -c 'import json,sys; print(json.dumps({"community": sys.stdin.read()}))' > ~/.config/infradash/switch.json; chmod 600 ~/.config/infradash/switch.json; unset c )
 ```
 
 3. Contrôler les droits, sans afficher le contenu :
@@ -2474,8 +2477,9 @@ Attendre une minute, puis lire l'état du switch (statut, modèle, puis numéro,
 curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; s=(json.load(sys.stdin).get("slow") or {}).get("switch") or {}; print(s.get("status"), s.get("model"), s.get("error")); [print(p.get("n"), p.get("up"), p.get("role"), p.get("label")) for p in s.get("ports") or []]'
 ```
 
-Attendu : `ok` puis le modèle et `None`, puis 16 lignes ; le port 2 a le rôle `routeur` et le port 15 le rôle `répéteur`. `off` veut dire que `switch.json`
-n'existe pas ; `error` s'accompagne de la phrase d'erreur (voir « Pièges »).
+Attendu : `ok` puis le modèle et une erreur vide (`error` vaut `""`, ce qui n'affiche rien après le modèle), puis 16 lignes ; le port 2 a le rôle `routeur`
+et le port 15 le rôle `répéteur` — ce dernier seulement une fois le relevé du routeur (`router.json`) lu au moins une fois : sans lui, InfraDash ne connaît pas
+l'adresse du répéteur et le port 15 reste « Inconnu » ou « appareils ». `off` veut dire que `switch.json` n'existe pas ; `error` s'accompagne de la phrase d'erreur (voir « Pièges »).
 
 ```bash
 curl -fsS http://127.0.0.1:7070/api/lan/inventory | python3 -c 'import json,sys; d=json.load(sys.stdin).get("devices") or []; [print(x.get("name"), x.get("sw")) for x in [y for y in d if y.get("sw")][:12]]'
@@ -2501,8 +2505,10 @@ au code d'avant, utilise le commit noté dans « Vérifier » avant le `git pull
 
 ### Pièges
 
-- **Compteurs 32 bits.** La table de base `ifTable` n'a pas de compteurs 64 bits : un lien très chargé peut faire plus d'un tour entre deux relevés ; le plafond
-  de vitesse écarte alors la valeur et le débit reste « à confirmer ».
+- **Compteurs 32 bits.** La table de base `ifTable` n'a pas de compteurs 64 bits : un tour complet prend 34,4 s à 1 Gb/s. Le débit est refusé (« à confirmer »)
+  dès qu'un tour complet est possible entre deux relevés (au-delà de 32,7 s à 1 Gb/s, plus tard sur un port plus lent), en plus du plafond de vitesse : un relevé
+  raté garde donc son débit, deux relevés ratés de suite le rendent « à confirmer ». Un « Clear counters » sur le switch (compteur d'erreurs qui baisse) n'est
+  pas compté comme des erreurs : la référence est reprise sans évènement.
 - **Table MAC dans le désordre.** Le switch rend ses entrées sans ordre ; le parcours le tolère et s'arrête sur une entrée répétée (table « incomplète »). Les entrées
   abîmées sont ignorées, le reste est gardé.
 - **Communauté jamais collée dans un message.** Ne la mets ni dans une conversation, ni dans un ticket, ni dans une commande tapée en clair. Elle n'est saisie que

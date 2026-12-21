@@ -114,7 +114,97 @@ const range = (a, b) => Array.from({ length: (b - a) / 2 + 1 }, (_, i) => a + 2 
     assert(!(await page.isVisible("#sw-detail")), "le détail reste visible au second clic");
   });
 
+  /* états d'erreur et de péremption : on pose `S.slow.switch` (et l'inventaire) dans la page puis on redessine ; aucun jeu d'exemple
+     ni code produit n'y est ajouté. `age` : ancienneté du relevé en secondes (null = jamais relevé). */
+  const inject = (pg, sw, age, devices) => pg.evaluate(([sw, age, devices]) => {
+    const ports = [1, 2, 3].map((n) => ({ n, up: true, speed_mbps: 1000, rx_mbps: 12.5, tx_mbps: 3.5, errors_total: 0, errors_hour: 0,
+      errors_since: null, role: n === 2 ? "routeur" : "inconnu", label: n === 2 ? "Routeur" : "Inconnu", macs: n === 2 ? ["02:00:00:00:00:02"] : [] }));
+    S.slow.switch = Object.assign({ t: age == null ? null : Date.now() / 1000 - age, status: "ok", error: "", model: "DGS-1100-16 (exemple)",
+      fdb_complete: true, total_mbps: 12.5 * 3, ports }, sw);
+    if (devices) S.slow.lan_inventory = { devices };
+    RENDER.lan(false);
+    const card = document.querySelector("#sw-card");
+    return { hidden: card.hidden, text: card.textContent, off: !!card.querySelector(".sw-wrap.off"), head: (document.querySelector("#sw-head") || {}).textContent || "" };
+  }, [sw, age, devices || null]);
+  const ERR_DOWN = "switch injoignable (aucune réponse SNMP)";
+  await check("états d'erreur : réglage illisible (t nul) → le texte de l'erreur, pas « injoignable »", async () => {
+    await goto(page, "/#lan");
+    const r = await inject(page, { status: "error", error: "communauté illisible dans switch.json", total_mbps: null, ports: [] }, null);
+    assert(!r.hidden, "carte cachée");
+    assert(r.head.includes("communauté illisible dans switch.json"), `en-tête : « ${r.head} »`);
+    assert(!r.head.includes("injoignable"), `« injoignable » à tort : « ${r.head} »`);
+    await shot(page, "etat-reglage-illisible");
+  });
+  await check("états d'erreur : relevé impossible (t nul) → l'erreur, pas « injoignable »", async () => {
+    const r = await inject(page, { status: "error", error: "relevé du switch impossible (RuntimeError)", total_mbps: null, ports: [] }, null);
+    assert(r.head.includes("relevé du switch impossible (RuntimeError)") && !r.head.includes("injoignable"), `en-tête : « ${r.head} »`);
+  });
+  await check("états d'erreur : injoignable, relevé il y a 20 s → « relevé il y a » + l'erreur, débits affichés", async () => {
+    const r = await inject(page, { status: "error", error: ERR_DOWN }, 20);
+    assert(/relevé il y a/.test(r.head) && r.head.includes(ERR_DOWN), `en-tête : « ${r.head} »`);
+    assert(!/injoignable depuis/.test(r.head), `« injoignable depuis » à tort : « ${r.head} »`);
+    assert(r.text.includes("reçu 12,5 Mb/s"), `débits absents : « ${r.text} »`);
+  });
+  await check("états d'erreur : jamais relevé, erreur d'injoignabilité → « injoignable »", async () => {
+    const r = await inject(page, { status: "error", error: ERR_DOWN, total_mbps: null, ports: [] }, null);
+    assert(/injoignable/.test(r.head) && !/relevé il y a/.test(r.head), `en-tête : « ${r.head} »`);
+  });
+  await check("états d'erreur : relevé il y a 200 s → « injoignable depuis HH:MM », carte grisée", async () => {
+    const r = await inject(page, { status: "error", error: ERR_DOWN }, 200);
+    assert(/injoignable depuis \d\d:\d\d/.test(r.head), `en-tête : « ${r.head} »`);
+    assert(r.off, "carte non grisée (.sw-wrap.off)");
+    await shot(page, "etat-injoignable");
+  });
+  await check("péremption : statut ok, relevé il y a 60 s → débits et total « à confirmer »", async () => {
+    const r = await inject(page, { status: "ok" }, 60);
+    assert(r.head.includes("traversant le switch : à confirmer"), `en-tête : « ${r.head} »`);
+    assert(r.text.includes("à confirmer") && !r.text.includes("reçu"), `tuiles : « ${r.text} »`);
+  });
+  await check("péremption : statut ok, relevé il y a 200 s → « injoignable depuis »", async () => {
+    const r = await inject(page, { status: "ok" }, 200);
+    assert(/injoignable depuis/.test(r.head) && r.off, `en-tête : « ${r.head} »`);
+  });
+  await check("péremption : statut ok, relevé il y a 10 s → débits affichés", async () => {
+    const r = await inject(page, { status: "ok" }, 10);
+    assert(r.text.includes("reçu 12,5 Mb/s") && r.head.includes("traversant le switch : 37,5 Mb/s"), `carte : « ${r.head} » / « ${r.text} »`);
+  });
+  await check("port routeur dont la seule MAC est celle du routeur → « aucun appareil vu derrière ce port » ; fiche : sens des débits", async () => {
+    const dev = (mac, name, sw) => ({ mac, name, ip: "192.0.2.1", alive: true, known: true, cat: "Réseau", icon: "router", link: { type: "wired" }, ports: [], flags: [], sw });
+    await inject(page, { status: "ok" }, 10, [dev("02:00:00:00:00:02", "Routeur d'exemple", { port: 2, role: "direct", others: 0 })]);
+    await page.click('#sw-card .sw-port[data-port="2"]');
+    let t = await page.$eval("#sw-detail", (e) => e.textContent);
+    assert(t.includes("aucun appareil vu derrière ce port"), `détail : « ${t} »`);
+    await inject(page, { status: "ok" }, 10, [dev("02:00:00:00:00:02", "Routeur d'exemple", { port: 2, role: "direct", others: 0 })]);
+    await page.evaluate(() => { S.slow.switch.ports[1].macs = ["02:00:00:00:00:02", "02:00:00:00:02:01"]; RENDER.lan(false); });
+    t = await page.$eval("#sw-detail", (e) => e.textContent);
+    assert(t.includes("1 appareil vu derrière ce port"), `détail : « ${t} »`);
+    await page.evaluate(() => { S.slow.switch.ports[1].macs = ["02:00:00:00:00:02", "02:00:00:00:02:01", "02:00:00:00:02:02"]; RENDER.lan(false); });
+    t = await page.$eval("#sw-detail", (e) => e.textContent);
+    assert(t.includes("2 appareils vus derrière ce port"), `détail : « ${t} »`);
+    await page.click('#sw-card .sw-port[data-port="2"]');
+  });
+  await check("fiche d'appareil : ligne « Switch » avec le sens des débits ; port NetScan seulement sans lien switch", async () => {
+    const dev = (mac, sw, extra) => Object.assign({ mac, name: "Appareil d'exemple", ip: "192.0.2.9", alive: true, known: true, cat: "PC", icon: "pc",
+      link: { type: "wired" }, ports: [], flags: [], switch_port: "7", sw }, extra);
+    await inject(page, { status: "ok" }, 10, [dev("02:00:00:00:00:09", { port: 1, role: "direct", others: 0 })]);
+    await page.click('#ns-devices [data-mac="02:00:00:00:00:09"]');
+    await page.waitForSelector("#drawer .link-big", { state: "visible", timeout: 3000 });
+    let h = await page.$eval("#drawer", (e) => e.innerHTML);
+    assert(/title="vu du switch : reçu = envoyé par l'appareil">Switch : port 1/.test(h), "title absent sur la ligne « Switch »");
+    assert(!h.includes("port switch 7"), "« port switch 7 » de NetScan affiché malgré le lien du switch");
+    await page.click("#drawer [data-close]");
+    await page.waitForTimeout(300);
+    await inject(page, { status: "ok" }, 10, [dev("02:00:00:00:00:09", null)]);
+    await page.click('#ns-devices [data-mac="02:00:00:00:00:09"]');
+    await page.waitForSelector("#drawer .link-big", { state: "visible", timeout: 3000 });
+    h = await page.$eval("#drawer", (e) => e.innerHTML);
+    assert(h.includes("port switch 7 (NetScan)"), "« port switch 7 (NetScan) » absent sans lien du switch");
+    await page.click("#drawer [data-close]");
+    await page.waitForTimeout(300);
+  });
+
   await check("sans jeu d'exemple (cloud) : carte cachée", async () => {
+    await page.goto("about:blank");   // page rechargée : l'état injecté plus haut ne doit pas survivre
     await goto(page, "/#lan");
     await page.waitForTimeout(800);
     assert(!(await page.isVisible("#sw-card")), "#sw-card est visible sans données");

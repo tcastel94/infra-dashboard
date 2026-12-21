@@ -17,7 +17,9 @@
    "errors_since": null,
    "role": "inconnu",
    "label": "Inconnu",
-   "macs": []
+   "macs": [
+    "02:00:00:00:00:01"
+   ]
   },
   {
    "n": 2,
