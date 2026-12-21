@@ -123,7 +123,9 @@ async function check(name, fn) {
   await check("vue d'ensemble : chaque tracé au sol relie ses deux bouts sans couper un autre objet ni une dalle", async () => {
     const r = await page.evaluate(() => {
       const R = CX.Iso.ROUTES, F = CX.Iso.feet(), out = { cut: [], ends: [], frozen: Object.isFrozen(R) && Object.values(R).every(Object.isFrozen),
-        ids: Object.keys(R), feet: Object.keys(F).sort().join(" ") };
+        ids: Object.keys(R), feet: Object.keys(F).sort().join(" "), depth: {} };
+      // profondeur au sol de chaque objet (x + y du centre de son emprise) : plus elle est grande, plus il est bas à l'écran
+      for (const id in F) out.depth[id] = (F[id][0] + F[id][2]) / 2 + (F[id][1] + F[id][3]) / 2;
       // segment [p, q] contre le rectangle [x0, y0, x1, y1] (cases de la grille, Liang–Barsky) : vrai si le segment le touche
       const cuts = (p, q, [x0, y0, x1, y1]) => {
         let t0 = 0, t1 = 1; const dx = q[0] - p[0], dy = q[1] - p[1];
@@ -152,6 +154,11 @@ async function check(name, fn) {
     assert(!r.ids.includes("homelab-vps") && !r.ids.includes("homelab-mobile"), "Tailscale (VPS, Mobiles) doit rester en arc");
     assert(!r.ends.length, `tracés qui ne partent pas de leur bout « a » ou n'arrivent pas sur leur bout « b » : ${r.ends.join(", ")}`);
     assert(!r.cut.length, `tracés qui coupent un objet ou une dalle : ${r.cut.join(" ; ")}`);
+    // plan (spec § 8) : Internet, puis le routeur, puis le switch ; homelab, clawhost et Home Assistant en éventail sous le switch
+    const d = r.depth, fmt = (ids) => ids.map((id) => `${id} ${d[id].toFixed(2)}`).join(", ");
+    assert(d.internet < d.box && d.box < d.switch, `Internet, routeur, switch de haut en bas : ${fmt(["internet", "box", "switch"])}`);
+    const above = ["homelab", "clawhost", "ha"].filter((id) => !(d[id] > d.switch));
+    assert(!above.length, `pas sous le switch (profondeur au sol) : ${fmt(above)} ; switch ${d.switch.toFixed(2)}`);
   });
 
   /* étiquette de chaque câble au sol (ce que le survol affiche) ; puis, survol d'un nœud : pistes estompées et pastilles dessinées */
@@ -181,13 +188,20 @@ async function check(name, fn) {
       const c = (e) => CX.Iso.cableText(Object.assign({ id: "switch-lan9", a: "switch", b: "lan9", meas: null, ports: [], unsure: false, strands: [] }, e));
       return [c({ ports: [8, 13] }), c({ ports: [8, 13], unsure: true }), c({ ports: [7], meas: { ab: null, ba: null, est: false } }),
         c({ ports: [7], meas: { ab: 1500, ba: null, est: false } }), c({ ports: [5], meas: { ab: 0, ba: 0, est: false } }),
-        c({ ports: [8, 13], meas: { ab: 2e6, ba: 1e6, est: false }, strands: [{ proto: "na", ab: 5e5, ba: 0 }] })];
+        c({ ports: [8, 13], meas: { ab: 2e6, ba: 1e6, est: false }, strands: [{ proto: "na", ab: 5e5, ba: 0 }] }),
+        c({ ports: [3], meas: { ab: 2e6, ba: 1e6, est: false }, strands: [{ proto: "na", ab: 4.9e6, ba: 0, est: true }] })];
     });
     assert(x[0] === "ports 8 · 13 · non mesuré" && x[1] === "ports 8 · 13 · chemin à confirmer", `plusieurs ports : ${x.slice(0, 2).join(" | ")}`);
     assert(x[2] === "port 7 · à confirmer", `mesure inconnue : « ${x[2]} »`);
     assert(/^port 7 · reçu 1,5 ko\/s · émis à confirmer$/.test(x[3]), `un sens inconnu : « ${x[3]} »`);
     assert(x[4] === "port 5 · reçu moins de 1 ko/s · émis moins de 1 ko/s", `débit nul mesuré : « ${x[4]} »`);
     assert(/^ports 8 · 13 · reçu 2 Mo\/s · émis 1 Mo\/s · non attribué 500 ko\/s$/.test(x[5]), `non attribué : « ${x[5]} »`);
+    // une conversation soustraite estimée : le reste non attribué l'est aussi (« ≈ »), même sur un câble mesuré
+    assert(x[6] === "port 3 · reçu 2 Mo/s · émis 1 Mo/s · non attribué ≈ 4,9 Mo/s", `non attribué estimé : « ${x[6]} »`);
+    const naEst = await page.evaluate(() => Object.values(FLOW_CIRCUIT.M.edges).filter((e) => CX.Iso.ROUTES[e.id] && e.meas
+      && e.strands.some((s) => s.proto === "na" && s.est && s.ab + s.ba > 0)).map((e) => e.id));
+    assert(naEst.length, "le jeu « calme » n'a plus de câble mesuré à brin gris estimé");
+    for (const id of naEst) assert(/ · non attribué ≈ /.test(t[id]), `${id} (brin gris estimé) : « ${t[id]} »`);
     // survol des Mobiles (lan6) : leur câble montre « chemin à confirmer » ; survol du switch : « port 2 · reçu … · émis … »
     let s = await hoverNode(page, "lan6");
     assert(s.pills["box-lan6"] === "chemin à confirmer", `survol des Mobiles : pastilles ${JSON.stringify(s.pills)}`);
@@ -213,8 +227,9 @@ async function check(name, fn) {
     assert(!(await stats(page)).dim.length, "pistes estompées sans survol");
   });
 
-  await check("objet Switch : 16 voyants lus dans l'état du switch (allumé = port actif, tous gris sans relevé)", async () => {
+  await check("objet Switch : 16 voyants lus dans l'état du switch (allumé = port actif, tous gris sans relevé frais)", async () => {
     const fm = await demoMap(page, "calme"), up = fm.switch.ports.filter((p) => p.up).length;
+    assert((await page.evaluate(() => FLOW_CIRCUIT.M.switch.state)) === "ok", "jeu « calme » : relevé du switch non frais");
     let s = await stats(page);
     assert(Array.isArray(s.leds) && s.leds.length === 16, `voyants : ${JSON.stringify(s.leds)}`);
     assert(s.leds.filter(Boolean).length === up && up > 0, `${s.leds.filter(Boolean).length} voyants allumés au lieu de ${up}`);
@@ -251,6 +266,13 @@ async function check(name, fn) {
     const s = await hoverNode(page, "switch");
     assert(s.pills["box-switch"] === "port 2 · à confirmer", `survol du switch : pastilles ${JSON.stringify(s.pills)}`);
     await hoverNode(page, null);
+  });
+
+  await check("objet Switch (jeu « sature ») : relevé ancien, les 16 voyants gris", async () => {
+    const fm = await demoMap(page, "sature"), s = await stats(page);
+    assert(fm.switch.state === "stale" && fm.switch.ports.some((p) => p.up), `jeu « sature » : switch ${fm.switch.state}, aucun port actif`);
+    assert((await page.evaluate(() => FLOW_CIRCUIT.M.switch.state)) === "stale", "M.switch.state du jeu « sature »");
+    assert(Array.isArray(s.leds) && s.leds.length === 16 && !s.leds.some(Boolean), `relevé ancien : voyants ${(s.leds || []).map(Number).join("")}`);
   });
 
   const texts = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent.replace(/\s+/g, " ").trim()));

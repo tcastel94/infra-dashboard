@@ -21,18 +21,19 @@ CX.Iso = (() => {
 
   /* positions sur la grille : le réseau tel qu'il est câblé, lu de haut en bas à l'écran. Internet en haut, le routeur
      dessous avec le NAS à sa droite (relié au routeur), le switch sous le routeur ; homelab, clawhost et Home Assistant
-     en éventail sous le switch (à gauche, à droite, plus bas à droite), le répéteur au milieu, près des pièces ; VPS et
+     en éventail sous le switch, tous trois plus profonds que lui (homelab à gauche ; à droite, clawhost en descendant et
+     Home Assistant au bout, presque à l'horizontale), le répéteur au milieu, près des pièces ; VPS et
      Mobiles (arcs Tailscale du homelab) au-dessus du homelab. Le coin en haut à gauche reste vide : le bandeau de la vue
      (HTML) y est posé. Puis les six emplacements d'îlots, lus de gauche à droite à l'écran, en V ouvert vers le haut le
      long du bas. L'emplacement d'un îlot est celui de son identifiant, qu'il y en ait deux ou six : les autres restent
      vides. */
-  const GP = { internet: [1.15, 1.15], box: [3.35, 3.35], nas: [6.05, 0.7], switch: [5.7, 5.7], homelab: [2.95, 10.4], clawhost: [8.6, 0.7],
-    ha: [12.45, 2.45], repeater: [8.8, 8.8], vps: [-1.65, 5], mobile: [1.75, 5.8],
+  const GP = { internet: [1.15, 1.15], box: [3.35, 3.35], nas: [6.05, 0.7], switch: [5.7, 5.7], homelab: [2.95, 10.4], clawhost: [9.91, 4.3],
+    ha: [11.05, 1.05], repeater: [8.8, 8.8], vps: [-1.65, 5], mobile: [1.75, 5.8],
     lan1: [4.9, 14.6], lan2: [7.75, 14.4], lan3: [10.6, 13.9], lan4: [13.9, 10.6], lan5: [14.65, 8], lan6: [15.3, 5.6] };
   const RK = 0.78;                                       // échelle de la dalle d'un îlot (1,87 × 1,17 case)
   const ROOM_NAME = 150;                                 // largeur maximale du nom d'un îlot sur son étiquette, en pixels du monde
   /* étiquette à côté du globe plutôt qu'au-dessus (le routeur est dessous) ; celle du homelab un peu à droite (à sa gauche,
-     la pastille de sa première barre), celle de clawhost aussi (à sa gauche, le coin du NAS) */
+     la pastille de sa première barre), celle de clawhost aussi (à sa gauche, derrière lui, ses barres) */
   const LABEL_OFF = { internet: [92, 74], homelab: [26, 0], clawhost: [26, 0] };
   const ROOM_OFF = [0, -18];                             // étiquette d'un îlot : un peu plus haut, pour ne pas mordre sur la dalle voisine
   const TOPZ = { rack: 2.2, nas: 1.25, router: 0.36, switch: 0.3, ap: 1.0, mini: 0.8, house: 1.1, globe: 2.45, cloud: 1.95, phone: 0.72, room: 0.92 };
@@ -48,16 +49,17 @@ CX.Iso = (() => {
      pas de tracé au sol. */
   const ROUTE = {
     /* squelette : chaque câble en ligne droite. Le switch est juste sous le routeur ; ses câbles vers les serveurs partent
-       presque à l'horizontale (homelab à gauche, clawhost à droite, sous le NAS) et vers Home Assistant en descendant. */
+       en descendant un peu (homelab à gauche ; à droite, Home Assistant presque à l'horizontale, au-dessus de clawhost,
+       puis clawhost). */
     "internet-box": [[1.15, 1.15], [3.35, 3.35]], "box-nas": [[3.35, 3.35], [6.05, 0.7]], "box-switch": [[3.35, 3.35], [5.7, 5.7]],
-    "switch-homelab": [[5.7, 5.7], [2.95, 10.4]], "switch-clawhost": [[5.7, 5.7], [8.6, 0.7]], "switch-ha": [[5.7, 5.7], [12.45, 2.45]],
+    "switch-homelab": [[5.7, 5.7], [2.95, 10.4]], "switch-clawhost": [[5.7, 5.7], [9.91, 4.3]], "switch-ha": [[5.7, 5.7], [11.05, 1.05]],
     "switch-repeater": [[5.7, 5.7], [8.8, 8.8]],
     /* câbles des pièces : jusqu'à trois par îlot (port du switch, Wi-Fi de la box, Wi-Fi du répéteur), chacun arrive sur
-       un bord arrière de la dalle (côté haut de l'écran), à un point à lui. Le switch et le répéteur rayonnent en ligne droite vers les six pièces
-       (seul switch-lan3 plie un peu, pour passer au large du répéteur). Le routeur est au-dessus du switch : ses câbles
-       vers les pièces du milieu le contournent (box-lan2, box-lan3 par la gauche, box-lan4 par la droite) avant de
-       descendre, et box-lan1 plie à droite du homelab ; ils croisent ceux du switch et du répéteur sans jamais les
-       longer. */
+       un bord arrière de la dalle (côté haut de l'écran), à un point à lui. Le switch et le répéteur rayonnent vers les
+       six pièces, en ligne droite sauf switch-lan3 (au large du répéteur), switch-lan5 et switch-lan6 (sous clawhost).
+       Le routeur est au-dessus du switch : ses câbles vers les pièces le contournent (box-lan2, box-lan3 par la gauche,
+       box-lan4, box-lan5 par la droite) avant de descendre, box-lan1 plie à droite du homelab et box-lan6 passe sous
+       clawhost ; ils croisent ceux du switch et du répéteur sans jamais les longer. */
     "switch-lan1": [[5.7, 5.7], [4.981, 14.015]], "box-lan1": [[3.35, 3.35], [3.91, 7.25], [5.398, 14.015]],
     "repeater-lan1": [[8.8, 8.8], [5.788, 14.015]],
     "switch-lan2": [[5.7, 5.7], [7.538, 13.815]], "box-lan2": [[3.35, 3.35], [3.16, 4.91], [7.983, 13.815]],
@@ -66,13 +68,16 @@ CX.Iso = (() => {
     "repeater-lan3": [[8.8, 8.8], [11.034, 13.315]],
     "switch-lan4": [[5.7, 5.7], [13.185, 10.015]], "box-lan4": [[3.35, 3.35], [4.74, 3.33], [13.668, 10.015]],
     "repeater-lan4": [[8.8, 8.8], [12.964, 10.768]],
-    "switch-lan5": [[5.7, 5.7], [13.835, 7.415]], "box-lan5": [[3.35, 3.35], [13.714, 7.731]], "repeater-lan5": [[8.8, 8.8], [13.714, 8.454]],
-    "switch-lan6": [[5.7, 5.7], [14.364, 5.316]], "box-lan6": [[3.35, 3.35], [13.95, 5.7], [14.364, 5.8]], "repeater-lan6": [[8.8, 8.8], [14.364, 6.182]],
+    "switch-lan5": [[5.7, 5.7], [8.47, 6.54], [13.714, 7.574]], "box-lan5": [[3.35, 3.35], [4.4, 2.97], [13.714, 8.006]],
+    "repeater-lan5": [[8.8, 8.8], [13.714, 8.454]],
+    "switch-lan6": [[5.7, 5.7], [11.21, 6.12], [14.364, 5.4]], "box-lan6": [[3.35, 3.35], [8.88, 5.37], [14.364, 5.79]],
+    "repeater-lan6": [[8.8, 8.8], [14.364, 6.182]],
   };
   const PILL_T = {};                                     // position de l'étiquette d'un câble le long de son tracé (0,5 par défaut)
-  /* barres des applications : 1re barre et pas, en cases. Homelab : à sa gauche, en descendant ; NAS : à sa droite, au-dessus
-     de clawhost, la 1re la plus loin (sa pastille ne touche pas celle du port du NAS) ; clawhost : à sa droite, en remontant */
-  const DOCK = { homelab: [[0.89, 10.62], [0, 0.56]], nas: [[6.68, -2.54], [0, 0.56]], clawhost: [[9.67, 0.37], [0, -0.56]] };
+  /* barres des applications : 1re barre et pas, en cases. Homelab : à sa gauche, en descendant ; NAS : à sa droite, la 1re
+     la plus loin (sa pastille ne touche pas celle du port du NAS) ; clawhost : derrière lui, vers le switch (à sa droite,
+     Home Assistant ; devant, les étiquettes des pièces) */
+  const DOCK = { homelab: [[0.89, 10.62], [0, 0.56]], nas: [[6.68, -2.54], [0, 0.56]], clawhost: [[8.6, 4.31], [-0.56, 0]] };
   const PORT_TXT = { homelab: "port du homelab", nas: "port du NAS", clawhost: "port de clawhost", internet: "fibre" };
   const OFF = "#636366";                                 // couleur d'un objet éteint (machine injoignable)
   const EST = [9, 6];                                    // tirets d'un brin dont le débit est estimé
@@ -254,7 +259,7 @@ CX.Iso = (() => {
         g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.strokeStyle = mix("#2c2c34", c, 0.45); g.lineWidth = 2.5; g.lineCap = "round"; g.stroke(); led(g, b, c, !off, 16); }
     } else if (n.kind === "switch") {
       /* boîtier plat, une rangée de 16 voyants sur sa face avant : allumé = port actif (état publié par la carte), tous
-         gris si le switch n'est pas relevé */
+         gris si le relevé du switch n'est pas frais (voir ledsOf) */
       const f = box(g, x, y, 1.3 * k, 0.6 * k, 0.24 * k, 0, c), on = ledsOf(M.switch).map((v) => v && !off);
       quad(g, f.L(0.03, 0.18), f.L(0.97, 0.18), f.L(0.97, 0.82), f.L(0.03, 0.82), "#0b0b0e", "rgba(255,255,255,.06)");
       on.forEach((v, i) => led(g, f.L(0.07 + i * 0.86 / 15, 0.5), green, v, 7));
@@ -322,20 +327,23 @@ CX.Iso = (() => {
      mesure vue du bout b de la piste (l'appareil en aval) : « reçu X · émis Y », et « non attribué Z » s'il porte un brin
      gris. Câble sans compteur : « non mesuré », ou « chemin à confirmer » si la pièce n'a pas de rattachement sûr ;
      mesure inconnue (switch muet, relevé ancien) : « à confirmer », pour un sens ou pour les deux. Jamais « 0 » : un
-     débit mesuré sous 1 ko/s s'écrit « moins de 1 ko/s ». « ≈ » si la mesure est estimée (la fibre). */
+     débit mesuré sous 1 ko/s s'écrit « moins de 1 ko/s ». « ≈ » si la mesure est estimée (la fibre) ; devant le non
+     attribué, aussi si son brin l'est. */
   function cableText(e) {
     const ports = Array.isArray(e && e.ports) ? e.ports : [], m = e && e.meas && typeof e.meas === "object" ? e.meas : null, out = [];
     if (ports.length) out.push(`${ports.length > 1 ? "ports" : "port"} ${ports.join(" · ")}`);
     if (!m) { out.push(e && e.unsure ? "chemin à confirmer" : "non mesuré"); return out.join(" · "); }
-    const v = (x) => (typeof x !== "number" || !isFinite(x) ? "à confirmer" : x < 1000 ? `${m.est ? "≈ " : ""}moins de 1 ko/s` : rateTxt(x, m.est));
+    const v = (x, est) => (typeof x !== "number" || !isFinite(x) ? "à confirmer" : x < 1000 ? `${est ? "≈ " : ""}moins de 1 ko/s` : rateTxt(x, est));
     if (v(m.ab) === "à confirmer" && v(m.ba) === "à confirmer") { out.push("à confirmer"); return out.join(" · "); }
-    out.push(`reçu ${v(m.ab)}`, `émis ${v(m.ba)}`);
+    out.push(`reçu ${v(m.ab, m.est)}`, `émis ${v(m.ba, m.est)}`);
+    /* le reste non attribué est estimé dès que la mesure l'est ou qu'une conversation soustraite l'est (brin « na » estimé) */
     const na = (Array.isArray(e.strands) ? e.strands : []).find((x) => x && x.proto === "na"), z = na ? (+na.ab || 0) + (+na.ba || 0) : 0;
-    if (z > 0) out.push(`non attribué ${v(z)}`);
+    if (z > 0) out.push(`non attribué ${v(z, !!na.est || m.est)}`);
     return out.join(" · ");
   }
-  /* voyants du switch : 16, allumé = port actif ; tous éteints si le switch n'est pas relevé (« off ») */
-  const ledsOf = (sw) => Array.from({ length: 16 }, (_, i) => !!sw && sw.state !== "off" && Array.isArray(sw.ports) && sw.ports.some((p) => p.n === i + 1 && p.up));
+  /* voyants du switch : 16, allumé = port actif ; tous gris si le relevé n'est pas frais (« off » : non relevé, « stale » :
+     relevé de plus de 45 s, qui ne dit plus quel port est actif) */
+  const ledsOf = (sw) => Array.from({ length: 16 }, (_, i) => !!sw && sw.state === "ok" && Array.isArray(sw.ports) && sw.ports.some((p) => p.n === i + 1 && p.up));
   const flowName = (f) => f.app || protoName(f.proto);                                   // nom d'application, sinon libellé du protocole
   /* seconde ligne : « injoignable », ou le débit (« ≈ » si estimé) puis le processeur. Pour un îlot : « 3/4 présents »
      (présents / rangés là), puis son débit avec les serveurs s'il échange, et rien d'autre : jamais « au repos » ni
