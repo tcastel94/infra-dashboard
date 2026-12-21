@@ -706,10 +706,12 @@
    "kind": "app",
    "path": [
     "homelab",
+    "switch",
     "box"
    ],
    "proto": "dns",
-   "rate": 100000
+   "rate": 100000,
+   "via": null
   },
   {
    "a": "homelab",
@@ -723,11 +725,13 @@
    "kind": "app",
    "path": [
     "homelab",
+    "switch",
     "box",
     "internet"
    ],
    "proto": "dns",
-   "rate": 20000
+   "rate": 20000,
+   "via": null
   },
   {
    "a": "nas",
@@ -745,7 +749,8 @@
     "internet"
    ],
    "proto": "tcp",
-   "rate": 5000000
+   "rate": 5000000,
+   "via": null
   },
   {
    "a": "nas",
@@ -755,14 +760,18 @@
    "ba": 75000,
    "est": true,
    "host": "nas",
-   "id": "a:nas:immich>lan4:tcp",
+   "id": "a:nas:immich>lan4@repeater:tcp",
    "kind": "app",
    "path": [
     "nas",
+    "box",
+    "switch",
+    "repeater",
     "lan4"
    ],
    "proto": "tcp",
-   "rate": 300000
+   "rate": 300000,
+   "via": "repeater"
   },
   {
    "a": "nas",
@@ -780,7 +789,8 @@
     "internet"
    ],
    "proto": "https",
-   "rate": 1366666
+   "rate": 1366666,
+   "via": null
   },
   {
    "a": "nas",
@@ -790,14 +800,17 @@
    "ba": 66667,
    "est": true,
    "host": "nas",
-   "id": "a:nas:jellyfin>lan3:media",
+   "id": "a:nas:jellyfin>lan3@switch:media",
    "kind": "app",
    "path": [
     "nas",
+    "box",
+    "switch",
     "lan3"
    ],
    "proto": "media",
-   "rate": 2733334
+   "rate": 2733334,
+   "via": "switch"
   },
   {
    "a": "nas",
@@ -807,14 +820,18 @@
    "ba": 100000,
    "est": true,
    "host": "nas",
-   "id": "a:nas:jellyfin>lan4:media",
+   "id": "a:nas:jellyfin>lan4@repeater:media",
    "kind": "app",
    "path": [
     "nas",
+    "box",
+    "switch",
+    "repeater",
     "lan4"
    ],
    "proto": "media",
-   "rate": 4100000
+   "rate": 4100000,
+   "via": "repeater"
   },
   {
    "a": "homelab",
@@ -828,10 +845,12 @@
    "kind": "hote",
    "path": [
     "homelab",
+    "switch",
     "clawhost"
    ],
    "proto": "ssh",
-   "rate": 2000
+   "rate": 2000,
+   "via": null
   },
   {
    "a": "homelab",
@@ -845,11 +864,13 @@
    "kind": "hote",
    "path": [
     "homelab",
+    "switch",
     "box",
     "internet"
    ],
    "proto": "https",
-   "rate": 32000
+   "rate": 32000,
+   "via": null
   },
   {
    "a": "homelab",
@@ -859,14 +880,17 @@
    "ba": 10000,
    "est": false,
    "host": null,
-   "id": "h:homelab>lan4:https",
+   "id": "h:homelab>lan4@repeater:https",
    "kind": "hote",
    "path": [
     "homelab",
+    "switch",
+    "repeater",
     "lan4"
    ],
    "proto": "https",
-   "rate": 210000
+   "rate": 210000,
+   "via": "repeater"
   },
   {
    "a": "homelab",
@@ -876,14 +900,17 @@
    "ba": 4000,
    "est": false,
    "host": null,
-   "id": "h:homelab>lan6:https",
+   "id": "h:homelab>lan6@box:https",
    "kind": "hote",
    "path": [
     "homelab",
+    "switch",
+    "box",
     "lan6"
    ],
    "proto": "https",
-   "rate": 54000
+   "rate": 54000,
+   "via": "box"
   },
   {
    "a": "homelab",
@@ -897,10 +924,13 @@
    "kind": "hote",
    "path": [
     "homelab",
+    "switch",
+    "box",
     "nas"
    ],
    "proto": "smb",
-   "rate": 4020000
+   "rate": 4020000,
+   "via": null
   },
   {
    "a": "homelab",
@@ -914,10 +944,13 @@
    "kind": "hote",
    "path": [
     "homelab",
+    "switch",
+    "box",
     "nas"
    ],
    "proto": "ssh",
-   "rate": 4500
+   "rate": 4500,
+   "via": null
   },
   {
    "a": "nas",
@@ -931,10 +964,13 @@
    "kind": "hote",
    "path": [
     "nas",
+    "box",
+    "switch",
     "clawhost"
    ],
    "proto": "smb",
-   "rate": 300000
+   "rate": 300000,
+   "via": null
   },
   {
    "a": "nas",
@@ -944,14 +980,16 @@
    "ba": 30000,
    "est": false,
    "host": null,
-   "id": "h:nas>lan1:smb",
+   "id": "h:nas>lan1@box:smb",
    "kind": "hote",
    "path": [
     "nas",
+    "box",
     "lan1"
    ],
    "proto": "smb",
-   "rate": 930000
+   "rate": 930000,
+   "via": "box"
   },
   {
    "a": "nas",
@@ -961,14 +999,18 @@
    "ba": 100000,
    "est": false,
    "host": null,
-   "id": "h:nas>lan4:smb",
+   "id": "h:nas>lan4@repeater:smb",
    "kind": "hote",
    "path": [
     "nas",
+    "box",
+    "switch",
+    "repeater",
     "lan4"
    ],
    "proto": "smb",
-   "rate": 30100000
+   "rate": 30100000,
+   "via": "repeater"
   },
   {
    "a": "homelab",
@@ -978,14 +1020,17 @@
    "ba": 20000,
    "est": false,
    "host": null,
-   "id": "l:homelab>lan1:tailscale",
+   "id": "l:homelab>lan1@box:tailscale",
    "kind": "lien",
    "path": [
     "homelab",
+    "switch",
+    "box",
     "lan1"
    ],
    "proto": "tailscale",
-   "rate": 80000
+   "rate": 80000,
+   "via": "box"
   },
   {
    "a": "homelab",
@@ -1002,7 +1047,8 @@
     "mobile"
    ],
    "proto": "tailscale",
-   "rate": 55000
+   "rate": 55000,
+   "via": null
   },
   {
    "a": "homelab",
@@ -1019,24 +1065,8 @@
     "vps"
    ],
    "proto": "tailscale",
-   "rate": 5000
-  },
-  {
-   "a": "nas",
-   "ab": 20000,
-   "app": null,
-   "b": "ha",
-   "ba": 10000,
-   "est": false,
-   "host": null,
-   "id": "l:nas>ha:domotique",
-   "kind": "lien",
-   "path": [
-    "nas",
-    "ha"
-   ],
-   "proto": "domotique",
-   "rate": 30000
+   "rate": 5000,
+   "via": null
   }
  ],
  "nodes": {
@@ -1046,7 +1076,7 @@
    "label": "Routeur",
    "loss": 0,
    "ms": 0.4,
-   "rate": 6518666,
+   "rate": 49140500,
    "up": null
   },
   "clawhost": {
@@ -1062,9 +1092,9 @@
   },
   "ha": {
    "est": false,
-   "kind": "vm",
+   "kind": "device",
    "label": "Home Assistant",
-   "rate": 30000,
+   "rate": 0,
    "up": null
   },
   "homelab": {
@@ -1165,6 +1195,20 @@
    "ms": 0.4,
    "rate": 50000000,
    "up": true
+  },
+  "repeater": {
+   "est": true,
+   "kind": "net",
+   "label": "Répéteur",
+   "rate": 34710000,
+   "up": null
+  },
+  "switch": {
+   "est": true,
+   "kind": "net",
+   "label": "Switch",
+   "rate": 42055834,
+   "up": null
   },
   "vps": {
    "est": false,
@@ -1275,18 +1319,13 @@
   },
   {
    "est": false,
-   "proto": "domotique",
-   "rate": 30000
-  },
-  {
-   "est": false,
    "proto": "ssh",
    "rate": 6500
   },
   {
    "est": false,
    "proto": "na",
-   "rate": 4631000
+   "rate": 4661000
   }
  ],
  "rank": [
@@ -1295,7 +1334,7 @@
    "b": "lan4",
    "est": false,
    "host": null,
-   "id": "h:nas>lan4:smb",
+   "id": "h:nas>lan4@repeater:smb",
    "inner": false,
    "kind": "flux",
    "name": null,
@@ -1343,7 +1382,7 @@
    "b": "lan1",
    "est": false,
    "host": null,
-   "id": "h:nas>lan1:smb",
+   "id": "h:nas>lan1@box:smb",
    "inner": false,
    "kind": "flux",
    "name": null,
@@ -1379,7 +1418,7 @@
    "b": "lan4",
    "est": false,
    "host": null,
-   "id": "h:homelab>lan4:https",
+   "id": "h:homelab>lan4@repeater:https",
    "inner": false,
    "kind": "flux",
    "name": null,
@@ -1403,7 +1442,7 @@
    "b": "lan1",
    "est": false,
    "host": null,
-   "id": "l:homelab>lan1:tailscale",
+   "id": "l:homelab>lan1@box:tailscale",
    "inner": false,
    "kind": "flux",
    "name": null,
@@ -1427,7 +1466,7 @@
    "b": "lan6",
    "est": false,
    "host": null,
-   "id": "h:homelab>lan6:https",
+   "id": "h:homelab>lan6@box:https",
    "inner": false,
    "kind": "flux",
    "name": null,
@@ -1449,6 +1488,7 @@
    "est": true,
    "id": "internet-box",
    "load": 0.04680666,
+   "ports": [],
    "rate": 6418666,
    "state": "ok",
    "strands": [
@@ -1470,47 +1510,36 @@
      "est": true,
      "proto": "dns"
     }
-   ]
+   ],
+   "unsure": false
   },
   {
    "a": "box",
-   "ab": 85000,
-   "b": "homelab",
-   "ba": 67000,
-   "est": true,
-   "id": "box-homelab",
-   "load": 0.048,
-   "rate": 152000,
-   "state": "ok",
-   "strands": [
-    {
-     "ab": 55000,
-     "ba": 65000,
-     "est": true,
-     "proto": "dns"
-    },
-    {
-     "ab": 30000,
-     "ba": 2000,
-     "est": false,
-     "proto": "https"
-    }
-   ]
-  },
-  {
-   "a": "box",
-   "ab": 4033333,
+   "ab": 8456000,
    "b": "nas",
-   "ba": 2333333,
+   "ba": 40398500,
    "est": true,
    "id": "box-nas",
    "load": 0.36,
-   "rate": 6366666,
+   "ports": [],
+   "rate": 48854500,
    "state": "ok",
    "strands": [
     {
-     "ab": 4000000,
-     "ba": 1000000,
+     "ab": 4180000,
+     "ba": 31170000,
+     "est": false,
+     "proto": "smb"
+    },
+    {
+     "ab": 166667,
+     "ba": 6666667,
+     "est": true,
+     "proto": "media"
+    },
+    {
+     "ab": 4075000,
+     "ba": 1225000,
      "est": true,
      "proto": "tcp"
     },
@@ -1519,37 +1548,6 @@
      "ba": 1333333,
      "est": true,
      "proto": "https"
-    }
-   ]
-  },
-  {
-   "a": "box",
-   "ab": 0,
-   "b": "clawhost",
-   "ba": 0,
-   "est": false,
-   "id": "box-clawhost",
-   "load": 0.0024,
-   "rate": 0,
-   "state": "ok",
-   "strands": []
-  },
-  {
-   "a": "homelab",
-   "ab": 4001000,
-   "b": "nas",
-   "ba": 23500,
-   "est": false,
-   "id": "homelab-nas",
-   "load": 0.36,
-   "rate": 4024500,
-   "state": "ok",
-   "strands": [
-    {
-     "ab": 4000000,
-     "ba": 20000,
-     "est": false,
-     "proto": "smb"
     },
     {
      "ab": 1000,
@@ -1557,36 +1555,121 @@
      "est": false,
      "proto": "ssh"
     }
-   ]
+   ],
+   "unsure": false
   },
   {
-   "a": "homelab",
-   "ab": 500,
-   "b": "clawhost",
-   "ba": 1500,
-   "est": false,
-   "id": "homelab-clawhost",
+   "a": "box",
+   "ab": 37274167,
+   "b": "switch",
+   "ba": 4569667,
+   "est": true,
+   "id": "box-switch",
+   "load": null,
+   "ports": [],
+   "rate": 41843834,
+   "state": null,
+   "strands": [
+    {
+     "ab": 30270000,
+     "ba": 4150000,
+     "est": false,
+     "proto": "smb"
+    },
+    {
+     "ab": 6666667,
+     "ba": 166667,
+     "est": true,
+     "proto": "media"
+    },
+    {
+     "ab": 225000,
+     "ba": 75000,
+     "est": true,
+     "proto": "tcp"
+    },
+    {
+     "ab": 55000,
+     "ba": 65000,
+     "est": true,
+     "proto": "dns"
+    },
+    {
+     "ab": 34000,
+     "ba": 52000,
+     "est": false,
+     "proto": "https"
+    },
+    {
+     "ab": 20000,
+     "ba": 60000,
+     "est": false,
+     "proto": "tailscale"
+    },
+    {
+     "ab": 3500,
+     "ba": 1000,
+     "est": false,
+     "proto": "ssh"
+    }
+   ],
+   "unsure": false
+  },
+  {
+   "a": "switch",
+   "ab": 144000,
+   "b": "homelab",
+   "ba": 4378500,
+   "est": true,
+   "id": "switch-homelab",
    "load": 0.048,
-   "rate": 2000,
+   "ports": [],
+   "rate": 4522500,
    "state": "ok",
    "strands": [
     {
-     "ab": 500,
+     "ab": 20000,
+     "ba": 4000000,
+     "est": false,
+     "proto": "smb"
+    },
+    {
+     "ab": 44000,
+     "ba": 252000,
+     "est": false,
+     "proto": "https"
+    },
+    {
+     "ab": 55000,
+     "ba": 65000,
+     "est": true,
+     "proto": "dns"
+    },
+    {
+     "ab": 20000,
+     "ba": 60000,
+     "est": false,
+     "proto": "tailscale"
+    },
+    {
+     "ab": 5000,
      "ba": 1500,
      "est": false,
      "proto": "ssh"
     }
-   ]
+   ],
+   "unsure": false
   },
   {
-   "a": "nas",
-   "ab": 250000,
+   "a": "switch",
+   "ab": 250500,
    "b": "clawhost",
-   "ba": 50000,
+   "ba": 51500,
    "est": false,
-   "id": "nas-clawhost",
-   "load": 0.36,
-   "rate": 300000,
+   "id": "switch-clawhost",
+   "load": 0.0024,
+   "ports": [],
+   "rate": 302000,
    "state": "ok",
    "strands": [
     {
@@ -1594,188 +1677,41 @@
      "ba": 50000,
      "est": false,
      "proto": "smb"
+    },
+    {
+     "ab": 500,
+     "ba": 1500,
+     "est": false,
+     "proto": "ssh"
     }
-   ]
+   ],
+   "unsure": false
   },
   {
-   "a": "nas",
-   "ab": 20000,
+   "a": "switch",
+   "ab": 0,
    "b": "ha",
-   "ba": 10000,
+   "ba": 0,
    "est": false,
-   "id": "nas-ha",
-   "load": 0.36,
-   "rate": 30000,
-   "state": "ok",
-   "strands": [
-    {
-     "ab": 20000,
-     "ba": 10000,
-     "est": false,
-     "proto": "domotique"
-    }
-   ]
-  },
-  {
-   "a": "homelab",
-   "ab": 4000,
-   "b": "vps",
-   "ba": 1000,
-   "est": false,
-   "id": "homelab-vps",
+   "id": "switch-ha",
    "load": null,
-   "rate": 5000,
+   "ports": [],
+   "rate": 0,
    "state": null,
-   "strands": [
-    {
-     "ab": 4000,
-     "ba": 1000,
-     "est": false,
-     "proto": "tailscale"
-    }
-   ]
+   "strands": [],
+   "unsure": false
   },
   {
-   "a": "homelab",
-   "ab": 50000,
-   "b": "mobile",
-   "ba": 5000,
-   "est": false,
-   "id": "homelab-mobile",
+   "a": "switch",
+   "ab": 34425000,
+   "b": "repeater",
+   "ba": 285000,
+   "est": true,
+   "id": "switch-repeater",
    "load": null,
-   "rate": 55000,
+   "ports": [],
+   "rate": 34710000,
    "state": null,
-   "strands": [
-    {
-     "ab": 50000,
-     "ba": 5000,
-     "est": false,
-     "proto": "tailscale"
-    }
-   ]
-  },
-  {
-   "a": "homelab",
-   "ab": 60000,
-   "b": "lan1",
-   "ba": 20000,
-   "est": false,
-   "id": "homelab-lan1",
-   "load": 0.048,
-   "rate": 80000,
-   "state": "ok",
-   "strands": [
-    {
-     "ab": 60000,
-     "ba": 20000,
-     "est": false,
-     "proto": "tailscale"
-    }
-   ]
-  },
-  {
-   "a": "nas",
-   "ab": 900000,
-   "b": "lan1",
-   "ba": 30000,
-   "est": false,
-   "id": "nas-lan1",
-   "load": 0.36,
-   "rate": 930000,
-   "state": "ok",
-   "strands": [
-    {
-     "ab": 900000,
-     "ba": 30000,
-     "est": false,
-     "proto": "smb"
-    }
-   ]
-  },
-  {
-   "a": "homelab",
-   "ab": 0,
-   "b": "lan2",
-   "ba": 0,
-   "est": false,
-   "id": "homelab-lan2",
-   "load": 0.048,
-   "rate": 0,
-   "state": "ok",
-   "strands": []
-  },
-  {
-   "a": "nas",
-   "ab": 0,
-   "b": "lan2",
-   "ba": 0,
-   "est": false,
-   "id": "nas-lan2",
-   "load": 0.36,
-   "rate": 0,
-   "state": "ok",
-   "strands": []
-  },
-  {
-   "a": "homelab",
-   "ab": 0,
-   "b": "lan3",
-   "ba": 0,
-   "est": false,
-   "id": "homelab-lan3",
-   "load": 0.048,
-   "rate": 0,
-   "state": "ok",
-   "strands": []
-  },
-  {
-   "a": "nas",
-   "ab": 2666667,
-   "b": "lan3",
-   "ba": 66667,
-   "est": true,
-   "id": "nas-lan3",
-   "load": 0.36,
-   "rate": 2733334,
-   "state": "ok",
-   "strands": [
-    {
-     "ab": 2666667,
-     "ba": 66667,
-     "est": true,
-     "proto": "media"
-    }
-   ]
-  },
-  {
-   "a": "homelab",
-   "ab": 200000,
-   "b": "lan4",
-   "ba": 10000,
-   "est": false,
-   "id": "homelab-lan4",
-   "load": 0.048,
-   "rate": 210000,
-   "state": "ok",
-   "strands": [
-    {
-     "ab": 200000,
-     "ba": 10000,
-     "est": false,
-     "proto": "https"
-    }
-   ]
-  },
-  {
-   "a": "nas",
-   "ab": 34225000,
-   "b": "lan4",
-   "ba": 275000,
-   "est": true,
-   "id": "nas-lan4",
-   "load": 0.36,
-   "rate": 34500000,
-   "state": "ok",
    "strands": [
     {
      "ab": 30000000,
@@ -1794,43 +1730,226 @@
      "ba": 75000,
      "est": true,
      "proto": "tcp"
+    },
+    {
+     "ab": 200000,
+     "ba": 10000,
+     "est": false,
+     "proto": "https"
     }
-   ]
+   ],
+   "unsure": false
   },
   {
    "a": "homelab",
-   "ab": 0,
-   "b": "lan5",
-   "ba": 0,
+   "ab": 4000,
+   "b": "vps",
+   "ba": 1000,
    "est": false,
-   "id": "homelab-lan5",
-   "load": 0.048,
-   "rate": 0,
-   "state": "ok",
-   "strands": []
-  },
-  {
-   "a": "nas",
-   "ab": 0,
-   "b": "lan5",
-   "ba": 0,
-   "est": false,
-   "id": "nas-lan5",
-   "load": 0.36,
-   "rate": 0,
-   "state": "ok",
-   "strands": []
+   "id": "homelab-vps",
+   "load": null,
+   "ports": [],
+   "rate": 5000,
+   "state": null,
+   "strands": [
+    {
+     "ab": 4000,
+     "ba": 1000,
+     "est": false,
+     "proto": "tailscale"
+    }
+   ],
+   "unsure": false
   },
   {
    "a": "homelab",
    "ab": 50000,
+   "b": "mobile",
+   "ba": 5000,
+   "est": false,
+   "id": "homelab-mobile",
+   "load": null,
+   "ports": [],
+   "rate": 55000,
+   "state": null,
+   "strands": [
+    {
+     "ab": 50000,
+     "ba": 5000,
+     "est": false,
+     "proto": "tailscale"
+    }
+   ],
+   "unsure": false
+  },
+  {
+   "a": "box",
+   "ab": 960000,
+   "b": "lan1",
+   "ba": 50000,
+   "est": false,
+   "id": "box-lan1",
+   "load": null,
+   "ports": [],
+   "rate": 1010000,
+   "state": null,
+   "strands": [
+    {
+     "ab": 900000,
+     "ba": 30000,
+     "est": false,
+     "proto": "smb"
+    },
+    {
+     "ab": 60000,
+     "ba": 20000,
+     "est": false,
+     "proto": "tailscale"
+    }
+   ],
+   "unsure": false
+  },
+  {
+   "a": "repeater",
+   "ab": 0,
+   "b": "lan2",
+   "ba": 0,
+   "est": false,
+   "id": "repeater-lan2",
+   "load": null,
+   "ports": [],
+   "rate": 0,
+   "state": null,
+   "strands": [],
+   "unsure": false
+  },
+  {
+   "a": "switch",
+   "ab": 2666667,
+   "b": "lan3",
+   "ba": 66667,
+   "est": true,
+   "id": "switch-lan3",
+   "load": null,
+   "ports": [],
+   "rate": 2733334,
+   "state": null,
+   "strands": [
+    {
+     "ab": 2666667,
+     "ba": 66667,
+     "est": true,
+     "proto": "media"
+    }
+   ],
+   "unsure": false
+  },
+  {
+   "a": "box",
+   "ab": 0,
+   "b": "lan3",
+   "ba": 0,
+   "est": false,
+   "id": "box-lan3",
+   "load": null,
+   "ports": [],
+   "rate": 0,
+   "state": null,
+   "strands": [],
+   "unsure": false
+  },
+  {
+   "a": "box",
+   "ab": 0,
+   "b": "lan4",
+   "ba": 0,
+   "est": false,
+   "id": "box-lan4",
+   "load": null,
+   "ports": [],
+   "rate": 0,
+   "state": null,
+   "strands": [],
+   "unsure": false
+  },
+  {
+   "a": "repeater",
+   "ab": 34425000,
+   "b": "lan4",
+   "ba": 285000,
+   "est": true,
+   "id": "repeater-lan4",
+   "load": null,
+   "ports": [],
+   "rate": 34710000,
+   "state": null,
+   "strands": [
+    {
+     "ab": 30000000,
+     "ba": 100000,
+     "est": false,
+     "proto": "smb"
+    },
+    {
+     "ab": 4000000,
+     "ba": 100000,
+     "est": true,
+     "proto": "media"
+    },
+    {
+     "ab": 225000,
+     "ba": 75000,
+     "est": true,
+     "proto": "tcp"
+    },
+    {
+     "ab": 200000,
+     "ba": 10000,
+     "est": false,
+     "proto": "https"
+    }
+   ],
+   "unsure": false
+  },
+  {
+   "a": "box",
+   "ab": 0,
+   "b": "lan5",
+   "ba": 0,
+   "est": false,
+   "id": "box-lan5",
+   "load": null,
+   "ports": [],
+   "rate": 0,
+   "state": null,
+   "strands": [],
+   "unsure": false
+  },
+  {
+   "a": "repeater",
+   "ab": 0,
+   "b": "lan5",
+   "ba": 0,
+   "est": false,
+   "id": "repeater-lan5",
+   "load": null,
+   "ports": [],
+   "rate": 0,
+   "state": null,
+   "strands": [],
+   "unsure": false
+  },
+  {
+   "a": "box",
+   "ab": 50000,
    "b": "lan6",
    "ba": 4000,
    "est": false,
-   "id": "homelab-lan6",
-   "load": 0.048,
+   "id": "box-lan6",
+   "load": null,
+   "ports": [],
    "rate": 54000,
-   "state": "ok",
+   "state": null,
    "strands": [
     {
      "ab": 50000,
@@ -1838,25 +1957,14 @@
      "est": false,
      "proto": "https"
     }
-   ]
-  },
-  {
-   "a": "nas",
-   "ab": 0,
-   "b": "lan6",
-   "ba": 0,
-   "est": false,
-   "id": "nas-lan6",
-   "load": 0.36,
-   "rate": 0,
-   "state": "ok",
-   "strands": []
+   ],
+   "unsure": true
   }
  ],
  "unattributed": {
   "clawhost": 98000,
   "homelab": 3417500,
-  "nas": 1115500
+  "nas": 1145500
  },
  "waiting": false
 }
