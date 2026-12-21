@@ -240,7 +240,8 @@ def switch_rates(state, now):
     """Débits des ports allumés, en octets/s vus du switch : `{n: {"rx", "tx", "cap", "role", "macs"}}`.
 
     `rx` = reçu par le switch sur ce port ; `rx`/`tx` valent None si le relevé a plus de STALE_S secondes (ou est daté de
-    plus de AHEAD_S secondes après `now`), si son statut n'est pas « ok » ou si le switch ne les a pas calculés. `cap` : vitesse du port (inconnue ou 0 → DEFAULT_SPEED_MBPS).
+    plus de AHEAD_S secondes après `now`), si son statut n'est pas « ok » ou si le switch ne les a pas calculés. `cap` :
+    vitesse du port (inconnue ou 0 → DEFAULT_SPEED_MBPS).
     Les ports, rôles et MAC d'un relevé périmé restent (les câbles déjà connus gardent leur numéro de port)."""
     state = _dict(state)
     fresh = _fresh(state, now)
