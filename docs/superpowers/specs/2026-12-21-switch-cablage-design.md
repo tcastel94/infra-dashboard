@@ -37,8 +37,11 @@ conversations.
   4 entrées ; en tolérant le désordre (`-Cc`), on lit les 38 entrées. Aucune boucle observée. `ifTable` et
   `dot1dBasePortIfIndex` sont, eux, rendus **dans l'ordre** (16 entrées sans `-Cc`) : seules les deux tables MAC sont
   dans le désordre. `ifTable` ne liste **que les 16 ports** (ni processeur, ni VLAN, ni agrégat).
-- Le motif exact du désordre (rangs seulement, sans adresse) est relevé par la sonde n° 6 ; il devient un cas de test
-  (§ 6.10). Si la sonde montre une répétition, le § 6.1 est revu avant le plan.
+- **Sonde n° 6 (motif exact du désordre, rangs seulement, sans adresse)** : la table MAC rend 43 lignes, **43 distinctes**
+  (aucune répétition, donc aucune boucle), avec 19 retours en arrière, en 0,3 s, sans délai dépassé. `dot1qTpFdbPort` rend
+  exactement le même motif, et GetBulk aussi, en 0,27 s. Le motif ressemble à l'ordre interne d'une table de hachage :
+  il change quand des adresses arrivent ou expirent. Celui relevé le 2026-12-21 devient un cas de test (§ 6.10) :
+  `11 24 14 29 19 34 20 12 6 39 21 30 25 42 31 9 13 32 40 1 10 15 17 28 2 16 36 4 5 37 38 22 27 23 3 26 8 7 33 41 43 35 18`.
 - **Pas de LLDP.** Chaque table répond en 0,1 s environ.
 - **Câblage relevé** (aucune adresse ici) : port 2 → routeur (sa propre MAC y est apprise ; tout ce qui est côté routeur
   est vu derrière) ; port 15 → répéteur AiMesh (sa MAC de nœud y est apprise, avec ses clients Wi-Fi et des appareils
@@ -111,8 +114,9 @@ dessiner).
 - **Codage BER** limité aux types utiles : INTEGER, OCTET STRING, NULL, OBJECT IDENTIFIER, SEQUENCE ; en réponse
   seulement : Counter32, Gauge32, TimeTicks, Counter64, IpAddress, et les exceptions `noSuchObject`, `noSuchInstance`,
   `endOfMibView`.
-- **Requêtes possibles : GetRequest et GetNextRequest seulement** (GetBulk : au choix du constructeur, § 8). Le codeur ne
-  sait fabriquer aucune autre PDU ; un test vérifie qu'aucune `SetRequest` (étiquette `0xA3`) ne peut sortir du module.
+- **Requêtes possibles : GetRequest et GetNextRequest seulement** (choix du concepteur : GetBulk fonctionne sur ce switch,
+  mais ne gagne que 0,03 s par table ; un type de requête de moins à coder et à tester). Le codeur ne sait fabriquer
+  aucune autre PDU ; un test vérifie qu'aucune `SetRequest` (étiquette `0xA3`) ne peut sortir du module.
 - Chaque requête porte un identifiant aléatoire ; une réponse dont l'identifiant ne correspond pas est ignorée. Délai
   2 s, une seule nouvelle tentative.
 - **Parcours d'une table tolérant au désordre** : on enchaîne les GetNext ; on garde toute réponse qui reste sous la
@@ -121,6 +125,9 @@ dessiner).
   parcours interrompu par un plafond est signalé (« table MAC incomplète »), jamais présenté comme complet. Cette chaîne
   est exactement celle de `snmpwalk -Cc`, qui a lu les 38 entrées sans tourner en rond ; l'arrêt sur OID répété n'est
   qu'un garde-fou.
+- **Adresse qui expire pendant la lecture** : la chaîne peut alors sauter une entrée sans le savoir. Choix du concepteur,
+  pour éviter qu'un appareil clignote : une MAC absente d'**un seul** relevé de la table garde son port précédent ; elle
+  n'est retirée qu'après deux absences de suite (2 min environ).
 - Le décodeur ne lève jamais d'exception vers le collecteur : une trame abîmée vaut « réponse illisible ».
 
 ### 6.2 Collecte
@@ -233,7 +240,8 @@ vide, le premier relevé ne produit aucun évènement, et la carte dit « erreur
   Counter32, Counter64, TimeTicks, exceptions SNMP, trames tronquées) ; parcours avec désordre, boucle, plafond,
   `endOfMibView` (transport simulé) ; débits avec tour de compteur, redémarrage, valeur aberrante, relevé trop espacé ;
   erreurs sur l'heure ; rôles des ports (priorité, direct / partagé, repli sans Wi-Fi) ; validation de la communauté ;
-  absence de toute `SetRequest` ; le motif réel de désordre relevé par la sonde n° 6.
+  absence de toute `SetRequest` ; le motif réel de désordre relevé par la sonde n° 6 (43 entrées, rangs du § 2, rejoués
+  par le transport simulé), qui doit être lu en entier et marqué complet ; MAC absente d'un seul relevé, puis de deux.
 - Contrôle visuel de la carte « Switch » en session cloud (choix du concepteur) : même mécanisme que Flux live, la liste
   fermée `?demo=calme` / `?demo=sature` charge aussi `static/demo/switch-calme.json` / `switch-sature.json` (chiffres
   écrits à la main, MAC fictives) à la place de l'état du switch.
@@ -260,7 +268,6 @@ vide, le premier relevé ne produit aucun évènement, et la carte dit « erreur
 
 ## 8. Laissé au constructeur
 
-- GetNext seul ou GetBulk (si le switch le gère proprement) pour les tables de compteurs.
 - Découpage interne de `switch.py` (codage, parcours, collecte), noms des fonctions, forme exacte du jeu d'exemple.
 - Mise en page fine de la carte « Switch » dans le style existant (mode sombre, accent `#4A9EFF`).
 
@@ -273,4 +280,5 @@ vide, le premier relevé ne produit aucun évènement, et la carte dit « erreur
 - **Du concepteur, après relecture par un constructeur (à relire)** : priorité des rôles de port et lien direct / partagé /
   derrière (§ 6.4) ; MAC de nœud AiMesh gardées en mémoire par `wifi.py` ; ports = interfaces du pont, nombre non figé ;
   communauté de 1 à 64 caractères visibles ; « traversant le switch » = somme des reçus ; badge dès 1 erreur dans l'heure,
-  journal dès 10 ; fenêtre d'erreurs non enregistrée ; jeu d'exemple par `?demo=`.
+  journal dès 10 ; fenêtre d'erreurs non enregistrée ; jeu d'exemple par `?demo=`. Après la sonde n° 6 : GetNext seul,
+  sans GetBulk ; une MAC n'est retirée d'un port qu'après deux relevés de table sans elle.
