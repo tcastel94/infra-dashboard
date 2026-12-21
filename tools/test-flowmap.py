@@ -130,6 +130,12 @@ NAS_TRACKS = ("box-nas",)                                # pistes dont un bout e
 check("un seul chemin : les 10 nœuds, les 9 pistes du squelette, ni nœud « lan » ni libellé ni genre « lan »",
       list(flowmap.NODES) == MACHINES10 and [f"{a}-{b}" for a, b in flowmap.SKELETON] == FIXED_TRACKS
       and "lan" not in flowmap.LABELS and "lan" not in flowmap.KINDS and not hasattr(flowmap, "TRACKS"))
+# garde-fou : le squelette dessiné et l'arbre des chemins (cablage.PARENT) disent la même chose, sinon des flux disparaîtraient
+# sans bruit (un chemin hors pistes est rejeté) ; seuls les arcs Tailscale (logiques, vers TUNNEL) n'ont pas de parent
+check("squelette et arbre des chemins d'accord : chaque piste physique de SKELETON est un lien enfant-parent de cablage.PARENT, et inversement",
+      {frozenset(e) for e in flowmap.SKELETON if not set(e) & set(flowmap.TUNNEL)} == {frozenset(kv) for kv in cablage.PARENT.items()}
+      and {n for e in flowmap.SKELETON for n in e} - set(flowmap.TUNNEL) == set(cablage.PARENT) | {cablage.RACINE}
+      and all(a == "homelab" for a, b in flowmap.SKELETON if b in flowmap.TUNNEL))
 check("nœuds nouveaux : Switch et Répéteur, du genre « net » ; Home Assistant est un boîtier (« device »)",
       flowmap.LABELS["switch"] == "Switch" and flowmap.LABELS["repeater"] == "Répéteur" and flowmap.KINDS["switch"] == "net"
       and flowmap.KINDS["repeater"] == "net" and flowmap.KINDS["ha"] == "device" and flowmap.LABELS["ha"] == "Home Assistant")
@@ -355,6 +361,54 @@ check("appareil sans rattachement dans une pièce à câbles connus : aucun flux
 check("appareil sans rattachement : son lien d'appareil reste, il est présent, son trafic reste dans le non attribué du NAS",
       DV(fx)["ex-liseuse"]["links"] == [{"host": "nas", "proto": "smb", "app": None, "ab": 7_000, "ba": 3_000, "rate": 10_000, "est": False}]
       and DV(fx)["ex-liseuse"]["present"] is True and fx["unattributed"]["nas"] == flowmap.build(nu())["unattributed"]["nas"])
+check("appareil sans rattachement qui parle : compté dans le débit de la pièce (non dessiné), « ≈ », un appareil au chemin inconnu",
+      fx["nodes"]["lan1"]["rate"] == flowmap.build(nu())["nodes"]["lan1"]["rate"] + 10_000
+      and fx["nodes"]["lan1"]["est"] is True and fx["nodes"]["lan1"]["hidden"] == 1)
+x["nas_peers"].pop("192.168.2.56")
+fx = flowmap.build(x)
+check("appareil sans rattachement muet : débit et « est » de la pièce inchangés, aucun appareil au chemin inconnu",
+      (fx["nodes"]["lan1"]["rate"], fx["nodes"]["lan1"]["est"]) == (flowmap.build(nu())["nodes"]["lan1"]["rate"], flowmap.build(nu())["nodes"]["lan1"]["est"])
+      and not fx["nodes"]["lan1"].get("hidden"))
+
+# relecture finale (F1), scénario A du relecteur : pièce mixte. Aucun switch.json, routeur configuré : la télé, filaire derrière
+# la box, n'a aucun rattachement (le câble de la box est ignoré) ; le téléphone est en Wi-Fi de la box. Seul le téléphone est
+# dessiné (arbitrage 3) ; le débit de la pièce compte pourtant le trafic avec les serveurs de ses deux appareils, « ≈ ».
+SW_OFF = {"configured": False, "fresh": False, "t": None, "links": {}}
+WF_A = {"configured": True, "fresh": True, "t": 1000.0,
+        "clients": {"ex-tv": {"node": "Box", "wired": True}, "ex-phone": {"node": "Box", "wired": False}}}
+x = nu()
+x["devices"] = [dev("ex-tv", "Télé", "Salon", "Multimédia", D1, conn="wired"),
+                dev("ex-phone", "Téléphone", "Salon", "Mobiles", D2, conn="wifi", ap="Box")] + base()["devices"][2:]
+x["homelab_peers"][D2] = peer({443: [5_000, 1_000]})
+del x["nas_peers"][D2]
+x["attach"] = cablage.attach_all(x["devices"], SW_OFF, WF_A)
+x["switch"] = None
+fx = flowmap.build(x)
+FX, TX = by_id(fx)
+n1 = fx["nodes"]["lan1"]
+check("pièce mixte (F1) : seul le téléphone est rattaché (Wi-Fi de la box), la télé filaire de la box ne l'est pas",
+      x["attach"] == {"ex-phone": {"via": "box", "port": None}})
+check("pièce mixte (F1) : un seul câble, celui de la box, avec le seul flux du téléphone ; rien de dessiné pour la télé",
+      [t["id"] for t in fx["tracks"]] == FIXED_TRACKS + ["box-lan1"] and TX["box-lan1"]["unsure"] is False
+      and [f["id"] for f in fx["flows"] if f["b"] == "lan1"] == ["h:homelab>lan1@box:https"] and ab(FX["h:homelab>lan1@box:https"], 5_000, 1_000)
+      and ab(TX["box-lan1"], 5_000, 1_000))
+check("pièce mixte (F1) : liens d'appareil publiés (télé 210 000, téléphone 6 000)",
+      DV(fx)["ex-tv"]["links"] == [{"host": "homelab", "proto": "https", "app": None, "ab": 200_000, "ba": 10_000, "rate": 210_000, "est": False}]
+      and DV(fx)["ex-phone"]["rate"] == 6_000)
+check("pièce mixte (F1) : débit de la pièce = trafic avec les serveurs de ses deux appareils (216 000), « ≈ », un appareil au chemin inconnu",
+      n1["rate"] == 216_000 == sum(d["rate"] for d in fx["devices"] if d["islet"] == "lan1") and n1["est"] is True and n1["hidden"] == 1)
+# la même pièce, la télé seule (scénario B) : pièce sans rattachement, la télé est dessinée sur le câble « chemin à confirmer »
+x["devices"] = [x["devices"][0]] + base()["devices"][2:]
+x["attach"] = {}
+fx = flowmap.build(x)
+n1 = fx["nodes"]["lan1"]
+check("télé seule, sans rattachement (F1) : dessinée sur « chemin à confirmer », débit 210 000 mesuré, aucun appareil caché",
+      [f["id"] for f in fx["flows"] if f["b"] == "lan1"] == ["h:homelab>lan1@box:https"] and by_id(fx)[1]["box-lan1"]["unsure"] is True
+      and n1["rate"] == 210_000 and n1["est"] is False and not n1.get("hidden"))
+# tout est rattaché (base) : débit = somme des flux dessinés, « est » comme avant, aucun appareil caché
+n1 = flowmap.build(nu())["nodes"]["lan1"]
+check("pièce entièrement rattachée : débit = flux dessinés, « est » inchangé, aucun appareil caché",
+      n1["rate"] == sum(f["rate"] for f in flowmap.build(nu())["flows"] if f["b"] == "lan1") and n1["est"] is False and not n1.get("hidden"))
 
 # appareils dessinés comme objets : le switch (son adresse), le répéteur (MAC de nœud), Home Assistant (son adresse)
 devs = [dev("ex-sw", "Switch D-Link", "", "Réseau", SWI),
@@ -1616,12 +1670,13 @@ MACHINES_EX = [dev("ex-ha", "Home Assistant", "", MC, icon="home", infra="ha", c
 
 
 def maison_calme():
-    """base() et 29 appareils inventés, en six îlots : quatre pièces (Bureau, Chambre, Salle de cinéma, Salon) et deux familles
+    """base() et 30 appareils inventés, en six îlots : quatre pièces (Bureau, Chambre, Salle de cinéma, Salon) et deux familles
     d'appareils sans pièce (Maison connectée, Mobiles). Le Salon compte 11 appareils ; la Chambre est entièrement hors ligne.
     Les adresses ne servent qu'en entrée (attribuer un échange à un appareil) : la carte n'en contient aucune.
 
-    Rattachements (`attach`, la mémoire de flowmap.inputs) : le Bureau derrière la box (PC fixe compris) ; la Salle de cinéma
-    sur le port 8 du switch (ses trois appareils filaires, seuls sur ce port) et en Wi-Fi de la box (le vidéoprojecteur) ; le
+    Rattachements (`attach`, la mémoire de flowmap.inputs) : le Bureau derrière la box (PC fixe compris) ; la Salle de cinéma,
+    pièce à trois câbles, sur le port 8 du switch (ses trois appareils filaires, seuls sur ce port), en Wi-Fi de la box (le
+    vidéoprojecteur) et en Wi-Fi du répéteur (la barre de son, présente, sans échange avec les serveurs) ; le
     Salon en Wi-Fi de la box et derrière le répéteur (la tablette, point d'accès « à confirmer », n'est rattachée à rien) ; la
     Chambre, tout éteinte, derrière le répéteur (souvenir d'un relevé ancien) ; Maison connectée en Wi-Fi de la box et du
     répéteur (le pont, sans rattachement, ne parle pas) ; les Mobiles sans aucun rattachement (« chemin à confirmer »). Le
@@ -1644,6 +1699,7 @@ def maison_calme():
         dev("ex-chambre-tele", "Télé de la chambre", "Chambre", MM, alive=False, icon="tv", conn="wifi"),
         # Salle de cinéma : le lecteur regarde un film de jellyfin
         dev("ex-cine-ampli", "Ampli", "Salle de cinéma", MM, icon="speaker", conn="wired", ms=0.6),
+        dev("ex-cine-barre", "Barre de son", "Salle de cinéma", MM, icon="speaker", conn="wifi", ms=5.6, ap="Répéteur"),
         dev("ex-cine-console", "Console de jeux", "Salle de cinéma", MM, icon="gamepad", conn="wired", ms=0.7),
         dev("ex-cine-lecteur", "Lecteur multimédia", "Salle de cinéma", MM, D5, conn="wired", ms=0.5),
         dev("ex-cine-projecteur", "Vidéoprojecteur", "Salle de cinéma", MM, icon="tv", conn="wifi", ms=4.4),
@@ -1676,7 +1732,7 @@ def maison_calme():
     x["attach"] = {**rattache("box", "ex-bureau-borne", "ex-bureau-imprimante", "ex-bureau-pc", "ex-bureau-portable"),
                    **rattache("repeater", "ex-chambre-liseuse", "ex-chambre-reveil", "ex-chambre-tele"),
                    **rattache("switch", "ex-cine-ampli", "ex-cine-console", "ex-cine-lecteur", port=8),
-                   **rattache("box", "ex-cine-projecteur"),
+                   **rattache("box", "ex-cine-projecteur"), **rattache("repeater", "ex-cine-barre"),
                    **rattache("box", "ex-salon-ampoule-1", "ex-salon-ampoule-2", "ex-salon-enceinte"),
                    **rattache("repeater", "ex-salon-console", "ex-salon-tele", "ex-salon-portable", "ex-salon-prise-1",
                               "ex-salon-prise-2", "ex-salon-prise-3", "ex-salon-thermostat"),
@@ -1721,9 +1777,14 @@ check("jeu « calme » : six îlots, quatre pièces puis deux familles",
        ("lan5", "Maison connectée", "family"), ("lan6", "Mobiles", "family")])
 TC = {t["id"]: t for t in fmc["tracks"]}
 FC = {f["id"]: f for f in fmc["flows"]}
-check("jeu « calme » : 10 nœuds, 6 îlots, 18 pistes (le squelette, puis les câbles de chaque pièce)",
+check("jeu « calme » : 10 nœuds, 6 îlots, 19 pistes (le squelette, puis les câbles de chaque pièce ; trois pour la Salle de cinéma)",
       len(fmc["nodes"]) == 16 and [t["id"] for t in fmc["tracks"]] == FIXED_TRACKS + [
-          "box-lan1", "repeater-lan2", "switch-lan3", "box-lan3", "box-lan4", "repeater-lan4", "box-lan5", "repeater-lan5", "box-lan6"])
+          "box-lan1", "repeater-lan2", "switch-lan3", "box-lan3", "repeater-lan3", "box-lan4", "repeater-lan4", "box-lan5", "repeater-lan5",
+          "box-lan6"])
+check("jeu « calme » : la Salle de cinéma, pièce à trois câbles (port 8, Wi-Fi de la box, Wi-Fi du répéteur) ; la barre de son, sans échange",
+      [t["id"] for t in fmc["tracks"] if t["b"] == "lan3"] == ["switch-lan3", "box-lan3", "repeater-lan3"]
+      and TC["repeater-lan3"]["meas"] is None and TC["repeater-lan3"]["rate"] == 0 and TC["repeater-lan3"]["unsure"] is False
+      and DV(fmc)["ex-cine-barre"]["present"] is True and DV(fmc)["ex-cine-barre"]["links"] == [])
 check("jeu « calme » : seuls les Mobiles sont « chemin à confirmer » (aucun rattachement connu)",
       [t["id"] for t in fmc["tracks"] if t["unsure"]] == ["box-lan6"])
 check("jeu « calme » : numéros de port des câbles du switch (routeur 2, Home Assistant 3, clawhost 7, Salle de cinéma 8, répéteur 15, homelab 16)",
@@ -1791,7 +1852,7 @@ check("jeu « calme » : le PC fixe est dans le Bureau, avec son lien Tailscale"
 check("jeu « calme » : îlot mesuré sans « ≈ » (Bureau), îlot estimé (Salon), îlot sans échange (Maison connectée)",
       ILO["lan1"]["rate"] == 1_010_000 and ILO["lan1"]["est"] is False and ILO["lan4"]["est"] is True and ILO["lan4"]["rate"] > 30_000_000
       and ILO["lan5"]["rate"] == 0 and ILO["lan5"]["present"] == 3 and ILO["lan5"]["total"] == 4)
-check("jeu « calme » : appareils présents = somme des îlots", fmc["present"] == 24 and len(fmc["devices"]) == 29)
+check("jeu « calme » : appareils présents = somme des îlots", fmc["present"] == 25 and len(fmc["devices"]) == 30)
 fms = flowmap.build(maison_sature())
 ILS = {k: n for k, n in fms["nodes"].items() if n["kind"] == "islet"}
 check("jeu « sature » : trois îlots, « Sans pièce » en dernier",

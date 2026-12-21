@@ -375,8 +375,16 @@ function flRoomDevs(fm, id) {
    dessous, « NAS injoignable » (ou « Homelab injoignable »). Carte en attente : aucune. La note suit toujours : la tuile
    du bas, sur toute la largeur. Avant elle, une tuile par câble de la pièce (CX.neigh : switch, routeur, répéteur), titrée
    par l'appareil qui le porte, avec le texte du dessin (CX.Iso.roomCable : port et mesure, « Wi-Fi de la box », « Wi-Fi du
-   répéteur », « chemin à confirmer ») ; aucune quand la carte attend (ses zéros ne sont pas des mesures). */
+   répéteur », « chemin à confirmer ») ; aucune quand la carte attend (ses zéros ne sont pas des mesures). Après les tuiles,
+   quand la carte compte des appareils au chemin inconnu (`hidden` : sans rattachement dans une pièce dont les câbles sont
+   connus, leur trafic est dans le débit de la pièce, « ≈ », mais pas dessiné), une ligne courte le dit (flHidden). */
 const FL_BLIND = { homelab: "Homelab injoignable", nas: "NAS injoignable", "homelab nas": "Homelab et NAS injoignables" };
+/* « 1 appareil au chemin inconnu : … », « 2 appareils … » ; rien si la carte n'en compte aucun (ou une valeur qui n'est pas
+   un nombre) */
+function flHidden(n) {
+  const k = flFin(n.hidden) && n.hidden >= 1 ? Math.floor(n.hidden) : 0;
+  return k ? `${k} appareil${k > 1 ? "s" : ""} au chemin inconnu : trafic compté, non dessiné` : "";
+}
 function flRoomTiles(fm, id) {
   const n = flMapNode(fm, id) || {}, devs = flRoomDevs(fm, id), T = [], blind = CX.blind(fm.nodes).join(" ");
   if (!fm.waiting) {
@@ -389,8 +397,9 @@ function flRoomTiles(fm, id) {
     if (ms.length) T.push(["Temps de réponse moyen", flMs(ms.reduce((a, v) => a + v, 0) / ms.length)]);
   }
   const cables = CX.neigh(fm, id).map((v) => [v, CX.trackOf(fm, v + "-" + id)]);
-  const measured = cables.length > 0 && cables.every(([, e]) => e && e.meas);
-  return flTileHtml(T) + (fm.waiting ? "" : cables.map(([v, e]) => flTileWide(flNodeLabel(fm, v), CX.Iso.roomCable(v, e))).join(""))
+  const measured = cables.length > 0 && cables.every(([, e]) => e && e.meas), hidden = fm.waiting ? "" : flHidden(n);
+  return flTileHtml(T) + (hidden ? `<p class="fl-tile-w fl-note fl-hidden">${esc(hidden)}</p>` : "")
+    + (fm.waiting ? "" : cables.map(([v, e]) => flTileWide(flNodeLabel(fm, v), CX.Iso.roomCable(v, e))).join(""))
     + `<p class="fl-tile-w fl-note">${esc(FL_ROOM_NOTE[measured ? "measured" : "open"])}</p>`;
 }
 /* « Appareils » : une ligne par appareil (initiales, nom, liaison et temps de réponse, état), mise à jour sans être

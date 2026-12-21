@@ -183,6 +183,7 @@ async function check(name, fn) {
     assert(t["box-lan1"] === "non mesuré", `Wi-Fi de la box vers le Bureau : « ${t["box-lan1"]} »`);
     assert(t["box-lan6"] === "chemin à confirmer", `Mobiles (chemin à confirmer) : « ${t["box-lan6"]} »`);
     assert(/^port 8 · /.test(t["switch-lan3"]), `Salle de cinéma (port 8) : « ${t["switch-lan3"]} »`);
+    assert(t["box-lan3"] === "non mesuré" && t["repeater-lan3"] === "non mesuré", `Salle de cinéma (Wi-Fi) : « ${t["box-lan3"]} », « ${t["repeater-lan3"]} »`);
     // le texte suit la mesure, jamais un 0 faute de mesure ; plusieurs ports ; un débit nul mesuré
     const x = await page.evaluate(() => {
       const c = (e) => CX.Iso.cableText(Object.assign({ id: "switch-lan9", a: "switch", b: "lan9", meas: null, ports: [], unsure: false, strands: [] }, e));
@@ -549,9 +550,9 @@ async function check(name, fn) {
       at: Object.keys(FLOW_CIRCUIT.stats().at) }));
     const cab = r.tiles.find((x) => x[0] === "Câble du switch") || [], pcs = r.tiles.find((x) => x[0] === "Pièces desservies") || [];
     assert(/^port 15 · reçu .+ · émis .+/.test(r.cable) && cab[1] === r.cable, `tuile « Câble du switch » : ${cab.join(" | ")} (câble : ${r.cable})`);
-    assert(r.rooms.length === 3 && pcs[1] === "3" && pcs[2] === r.rooms.join(" · "), `tuile « Pièces desservies » : ${pcs.join(" | ")} (attendu : ${r.rooms.join(" · ")})`);
+    assert(r.rooms.length === 4 && pcs[1] === "4" && pcs[2] === r.rooms.join(" · "), `tuile « Pièces desservies » : ${pcs.join(" | ")} (attendu : ${r.rooms.join(" · ")})`);
     assert(r.tiles.some((x) => x[0] === "En transit"), `tuiles du répéteur : ${r.tiles.map((x) => x[0]).join(" | ")}`);
-    assert(["switch", "lan2", "lan4", "lan5"].every((k) => r.at.includes(k)), `pairs du répéteur sur la scène : ${r.at.join(" ")}`);
+    assert(["switch", "lan2", "lan3", "lan4", "lan5"].every((k) => r.at.includes(k)), `pairs du répéteur sur la scène : ${r.at.join(" ")}`);
     await shot(page, "focus-repeater-calme");
   });
   await page.context().close();
@@ -1354,31 +1355,34 @@ async function check(name, fn) {
   /* tuiles d'une fiche : [titre, valeur, sous-ligne] */
   const tileRows = (page) => page.$$eval("#fl-tiles .fl-tile", (els) => els.map((e) => [...e.querySelectorAll("small, .fl-tv")].map((x) => x.textContent.trim())));
   const tileOf = (tiles, title) => (tiles.find((x) => x[0] === title) || [])[1];
-  await check("focus pièce par câble : la Salle de cinéma reçoit le port 8 et le Wi-Fi de la box, chacun avec son texte ; fil fantôme seulement si un câble n'est pas mesuré", async () => {
+  await check("focus pièce par câble : la Salle de cinéma reçoit le port 8, le Wi-Fi de la box et celui du répéteur, chacun avec son texte ; fil fantôme seulement si un câble n'est pas mesuré", async () => {
     await openRoom(page, "/?demo=calme#flows/lan3", "lan3");
     assert((await texts(page, "#fl-fhead h3"))[0] === "Salle de cinéma", `titre de la fiche : ${(await texts(page, "#fl-fhead h3"))[0]}`);
     let s = await stats(page);
     const port8 = await page.evaluate(() => CX.Iso.cableText(FLOW_CIRCUIT.M.edges["switch-lan3"]));
-    assert(Object.keys(s.at).sort().join(" ") === "box switch", `arrivées (cliquables) : ${Object.keys(s.at).join(" ")}`);
+    assert(Object.keys(s.at).sort().join(" ") === "box repeater switch", `arrivées (cliquables) : ${Object.keys(s.at).join(" ")}`);
     assert(/^port 8 · reçu .+ · émis .+/.test(port8) && s.subs.switch === port8, `arrivée du switch : « ${s.subs.switch} » (câble : « ${port8} »)`);
     assert(s.subs.box === "Wi-Fi de la box · non mesuré", `arrivée de la box : « ${s.subs.box} »`);
-    assert(s.subs.direct === GHOST && s.labels.direct, `Wi-Fi de la box non mesuré : fil fantôme « ${s.subs.direct} »`);
+    assert(s.subs.repeater === "Wi-Fi du répéteur · non mesuré", `arrivée du répéteur : « ${s.subs.repeater} »`);
+    assert(s.subs.direct === GHOST && s.labels.direct, `Wi-Fi non mesuré : fil fantôme « ${s.subs.direct} »`);
     let tiles = await tileRows(page);
-    assert(tileOf(tiles, "Switch") === port8 && tileOf(tiles, "Routeur") === "Wi-Fi de la box · non mesuré", `tuiles des câbles : ${tiles.map((x) => x.join(" = ")).join(" | ")}`);
+    assert(tileOf(tiles, "Switch") === port8 && tileOf(tiles, "Routeur") === "Wi-Fi de la box · non mesuré"
+      && tileOf(tiles, "Répéteur") === "Wi-Fi du répéteur · non mesuré", `tuiles des câbles : ${tiles.map((x) => x.join(" = ")).join(" | ")}`);
     let txt = (await texts(page, "#fl-focus"))[0];
     assert(txt.includes(NOTE) && !txt.includes(NOTE_MESURE), `note de la fiche : ${txt}`);
     const peers = await page.$$eval("#fl-peers [data-id]", (els) => els.map((b) => b.dataset.id));
     assert(peers.join(" ") === "homelab nas", `« Parle avec » : les machines qui lui parlent (${peers.join(" ")})`);
     await roomLabels(page, s);
-    // tous ses câbles mesurés (le Wi-Fi de la box retiré : il reste le port 8) : plus de fil fantôme, son non attribué en tient lieu
-    await withMap(page, `fm.tracks = fm.tracks.filter((t) => t.id !== "box-lan3");`);
+    // tous ses câbles mesurés (les deux Wi-Fi retirés : il reste le port 8) : plus de fil fantôme, son non attribué en tient lieu
+    await withMap(page, `fm.tracks = fm.tracks.filter((t) => t.id !== "box-lan3" && t.id !== "repeater-lan3");`);
     await page.waitForTimeout(800);
     s = await stats(page);
-    assert(s.focus === "lan3" && Object.keys(s.at).join(" ") === "switch", `arrivées sans le Wi-Fi de la box : ${Object.keys(s.at).join(" ")}`);
+    assert(s.focus === "lan3" && Object.keys(s.at).join(" ") === "switch", `arrivées sans les Wi-Fi : ${Object.keys(s.at).join(" ")}`);
     assert(!("direct" in s.subs) && !s.labels.direct, `câble mesuré : fil fantôme « ${s.subs.direct} » encore dessiné`);
     tiles = await tileRows(page);
     txt = (await texts(page, "#fl-focus"))[0];
-    assert(tileOf(tiles, "Switch") === port8 && !tileOf(tiles, "Routeur") && txt.includes(NOTE_MESURE) && !txt.includes(NOTE), `fiche, câble mesuré : ${txt}`);
+    assert(tileOf(tiles, "Switch") === port8 && !tileOf(tiles, "Routeur") && !tileOf(tiles, "Répéteur") && txt.includes(NOTE_MESURE) && !txt.includes(NOTE),
+      `fiche, câble mesuré : ${txt}`);
     await roomLabels(page, s);
     await shot(page, "piece-cinema-mesuree");
     await restoreMap(page);
@@ -1412,7 +1416,7 @@ async function check(name, fn) {
 
   for (const width of [1500, 1280]) {
     const p2 = await openPage({ width, height: 900 });
-    await check(`focus Switch, Répéteur et Salle de cinéma (${width} px) : aucune étiquette n'en recouvre une autre`, async () => {
+    await check(`focus Switch, Répéteur et Salle de cinéma à trois câbles (${width} px) : aucune étiquette n'en recouvre une autre`, async () => {
       for (const [id, name] of [["switch", "focus-switch"], ["repeater", "focus-repeater"], ["lan3", "piece-cinema"]]) {
         await goto(p2, `/?demo=calme#flows/${id}`);
         await flowsReady(p2);
@@ -1515,6 +1519,40 @@ async function check(name, fn) {
     assert(tiles.includes("0/3") && !tiles.includes("Temps de réponse moyen") && !ZERO.test(tiles), `tuiles : ${tiles}`);
     await roomLabels(page, s);
     await shot(page, "piece-chambre-1500");
+  });
+
+  /* appareils au chemin inconnu (flowmap : `hidden`) : leur trafic est compté dans le débit de la pièce (« ≈ ») sans être
+     dessiné ; la fiche le dit en une ligne courte, au singulier ou au pluriel, et rien sans eux, ni pour une valeur abîmée,
+     ni quand la carte attend */
+  await check("fiche d'une pièce : « 1 appareil au chemin inconnu », « 2 appareils … », aucune ligne sans eux, valeur abîmée ou carte en attente", async () => {
+    await openRoom(page, "/?demo=calme#flows/lan4", "lan4");
+    const LIGNE = (k) => `${k} appareil${k > 1 ? "s" : ""} au chemin inconnu : trafic compté, non dessiné`;
+    const read = () => page.evaluate(() => ({ notes: [...document.querySelectorAll("#fl-tiles p.fl-note")].map((e) => e.textContent),
+      made: document.querySelectorAll("#fl-tiles b, #fl-tiles i").length, focus: FLOW_CIRCUIT.focus }));
+    let r = await read();
+    assert(!r.notes.some((t) => t.includes("au chemin inconnu")) && r.made === 0, `jeu « calme » (aucun appareil caché) : ${r.notes.join(" | ")}`);
+    for (const k of [1, 2]) {
+      await withMap(page, `fm.nodes.lan4.hidden = ${k}; fm.nodes.lan4.est = true;`);
+      await page.waitForTimeout(300);
+      r = await read();
+      const tiles = await tileRows(page);
+      assert(r.focus === "lan4" && r.notes.filter((t) => t === LIGNE(k)).length === 1, `hidden = ${k} : ${r.notes.join(" | ")}`);
+      assert(r.notes.indexOf(LIGNE(k)) < r.notes.length - 1, `hidden = ${k} : la ligne doit précéder la note de la fiche (${r.notes.join(" | ")})`);
+      assert(/^≈ [\d,]+ [kMG]?o\/s$/.test(tileOf(tiles, "Débit avec les serveurs") || ""), `hidden = ${k} : débit « ${tileOf(tiles, "Débit avec les serveurs")} »`);
+      await restoreMap(page);
+    }
+    for (const bad of ['"<b>x</b>"', "0", "-2", "0.5", "null", "[3]", "{}"]) {
+      await withMap(page, `fm.nodes.lan4.hidden = ${bad};`);
+      await page.waitForTimeout(150);
+      r = await read();
+      assert(!r.notes.some((t) => t.includes("au chemin inconnu")) && r.made === 0, `hidden = ${bad} : ${r.notes.join(" | ")} (${r.made} élément créé)`);
+      await restoreMap(page);
+    }
+    await withMap(page, "fm.waiting = true; fm.nodes.lan4.hidden = 3;");
+    await page.waitForTimeout(150);
+    r = await read();
+    assert(!r.notes.some((t) => t.includes("au chemin inconnu")), `carte en attente : ${r.notes.join(" | ")}`);
+    await restoreMap(page);
   });
 
   await check("jeu « sature » : pièce et appareil aux noms hostiles, texte inerte", async () => {
@@ -1668,7 +1706,7 @@ async function check(name, fn) {
     await focusIs(page, "lan4");
     await page.waitForSelector("#fl-focus", { state: "visible", timeout: 5000 });
     const s2 = await stats(page);
-    assert((await texts(page, "#fl-fhead h3"))[0] === "Salle de cinéma" && s2.slots.length === 4 && s2.slots.every((k) => k.startsWith("d:ex-cine-")), `lan4 rouvert : ${s2.slots}`);
+    assert((await texts(page, "#fl-fhead h3"))[0] === "Salle de cinéma" && s2.slots.length === 5 && s2.slots.every((k) => k.startsWith("d:ex-cine-")), `lan4 rouvert : ${s2.slots}`);
     await restoreMap(page);
   });
   await page.context().close();

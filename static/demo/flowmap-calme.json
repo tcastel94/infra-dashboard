@@ -320,6 +320,21 @@
    "room": "Salle de cinéma"
   },
   {
+   "ap": "Répéteur",
+   "cat": "Multimédia",
+   "conn": "wifi",
+   "est": false,
+   "icon": "speaker",
+   "id": "ex-cine-barre",
+   "islet": "lan3",
+   "links": [],
+   "ms": 5.6,
+   "name": "Barre de son",
+   "present": true,
+   "rate": 0,
+   "room": "Salle de cinéma"
+  },
+  {
    "ap": "",
    "cat": "Multimédia",
    "conn": "wired",
@@ -1120,6 +1135,7 @@
   "lan1": {
    "est": false,
    "group": "room",
+   "hidden": 0,
    "kind": "islet",
    "label": "Bureau",
    "present": 4,
@@ -1130,6 +1146,7 @@
   "lan2": {
    "est": false,
    "group": "room",
+   "hidden": 0,
    "kind": "islet",
    "label": "Chambre",
    "present": 0,
@@ -1140,16 +1157,18 @@
   "lan3": {
    "est": true,
    "group": "room",
+   "hidden": 0,
    "kind": "islet",
    "label": "Salle de cinéma",
-   "present": 4,
+   "present": 5,
    "rate": 2733334,
-   "total": 4,
+   "total": 5,
    "up": null
   },
   "lan4": {
    "est": true,
    "group": "room",
+   "hidden": 0,
    "kind": "islet",
    "label": "Salon",
    "present": 10,
@@ -1160,6 +1179,7 @@
   "lan5": {
    "est": false,
    "group": "family",
+   "hidden": 0,
    "kind": "islet",
    "label": "Maison connectée",
    "present": 3,
@@ -1170,6 +1190,7 @@
   "lan6": {
    "est": false,
    "group": "family",
+   "hidden": 0,
    "kind": "islet",
    "label": "Mobiles",
    "present": 3,
@@ -1285,7 +1306,7 @@
    "tx": 45000000
   }
  },
- "present": 24,
+ "present": 25,
  "protos": [
   {
    "est": false,
@@ -2115,6 +2136,21 @@
    "ba": 0,
    "est": false,
    "id": "box-lan3",
+   "load": null,
+   "meas": null,
+   "ports": [],
+   "rate": 0,
+   "state": null,
+   "strands": [],
+   "unsure": false
+  },
+  {
+   "a": "repeater",
+   "ab": 0,
+   "b": "lan3",
+   "ba": 0,
+   "est": false,
+   "id": "repeater-lan3",
    "load": null,
    "meas": null,
    "ports": [],

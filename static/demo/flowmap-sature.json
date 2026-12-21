@@ -703,6 +703,7 @@
   "lan1": {
    "est": true,
    "group": "room",
+   "hidden": 0,
    "kind": "islet",
    "label": "a<b>&\"c",
    "present": 1,
@@ -713,6 +714,7 @@
   "lan2": {
    "est": false,
    "group": "room",
+   "hidden": 0,
    "kind": "islet",
    "label": "Salon",
    "present": 2,
@@ -723,6 +725,7 @@
   "lan3": {
    "est": false,
    "group": "none",
+   "hidden": 0,
    "kind": "islet",
    "label": "Sans pièce",
    "present": 4,
