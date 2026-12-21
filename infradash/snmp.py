@@ -233,13 +233,16 @@ def walk(query, root, max_rows=2048, max_s=5.0, clock=time.monotonic):
     """Parcourt la table sous `root` par GetNext, chacun repartant du dernier OID reçu. Rend (lignes, complet).
     Les lignes sont gardées dans l'ordre d'arrivée, même hors d'ordre croissant. Complet : sortie de la racine ou
     endOfMibView. Incomplet : OID déjà vu (l'agent tourne en rond), réponse absente ou en erreur, plafond de lignes
-    ou de temps atteint."""
+    ou de temps atteint, OID impossible à ré-encoder."""
     debut = clock()
     lignes, vus, courant = [], set(), root
     while True:
         if len(lignes) >= max_rows or clock() - debut > max_s:
             return lignes, False
-        rep = query("next", [courant])
+        try:
+            rep = query("next", [courant])
+        except ValueError:      # OID décodable mais non ré-encodable (sous-identifiant ≥ 2³²) : parcours interrompu
+            return lignes, False
         if rep is None or rep["error_status"] != 0 or not rep["varbinds"]:
             return lignes, False
         oid, val = rep["varbinds"][0]

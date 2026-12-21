@@ -145,6 +145,8 @@ dessiner).
   « à confirmer » (jamais 0) : au premier relevé, si le switch a redémarré (`sysUpTime` a diminué), si le résultat dépasse
   la vitesse du port de plus de 5 % (deux tours de compteur ou valeur aberrante), ou si l'écart entre relevés dépasse
   45 s (plus d'un tour possible à 1 Gb/s).
+  *Note datée 2026-12-21, correction à la relecture : un tour complet à 1 Gb/s prend 34,4 s ; le débit est aussi refusé
+  au-delà du temps d'un tour au plafond du port (≈ 32,7 s à 1 Gb/s).*
 - **Erreurs** : le cumul depuis le démarrage du switch (tel qu'il le donne) et le nombre de **nouvelles erreurs sur la
   dernière heure** (somme des écarts, même prudence qu'au point précédent).
 - Échec d'un relevé : le précédent reste en mémoire mais vieillit ; au-delà de 45 s il n'est plus présenté comme actuel

@@ -98,9 +98,11 @@ def port_number(descr, ifindex):
 
 def rate_mbps(prev, cur, dt, speed_mbps, rebooted):
     """Débit en Mb/s entre deux relevés d'un compteur d'octets 32 bits (tour de compteur géré), arrondi à 3 décimales.
-    None si un relevé manque, après un redémarrage, si dt est hors de ]0 ; STALE_S], ou si le résultat dépasse
-    1,05 × la vitesse du port (vitesse inconnue ou 0 : pas de plafond)."""
-    if rebooted or prev is None or cur is None or not 0 < dt <= STALE_S:
+    None si un relevé manque, après un redémarrage, si dt est hors de ]0 ; STALE_S], si dt dépasse le temps d'un tour
+    complet du compteur au plafond du port (≈ 32,7 s à 1 Gb/s ; vitesse inconnue ou 0 : on suppose 1 Gb/s), ou si le
+    résultat dépasse 1,05 × la vitesse du port (vitesse inconnue ou 0 : pas de plafond)."""
+    tour = 2 ** 32 * 8 / ((speed_mbps or 1000) * 1e6 * RATE_CEIL)
+    if rebooted or prev is None or cur is None or not 0 < dt <= min(STALE_S, tour):
         return None
     mbps = ((cur - prev) % 2 ** 32) * 8 / dt / 1e6
     if speed_mbps and mbps > speed_mbps * RATE_CEIL:
@@ -238,23 +240,25 @@ def port_label(role, macs, ctx):
 # --- relevé SNMP (lecture seule : GetRequest et GetNextRequest, via `snmp.py`) ---
 
 def _column(query, root):
-    """{dernier nombre de l'OID: valeur entière} d'une colonne de table ; vide si rien n'est revenu."""
-    rows, _ = snmp.walk(query, root, WALK_MAX_ROWS, WALK_MAX_S)
-    return {oid[-1]: v for oid, v in rows if isinstance(oid, tuple) and oid[:len(root)] == root and len(oid) == len(root) + 1
-            and isinstance(v, int) and not isinstance(v, bool)}
+    """({dernier nombre de l'OID: valeur entière}, parcours complet) d'une colonne de table ; vide si rien n'est revenu."""
+    rows, complete = snmp.walk(query, root, WALK_MAX_ROWS, WALK_MAX_S)
+    return ({oid[-1]: v for oid, v in rows if isinstance(oid, tuple) and oid[:len(root)] == root and len(oid) == len(root) + 1
+             and isinstance(v, int) and not isinstance(v, bool)}, complete)
 
 
 def read_fast(query):
     """Relevé rapide : {"uptime", "oper", "in", "out", "errs"} (les quatre derniers : {ifIndex: entier}). Commence par
-    sysUpTime et rend None aussitôt s'il manque ; None aussi si une colonne revient vide."""
+    sysUpTime et rend None aussitôt s'il manque ; None aussi si une colonne revient vide ou si un parcours est interrompu.
+    « wall » et « mono » : heures prises juste après la réponse à sysUpTime (c'est l'instant de lecture des compteurs)."""
     up = snmp.get(query, [SYS_UPTIME])
     uptime = up.get(SYS_UPTIME) if up else None
     if isinstance(uptime, bool) or not isinstance(uptime, int):
         return None
-    out = {"uptime": uptime}
+    wall, mono = time.time(), time.monotonic()
+    out = {"uptime": uptime, "mono": mono, "wall": wall}
     for key, root in (("oper", IF_OPER), ("in", IF_IN), ("out", IF_OUT), ("errs", IF_IN_ERR)):
-        out[key] = _column(query, root)
-        if not out[key]:
+        out[key], complete = _column(query, root)
+        if not out[key] or not complete:
             return None
     return out
 
@@ -262,14 +266,14 @@ def read_fast(query):
 def read_slow(query):
     """Relevé lent : {"model", "ifdescr", "speed", "base", "fdb", "fdb_complete"}. La table MAC vient de Bridge
     (`FDB_PORT`), et de Q-BRIDGE (`QFDB_PORT`) seulement si Bridge revient vide. None si ifDescr ou dot1dBasePortIfIndex
-    revient vide."""
+    revient vide, ou si l'un de ces deux parcours est interrompu (l'ancien relevé lent est alors gardé)."""
     descr = snmp.get(query, [SYS_DESCR])
     model = clean_descr(descr.get(SYS_DESCR)) if descr else ""
-    rows, _ = snmp.walk(query, IF_DESCR, WALK_MAX_ROWS, WALK_MAX_S)
+    rows, descr_complete = snmp.walk(query, IF_DESCR, WALK_MAX_ROWS, WALK_MAX_S)
     ifdescr = {oid[-1]: clean_descr(v.decode("latin-1")) for oid, v in rows
                if isinstance(v, (bytes, bytearray)) and isinstance(oid, tuple) and len(oid) == len(IF_DESCR) + 1}
-    base = _column(query, BASE_PORT)
-    if not ifdescr or not base:
+    base, base_complete = _column(query, BASE_PORT)
+    if not ifdescr or not base or not descr_complete or not base_complete:
         return None
     numbers = {i: port_number(ifdescr.get(i, ""), i) for i in base.values()}
     rows, complete = snmp.walk(query, FDB_PORT, WALK_MAX_ROWS, WALK_MAX_S)
@@ -277,7 +281,7 @@ def read_slow(query):
     if not rows:
         rows, complete = snmp.walk(query, QFDB_PORT, WALK_MAX_ROWS, WALK_MAX_S)
         root, length = QFDB_PORT, 7
-    return {"model": model, "ifdescr": ifdescr, "speed": _column(query, IF_SPEED), "base": base,
+    return {"model": model, "ifdescr": ifdescr, "speed": _column(query, IF_SPEED)[0], "base": base,
             "fdb": fdb_map(rows, root, length, base, numbers), "fdb_complete": complete}
 
 
@@ -358,12 +362,16 @@ class Tracker:
         if self.slow is None:
             return _state(wall, "error", ERR_INCOMPLET), events
         sl = self.slow
-        # erreurs : écart entre deux relevés réussis, ni au premier, ni après un redémarrage
-        if prev and not rebooted:
+        # erreurs : écart entre deux relevés réussis rapprochés, sur les seules interfaces du pont ; ni au premier, ni après
+        # un redémarrage, ni après un grand écart de temps, ni si le compteur baisse (« Clear counters ») : on reprend
+        # alors la référence sans rien compter
+        bridge = set(sl["base"].values())
+        self.errlog = {i: v for i, v in self.errlog.items() if i in bridge}
+        if prev and not rebooted and dt <= STALE_S:
             for i, cur in fast["errs"].items():
                 old = prev["errs"].get(i)
-                if old is not None:
-                    self.errlog.setdefault(i, []).append((wall, (cur - old) % 2 ** 32))
+                if i in bridge and old is not None and cur >= old:
+                    self.errlog.setdefault(i, []).append((wall, cur - old))
         since = self.first_wall if wall - self.first_wall < ERR_WINDOW_S else None
         up = {}
         macs_by_port = {}
@@ -429,8 +437,8 @@ def _run():
         tracker, n = _S["tracker"], _S["runs"]
         _S["runs"] = n + 1
     query = snmp.udp_query(HOST, cfg["community"], PORT, TIMEOUT_S, RETRIES)
-    wall, mono = time.time(), time.monotonic()
     fast = read_fast(query)
+    wall, mono = (fast["wall"], fast["mono"]) if fast is not None else (time.time(), time.monotonic())
     slow = read_slow(query) if fast is not None and (tracker.slow is None or n % SLOW_EVERY == 0) else None
     inv = STATE.get("slow", "lan_inventory")
     devices = inv.get("devices") if isinstance(inv, dict) else None

@@ -295,6 +295,17 @@ def sans_liaison(kind, oids):
     return {"request_id": 0, "error_status": 0, "error_index": 0, "varbinds": []}
 check("walk : réponse sans liaison → incomplet", snmp.walk(sans_liaison, RACINE) == ([], False))
 
+def gros_oid(kind, oids):
+    """Comme le vrai `udp_query` : la requête est encodée (ValueError si un sous-identifiant dépasse 2³²-1), puis la réponse revient."""
+    snmp.encode_request(kind, "exemple", oids, 1)
+    return {"request_id": 1, "error_status": 0, "error_index": 0, "varbinds": [(RACINE + (2 ** 32,), 5)]}
+try:
+    lignes, complet = snmp.walk(gros_oid, RACINE)
+    leve = False
+except ValueError:
+    leve = True
+check("walk : OID à sous-identifiant ≥ 2³² → ne lève pas, incomplet, ligne gardée", not leve and complet is False and len(lignes) == 1)
+
 # ---------------------------------------------------------------- get
 ag = FakeAgent({(1, 3, 6, 1, 2, 1, 1, 3, 0): 4242, (1, 3, 6, 1, 2, 1, 1, 5, 0): b"sw"})
 res = snmp.get(ag.query, [(1, 3, 6, 1, 2, 1, 1, 3, 0), (1, 3, 6, 1, 2, 1, 1, 5, 0), (1, 3, 6, 1, 2, 1, 1, 9, 0)])
@@ -396,6 +407,12 @@ check("rate : dt 0 → None", switch.rate_mbps(0, 1000, 0, 1000, False) is None)
 check("rate : au-dessus de 1,05 × vitesse → None", switch.rate_mbps(0, 2_000_000_000, 15.0, 1000, False) is None)
 check("rate : vitesse inconnue ou 0 → pas de plafond",
       switch.rate_mbps(0, 2_000_000_000, 15.0, None, False) == 1066.667 and switch.rate_mbps(0, 2_000_000_000, 15.0, 0, False) == 1066.667)
+
+check("rate : 1 Gb/s, dt 30 s → débit", switch.rate_mbps(0, 3_750_000, 30.0, 1000, False) == 1.0)
+check("rate : 1 Gb/s, dt 40 s (un tour possible) → None", switch.rate_mbps(0, 1000, 40.0, 1000, False) is None)
+check("rate : 100 Mb/s, dt 40 s → débit", switch.rate_mbps(0, 5_000_000, 40.0, 100, False) == 1.0)
+check("rate : vitesse inconnue, dt 40 s → None (on suppose 1 Gb/s)", switch.rate_mbps(0, 1000, 40.0, None, False) is None
+      and switch.rate_mbps(0, 1000, 40.0, 0, False) is None)
 
 # --- fdb_map
 M = lambda n: "02:00:00:00:00:%02x" % n  # noqa: E731
@@ -513,6 +530,7 @@ class Sim:
         self.muet = False
         self.sans_uptime = self.sans_entrees = self.sans_base = self.en_q = False
         self.leve = None
+        self.sur_get = None       # fonction appelée à chaque GetRequest (fait avancer l'horloge simulée)
 
     def add(self, port, rx=0, tx=0, err=0):
         self.ins[port] += rx
@@ -544,6 +562,8 @@ class Sim:
             raise self.leve
         if self.muet:
             return None
+        if kind == "get" and self.sur_get:
+            self.sur_get()
         self.agent.table = self.build()
         cles = [o for o in self.agent.table if o[:len(switch.FDB_PORT)] == switch.FDB_PORT]
         random.Random(7).shuffle(cles)
@@ -554,7 +574,7 @@ class Sim:
 # --- read_fast
 sim = Sim()
 f = switch.read_fast(sim.query)
-check("read_fast : uptime et quatre colonnes", f["uptime"] == 100000 and set(f) == {"uptime", "oper", "in", "out", "errs"}
+check("read_fast : uptime, quatre colonnes et heures de la réponse", f["uptime"] == 100000 and set(f) == {"uptime", "oper", "in", "out", "errs", "mono", "wall"}
       and len(f["oper"]) == 17 and f["oper"][1] == 1 and f["oper"][7] == 2 and f["in"][3] == 0 and f["errs"][17] == 0)
 sim.sans_uptime = True
 n0 = sim.agent.appels
@@ -577,6 +597,25 @@ check("read_slow : ports du pont absents → None", switch.read_slow(sim.query) 
 sim.sans_base, sim.muet = False, True
 check("read_slow : pas de réponse → None", switch.read_slow(sim.query) is None)
 sim.muet = False
+
+
+def coupe(sim, racine, n=8):
+    """Requête qui ne répond plus après `n` GetNext sous `racine` (parcours interrompu)."""
+    cpt = [0]
+
+    def q(kind, oids):
+        if kind == "next" and oids[0][:len(racine)] == racine:
+            cpt[0] += 1
+            if cpt[0] > n:
+                return None
+        return sim.query(kind, oids)
+    return q
+
+
+check("read_fast : parcours ifOperStatus interrompu après 8 lignes → None", switch.read_fast(coupe(sim, switch.IF_OPER)) is None)
+check("read_fast : parcours ifInOctets interrompu → None", switch.read_fast(coupe(sim, switch.IF_IN)) is None)
+check("read_slow : parcours ifDescr interrompu → None", switch.read_slow(coupe(sim, switch.IF_DESCR)) is None)
+check("read_slow : parcours dot1dBasePortIfIndex interrompu → None", switch.read_slow(coupe(sim, switch.BASE_PORT)) is None)
 
 # --- Tracker
 W0 = 1_800_000_000.0
@@ -674,7 +713,53 @@ sim.add(5, err=2 ** 32 - 5)
 pas(sim, tr, W0, slow=True)
 sim.errs[5] = 4
 st, ev = pas(sim, tr, W0 + 15)
-check("erreurs : tour du compteur d'erreurs (modulo 2³²)", port(st, 5)["errors_hour"] == 9 and ev == [])
+check("erreurs : compteur d'erreurs qui baisse (même 2³²-5 → 4) → rien compté, pas de faux évènement", port(st, 5)["errors_hour"] == 0 and ev == [])
+
+# parcours interrompu (Tracker) : relevé raté, jamais de port « Éteint » inventé
+sim, tr = Sim(), switch.Tracker()
+sim.up[10] = True
+st, ev = pas(sim, tr, W0, slow=True)
+check("interrompu : port 10 actif au départ", port(st, 10)["label"] == "Silencieux")
+f = switch.read_fast(coupe(sim, switch.IF_OPER))
+st, ev = tr.update(f, None, W0 + 15 - 500_000.0, W0 + 15, ctx)
+check("interrompu : relevé rapide coupé → error, port 10 jamais publié « Éteint »",
+      f is None and st["status"] == "error" and st["error"] == "switch injoignable (aucune réponse SNMP)"
+      and port(st, 10)["label"] == "Silencieux" and port(st, 10)["up"] is True and len(st["ports"]) == 16)
+sim.fdb[M(90)] = 5
+sl_ok = switch.read_slow(sim.query)
+f = switch.read_fast(sim.query)
+st, ev = tr.update(f, sl_ok, W0 + 30 - 500_000.0, W0 + 30, ctx)
+for k in (45, 60):
+    f = switch.read_fast(sim.query)
+    sl = switch.read_slow(coupe(sim, switch.BASE_PORT))
+    st, ev = tr.update(f, sl, W0 + k - 500_000.0 + 15, W0 + k + 15, ctx)
+    check("interrompu : relevé lent coupé (%d) → None, ancien relevé gardé" % k, sl is None and st["status"] == "ok" and len(st["ports"]) == 16)
+check("interrompu : MAC non retirées après deux relevés lents incomplets", port(st, 5)["macs"] == [M(90)] and port(st, 1)["macs"] == [BOX])
+
+# erreurs : baisse du compteur (Clear counters), grand écart de temps, interfaces hors pont
+sim, tr = Sim(), switch.Tracker()
+sim.errs[3] = 318
+pas(sim, tr, W0, slow=True)
+sim.errs[3] = 0
+sim.uptime += 15
+st, ev = pas(sim, tr, W0 + 15)
+check("erreurs : « Clear counters » (318 → 0, uptime qui monte) → rien compté, aucun évènement",
+      port(st, 3)["errors_hour"] == 0 and port(st, 3)["errors_total"] == 0 and ev == [])
+sim.add(3, err=4)
+st, ev = pas(sim, tr, W0 + 30)
+check("erreurs : après la baisse, la référence est reprise (+4)", port(st, 3)["errors_hour"] == 4 and ev == [])
+sim.add(3, err=50)
+st, ev = pas(sim, tr, W0 + 30 + 7200)
+check("erreurs : écart de 2 h avec +50 → rien compté dans l'heure, aucun évènement, total à jour",
+      port(st, 3)["errors_hour"] == 0 and port(st, 3)["errors_total"] == 54 and ev == [])
+sim.add(3, err=2)
+st, ev = pas(sim, tr, W0 + 30 + 7215)
+check("erreurs : le relevé suivant recompte normalement", port(st, 3)["errors_hour"] == 2)
+sim.add(17, err=5)
+st, ev = pas(sim, tr, W0 + 30 + 7230)
+sim.add(17, err=5)
+st, ev = pas(sim, tr, W0 + 30 + 7245)
+check("erreurs : une 17e interface hors pont ne garde aucune entrée", 17 not in tr.errlog and all(i <= 16 for i in tr.errlog))
 
 # relevé raté
 sim, tr = Sim(), switch.Tracker()
@@ -814,6 +899,21 @@ for _ in range(4):
     switch.run()
 check("run : relevé lent au premier passage puis un passage sur 4", LENTS[0] == 2 and len(APPELS) == 5)
 check("run : débits calculés avec l'horloge monotone", port(etat(), 1)["rx_mbps"] == 100.0 and etat()["t"] == Horloge.wall)
+
+# horodatage pris à la réponse de sysUpTime (l'horloge avance pendant la GetRequest)
+_av = [0.0]
+
+
+def avance():
+    Horloge.wall += _av[0]
+
+
+sim.sur_get = avance
+_av[0] = 7.0
+avant = Horloge.wall
+switch.run()
+check("run : l'heure du relevé est celle de la réponse à sysUpTime", etat()["t"] == avant + 7.0 and switch.snapshot()["t"] == avant + 7.0)
+sim.sur_get = None
 
 # relevé lent raté au premier passage : retenté au passage suivant
 switch._reset()
