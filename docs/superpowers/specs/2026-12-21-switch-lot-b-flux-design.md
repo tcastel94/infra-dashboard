@@ -16,12 +16,15 @@ qui suivent le chemin physique (Homelab → Switch → Routeur → NAS).
                        │
    Wi-Fi box ┄┄┄┄  Routeur ──────────── NAS Unraid
    (pièces)            │ port 2
-                Switch D-Link
-   ┌───────┬──────┬────┴───┬──────────┬──────────┬──────┐
-  p16     p7     p3       p8         p13        p15     p1
-Homelab clawhost  HA   Salle ciné  tempo-pi  Répéteur  inconnu
-                                              ┊ Wi-Fi : Salon…
+                Switch D-Link  ●●●○○○●●○○○○●○●●   (un voyant par port, allumé s'il est actif)
+   ┌────────┬────────┬───┴────┬──────────────┬──────────┐
+  p16      p7       p3       p15            p13         p8
+Homelab  clawhost   HA    Répéteur   pièce de tempo-pi  Salle ciné
+                            ┊ Wi-Fi : pièces…
 ```
+
+Le croquis approuvé d'abord tirait un câble par port actif vers sa propre étiquette (p8 « Salle ciné », p13 « tempo-pi »,
+p1 « inconnu ») ; le 2026-12-21, l'utilisateur a choisi que **les câbles du switch arrivent dans les pièces** (ci-dessus).
 
 ## 2. Décisions de l'utilisateur
 
@@ -29,6 +32,15 @@ Homelab clawhost  HA   Salle ciné  tempo-pi  Répéteur  inconnu
 - 2026-12-21 : croquis ci-dessus approuvé ; **le vrai Home Assistant est le boîtier branché sur le port 3** ; **la VM Home
   Assistant du NAS n'est plus utilisée** (elle devient un appareil ordinaire tant qu'elle se montre sur le réseau).
 - Le petit switch de la salle de cinéma n'est pas dessiné (proposé par l'assistant, non contesté).
+- 2026-12-21 : **les câbles du switch arrivent dans les pièces** (option A), pas sur un emplacement par port (option B :
+  une pièce mêlant câble et Wi-Fi aurait été coupée en deux, et jusqu'à 11 emplacements de plus). Chaque port actif reste
+  visible sur l'objet Switch et dans son focus.
+- 2026-12-21 : **adresse du boîtier Home Assistant : `192.168.2.243`**. Sur le homelab, `INFRADASH_HA_URL` vaut déjà
+  `http://192.168.2.243:8123` : la veille sonde déjà le boîtier ; seule la règle « VM arrêtée » parle encore de la VM.
+- Relevé de l'inventaire : deux fiches « Homeassistant » portent `192.168.2.243` (deux MAC) ; la reconnaissance se fait donc
+  par l'adresse, jamais par le nom ni par une seule MAC.
+- À faire par l'utilisateur (hors code) : donner la pièce « Salle ciné » à l'ampli, à la Shield et à la caméra du port 8, pour
+  que ce port devienne un seul câble mesuré.
 
 ## 3. Buts, non-buts, anti-buts
 
@@ -110,8 +122,9 @@ ils ne clignotent pas.
 
 ### 5.4 Câbles des pièces
 
-> **En attente de l'utilisateur** : arrivée des câbles du switch dans les pièces (ci-dessous) ou un emplacement par port
-> actif (croquis du § 1, pris à la lettre). La suite du document suit l'option « pièces ».
+Décision de l'utilisateur (2026-12-21) : les câbles arrivent dans les pièces ; le numéro de port est porté par le câble.
+Un port dont aucun appareil n'est dans l'inventaire (port 1 aujourd'hui) n'a pas de câble : il reste visible par son voyant
+et dans le focus du Switch, et son trafic compte dans le « non attribué » de `box-switch`.
 
 - `switch-lanN`, `box-lanN`, `repeater-lanN` : un câble par chemin réellement utilisé par au moins un appareil de la pièce.
 - Pièce dont aucun appareil n'a de rattachement connu : un seul câble `box-lanN` marqué **« chemin à confirmer »** (tireté,
@@ -155,10 +168,10 @@ NAS → un appareil du Wi-Fi du répéteur : `nas, box, switch, repeater, lanN` 
 
 ## 7. Home Assistant = le boîtier
 
-- `config.KNOWN_IPS` : l'adresse du boîtier devient `("ha", "Home Assistant")` ; l'entrée de la VM (`192.168.2.240`) est
-  retirée (la VM devient un appareil ordinaire de l'inventaire). **Adresse du boîtier : à fournir par l'utilisateur** (fixe,
-  réservée dans le routeur).
-- Veille (`watch.py`) : `HA_URL` par défaut sonde le boîtier (`http://<adresse>:8123/manifest.json`) ; la règle « VM arrêtée »
+- `config.KNOWN_IPS["192.168.2.243"] = ("ha", "Home Assistant")` ; l'entrée de la VM (`192.168.2.240`) est retirée (la VM
+  devient un appareil ordinaire de l'inventaire). Adresse supposée réservée dans le routeur *(call de l'assistant : déjà
+  utilisée dans `INFRADASH_HA_URL`)*.
+- Veille (`watch.py`) : `HA_URL` par défaut devient `http://192.168.2.243:8123` (sonde `/manifest.json`) ; la règle « VM arrêtée »
   et sa lecture de `virsh` disparaissent ; les conseils parlent du boîtier, plus de la console de la VM. `HA_VM_RX` est retiré.
 - `INFRADASH_HA_URL`, s'il est réglé (`~/.config/infradash/env`), l'emporte sur la valeur par défaut : la validation sur le
   homelab vérifie qu'il ne pointe pas sur la VM.
@@ -177,7 +190,8 @@ NAS → un appareil du Wi-Fi du répéteur : `nas, box, switch, repeater, lanN` 
 - Nouveau plan de la vue d'ensemble : Internet en haut, Routeur dessous avec le NAS à côté, Switch sous le Routeur, Homelab,
   clawhost et Home Assistant en éventail sous le Switch, Répéteur près des pièces, rangée des 6 emplacements de pièces en
   bas ; VPS et Mobiles gardent leurs arcs.
-- Deux objets nouveaux : le **Switch** (boîtier plat à rangée de voyants) et le **Répéteur** (petite borne Wi-Fi).
+- Deux objets nouveaux : le **Switch** (boîtier plat à rangée de 16 voyants, allumé = port actif, lu dans l'état du switch
+  déjà publié par le lot A ; tous éteints-gris si le switch n'est pas relevé) et le **Répéteur** (petite borne Wi-Fi).
 - Tracés au sol écrits à la main (squelette + jusqu'à 3 câbles × 6 emplacements), avec les règles d'aujourd'hui : aucun tracé
   ne traverse un objet ni une dalle, deux tracés se croisent plutôt que de se longer, éventail ≥ 12° au départ d'un objet.
   **Nouveau contrôle automatique** dans `tools/visu-flux.js` : aucun segment de tracé ne coupe l'emprise d'un objet ou d'une
@@ -187,6 +201,7 @@ NAS → un appareil du Wi-Fi du répéteur : `nas, box, switch, repeater, lanN` 
 - Étiquettes de câble : « port 16 · reçu X · émis Y », « non attribué Z » ; « à confirmer », « non mesuré » ou « chemin à
   confirmer » selon le cas, jamais « 0 ».
 - Focus : `#flows/switch` et `#flows/repeater` (nouveaux) montrent les conversations qui les traversent (« en transit ») ;
+  `#flows/switch` liste en plus **chaque port actif** (numéro, étiquette du lot A, reçu, émis), port « inconnu » compris ;
   le focus d'une pièce montre ses câbles (port N du switch, Wi-Fi box, Wi-Fi répéteur) comme points d'arrivée, chacun avec sa
   mesure, et les machines qui lui parlent ; le fil « direct vers Internet · non mesuré » disparaît quand le câble de la pièce
   est mesuré (son non attribué en tient lieu).
@@ -232,3 +247,4 @@ objets ; découpage du code entre `flowmap.py` et un éventuel module voisin si 
   reconnu (§ 5.3) ; routeur non configuré → appareils du port 15 dessinés sur le switch (§ 9).
 - Carte d'accueil : seule l'entrée Home Assistant change (sous-titre « boîtier », arête `vnet` retirée) ; `nas.py` intact.
 - Home Assistant sort de « Flux sortants » (son trafic ne traverse plus le NAS).
+- `192.168.2.243` supposée réservée dans le routeur.
