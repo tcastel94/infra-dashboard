@@ -1598,7 +1598,7 @@ function renderEgress(first) {
     ["Pays", nf0.format(st.n_countries ?? (eg.countries || []).length), `${nf0.format(st.n_outside_eu || 0)} destinations hors UE`, "var(--violet)"],
     ["Risque élevé", nf0.format(ds.filter((d) => d.risk === "eleve").length), "à examiner en priorité", ds.some((d) => d.risk === "eleve") ? "var(--crit)" : "var(--ok)"],
     ["Nouvelles", nf0.format(ds.filter((d) => d.is_new).length), "jamais vues avant", "var(--amber)"],
-    ["Sources", nf0.format((eg.by_source || []).length), "hôtes, VM et conteneurs qui sortent", "var(--teal)"],
+    ["Sources", nf0.format((eg.by_source || []).length), "hôtes, conteneurs et appareils qui sortent", "var(--teal)"],
   ].map(([l, v, f, a]) => `<div class="card kpi" style="--accent:${a}"><div class="lbl">${l}</div><div class="val">${v}</div><div class="foot">${f}</div></div>`).join(""));
   const q = $("#eg-search").value.toLowerCase();
   const fl = ds.filter((d) => (EG.risk === "all" || d.risk === EG.risk) && (!q || [d.ip, d.ptr, d.org, d.service, d.country_name, d.category, (d.sources || []).map((s) => s.name).join(" ")].join(" ").toLowerCase().includes(q)))
