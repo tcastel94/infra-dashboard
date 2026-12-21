@@ -1087,7 +1087,7 @@
    "loss": 0,
    "mem": 52,
    "ms": 0.5,
-   "rate": 400000,
+   "rate": 812500,
    "up": true
   },
   "ha": {
@@ -1222,8 +1222,8 @@
   "clawhost": {
    "cap": 125000000,
    "est": false,
-   "load": 0.0024,
-   "rx": 300000,
+   "load": 0.0037,
+   "rx": 462500,
    "state": "ok",
    "top": {
     "est": false,
@@ -1233,7 +1233,7 @@
     "proto": "smb",
     "rate": 300000
    },
-   "tx": 100000
+   "tx": 350000
   },
   "fibre": {
    "cap_rx": 100000000.0,
@@ -1325,7 +1325,7 @@
   {
    "est": false,
    "proto": "na",
-   "rate": 4661000
+   "rate": 8529500
   }
  ],
  "rank": [
@@ -1474,10 +1474,159 @@
    "rate": 54000
   }
  ],
+ "switch": {
+  "ports": [
+   {
+    "label": "Inconnu",
+    "n": 1,
+    "role": "inconnu",
+    "rx": 100000,
+    "speed": 100,
+    "tx": 87500,
+    "up": true
+   },
+   {
+    "label": "Routeur",
+    "n": 2,
+    "role": "routeur",
+    "rx": 137500,
+    "speed": 1000,
+    "tx": 150000,
+    "up": true
+   },
+   {
+    "label": "Boîtier domotique",
+    "n": 3,
+    "role": "machine",
+    "rx": 175000,
+    "speed": 1000,
+    "tx": 212500,
+    "up": true
+   },
+   {
+    "label": "Éteint",
+    "n": 4,
+    "role": null,
+    "rx": null,
+    "speed": null,
+    "tx": null,
+    "up": false
+   },
+   {
+    "label": "Éteint",
+    "n": 5,
+    "role": null,
+    "rx": null,
+    "speed": null,
+    "tx": null,
+    "up": false
+   },
+   {
+    "label": "Éteint",
+    "n": 6,
+    "role": null,
+    "rx": null,
+    "speed": null,
+    "tx": null,
+    "up": false
+   },
+   {
+    "label": "clawhost",
+    "n": 7,
+    "role": "machine",
+    "rx": 350000,
+    "speed": 1000,
+    "tx": 462500,
+    "up": true
+   },
+   {
+    "label": "Salle de cinéma · 3",
+    "n": 8,
+    "role": "appareils",
+    "rx": 400000,
+    "speed": 1000,
+    "tx": 525000,
+    "up": true
+   },
+   {
+    "label": "Éteint",
+    "n": 9,
+    "role": null,
+    "rx": null,
+    "speed": null,
+    "tx": null,
+    "up": false
+   },
+   {
+    "label": "Éteint",
+    "n": 10,
+    "role": null,
+    "rx": null,
+    "speed": null,
+    "tx": null,
+    "up": false
+   },
+   {
+    "label": "Éteint",
+    "n": 11,
+    "role": null,
+    "rx": null,
+    "speed": null,
+    "tx": null,
+    "up": false
+   },
+   {
+    "label": "Éteint",
+    "n": 12,
+    "role": null,
+    "rx": null,
+    "speed": null,
+    "tx": null,
+    "up": false
+   },
+   {
+    "label": "Raspberry",
+    "n": 13,
+    "role": "machine",
+    "rx": 625000,
+    "speed": 1000,
+    "tx": 837500,
+    "up": true
+   },
+   {
+    "label": "Éteint",
+    "n": 14,
+    "role": null,
+    "rx": null,
+    "speed": null,
+    "tx": null,
+    "up": false
+   },
+   {
+    "label": "Répéteur",
+    "n": 15,
+    "role": "répéteur",
+    "rx": 712500,
+    "speed": 1000,
+    "tx": 962500,
+    "up": true
+   },
+   {
+    "label": "Homelab",
+    "n": 16,
+    "role": "machine",
+    "rx": 750000,
+    "speed": 1000,
+    "tx": 1025000,
+    "up": true
+   }
+  ],
+  "state": "ok"
+ },
  "t": 0,
  "total": {
   "est": true,
-  "rate": 54073500
+  "rate": 54486000
  },
  "tracks": [
   {
@@ -1488,6 +1637,13 @@
    "est": true,
    "id": "internet-box",
    "load": 0.04680666,
+   "meas": {
+    "ab": 4078333,
+    "ba": 2340333,
+    "cap": null,
+    "est": true,
+    "src": "fibre"
+   },
    "ports": [],
    "rate": 6418666,
    "state": "ok",
@@ -1517,12 +1673,19 @@
    "a": "box",
    "ab": 8456000,
    "b": "nas",
-   "ba": 40398500,
+   "ba": 45000000,
    "est": true,
    "id": "box-nas",
    "load": 0.36,
+   "meas": {
+    "ab": 5000000,
+    "ba": 45000000,
+    "cap": 125000000,
+    "est": false,
+    "src": "port"
+   },
    "ports": [],
-   "rate": 48854500,
+   "rate": 53456000,
    "state": "ok",
    "strands": [
     {
@@ -1554,6 +1717,12 @@
      "ba": 3500,
      "est": false,
      "proto": "ssh"
+    },
+    {
+     "ab": 0,
+     "ba": 4601500,
+     "est": true,
+     "proto": "na"
     }
    ],
    "unsure": false
@@ -1565,10 +1734,19 @@
    "ba": 4569667,
    "est": true,
    "id": "box-switch",
-   "load": null,
-   "ports": [],
+   "load": 0.0012,
+   "meas": {
+    "ab": 137500,
+    "ba": 150000,
+    "cap": 125000000,
+    "est": false,
+    "src": "switch"
+   },
+   "ports": [
+    2
+   ],
    "rate": 41843834,
-   "state": null,
+   "state": "ok",
    "strands": [
     {
      "ab": 30270000,
@@ -1617,14 +1795,23 @@
   },
   {
    "a": "switch",
-   "ab": 144000,
+   "ab": 1994000,
    "b": "homelab",
-   "ba": 4378500,
+   "ba": 5946000,
    "est": true,
    "id": "switch-homelab",
    "load": 0.048,
-   "ports": [],
-   "rate": 4522500,
+   "meas": {
+    "ab": 2000000,
+    "ba": 6000000,
+    "cap": 125000000,
+    "est": false,
+    "src": "port"
+   },
+   "ports": [
+    16
+   ],
+   "rate": 7940000,
    "state": "ok",
    "strands": [
     {
@@ -1656,20 +1843,35 @@
      "ba": 1500,
      "est": false,
      "proto": "ssh"
+    },
+    {
+     "ab": 1850000,
+     "ba": 1567500,
+     "est": true,
+     "proto": "na"
     }
    ],
    "unsure": false
   },
   {
    "a": "switch",
-   "ab": 250500,
+   "ab": 462500,
    "b": "clawhost",
-   "ba": 51500,
+   "ba": 350000,
    "est": false,
    "id": "switch-clawhost",
-   "load": 0.0024,
-   "ports": [],
-   "rate": 302000,
+   "load": 0.0037,
+   "meas": {
+    "ab": 462500,
+    "ba": 350000,
+    "cap": 125000000,
+    "est": false,
+    "src": "switch"
+   },
+   "ports": [
+    7
+   ],
+   "rate": 812500,
    "state": "ok",
    "strands": [
     {
@@ -1683,35 +1885,66 @@
      "ba": 1500,
      "est": false,
      "proto": "ssh"
+    },
+    {
+     "ab": 212000,
+     "ba": 298500,
+     "est": false,
+     "proto": "na"
     }
    ],
    "unsure": false
   },
   {
    "a": "switch",
-   "ab": 0,
+   "ab": 212500,
    "b": "ha",
-   "ba": 0,
+   "ba": 175000,
    "est": false,
    "id": "switch-ha",
-   "load": null,
-   "ports": [],
-   "rate": 0,
-   "state": null,
-   "strands": [],
+   "load": 0.0017,
+   "meas": {
+    "ab": 212500,
+    "ba": 175000,
+    "cap": 125000000,
+    "est": false,
+    "src": "switch"
+   },
+   "ports": [
+    3
+   ],
+   "rate": 387500,
+   "state": "ok",
+   "strands": [
+    {
+     "ab": 212500,
+     "ba": 175000,
+     "est": false,
+     "proto": "na"
+    }
+   ],
    "unsure": false
   },
   {
    "a": "switch",
    "ab": 34425000,
    "b": "repeater",
-   "ba": 285000,
+   "ba": 712500,
    "est": true,
    "id": "switch-repeater",
-   "load": null,
-   "ports": [],
-   "rate": 34710000,
-   "state": null,
+   "load": 0.0077,
+   "meas": {
+    "ab": 962500,
+    "ba": 712500,
+    "cap": 125000000,
+    "est": false,
+    "src": "switch"
+   },
+   "ports": [
+    15
+   ],
+   "rate": 35137500,
+   "state": "ok",
    "strands": [
     {
      "ab": 30000000,
@@ -1736,6 +1969,12 @@
      "ba": 10000,
      "est": false,
      "proto": "https"
+    },
+    {
+     "ab": 0,
+     "ba": 427500,
+     "est": true,
+     "proto": "na"
     }
    ],
    "unsure": false
@@ -1748,6 +1987,7 @@
    "est": false,
    "id": "homelab-vps",
    "load": null,
+   "meas": null,
    "ports": [],
    "rate": 5000,
    "state": null,
@@ -1769,6 +2009,7 @@
    "est": false,
    "id": "homelab-mobile",
    "load": null,
+   "meas": null,
    "ports": [],
    "rate": 55000,
    "state": null,
@@ -1790,6 +2031,7 @@
    "est": false,
    "id": "box-lan1",
    "load": null,
+   "meas": null,
    "ports": [],
    "rate": 1010000,
    "state": null,
@@ -1817,6 +2059,7 @@
    "est": false,
    "id": "repeater-lan2",
    "load": null,
+   "meas": null,
    "ports": [],
    "rate": 0,
    "state": null,
@@ -1827,19 +2070,34 @@
    "a": "switch",
    "ab": 2666667,
    "b": "lan3",
-   "ba": 66667,
+   "ba": 400000,
    "est": true,
    "id": "switch-lan3",
-   "load": null,
-   "ports": [],
-   "rate": 2733334,
-   "state": null,
+   "load": 0.0042,
+   "meas": {
+    "ab": 525000,
+    "ba": 400000,
+    "cap": 125000000,
+    "est": false,
+    "src": "switch"
+   },
+   "ports": [
+    8
+   ],
+   "rate": 3066667,
+   "state": "ok",
    "strands": [
     {
      "ab": 2666667,
      "ba": 66667,
      "est": true,
      "proto": "media"
+    },
+    {
+     "ab": 0,
+     "ba": 333333,
+     "est": true,
+     "proto": "na"
     }
    ],
    "unsure": false
@@ -1852,6 +2110,7 @@
    "est": false,
    "id": "box-lan3",
    "load": null,
+   "meas": null,
    "ports": [],
    "rate": 0,
    "state": null,
@@ -1866,6 +2125,7 @@
    "est": false,
    "id": "box-lan4",
    "load": null,
+   "meas": null,
    "ports": [],
    "rate": 0,
    "state": null,
@@ -1880,6 +2140,7 @@
    "est": true,
    "id": "repeater-lan4",
    "load": null,
+   "meas": null,
    "ports": [],
    "rate": 34710000,
    "state": null,
@@ -1919,6 +2180,7 @@
    "est": false,
    "id": "box-lan5",
    "load": null,
+   "meas": null,
    "ports": [],
    "rate": 0,
    "state": null,
@@ -1933,6 +2195,7 @@
    "est": false,
    "id": "repeater-lan5",
    "load": null,
+   "meas": null,
    "ports": [],
    "rate": 0,
    "state": null,
@@ -1947,6 +2210,7 @@
    "est": false,
    "id": "box-lan6",
    "load": null,
+   "meas": null,
    "ports": [],
    "rate": 54000,
    "state": null,
@@ -1962,9 +2226,9 @@
   }
  ],
  "unattributed": {
-  "clawhost": 98000,
+  "clawhost": 510500,
   "homelab": 3417500,
-  "nas": 1145500
+  "nas": 4601500
  },
  "waiting": false
 }

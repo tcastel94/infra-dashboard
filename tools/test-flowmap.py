@@ -57,10 +57,20 @@ def dev(mac, name=None, room="", cat="Autres", ip=None, alive=True, icon="unknow
             "infra": infra, "conn": conn, "ms": ms, "last_seen": last_seen, "ap": ap}
 
 
+def swp(n, rx, tx, role, macs, label, speed=1000, up=True):
+    """Port de `STATE slow.switch` : débits en Mb/s vus du switch (`rx` = reçu par le switch)."""
+    return {"n": n, "up": up, "speed_mbps": speed, "rx_mbps": rx, "tx_mbps": tx, "errors_total": 0, "errors_hour": 0,
+            "errors_since": None, "role": role, "label": label, "macs": list(macs)}
+
+
 def base():
     """Situation calme. Débits en octets par seconde. Les deux adresses du réseau local (D1, D2) sont portées par deux
     appareils du Salon : un seul îlot, `lan1`, où aboutissent les échanges des serveurs avec eux, par deux câbles (la télé
-    sur le switch, le portable en Wi-Fi de la box)."""
+    sur le switch, le portable en Wi-Fi de la box).
+
+    Switch relevé à l'heure de la carte (Mb/s × 125 000 = octets/s) : port 2 le routeur (reçu 8, émis 4), port 3 Home
+    Assistant, port 7 clawhost (mêmes débits que son arête de topologie), port 8 la télé seule, port 15 le répéteur, port 16
+    le homelab (mêmes débits que sa carte réseau) ; les trois machines sont dans l'inventaire (`infra`), hors îlots."""
     return {"t": 1000.0, "homelab": {"cpu": 6, "mem": 41, "temps": {"cpu": 47}}, "nas": {"cpu": 16, "mem": 63},
             "clawhost": {"up": True, "metrics": {"cpu": 29, "mem": 52}},
             "topology": {"nodes": {"vps": {"up": True}}, "edges": [
@@ -80,9 +90,17 @@ def base():
             "latency": {"internet": {"ms": 9.0, "loss": 0}, "box": {"ms": 0.4, "loss": 0}, "nas": {"ms": 0.4, "loss": 0}, "clawhost": {"ms": 0.5, "loss": 0}},
             "speedtest": {"download": 800e6, "upload": 400e6},
             "devices": [dev("ex-tele", "Télé", "Salon", "Multimédia", D1, icon="tv"),
-                        dev("ex-portable", "Portable", "Salon", "Ordinateurs & serveurs", D2, icon="laptop")],
+                        dev("ex-portable", "Portable", "Salon", "Ordinateurs & serveurs", D2, icon="laptop"),
+                        dev("ex-ha", "Home Assistant", "", "Maison connectée", icon="home", infra="ha"),
+                        dev("ex-clawhost", "clawhost", "", "Ordinateurs & serveurs", icon="claw", infra="clawhost"),
+                        dev("ex-homelab", "Homelab", "", "Ordinateurs & serveurs", icon="server", infra="homelab")],
             # rattachements (mémoire de flowmap.inputs) : la télé sur le port 8 du switch, le portable en Wi-Fi de la box
             "attach": {"ex-tele": {"via": "switch", "port": 8}, "ex-portable": {"via": "box", "port": None}},
+            "switch": {"t": 1000.0, "status": "ok", "error": "", "model": "DGS-1100-16", "fdb_complete": True, "total_mbps": None,
+                       "ports": [swp(2, 8, 4, "routeur", ["ex-routeur"], "Routeur"), swp(3, 1.6, 0.8, "machine", ["ex-ha"], "Home Assistant"),
+                                 swp(4, None, None, None, [], "Éteint", speed=None, up=False),
+                                 swp(7, 0.8, 2.4, "machine", ["ex-clawhost"], "clawhost"), swp(8, 2, 56, "appareils", ["ex-tele"], "Télé"),
+                                 swp(15, 4, 8, "répéteur", ["ex-rep"], "Répéteur"), swp(16, 48, 16, "machine", ["ex-homelab"], "Homelab")]},
             "links": [{"url": "http://tcastelnas:8096/", "host": "tcastelnas", "port": 8096, "ok": True}]}
 
 
@@ -143,8 +161,11 @@ nodes, ports = fm["nodes"], fm["ports"]
 check("les 10 nœuds puis l'îlot, dans l'ordre", list(nodes) == MACHINES10 + ["lan1"])
 check("les 9 pistes du squelette puis les 2 câbles du Salon (switch, puis box), dans l'ordre : 11 pistes",
       [t["id"] for t in fm["tracks"]] == TRACK_IDS and len(fm["tracks"]) == 11)
-check("pistes : l'îlot toujours en bout b ; ports vides (Tâche 4) ; aucune piste « à confirmer » (le Salon a ses câbles)",
-      all(t["b"] == "lan1" for t in fm["tracks"][9:]) and all(t["ports"] == [] and t["unsure"] is False for t in fm["tracks"]))
+check("pistes : l'îlot toujours en bout b ; numéros de port du switch sur ses câbles ; aucune piste « à confirmer » (le Salon a ses câbles)",
+      all(t["b"] == "lan1" for t in fm["tracks"][9:]) and all(t["unsure"] is False for t in fm["tracks"])
+      and {t["id"]: t["ports"] for t in fm["tracks"]} == {
+          "internet-box": [], "box-nas": [], "box-switch": [2], "switch-homelab": [16], "switch-clawhost": [7], "switch-ha": [3],
+          "switch-repeater": [15], "homelab-vps": [], "homelab-mobile": [], "switch-lan1": [8], "box-lan1": []})
 check("aucune adresse IP dans la carte", "192.168." not in json.dumps(fm))
 
 # ports
@@ -188,22 +209,26 @@ check("champ via : rattachement vers un îlot, None ailleurs",
 
 # pistes : brins de chaque conversation sur chaque segment de son chemin, dans le sens de la piste
 bs = T["box-switch"]
-check("box-switch : homelab ⇄ NAS (SMB, SSH), NAS ⇄ clawhost (SMB) et homelab ⇄ Internet (HTTPS) le traversent",
-      [(s["proto"], s["ab"], s["ba"]) for s in bs["strands"]] == [("smb", 270_000, 4_050_000), ("https", 30_000, 2_000), ("ssh", 3_500, 1_000)])
-check("box-switch : pas de charge en Tâche 3 (aucun bout serveur ni Internet), jamais 0", bs["load"] is None and bs["state"] is None)
-check("box-nas : charge du port du NAS (règle provisoire)", T["box-nas"]["load"] == 0.36)
+check("box-switch : homelab ⇄ NAS (SMB, SSH), NAS ⇄ clawhost (SMB) et homelab ⇄ Internet (HTTPS) le traversent, puis le non attribué",
+      [(s["proto"], s["ab"], s["ba"]) for s in bs["strands"]] == [("smb", 270_000, 4_050_000), ("https", 30_000, 2_000), ("ssh", 3_500, 1_000),
+                                                                   ("na", 696_500, 0)])
+check("box-switch : charge de sa propre mesure (port 2 : 8 Mb/s sur 1 Gb/s)", bs["load"] == 0.008 and bs["state"] == "ok")
+check("box-nas : charge du port du NAS (sa mesure)", T["box-nas"]["load"] == 0.36)
 sh = T["switch-homelab"]
-check("switch-homelab : brins dans le sens de la piste (reçu par le homelab en ab), charge du port du homelab",
-      [(s["proto"], s["ab"], s["ba"]) for s in sh["strands"]] == [("smb", 20_000, 4_000_000), ("https", 40_000, 202_000), ("ssh", 5_000, 1_500)]
+check("switch-homelab : brins dans le sens de la piste (reçu par le homelab en ab), puis le non attribué du homelab ; charge de son port",
+      [(s["proto"], s["ab"], s["ba"]) for s in sh["strands"]] == [("smb", 20_000, 4_000_000), ("https", 40_000, 202_000), ("ssh", 5_000, 1_500),
+                                                                   ("na", 1_929_000, 1_742_500)]
       and sh["load"] == 0.048)
 check("internet-box : du côté d'Internet", ab(T["internet-box"], 30_000, 2_000))
 check("homelab-vps : pas de charge (Tailscale)", T["homelab-vps"]["load"] is None)
-check("switch-ha et switch-repeater : pistes présentes mais vides, sans charge",
-      all(T[k]["rate"] == 0 and T[k]["strands"] == [] and T[k]["load"] is None for k in ("switch-ha", "switch-repeater")))
-check("câbles du Salon : la télé sur switch-lan1, le portable sur box-lan1, sans charge",
-      [s["proto"] for s in T["switch-lan1"]["strands"]] == ["https"] and ab(T["switch-lan1"], 200_000, 10_000)
+check("switch-ha et switch-repeater : aucune conversation, tout le débit mesuré de leur port est « non attribué »",
+      [(s["proto"], s["ab"], s["ba"]) for s in T["switch-ha"]["strands"]] == [("na", 100_000, 200_000)]
+      and [(s["proto"], s["ab"], s["ba"]) for s in T["switch-repeater"]["strands"]] == [("na", 1_000_000, 500_000)]
+      and T["switch-ha"]["load"] == 0.0016 and T["switch-repeater"]["load"] == 0.008)
+check("câbles du Salon : la télé sur switch-lan1 (port 8 mesuré : la conversation puis le gris), le portable sur box-lan1 (non mesuré)",
+      [s["proto"] for s in T["switch-lan1"]["strands"]] == ["https", "na"] and ab(T["switch-lan1"], 7_000_000, 250_000)
       and [s["proto"] for s in T["box-lan1"]["strands"]] == ["smb"] and ab(T["box-lan1"], 30_000_000, 100_000)
-      and T["switch-lan1"]["load"] is None and T["box-lan1"]["load"] is None)
+      and T["switch-lan1"]["load"] == 0.056 and T["box-lan1"]["load"] is None)
 
 # nœuds
 check("NAS : joignable, débit du port, CPU, latence",
@@ -302,8 +327,8 @@ check("pair 192.168.2.2 du homelab : flux vers le switch lui-même",
 check("conteneur du NAS qui parle à 192.168.2.243 : flux d'application vers Home Assistant (plus ignoré)",
       ab(FX["a:nas:mqtt>ha:tcp"], 3_000, 1_000) and FX["a:nas:mqtt>ha:tcp"]["path"] == ["nas", "box", "switch", "ha"]
       and {a["id"]: a for a in fx["apps"]}["nas:mqtt"]["peers"] == [{"node": "ha", "proto": "tcp", "rate": 4_000, "est": False}])
-check("switch-ha : les trois conversations avec Home Assistant, dans le sens de la piste ; débit du nœud ha",
-      [(s["proto"], s["ab"], s["ba"]) for s in TX["switch-ha"]["strands"]] == [("tcp", 6_400, 8_600)]
+check("switch-ha : les trois conversations avec Home Assistant, dans le sens de la piste, puis le reste mesuré du port 3 ; débit du nœud ha",
+      [(s["proto"], s["ab"], s["ba"]) for s in TX["switch-ha"]["strands"]] == [("tcp", 6_400, 8_600), ("na", 93_600, 191_400)]
       and fx["nodes"]["ha"]["rate"] == 15_000)
 
 # pièce dont aucun appareil n'a de rattachement : un seul câble box-lanN « chemin à confirmer », ses conversations dessus
@@ -349,6 +374,213 @@ check("deux fiches Home Assistant à la même adresse (deux MAC), et une sans «
       [d["id"] for d in fx["devices"]] == ["ex-tele"] and [k for k in fx["nodes"] if k.startswith("lan")] == ["lan1"])
 check("conversations vers l'adresse de Home Assistant : sur le nœud ha, jamais sur un îlot",
       ab(by_id(fx)[0]["h:homelab>ha:tcp"], 3_000, 7_000) and not any(f["b"].startswith("lan") and f["proto"] == "tcp" for f in fx["flows"]))
+
+
+def ha_port(port2, port3):
+    """Câble switch-ha de la situation à deux (trois) fiches Home Assistant, avec les MAC données aux ports 2 et 3."""
+    y = dict(nu(), devices=devs, ap_macs=["ex-rep"])
+    y["switch"]["ports"] = [dict(p, macs=port2) if p["n"] == 2 else dict(p, macs=port3) if p["n"] == 3 else p for p in y["switch"]["ports"]]
+    return by_id(flowmap.build(y))[1]["switch-ha"]
+
+
+check("port de Home Assistant : celui où l'une de ses fiches est vue (la deuxième, par son « infra »)",
+      ha_port(["ex-routeur"], ["ex-ha-2"])["ports"] == [3] and ha_port(["ex-routeur"], ["ex-ha-2"])["meas"]["ab"] == 100_000)
+check("port de Home Assistant : la fiche sans « infra » est reconnue par son adresse (Review Focus 4)",
+      ha_port(["ex-routeur"], ["ex-ha-3"])["ports"] == [3])
+check("port de Home Assistant : une fiche vue derrière le routeur (port 2) ne fait pas du port 2 celui de Home Assistant",
+      ha_port(["ex-routeur", "ex-ha-1"], ["ex-ha-2"])["ports"] == [3])
+check("port de Home Assistant inconnu : switch-ha sans port, « à confirmer » (valeurs None, jamais 0)",
+      ha_port(["ex-routeur"], ["ex-autre"])["ports"] == [] and ha_port(["ex-routeur"], ["ex-autre"])["meas"]
+      == {"src": "switch", "ab": None, "ba": None, "cap": None, "est": False} and ha_port(["ex-routeur"], ["ex-autre"])["load"] is None)
+
+# --------------------------------------------------------------------------- mesures des câbles, non attribué, bloc switch (spec § 6)
+fm = flowmap.build(nu())
+F, T = by_id(fm)
+SW_TRACKS = ("box-switch", "switch-ha", "switch-repeater", "switch-lan1")   # câbles de nu() mesurés par un port du switch
+check("box-switch : mesuré par le port 2 (rôle routeur), dans le sens de la piste (reçu par le switch en ab), capacité 1 Gb/s",
+      T["box-switch"]["meas"] == {"src": "switch", "ab": 1_000_000, "ba": 500_000, "cap": 125_000_000, "est": False}
+      and T["box-switch"]["ports"] == [2] and T["box-switch"]["load"] == 0.008)
+check("switch-ha (port 3, où l'on voit l'appareil de Home Assistant) et switch-repeater (port 15, rôle répéteur) : mesurés par leur port",
+      T["switch-ha"]["ports"] == [3] and T["switch-ha"]["meas"] == {"src": "switch", "ab": 100_000, "ba": 200_000, "cap": 125_000_000, "est": False}
+      and T["switch-repeater"]["ports"] == [15]
+      and T["switch-repeater"]["meas"] == {"src": "switch", "ab": 1_000_000, "ba": 500_000, "cap": 125_000_000, "est": False})
+check("switch-homelab : port 16, mesuré par la carte réseau du homelab (ports.homelab)",
+      T["switch-homelab"]["ports"] == [16] and T["switch-homelab"]["load"] == 0.048
+      and T["switch-homelab"]["meas"] == {"src": "port", "ab": 2_000_000, "ba": 6_000_000, "cap": 125_000_000, "est": False})
+check("box-nas : mesuré par la carte réseau du NAS (ports.nas), aucun port du switch",
+      T["box-nas"]["meas"] == {"src": "port", "ab": 5_000_000, "ba": 45_000_000, "cap": 125_000_000, "est": False}
+      and T["box-nas"]["ports"] == [] and T["box-nas"]["load"] == 0.36)
+check("internet-box : la fibre, estimée, sans capacité unique (deux sens, deux capacités : voir ports.fibre)",
+      T["internet-box"]["meas"] == {"src": "fibre", "ab": 30_000, "ba": 2_000, "cap": None, "est": True} and T["internet-box"]["ports"] == []
+      and T["internet-box"]["load"] == fm["ports"]["fibre"]["load"])
+check("switch-clawhost : port 7 frais, mesure réelle (vu de clawhost : reçu = émis par le switch), non estimée",
+      T["switch-clawhost"]["ports"] == [7] and T["switch-clawhost"]["meas"] == {"src": "switch", "ab": 300_000, "ba": 100_000, "cap": 125_000_000, "est": False}
+      and fm["ports"]["clawhost"]["rx"] == 300_000 and fm["ports"]["clawhost"]["tx"] == 100_000 and fm["ports"]["clawhost"]["est"] is False)
+check("switch-lan1 : port 8, où l'on ne voit que la télé du Salon : mesuré",
+      T["switch-lan1"]["ports"] == [8] and T["switch-lan1"]["meas"] == {"src": "switch", "ab": 7_000_000, "ba": 250_000, "cap": 125_000_000, "est": False}
+      and T["switch-lan1"]["load"] == 0.056 and T["switch-lan1"]["state"] == "ok")
+check("box-lan1 (Wi-Fi de la box) et arcs Tailscale : non mesurés (meas None), sans charge, sans port, sans brin gris",
+      all(T[k]["meas"] is None and T[k]["load"] is None and T[k]["state"] is None and T[k]["ports"] == []
+          and not any(s["proto"] == "na" for s in T[k]["strands"]) for k in ("box-lan1", "homelab-vps", "homelab-mobile")))
+check("débits d'une piste = somme de ses brins, gris compris",
+      all(t["ab"] == sum(s["ab"] for s in t["strands"]) and t["ba"] == sum(s["ba"] for s in t["strands"]) and t["rate"] == t["ab"] + t["ba"]
+          for t in fm["tracks"]))
+check("brin gris toujours en dernier, au plus un par piste",
+      all(sum(s["proto"] == "na" for s in t["strands"]) <= 1 and all(s["proto"] != "na" for s in t["strands"][:-1]) for t in fm["tracks"]))
+check("bloc switch publié : état ok, ports triés, débits en octets/s vus du switch, aucune MAC",
+      fm["switch"]["state"] == "ok" and [p["n"] for p in fm["switch"]["ports"]] == [2, 3, 4, 7, 8, 15, 16]
+      and fm["switch"]["ports"][0] == {"n": 2, "up": True, "label": "Routeur", "role": "routeur", "speed": 1000, "rx": 1_000_000, "tx": 500_000}
+      and fm["switch"]["ports"][2] == {"n": 4, "up": False, "label": "Éteint", "role": None, "speed": None, "rx": None, "tx": None}
+      and "macs" not in json.dumps(fm["switch"]) and "ex-tele" not in json.dumps(fm["switch"]))
+
+# clawhost : port du switch frais, sinon l'estimation d'aujourd'hui (Review Focus 2) ; injoignable, aucun chiffre
+
+
+def claw(port7, t_sw=1000.0, joignable=True):
+    """nu() où l'arête de clawhost est l'estimation d'aujourd'hui (vue du homelab et du NAS) et où le port 7 est `port7`."""
+    y = nu()
+    y["topology"]["edges"][2] = dict(up("clawhost", 300_000, 100_000), estimated=True)
+    y["switch"]["ports"] = [port7 if p["n"] == 7 else p for p in y["switch"]["ports"]]
+    y["switch"]["t"] = t_sw
+    if not joignable:
+        y["clawhost"] = {"up": False}
+    return flowmap.build(y)
+
+
+P7 = swp(7, 1.6, 4, "machine", ["ex-clawhost"], "clawhost", speed=100)
+fx = claw(P7)
+pc, tc = fx["ports"]["clawhost"], by_id(fx)[1]["switch-clawhost"]
+check("clawhost, port 7 frais : mesure réelle (500 000 reçus, 200 000 émis), capacité = vitesse du port (100 Mb/s), non estimée",
+      (pc["rx"], pc["tx"], pc["cap"], pc["est"], pc["load"], pc["state"]) == (500_000, 200_000, 12_500_000, False, 0.04, "ok")
+      and tc["meas"] == {"src": "switch", "ab": 500_000, "ba": 200_000, "cap": 12_500_000, "est": False} and tc["load"] == 0.04)
+fx = claw(P7, t_sw=900.0)
+pc, tc = fx["ports"]["clawhost"], by_id(fx)[1]["switch-clawhost"]
+check("clawhost, switch périmé : l'estimation d'aujourd'hui revient, le câble garde son port (Review Focus 2)",
+      (pc["rx"], pc["tx"], pc["cap"], pc["est"]) == (300_000, 100_000, 125_000_000, True)
+      and tc["meas"] == {"src": "port", "ab": 300_000, "ba": 100_000, "cap": 125_000_000, "est": True} and tc["ports"] == [7])
+check("clawhost, switch périmé : son brin gris est estimé (la mesure l'est)", tc["strands"][-1]["proto"] == "na" and tc["strands"][-1]["est"] is True)
+fx = claw(P7, joignable=False)
+pc, tc = fx["ports"]["clawhost"], by_id(fx)[1]["switch-clawhost"]
+check("clawhost injoignable : aucun chiffre, même si son port 7 est frais",
+      pc["rx"] is None and pc["load"] is None and tc["meas"]["ab"] is None and tc["meas"]["ba"] is None and tc["load"] is None
+      and not any(s["proto"] == "na" for s in tc["strands"]) and fx["unattributed"]["clawhost"] is None and tc["ports"] == [7])
+fx = claw(swp(7, None, 4, "machine", ["ex-clawhost"], "clawhost"))
+check("clawhost, port 7 frais mais un sens inconnu : l'estimation d'aujourd'hui", fx["ports"]["clawhost"]["est"] is True
+      and fx["ports"]["clawhost"]["rx"] == 300_000)
+
+# switch muet après avoir été lu (Review Focus 2) : câbles connus gardés, mesures « à confirmer », jamais 0
+for nom, chg in (("relevé de 46 s", {"t": 954.0}), ("statut « error »", {"status": "error"})):
+    x = nu()
+    x["switch"].update(chg)
+    fx = flowmap.build(x)
+    _, TX = by_id(fx)
+    check(f"switch muet ({nom}) : câbles du switch « à confirmer » (valeurs None), ports gardés, sans charge ni brin gris ; bloc « stale »",
+          all(TX[k]["meas"] == {"src": "switch", "ab": None, "ba": None, "cap": 125_000_000, "est": False} and TX[k]["load"] is None
+              and TX[k]["state"] is None and not any(s["proto"] == "na" for s in TX[k]["strands"]) for k in SW_TRACKS)
+          and [TX[k]["ports"] for k in SW_TRACKS] == [[2], [3], [15], [8]] and [t["id"] for t in fx["tracks"]] == TRACK_IDS
+          and fx["switch"]["state"] == "stale" and all(p["rx"] is None for p in fx["switch"]["ports"]))
+x = nu()
+x["switch"]["t"] = 955.0
+check("switch relevé il y a 45 s : encore mesuré", by_id(flowmap.build(x))[1]["box-switch"]["meas"]["ab"] == 1_000_000)
+
+# câble d'une pièce : mesuré seulement s'il a un seul port et que tout ce qu'on y voit est de cette pièce
+x = nu()
+x["switch"]["ports"] = [dict(p, macs=p["macs"] + ["02:00:00:00:00:99"]) if p["n"] == 8 else p for p in x["switch"]["ports"]]
+fx = flowmap.build(x)
+TX = by_id(fx)[1]
+check("port 8 partagé avec une MAC inconnue de l'inventaire : switch-lan1 non mesuré (meas None), aucun brin gris, port gardé (Review Focus 5)",
+      TX["switch-lan1"]["meas"] is None and TX["switch-lan1"]["load"] is None and TX["switch-lan1"]["ports"] == [8]
+      and [s["proto"] for s in TX["switch-lan1"]["strands"]] == ["https"] and ab(TX["switch-lan1"], 200_000, 10_000)
+      and "02:00:00:00:00:99" not in json.dumps(fx))
+x = nu()
+x["switch"]["ports"] = [dict(p, macs=["ex-tele", "ex-portable"]) if p["n"] == 8 else p for p in x["switch"]["ports"]]
+check("port 8 où l'on voit deux appareils du Salon : switch-lan1 mesuré", by_id(flowmap.build(x))[1]["switch-lan1"]["meas"]["src"] == "switch")
+x = nu()
+x["switch"]["ports"] = [dict(p, macs=["ex-tele", "ex-clawhost"]) if p["n"] == 8 else p for p in x["switch"]["ports"]]
+check("port 8 où l'on voit aussi une machine : switch-lan1 non mesuré", by_id(flowmap.build(x))[1]["switch-lan1"]["meas"] is None)
+x = nu()
+x["devices"].append(dev("ex-console", "Console", "Salon", "Multimédia", icon="gamepad"))
+x["attach"]["ex-console"] = {"via": "switch", "port": 13}
+x["switch"]["ports"].append(swp(13, 1, 1, "appareils", ["ex-console"], "Console"))
+TX = by_id(flowmap.build(x))[1]
+check("pièce desservie par les ports 8 et 13 : un seul câble, ports [8, 13], non mesuré, sans brin gris (arbitrage 4)",
+      TX["switch-lan1"]["ports"] == [8, 13] and TX["switch-lan1"]["meas"] is None and not any(s["proto"] == "na" for s in TX["switch-lan1"]["strands"]))
+x = nu()
+x["attach"]["ex-portable"] = {"via": "repeater", "port": None}
+TX = by_id(flowmap.build(x))[1]
+check("repeater-lan1 (Wi-Fi du répéteur) : non mesuré ; switch-repeater mesuré, son gris écrêté à 0 dans le sens où le portable dépasse la mesure",
+      [t for t in TX if t.endswith("lan1")] == ["switch-lan1", "repeater-lan1"] and TX["repeater-lan1"]["meas"] is None
+      and TX["repeater-lan1"]["ports"] == [] and not any(s["proto"] == "na" for s in TX["repeater-lan1"]["strands"])
+      and TX["switch-repeater"]["strands"][-1] == {"proto": "na", "ab": 0, "ba": 400_000, "est": False})
+
+# non attribué (arbitrage 6)
+bs = T["box-switch"]
+conv = [s for s in bs["strands"] if s["proto"] != "na"]
+check("non attribué de box-switch : mesure moins les conversations qui le traversent, par sens, jamais négatif (émis : 4 053 000 > 500 000)",
+      bs["strands"][-1] == {"proto": "na", "ab": 1_000_000 - sum(s["ab"] for s in conv), "ba": 0, "est": False}
+      and sum(s["ba"] for s in conv) == 4_053_000 and ab(bs, 1_000_000, 4_053_000))
+x = nu()
+x["topology"]["edges"][5] = ts("mobile", 400_000, 300_000)
+fx = flowmap.build(x)
+TX = by_id(fx)[1]
+check("Tailscale (arc logique) compté dans le gris de box-switch : aucun brin Tailscale sur le câble, gris inchangé quand l'arc grossit",
+      not any(s["proto"] == "tailscale" for s in TX["box-switch"]["strands"]) and TX["box-switch"]["strands"] == bs["strands"])
+check("câble du homelab : Tailscale compris dans l'attribué (l'ensemble d'aujourd'hui), son gris diminue d'autant dans chaque sens",
+      TX["switch-homelab"]["strands"][-1] == {"proto": "na", "ab": 1_929_000 - 295_000, "ba": 1_742_500 - 350_000, "est": False}
+      and fx["unattributed"]["homelab"] == fm["unattributed"]["homelab"] - 645_000)
+check("unattributed d'un serveur = somme des deux sens du brin gris de son câble (homelab, NAS, clawhost)",
+      fm["unattributed"]["homelab"] == 3_671_500
+      and all(fm["unattributed"][h] == sum(s["ab"] + s["ba"] for s in T[t]["strands"] if s["proto"] == "na")
+              for h, t in (("homelab", "switch-homelab"), ("nas", "box-nas"), ("clawhost", "switch-clawhost"))))
+x = nu()
+x["topology"]["edges"][0] = up("homelab", 10_000, 6_000_000)
+fx = flowmap.build(x)
+check("non attribué d'un serveur écrêté par sens : reçu 10 000 < 71 000 attribués → 0, émis 6 000 000 − 4 257 500",
+      by_id(fx)[1]["switch-homelab"]["strands"][-1] == {"proto": "na", "ab": 0, "ba": 1_742_500, "est": False}
+      and fx["unattributed"]["homelab"] == 1_742_500)
+fb = flowmap.build(base())
+TB = by_id(fb)[1]
+check("gris estimé dès qu'une conversation soustraite l'est (média et TCP estimés sur switch-lan1, DNS estimé sur switch-homelab)",
+      TB["switch-lan1"]["strands"][-1] == {"proto": "na", "ab": 575_000, "ba": 15_000, "est": True}
+      and TB["switch-homelab"]["strands"][-1]["proto"] == "na" and TB["switch-homelab"]["strands"][-1]["est"] is True
+      and T["switch-lan1"]["strands"][-1]["est"] is False)
+check("conversations plus fortes que la mesure dans les deux sens : aucun brin gris (box-switch de base())",
+      not any(s["proto"] == "na" for s in TB["box-switch"]["strands"]))
+
+# switch non configuré : squelette entier, câbles du switch « à confirmer », jamais 0
+x = nu()
+del x["switch"]
+fx = flowmap.build(x)
+TX = by_id(fx)[1]
+check("switch non configuré : squelette entier ; box-switch, switch-ha, switch-repeater « à confirmer » (valeurs None), sans port ni brin gris",
+      [t["id"] for t in fx["tracks"]] == TRACK_IDS
+      and all(TX[k]["meas"] == {"src": "switch", "ab": None, "ba": None, "cap": None, "est": False} and TX[k]["load"] is None
+              and TX[k]["state"] is None and TX[k]["ports"] == [] and not any(s["proto"] == "na" for s in TX[k]["strands"])
+              for k in ("box-switch", "switch-ha", "switch-repeater")))
+check("switch non configuré : câble mémorisé de la télé (port 8) « à confirmer », bloc switch « off »",
+      TX["switch-lan1"]["meas"] == {"src": "switch", "ab": None, "ba": None, "cap": None, "est": False} and TX["switch-lan1"]["ports"] == [8]
+      and fx["switch"] == {"state": "off", "ports": []})
+check("switch non configuré : clawhost garde l'arête de la topologie", fx["ports"]["clawhost"]["rx"] == 300_000
+      and TX["switch-clawhost"]["meas"]["src"] == "port")
+check("switch non configuré : aucune mesure du switch à 0 faute de relevé",
+      not any(t["meas"] and t["meas"]["src"] == "switch" and 0 in (t["meas"]["ab"], t["meas"]["ba"]) for t in fx["tracks"]))
+x = nu()
+del x["homelab"], x["nas"]
+check("ni homelab ni NAS joignable : la fibre est « à confirmer » (valeurs None), jamais 0",
+      by_id(flowmap.build(x))[1]["internet-box"]["meas"] == {"src": "fibre", "ab": None, "ba": None, "cap": None, "est": True})
+for nom, sw_ in (("ports qui ne sont pas une liste", {"t": 1000.0, "status": "ok", "ports": "x"}),
+                 ("ports hostiles", {"t": 1000.0, "status": "ok", "ports": [None, 3, {"n": "8", "up": True}, {"n": True},
+                                                                            {"n": 8, "up": True, "speed_mbps": "x", "rx_mbps": None, "tx_mbps": "1",
+                                                                             "macs": "ex-tele", "role": ["routeur"], "label": 5},
+                                                                            {"n": 2, "up": True, "speed_mbps": 10 ** 400, "rx_mbps": 1e308,
+                                                                             "tx_mbps": float("nan"), "macs": [None, ["x"]], "role": "routeur"}]}),
+                 ("bloc qui n'est pas un dictionnaire", ["x"]), ("heure abîmée", {"t": "x", "status": "ok", "ports": []})):
+    try:
+        e = flowmap.build(dict(nu(), switch=sw_))
+        ok = [t["id"] for t in e["tracks"]] == TRACK_IDS and e["switch"]["state"] in ("ok", "stale", "off") and isinstance(vm.flowmap_series(e), list)
+    except Exception:   # noqa: BLE001 — le contrôle porte justement sur l'absence d'exception
+        ok = False
+    check(f"bloc switch hostile ({nom}) : pas d'exception, mêmes pistes", ok)
 
 # --------------------------------------------------------------------------- applications, Internet, fibre (avec conteneurs)
 fm = flowmap.build(base())
@@ -448,12 +680,15 @@ check("fibre lente : saturée, et la piste Internet aussi",
 # pistes
 st = lambda t: [(s["proto"], s["ab"], s["ba"], s["est"]) for s in t["strands"]]
 bn = T["box-nas"]
-check("box-nas : toutes les conversations du NAS (homelab, clawhost, Salon, Internet), estimée, débit = flux qui touchent le NAS",
+check("box-nas : toutes les conversations du NAS (homelab, clawhost, Salon, Internet), puis son non attribué (reçu : 8 426 000 attribués > 5 000 000 "
+      "mesurés → 0) ; estimée ; débit = flux qui touchent le NAS plus le gris",
       st(bn) == [("smb", 4_150_000, 30_270_000, False), ("media", 150_000, 6_000_000, True), ("tcp", 4_075_000, 1_225_000, True),
-                 ("https", 50_000, 2_000_000, True), ("ssh", 1_000, 3_500, False)] and bn["est"] is True and bn["rate"] == 47_924_500)
+                 ("https", 50_000, 2_000_000, True), ("ssh", 1_000, 3_500, False), ("na", 0, 5_501_500, True)]
+      and bn["est"] is True and bn["rate"] == 47_924_500 + 5_501_500)
 sh = T["switch-homelab"]
-check("switch-homelab : SMB et HTTPS mesurés, DNS estimé, SSH ; jamais les arcs Tailscale",
-      st(sh) == [("smb", 20_000, 4_000_000, False), ("https", 40_000, 202_000, False), ("dns", 55_000, 65_000, True), ("ssh", 5_000, 1_500, False)]
+check("switch-homelab : SMB et HTTPS mesurés, DNS estimé, SSH ; jamais les arcs Tailscale ; puis le non attribué du homelab (estimé : DNS)",
+      st(sh) == [("smb", 20_000, 4_000_000, False), ("https", 40_000, 202_000, False), ("dns", 55_000, 65_000, True), ("ssh", 5_000, 1_500, False),
+                 ("na", 1_874_000, 1_677_500, True)]
       and sh["est"] is True)
 check("box-switch : jellyfin et immich vers la télé (switch), homelab ⇄ NAS, NAS ⇄ clawhost, DNS, HTTPS, SSH",
       st(T["box-switch"]) == [("media", 6_000_000, 150_000, True), ("smb", 270_000, 4_050_000, False), ("tcp", 225_000, 75_000, True),
@@ -462,9 +697,10 @@ ib = T["internet-box"]
 check("internet-box : TCP, HTTPS (mesuré et estimé mélangés : estimé), DNS",
       st(ib) == [("tcp", 4_000_000, 1_000_000, True), ("https", 80_000, 2_002_000, True), ("dns", 15_000, 5_000, True)])
 check("internet-box : débit égal à celui de la fibre", ib["rate"] == 7_102_000 == fib["rx"] + fib["tx"])
-check("câbles du Salon : box-lan1 SMB mesuré (le portable) ; switch-lan1 média et TCP estimés, HTTPS mesuré (la télé)",
+check("câbles du Salon : box-lan1 SMB mesuré (le portable) ; switch-lan1 média et TCP estimés, HTTPS mesuré (la télé), puis le reste du port 8",
       st(T["box-lan1"]) == [("smb", 30_000_000, 100_000, False)]
-      and st(T["switch-lan1"]) == [("media", 6_000_000, 150_000, True), ("tcp", 225_000, 75_000, True), ("https", 200_000, 10_000, False)])
+      and st(T["switch-lan1"]) == [("media", 6_000_000, 150_000, True), ("tcp", 225_000, 75_000, True), ("https", 200_000, 10_000, False),
+                                   ("na", 575_000, 15_000, True)])
 
 # nœuds
 check("Internet : débit des flux qui y passent, estimé", nodes["internet"]["rate"] == 7_102_000 and nodes["internet"]["est"] is True)
@@ -491,8 +727,8 @@ check("clé de port flottante infinie ou NaN : pas d'exception, port inconnu", o
 
 # --------------------------------------------------------------------------- synthèses : non attribué, total, protocoles, classement, plus gros contributeur
 fm = flowmap.build(base())
-check("non attribué par serveur : port moins les flux qui y passent",
-      fm["unattributed"] == {"homelab": 3_551_500, "nas": 2_075_500, "clawhost": 98_000})
+check("non attribué par serveur : port moins les flux qui y passent, dans chaque sens écrêté à 0 (NAS : reçu 0, émis 5 501 500)",
+      fm["unattributed"] == {"homelab": 3_551_500, "nas": 5_501_500, "clawhost": 98_000})
 x = base()
 x["topology"]["edges"][0] = up("homelab", 1_000, 1_000)
 check("port plus petit que ses flux : non attribué à 0, jamais négatif", flowmap.build(x)["unattributed"]["homelab"] == 0)
@@ -507,7 +743,7 @@ check("serveur sans port : pas de non attribué, total entier des ports mesurés
 check("répartition par protocole : dans l'ordre, na en dernier",
       [(p["proto"], p["rate"], p["est"]) for p in fm["protos"]] ==
       [("smb", 34_420_000, False), ("media", 6_150_000, True), ("tcp", 5_300_000, True), ("https", 2_292_000, True),
-       ("dns", 120_000, True), ("tailscale", 60_000, False), ("ssh", 6_500, False), ("na", 5_725_000, False)])
+       ("dns", 120_000, True), ("tailscale", 60_000, False), ("ssh", 6_500, False), ("na", 9_151_000, False)])
 check("entrée vide : aucun protocole, aucun classement", flowmap.build({})["protos"] == [] and flowmap.build({})["rank"] == [])
 check("classement : 12 entrées, par débit puis identifiant",
       [r["id"] for r in fm["rank"]] == ["h:nas>lan1@box:smb", "nas:jellyfin", "nas:delugevpn", "h:homelab>nas:smb", "h:nas>clawhost:smb",
@@ -582,8 +818,10 @@ check("NAS injoignable : port sans débit, sans charge, sans état, sans contrib
 nd = fd["nodes"]["nas"]
 check("NAS injoignable : nœud sans débit, ni processeur, ni mémoire, ni conteneurs",
       nd["up"] is False and nd["rate"] is None and not any(k in nd for k in ("cpu", "mem", "containers")))
-check("NAS injoignable : box-nas ne porte plus que ce que le homelab mesure ; le câble Wi-Fi du Salon (NAS seul) est vide",
-      TD["box-nas"]["rate"] == 4_024_000 and TD["box-lan1"]["rate"] == 0 and TD["switch-lan1"]["rate"] == 210_000)
+check("NAS injoignable : box-nas ne porte plus que ce que le homelab mesure ; le câble Wi-Fi du Salon (NAS seul) est vide ; "
+      "switch-lan1 : la conversation du homelab, le reste du port 8 en gris",
+      TD["box-nas"]["rate"] == 4_024_000 and TD["box-lan1"]["rate"] == 0
+      and st(TD["switch-lan1"]) == [("https", 200_000, 10_000, False), ("na", 6_800_000, 240_000, False)] and TD["switch-lan1"]["rate"] == 7_250_000)
 check("NAS injoignable : aucune ligne du classement venant du NAS ni allant vers lui (pas de chiffre pour une machine injoignable)",
       fd["rank"] and not any("nas" in (r["a"], r["b"], r["host"]) for r in fd["rank"]))
 check("NAS injoignable : protocoles sans reste du NAS",
@@ -786,7 +1024,7 @@ check("série : brin média estimé, câbles partant du switch (« switch-lan »
 check("série : émission de jellyfin", ("fm_app_bytes", 8_000_000, {"host": "nas", "app": "jellyfin", "dir": "tx"}) in s)
 check("série : part de jellyfin vers le réseau local", ("fm_app_peer_bytes", 6_150_000, {"host": "nas", "app": "jellyfin", "peer": "lan", "proto": "media"}) in s)
 check("série : part d'immich vers les voisins", ("fm_app_peer_bytes", 100_000, {"host": "nas", "app": "immich", "peer": "voisins", "proto": "db"}) in s)
-check("série : non attribué du NAS", ("fm_unattributed_bytes", 2_075_500, {"host": "nas"}) in s)
+check("série : non attribué du NAS", ("fm_unattributed_bytes", 5_501_500, {"host": "nas"}) in s)
 check("séries : 4 charges de port", sum(1 for m, _, _ in s if m == "fm_port_load") == 4)
 x = base()
 x["speedtest"] = {}
@@ -795,6 +1033,38 @@ check("séries : ni application non mesurée ni au repos",
       not any(l.get("app") in ("plex-host", "muet") for _, _, l in s))
 check("séries : toutes numériques", all(isinstance(v, (int, float)) for _, v, _ in s))
 check("séries : carte absente ou vide", vm.flowmap_series(None) == [] and vm.flowmap_series({}) == [])
+# débit mesuré des câbles du switch (fm_cable_bytes) : octets/s par câble et par sens, pièces sous « switch-lan »
+s = vm.flowmap_series(flowmap.build(nu()))
+check("série : débit mesuré de box-switch, par sens (fm_cable_bytes)",
+      ("fm_cable_bytes", 1_000_000, {"cable": "box-switch", "dir": "ab"}) in s and ("fm_cable_bytes", 500_000, {"cable": "box-switch", "dir": "ba"}) in s)
+check("série : seuls les câbles mesurés par le switch (ni la fibre, ni les cartes réseau des serveurs), pièces sous « switch-lan »",
+      sorted({lb["cable"] for m, _, lb in s if m == "fm_cable_bytes"}) == ["box-switch", "switch-clawhost", "switch-ha", "switch-lan", "switch-repeater"]
+      and ("fm_cable_bytes", 7_000_000, {"cable": "switch-lan", "dir": "ab"}) in s and ("fm_cable_bytes", 250_000, {"cable": "switch-lan", "dir": "ba"}) in s
+      and sum(1 for m, _, _ in s if m == "fm_cable_bytes") == 10)
+check("série : le brin gris est un brin comme les autres (fm_strand_bytes, proto na)",
+      ("fm_strand_bytes", 696_500, {"track": "box-switch", "proto": "na", "dir": "ab", "est": "0"}) in s
+      and ("fm_strand_bytes", 6_800_000, {"track": "switch-lan", "proto": "na", "dir": "ab", "est": "0"}) in s)
+x = nu()
+x["switch"]["t"] = 900.0
+check("séries : switch périmé, aucune fm_cable_bytes (jamais une valeur None)",
+      not any(m == "fm_cable_bytes" for m, _, _ in vm.flowmap_series(flowmap.build(x))))
+carte = {"tracks": [
+    {"id": "switch-lan1", "a": "switch", "b": "lan1", "meas": {"src": "switch", "ab": 100, "ba": 10, "cap": 1, "est": False}},
+    {"id": "switch-lan2", "a": "switch", "b": "lan2", "meas": {"src": "switch", "ab": 200, "ba": None, "cap": 1, "est": False}},
+    {"id": "switch-ha", "a": "switch", "b": "ha", "meas": {"src": "switch", "ab": 0, "ba": None, "cap": 1, "est": False}},
+    {"id": "box-nas", "a": "box", "b": "nas", "meas": {"src": "port", "ab": 5, "ba": 6, "cap": 1, "est": False}},
+    {"id": "internet-box", "a": "internet", "b": "box", "meas": {"src": "fibre", "ab": 5, "ba": 6, "cap": None, "est": True}},
+    {"id": "box-lan1", "a": "box", "b": "lan1", "meas": None}]}
+check("séries : câbles des pièces additionnés sous « switch-lan » par sens (un sens inconnu sur l'un d'eux : rien pour ce sens), "
+      "un 0 mesuré écrit, None jamais",
+      sorted((v, lb["cable"], lb["dir"]) for m, v, lb in vm.flowmap_series(carte) if m == "fm_cable_bytes")
+      == [(0, "switch-ha", "ab"), (300, "switch-lan", "ab")])
+try:
+    ok = isinstance(vm.flowmap_series({"tracks": [{"id": "box-switch", "meas": "x"}, {"id": ["x"], "b": "lan1", "a": 5, "meas": {"src": "switch", "ab": 1}},
+                                                  {"meas": {"src": "switch", "ab": "x", "ba": 10 ** 400}}, None]}), list)
+except Exception:   # noqa: BLE001 — le contrôle porte justement sur l'absence d'exception
+    ok = False
+check("séries : mesures de câble abîmées sans exception", ok)
 
 # situation saturée
 fs = flowmap.build(sature())
@@ -1029,7 +1299,8 @@ check("sockets : lien de la télé",
 check("sockets : lien du téléphone", DV(fm)["ex-tel"]["links"] == [link_of("nas", "smb", None, 50, 5, False)])
 check("sockets : câble box-lan2 à 165", T["box-lan2"]["rate"] == 165 and st(T["box-lan2"]) == [("smb", 150, 15, False)])
 check("sockets : îlot Salon à 165, mesuré", fm["nodes"]["lan2"]["rate"] == 165 and fm["nodes"]["lan2"]["est"] is False)
-check("sockets : un câble de pièce n'a pas encore de charge (Tâche 4), jamais 0", T["box-lan2"]["load"] is None and T["box-lan2"]["state"] is None)
+check("sockets : le câble « chemin à confirmer » n'est pas mesuré : ni mesure ni charge, jamais 0",
+      T["box-lan2"]["meas"] is None and T["box-lan2"]["load"] is None and T["box-lan2"]["state"] is None)
 check("sockets : l'îlot sans échange reste à zéro", T["box-lan1"]["rate"] == 0 and T["box-lan3"]["rate"] == 0)
 check("classement : flux vers un îlot", any(r["id"] == "h:nas>lan2@box:smb" and r["b"] == "lan2" for r in fm["rank"]))
 flows_ref = fm["flows"]
@@ -1315,6 +1586,12 @@ def rattache(via, *ids, port=None):
     return {i: {"via": via, "port": port} for i in ids}
 
 
+# les trois machines branchées sur le switch, dans l'inventaire (`infra`) : hors îlots, elles donnent leur port à leur câble
+MACHINES_EX = [dev("ex-ha", "Home Assistant", "", MC, icon="home", infra="ha", conn="wired", ms=0.6),
+               dev("ex-clawhost", "clawhost", "", ORDI, icon="claw", infra="clawhost", conn="wired", ms=0.5),
+               dev("ex-homelab", "Homelab", "", ORDI, icon="server", infra="homelab", conn="wired", ms=0.1)]
+
+
 def maison_calme():
     """base() et 29 appareils inventés, en six îlots : quatre pièces (Bureau, Chambre, Salle de cinéma, Salon) et deux familles
     d'appareils sans pièce (Maison connectée, Mobiles). Le Salon compte 11 appareils ; la Chambre est entièrement hors ligne.
@@ -1325,7 +1602,8 @@ def maison_calme():
     Salon en Wi-Fi de la box et derrière le répéteur (la tablette, point d'accès « à confirmer », n'est rattachée à rien) ; la
     Chambre, tout éteinte, derrière le répéteur (souvenir d'un relevé ancien) ; Maison connectée en Wi-Fi de la box et du
     répéteur (le pont, sans rattachement, ne parle pas) ; les Mobiles sans aucun rattachement (« chemin à confirmer »). Le
-    switch est relevé à l'heure de la carte ; une MAC inconnue de l'inventaire, `ex-inconnu`, est seule sur son port 1."""
+    switch est relevé à l'heure de la carte ; une MAC inconnue de l'inventaire, `ex-inconnu`, est seule sur son port 1.
+    Home Assistant, clawhost et le homelab (`MACHINES_EX`, hors îlots) donnent leur port (3, 7, 16) à leur câble."""
     x = base()
     x["devices"] = [
         # Bureau : le PC fixe (Tailscale avec le homelab, partage du NAS) et ses voisins
@@ -1363,7 +1641,7 @@ def maison_calme():
         # sans pièce, famille « Mobiles » : un téléphone consulte un service du homelab
         dev("ex-montre", "Montre", "", MOB, icon="watch", conn="wifi", ms=18.0),
         dev("ex-tel-1", "Téléphone d'Alex", "", MOB, D6, icon="phone", conn="wifi", ms=6.5),
-        dev("ex-tel-2", "Téléphone de Camille", "", MOB, icon="phone", conn="wifi", ms=7.0)]
+        dev("ex-tel-2", "Téléphone de Camille", "", MOB, icon="phone", conn="wifi", ms=7.0)] + MACHINES_EX
     x["topology"]["edges"].append(ts("pc", 60_000, 20_000))
     x["nas_peers"][D3] = peer({445: [900_000, 30_000]})
     x["homelab_peers"][D6] = peer({443: [50_000, 4_000]})
@@ -1387,7 +1665,8 @@ def maison_sature():
 
     Le switch s'est tu : son dernier relevé date de 60 s avant la carte (périmé, plus de 45 s). Les rattachements mémorisés
     restent : la pièce au nom hostile derrière la box, le Salon en Wi-Fi de la box et derrière le répéteur ; « Sans pièce »
-    n'a aucun rattachement connu (« chemin à confirmer »)."""
+    n'a aucun rattachement connu (« chemin à confirmer »). Les câbles du switch gardent leur port (`MACHINES_EX`), leurs
+    mesures sont « à confirmer »."""
     x = sature()
     x["devices"] = [
         dev("ex-h-tele", "<i>x</i>", 'a<b>&"c', MM, D1, icon="tv", conn="wired", ms=0.8),
@@ -1398,7 +1677,7 @@ def maison_sature():
         dev("ex-sp-console", "Console", "", MM, icon="gamepad", conn="wired", ms=0.7),
         dev("ex-sp-prise", "Prise", "", MC, icon="plug", conn="wifi", ms=8.0),
         dev("ex-sp-tel", "Téléphone", "", MOB, icon="phone", conn="wifi", ms=6.5),
-        dev("ex-sp-serveur", "Mini-serveur", "", ORDI, alive=False, icon="server", conn="wired", last_seen=900.0)]
+        dev("ex-sp-serveur", "Mini-serveur", "", ORDI, alive=False, icon="server", conn="wired", last_seen=900.0)] + MACHINES_EX
     x["attach"] = {**rattache("box", "ex-h-tele", "ex-h-enceinte", "ex-s-ampoule"), **rattache("repeater", "ex-s-portable")}
     x["ap_macs"] = ["ex-repeteur"]
     x["switch"] = switch_demo(x["t"] - 60)
@@ -1419,7 +1698,16 @@ check("jeu « calme » : 10 nœuds, 6 îlots, 18 pistes (le squelette, puis les 
       len(fmc["nodes"]) == 16 and [t["id"] for t in fmc["tracks"]] == FIXED_TRACKS + [
           "box-lan1", "repeater-lan2", "switch-lan3", "box-lan3", "box-lan4", "repeater-lan4", "box-lan5", "repeater-lan5", "box-lan6"])
 check("jeu « calme » : seuls les Mobiles sont « chemin à confirmer » (aucun rattachement connu)",
-      [t["id"] for t in fmc["tracks"] if t["unsure"]] == ["box-lan6"] and all(t["ports"] == [] for t in fmc["tracks"]))
+      [t["id"] for t in fmc["tracks"] if t["unsure"]] == ["box-lan6"])
+check("jeu « calme » : numéros de port des câbles du switch (routeur 2, Home Assistant 3, clawhost 7, Salle de cinéma 8, répéteur 15, homelab 16)",
+      {t["id"]: t["ports"] for t in fmc["tracks"] if t["ports"]}
+      == {"box-switch": [2], "switch-homelab": [16], "switch-clawhost": [7], "switch-ha": [3], "switch-repeater": [15], "switch-lan3": [8]})
+check("jeu « calme » : switch-lan3 mesuré (port 8, où l'on ne voit que la Salle de cinéma), au moins un brin gris, bloc switch « ok »",
+      TC["switch-lan3"]["meas"]["src"] == "switch" and None not in (TC["switch-lan3"]["meas"]["ab"], TC["switch-lan3"]["meas"]["ba"])
+      and any(s["proto"] == "na" for t in fmc["tracks"] for s in t["strands"]) and fmc["switch"]["state"] == "ok"
+      and all(TC[k]["meas"]["src"] == "switch" and TC[k]["meas"]["ab"] is not None for k in ("box-switch", "switch-ha", "switch-repeater", "switch-clawhost")))
+check("jeu « calme » : câbles non mesurés (Wi-Fi de la box et du répéteur) sans mesure ni gris",
+      all(t["meas"] is None and not any(s["proto"] == "na" for s in t["strands"]) for t in fmc["tracks"] if t["a"] in ("box", "repeater") and t["b"].startswith("lan")))
 check("jeu « calme » : aucun libellé en double (la machine « Mobiles (Tailscale) » n'est pas la famille « Mobiles »)",
       len({n["label"] for n in fmc["nodes"].values()}) == 16 and fmc["nodes"]["mobile"]["label"] == "Mobiles (Tailscale)"
       and ILO["lan6"]["label"] == "Mobiles")
@@ -1441,6 +1729,10 @@ check("jeu « calme » : bloc switch d'entrée = ports, rôles, libellés et dé
       and all(m.startswith("ex-") for p in sw_in["ports"] for m in p["macs"]) and not re.search(r"([0-9a-fA-F]{2}[:-]){5}", json.dumps(sw_in))
       and [p["macs"] for p in sw_in["ports"] if p["n"] in (1, 8)] == [["ex-inconnu"], ["ex-cine-ampli", "ex-cine-console", "ex-cine-lecteur"]]
       and sw_in["t"] == maison_calme()["t"])
+check("jeu « calme » : bloc switch publié = numéros, état, rôles et libellés de switch-calme.json (16 ports), débits en octets/s, sans MAC",
+      [(p["n"], p["up"], p["role"], p["label"], p["speed"]) for p in fmc["switch"]["ports"]]
+      == [(p["n"], p["up"], p["role"], p["label"], p["speed_mbps"]) for p in sw_ref["ports"]] and len(fmc["switch"]["ports"]) == 16
+      and [p["rx"] for p in fmc["switch"]["ports"] if p["n"] == 2] == [137_500] and "macs" not in json.dumps(fmc["switch"]))
 salon = [d for d in fmc["devices"] if d["islet"] == "lan4"]
 check("jeu « calme » : le Salon compte 11 appareils dont 3 prises et 2 ampoules, un seul hors ligne",
       len(salon) == 11 and sum(d["icon"] == "plug" for d in salon) == 3 and sum(d["icon"] == "bulb" for d in salon) == 2
@@ -1474,6 +1766,12 @@ check("jeu « sature » : relevé du switch périmé (plus de 45 s), les câbles
       maison_sature()["t"] - maison_sature()["switch"]["t"] > 45
       and [t["id"] for t in fms["tracks"]] == FIXED_TRACKS + ["box-lan1", "box-lan2", "repeater-lan2", "box-lan3"]
       and [t["id"] for t in fms["tracks"] if t["unsure"]] == ["box-lan3"])
+TS = {t["id"]: t for t in fms["tracks"]}
+check("jeu « sature » : câbles du switch « à confirmer » (relevé périmé, clawhost injoignable), ports gardés, sans gris ni charge, bloc « stale »",
+      all(TS[k]["meas"] is not None and TS[k]["meas"]["ab"] is None and TS[k]["meas"]["ba"] is None and TS[k]["load"] is None
+          and not any(s["proto"] == "na" for s in TS[k]["strands"]) for k in ("box-switch", "switch-ha", "switch-repeater", "switch-clawhost"))
+      and [TS[k]["ports"] for k in ("box-switch", "switch-ha", "switch-repeater", "switch-clawhost", "switch-homelab")] == [[2], [3], [15], [7], [16]]
+      and fms["switch"]["state"] == "stale" and len(fms["switch"]["ports"]) == 16 and all(p["rx"] is None for p in fms["switch"]["ports"]))
 for nom, carte in (("calme", fmc), ("sature", fms)):
     txt = json.dumps(carte)
     check(f"jeu « {nom} » : ni adresse IP ni adresse MAC dans la carte", not re.search(IP_RE, txt) and not re.search(MAC_RE, txt))

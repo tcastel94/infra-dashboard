@@ -28,7 +28,14 @@ appareils, dans l'ordre switch, box, répéteur ; une pièce sans rattachement c
 
 Chemin (`route`, spec § 5.5) : le squelette (`PARENT`) plus les pièces (parent d'une pièce = son rattachement) forment un
 arbre dont la racine est la box ; le chemin entre deux bouts est unique.
+
+Mesures des câbles (spec § 6) : le switch publie des Mb/s vus de lui-même (`rx_mbps` = reçu par le switch sur ce port) ;
+`switch_rates` les convertit en octets/s (× `MBPS`) et juge seule leur fraîcheur à partir de l'heure courante qu'on lui
+passe : relevé de plus de `STALE_S` secondes, ou statut autre que « ok » → débits `None` (« à confirmer », jamais 0).
+`orient` ramène un port au sens d'une piste (`ab` = du bout `a` vers le bout `b`), `switch_block` donne l'état publié des
+ports (sans aucune MAC), `na_strand` le brin gris « non attribué » d'un câble mesuré.
 """
+import math
 
 VIAS = ("switch", "box", "repeater")
 PARENT = {"internet": "box", "nas": "box", "switch": "box", "homelab": "switch", "clawhost": "switch", "ha": "switch",
@@ -166,3 +173,129 @@ def route(a, b, via=None):
     if common is None:
         return []
     return ca[:ca.index(common) + 1] + list(reversed(cb[:cb.index(common)]))
+
+
+# --------------------------------------------------------------------------- mesures des câbles (spec § 6)
+MBPS = 125_000              # 1 Mb/s en octets par seconde
+STALE_S = 45                # égal à switch.STALE_S : relevé plus vieux → débits inconnus
+DEFAULT_SPEED_MBPS = 1000   # vitesse d'un port inconnue (ou 0) : 1 Gb/s
+
+
+def _amount(x):
+    """Nombre fini et positif, arrondi à l'entier, ou None (booléen, texte, négatif, infini, NaN, trop grand)."""
+    try:
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or x < 0:
+            return None
+        return round(x)
+    except (OverflowError, ValueError):
+        return None
+
+
+def _bytes(mbps):
+    """Mb/s → octets/s (entier), ou None."""
+    try:
+        if isinstance(mbps, bool) or not isinstance(mbps, (int, float)) or not math.isfinite(mbps) or mbps < 0:
+            return None
+        return _amount(mbps * MBPS)
+    except (OverflowError, ValueError):
+        return None
+
+
+def _speed(x):
+    """Vitesse d'un port en Mb/s (nombre fini strictement positif), ou None si elle est inconnue."""
+    v = _amount(x)
+    return v if v else None
+
+
+def _fresh(state, now):
+    """Vrai si l'état du switch a le statut « ok » et date d'au plus STALE_S secondes avant `now`. Un relevé daté après
+    `now` (publié entre la lecture de l'horloge et celle de l'état) est frais."""
+    t = state.get("t")
+    if state.get("status") != "ok" or isinstance(t, bool) or isinstance(now, bool):
+        return False
+    try:
+        return isinstance(t, (int, float)) and isinstance(now, (int, float)) and math.isfinite(t) and math.isfinite(now) \
+            and now - t <= STALE_S
+    except OverflowError:
+        return False
+
+
+def _ports(state):
+    """Ports lisibles de l'état du switch, triés par numéro (entier) ; un numéro en double : le premier gagne."""
+    out = {}
+    raw = state.get("ports")
+    for p in raw if isinstance(raw, list) else []:
+        if not isinstance(p, dict):
+            continue
+        n = p.get("n")
+        if isinstance(n, int) and not isinstance(n, bool) and n not in out:
+            out[n] = p
+    return [out[n] for n in sorted(out)]
+
+
+def switch_rates(state, now):
+    """Débits des ports allumés, en octets/s vus du switch : `{n: {"rx", "tx", "cap", "role", "macs"}}`.
+
+    `rx` = reçu par le switch sur ce port ; `rx`/`tx` valent None si le relevé a plus de STALE_S secondes, si son statut
+    n'est pas « ok » ou si le switch ne les a pas calculés. `cap` : vitesse du port (inconnue ou 0 → DEFAULT_SPEED_MBPS).
+    Les ports, rôles et MAC d'un relevé périmé restent (les câbles déjà connus gardent leur numéro de port)."""
+    state = _dict(state)
+    fresh = _fresh(state, now)
+    out = {}
+    for p in _ports(state):
+        if p.get("up") is not True:
+            continue
+        macs = p.get("macs")
+        role = p.get("role")
+        out[p["n"]] = {"rx": _bytes(p.get("rx_mbps")) if fresh else None, "tx": _bytes(p.get("tx_mbps")) if fresh else None,
+                       "cap": (_speed(p.get("speed_mbps")) or DEFAULT_SPEED_MBPS) * MBPS,
+                       "role": role if isinstance(role, str) else None,
+                       "macs": [m for m in macs if isinstance(m, str)] if isinstance(macs, list) else []}
+    return out
+
+
+def switch_block(state, now):
+    """État publié du switch dans la carte : `{"state": "ok" | "stale" | "off", "ports": [{"n", "up", "label", "role",
+    "speed", "rx", "tx"}]}`, ports triés par numéro, aucune MAC. `speed` en Mb/s (None si inconnue), `rx`/`tx` en octets/s
+    vus du switch (None sur un port éteint ou un relevé qui n'est pas frais). « off » : aucun port connu (switch non
+    configuré ou jamais relevé) ; « stale » : relevé périmé ou en erreur."""
+    state = _dict(state)
+    ports = _ports(state)
+    if not ports:
+        return {"state": "off", "ports": []}
+    fresh = _fresh(state, now)
+    out = []
+    for p in ports:
+        up = p.get("up") is True
+        label, role = p.get("label"), p.get("role")
+        out.append({"n": p["n"], "up": up, "label": label if isinstance(label, str) else "", "role": role if isinstance(role, str) else None,
+                    "speed": _speed(p.get("speed_mbps")), "rx": _bytes(p.get("rx_mbps")) if fresh and up else None,
+                    "tx": _bytes(p.get("tx_mbps")) if fresh and up else None})
+    return {"state": "ok" if fresh else "stale", "ports": out}
+
+
+def orient(a, b, rate):
+    """(ab, ba) d'un port du switch dans le sens de la piste `a-b` : bout `a` = switch → (émis, reçu) du switch ; bout `b` =
+    switch → (reçu, émis). Un débit inconnu ou abîmé vaut None ; une piste sans bout switch donne (None, None)."""
+    rate = _dict(rate)
+    rx, tx = _amount(rate.get("rx")), _amount(rate.get("tx"))
+    if b == "switch":
+        return rx, tx
+    if a == "switch":
+        return tx, rx
+    return None, None
+
+
+def na_strand(meas, att_ab, att_ba, est):
+    """Brin gris « non attribué » d'un câble mesuré : `{"proto": "na", "ab", "ba", "est"}`, chaque sens = mesure − attribué,
+    jamais négatif ; None si la mesure manque (un sens inconnu suffit) ou si les deux sens valent 0. Un attribué abîmé
+    compte pour 0 ; `est` est repris tel quel."""
+    meas = _dict(meas)
+    m_ab, m_ba = _amount(meas.get("ab")), _amount(meas.get("ba"))
+    if m_ab is None or m_ba is None:
+        return None
+    ab = max(0, m_ab - (_amount(att_ab) or 0))
+    ba = max(0, m_ba - (_amount(att_ba) or 0))
+    if ab == 0 and ba == 0:
+        return None
+    return {"proto": "na", "ab": ab, "ba": ba, "est": bool(est)}

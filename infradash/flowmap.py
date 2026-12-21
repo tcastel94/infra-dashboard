@@ -27,17 +27,30 @@ l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_d
   confirmer » de sa pièce ; dans une pièce qui a des câbles connus, ses conversations ne sont pas dessinées (elles restent
   dans ses liens d'appareil) : jamais un appareil sur un câble qui n'est pas le sien. Les arcs Tailscale vers le VPS et les
   mobiles sont logiques (chemin `[homelab, vps]`), non routés.
-- Ports : l'interface de chaque serveur (arêtes `box → serveur` de la topologie) contre sa capacité ; la fibre contre
-  le dernier test de débit.
+- Ports : l'interface de chaque serveur (arêtes `box → serveur` de la topologie) contre sa capacité ; pour clawhost, son
+  port du switch quand il est frais dans les deux sens (mesure réelle, capacité = vitesse du port), sinon l'estimation
+  d'aujourd'hui ; la fibre contre le dernier test de débit.
 - Flux : sockets des serveurs (mesurés, octets par port), liens Tailscale repris de la topologie et applications
   (conteneurs : part estimée au prorata des connexions pour le NAS, cas connus du code pour le homelab).
 - Applications : chaque conteneur en marche du NAS et du homelab, ses pairs, le débit qui quitte la machine.
 - Pistes : le squelette (`SKELETON`), puis les câbles des pièces, îlot par îlot, dans l'ordre `switch`, `box`,
   `repeater` (l'îlot toujours en bout `b`). Chacune additionne, par protocole (« brins »), les flux dont le chemin
-  l'emprunte, et hérite de la charge de ses bouts serveur ou Internet (provisoire : une piste sans un tel bout n'a pas de
-  charge, jamais 0). `ports` (numéros de port du switch) est encore vide.
-- Synthèses : non attribué par serveur, débit total, répartition par protocole, classement (12 au plus) et plus gros
-  contributeur de chaque port. Un port sans mesure n'a ni non attribué ni contributeur, et le total ne le couvre pas.
+  l'emprunte. Mesure de chaque câble (`meas`, spec du lot B, § 6 ; `ab` = du bout `a` vers le bout `b`, donc « reçu » par
+  le bout `b`) : `internet-box` la fibre (estimée ; inconnue sans homelab ni NAS joignable) ; `box-nas`, `switch-homelab`
+  et `switch-clawhost` le port du serveur ; `box-switch`, `switch-ha` et `switch-repeater` le port du switch du routeur,
+  de Home Assistant, du répéteur ; `switch-lanN` le port de la pièce, seulement s'il est seul et qu'on n'y voit que des
+  appareils de la pièce ; aucune mesure (`None`, « non mesuré ») sur le Wi-Fi, les câbles de la box vers les pièces et
+  les arcs Tailscale. Valeurs `None` (« à confirmer », jamais 0) quand le port est inconnu ou le relevé pas frais.
+  `ports` : numéros de port du switch qui étiquettent le câble ; `load` / `state` : charge de sa propre mesure (None
+  sans mesure). Brin gris « non attribué » (`na`) en dernier sur un câble mesuré : mesure moins attribué, par sens,
+  jamais négatif (arbitrage 6 : sur le câble d'un serveur, l'attribué est l'ensemble des flux dont le chemin contient le
+  serveur, Tailscale compris ; ailleurs, les brins qui empruntent le câble : un arc Tailscale tombe dans leur gris).
+  `ab` / `ba` / `rate` d'une piste : somme de ses brins, gris compris.
+- Bloc `switch` : `cablage.switch_block` (état « ok », « stale » ou « off », ports, rôles, libellés, débits en octets/s
+  vus du switch, aucune MAC).
+- Synthèses : non attribué par serveur (somme des deux sens de son brin gris), débit total, répartition par protocole,
+  classement (12 au plus) et plus gros contributeur de chaque port. Un port sans mesure n'a ni non attribué ni
+  contributeur, et le total ne le couvre pas.
 - Serveur injoignable : ses relevés restés en mémoire (conteneurs, pairs, `conntrack`) et les arêtes qui partent de lui
   sont ignorés ; son port et son nœud n'ont aucun chiffre. Les flux que les autres serveurs mesurent vers lui restent.
 - Un échange d'application avec un serveur dont les sockets sont relevés (homelab, NAS) n'est pas dessiné : il l'est déjà
@@ -358,10 +371,86 @@ def _measured(port):
     return port.get("rx") is not None
 
 
+def _toward(h, flows):
+    """(reçu, émis, estimé) par le serveur `h` d'après les flux dont le chemin le contient, arcs Tailscale compris (arbitrage 6
+    du lot B : « l'ensemble d'aujourd'hui »). Un serveur est toujours un bout de ses chemins (une feuille de l'arbre)."""
+    rx = tx = 0
+    est = False
+    for f in flows:
+        if h not in f["path"]:
+            continue
+        if f["a"] == h:
+            rx, tx = rx + f["ba"], tx + f["ab"]
+        else:
+            rx, tx = rx + f["ab"], tx + f["ba"]
+        est = est or f["est"]
+    return rx, tx, est
+
+
 def _unattributed(ports, flows):
-    """{serveur: débit du port que les flux dessinés n'expliquent pas}, jamais négatif ; None pour un port sans mesure."""
-    return {h: int(max(0, _port_rate(ports[h]) - sum(f["rate"] for f in flows if h in f["path"]))) if _measured(ports[h]) else None
-            for h in SERVERS}
+    """{serveur: débit du port que les flux dessinés n'expliquent pas} : dans chaque sens, port moins flux, écrêté à 0, puis
+    les deux sens additionnés (c'est le brin gris de son câble, arbitrage 6 du lot B) ; None pour un port sans mesure."""
+    out = {}
+    for h in SERVERS:
+        if not _measured(ports[h]):
+            out[h] = None
+            continue
+        rx, tx, _ = _toward(h, flows)
+        out[h] = int(max(0, _num(ports[h]["rx"]) - rx) + max(0, _num(ports[h]["tx"]) - tx))
+    return out
+
+
+# --------------------------------------------------------------------------- mesures des câbles (spec du lot B, § 6)
+_SERVER_CABLES = (("box", "nas"), ("switch", "homelab"), ("switch", "clawhost"))   # mesurés par le port du serveur (bout b)
+_SWITCH_CABLES = {("box", "switch"): "box", ("switch", "ha"): "ha", ("switch", "repeater"): "repeater"}   # piste → objet au port
+_ON_SWITCH = ("homelab", "clawhost", "ha")          # machines branchées sur un port du switch
+_ROLE_OF = {"box": "routeur", "repeater": "répéteur"}   # objets dont le port se reconnaît à son rôle
+
+
+def _switch_ports(devices, rates):
+    """Port du switch de chaque objet qui y est branché : `{"box": 2, "ha": 3, …}` (absent : inconnu), d'après les ports
+    allumés (`cablage.switch_rates`). Routeur et répéteur : premier port de ce rôle. Machine : premier port, par numéro, où
+    l'on voit l'un de ses appareils (`infra`, ou adresse de la machine : les deux fiches de Home Assistant), hors ports de
+    rôle routeur ou répéteur (tout ce qui est derrière eux y est vu, une deuxième interface Wi-Fi par exemple)."""
+    members = {h: set() for h in _ON_SWITCH}
+    for raw in _list(devices):
+        d = _device(raw)
+        if d is None:
+            continue
+        for h in _ON_SWITCH:
+            if d["infra"] == h or (d["ip"] and node_of(d["ip"], None) == h):
+                members[h].add(d["id"])
+    out = {}
+    for n in sorted(rates):
+        r = rates[n]
+        if r["role"] in _ROLE_OF.values():
+            for node, role in _ROLE_OF.items():
+                if r["role"] == role:
+                    out.setdefault(node, n)
+            continue
+        for h, ids in members.items():
+            if h not in out and ids.intersection(r["macs"]):
+                out[h] = n
+    return out
+
+
+def _switch_meas(a, b, rate):
+    """Mesure d'un câble par un port du switch (`rate` : entrée de `cablage.switch_rates`, None si le port n'est pas connu) :
+    valeurs None (« à confirmer ») sans port ou sans relevé frais, jamais 0."""
+    if rate is None:
+        return {"src": "switch", "ab": None, "ba": None, "cap": None, "est": False}
+    ab, ba = cablage.orient(a, b, rate)
+    return {"src": "switch", "ab": ab, "ba": ba, "cap": rate["cap"], "est": False}
+
+
+def _meas_load(meas):
+    """Charge d'un câble d'après sa mesure (le plus fort des deux sens contre sa capacité), None si un chiffre manque."""
+    if not meas or meas["ab"] is None or meas["ba"] is None or not meas["cap"]:
+        return None
+    try:
+        return max(meas["ab"], meas["ba"]) / meas["cap"]
+    except (OverflowError, ZeroDivisionError):
+        return None
 
 
 def _total(ports, flows):
@@ -508,6 +597,11 @@ def build(inp):
         cur[1] += fba
         cur[2] = cur[2] or est
 
+    # switch : débits des ports allumés (octets/s vus du switch, None si le relevé n'est pas frais) et port de chaque objet
+    now = _numornone(inp.get("t"))
+    rates = cablage.switch_rates(inp.get("switch"), now)
+    swp = _switch_ports(inp.get("devices"), rates)
+
     # ports des serveurs
     ports = {}
     for h in SERVERS:
@@ -521,6 +615,18 @@ def build(inp):
         except OverflowError:
             load = None
         ports[h] = {"rx": rx, "tx": tx, "cap": PORT_CAPACITY, "load": load, "state": load_state(load), "est": bool(e.get("estimated"))}
+    # clawhost : son port du switch, s'il est frais dans les deux sens, remplace l'estimation d'aujourd'hui (spec du lot B,
+    # § 6) ; injoignable, il reste sans chiffre
+    claw_sw = False
+    r = rates.get(swp["clawhost"]) if "clawhost" in swp else None
+    if "clawhost" not in off and r is not None and r["rx"] is not None and r["tx"] is not None:
+        rx, tx = r["tx"], r["rx"]                      # vu de clawhost : reçu = émis par le switch
+        try:
+            load = max(rx, tx) / r["cap"]
+        except OverflowError:
+            load = None
+        ports["clawhost"] = {"rx": rx, "tx": tx, "cap": r["cap"], "load": load, "state": load_state(load), "est": False}
+        claw_sw = True
 
     # flux des sockets hôte : {(a, b, rattachement): {proto: [ab, ba]}} (rattachement : None hors des îlots)
     acc = {}
@@ -623,7 +729,10 @@ def build(inp):
     fibre["top"] = _top([f for f in flows if f["b"] == "internet"])
     unattr = _unattributed(ports, flows)
 
-    # pistes : brins par protocole, dans le sens de la piste
+    # pistes : brins par protocole, dans le sens de la piste ; mesure, ports du switch et charge de chaque câble (spec du lot B,
+    # § 6) ; brin gris « non attribué » en dernier sur un câble mesuré
+    homes = {i["id"]: {d["id"] for d in i["devices"]} for i in isl}
+    fibre_known = ups["homelab"] or ups["nas"]   # la fibre est estimée d'après leurs sockets : sans eux, rien n'est connu
     tracks = []
     for a, b in track_ends:
         strands = {}
@@ -640,18 +749,40 @@ def build(inp):
                 s["ba"] += sba
                 s["est"] = s["est"] or f["est"]
         sl = sorted(strands.values(), key=lambda s: (-(s["ab"] + s["ba"]), s["proto"]))
+        meas, nums, load = None, [], None    # sans mesure (Wi-Fi, câble de la box, arc Tailscale) : « non mesuré »
+        if (a, b) == ("internet", "box"):
+            meas = {"src": "fibre", "ab": fibre["rx"] if fibre_known else None, "ba": fibre["tx"] if fibre_known else None,
+                    "cap": None, "est": True}    # deux capacités (descendante, montante) : voir ports.fibre
+            load = fibre["load"] if fibre_known else None
+        elif (a, b) in _SERVER_CABLES:
+            port = ports[b]
+            meas = {"src": "switch" if b == "clawhost" and claw_sw else "port", "ab": port["rx"], "ba": port["tx"], "cap": port["cap"],
+                    "est": port["est"]}
+            load, nums = port["load"], [swp[b]] if b in swp else []
+        elif (a, b) in _SWITCH_CABLES:
+            n = swp.get(_SWITCH_CABLES[(a, b)])
+            nums = [n] if n is not None else []
+            meas = _switch_meas(a, b, rates.get(n) if n is not None else None)
+            load = _meas_load(meas)
+        elif a == "switch" and b in homes:
+            # câble d'une pièce : mesuré seulement s'il a un seul port et qu'on n'y voit que des appareils de la pièce
+            nums = list((cables.get(b) or {}).get("ports") or [])
+            r = rates.get(nums[0]) if len(nums) == 1 else None
+            if len(nums) == 1 and (r is None or set(r["macs"]) <= homes[b]):
+                meas = _switch_meas(a, b, r)
+                load = _meas_load(meas)
+        if meas is not None:
+            if (a, b) in _SERVER_CABLES:     # attribué : les flux dont le chemin contient le serveur (arbitrage 6)
+                att_ab, att_ba, att_est = _toward(b, flows)
+            else:                            # attribué : les brins des flux qui empruntent le câble
+                att_ab, att_ba, att_est = sum(s["ab"] for s in sl), sum(s["ba"] for s in sl), any(s["est"] for s in sl)
+            na = cablage.na_strand(meas, att_ab, att_ba, meas["est"] or att_est)
+            if na is not None:
+                sl.append(na)
         tab, tba = sum(s["ab"] for s in sl), sum(s["ba"] for s in sl)
-        loads = []
-        if a not in TUNNEL and b not in TUNNEL:
-            for end in (a, b):
-                if end in SERVERS and ports[end]["load"] is not None:
-                    loads.append(ports[end]["load"])
-                elif end == "internet" and fibre["load"] is not None:
-                    loads.append(fibre["load"])
-        load = max(loads) if loads else None   # provisoire : charge de ses bouts serveur ou Internet (Tâche 4 : sa mesure)
         tracks.append({"id": f"{a}-{b}", "a": a, "b": b, "ab": tab, "ba": tba, "rate": tab + tba,
                        "est": any(s["est"] for s in sl), "load": load, "state": load_state(load), "strands": sl,
-                       "ports": [], "unsure": (a, b) in unsure})
+                       "meas": meas, "ports": nums, "unsure": (a, b) in unsure})
 
     # nœuds
     latency = _dict(inp.get("latency"))
@@ -710,10 +841,10 @@ def build(inp):
         nodes[i["id"]] = n
 
     waiting = not any((ports[h]["rx"] or 0) + (ports[h]["tx"] or 0) > 0 for h in SERVERS)
-    t = _numornone(inp.get("t"))
-    return {"t": float(t) if t is not None else 0.0, "waiting": waiting, "nodes": nodes, "ports": ports, "flows": flows, "tracks": tracks,
-            "apps": apps, "unattributed": unattr, "total": _total(ports, flows), "protos": _protos(flows, unattr),
-            "rank": _rank(flows, apps, off), "devices": devices, "present": sum(nodes[i["id"]]["present"] for i in isl)}
+    return {"t": float(now) if now is not None else 0.0, "waiting": waiting, "nodes": nodes, "ports": ports, "flows": flows,
+            "tracks": tracks, "apps": apps, "unattributed": unattr, "total": _total(ports, flows), "protos": _protos(flows, unattr),
+            "rank": _rank(flows, apps, off), "devices": devices, "present": sum(nodes[i["id"]]["present"] for i in isl),
+            "switch": cablage.switch_block(inp.get("switch"), now)}
 
 
 # --------------------------------------------------------------------------- îlots du réseau local

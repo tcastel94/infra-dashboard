@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Tests des règles du câblage (infradash/cablage.py : rattachement, mémoire, câbles des pièces, chemins), sur des exemples
-écrits à la main. Aucune machine contactée, adresses MAC fictives (02:00:00:00:00:NN).
+"""Tests des règles du câblage (infradash/cablage.py : rattachement, mémoire, câbles des pièces, chemins, mesures des câbles),
+sur des exemples écrits à la main. Aucune machine contactée, adresses MAC fictives (02:00:00:00:00:NN).
 
 @author : Jeff Pomponne
 
 Lancer :  python3 -I tools/test-cablage.py
 Sortie :  une ligne par test, code retour 1 au premier échec (utilisable comme test de non-régression).
 """
+import json
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -146,6 +148,95 @@ check("route : via invalide", R("homelab", "lan1", "vps") == [] and R("homelab",
 check("route : nœud inconnu", R("homelab", "vps") == [] and R("zzz", "nas") == [])
 check("route : arguments abîmés", R(["x"], "nas") == [] and R("nas", {}) == [] and R(None, None) == [] and R("nas", "lan1", ["x"]) == [])
 check("route : même nœud", R("nas", "nas") == ["nas"])
+
+# --------------------------------------------------------------------------- mesures des câbles (spec § 6)
+check("constantes : MBPS, STALE_S (égal à switch.STALE_S), DEFAULT_SPEED_MBPS",
+      cablage.MBPS == 125_000 and cablage.STALE_S == 45 and cablage.DEFAULT_SPEED_MBPS == 1000)
+
+
+def pt(n, rx, tx, speed=1000, up=True, role="appareils", macs=(), label="Port"):
+    """Port de `STATE slow.switch` (débits en Mb/s, `rx` = reçu par le switch)."""
+    return {"n": n, "up": up, "speed_mbps": speed, "rx_mbps": rx, "tx_mbps": tx, "errors_total": 0, "errors_hour": 0,
+            "errors_since": None, "role": role, "label": label, "macs": list(macs)}
+
+
+def st(ports, t=1000.0, status="ok"):
+    return {"t": t, "status": status, "error": "", "model": "DGS-1100-16", "fdb_complete": True, "total_mbps": None, "ports": ports}
+
+
+SR = cablage.switch_rates
+PORTS = [pt(2, 8, 4, role="routeur", macs=[m(4)], label="Routeur"), pt(8, 0.8, 0.7, speed=100, macs=[m(1), m(2)]),
+         pt(4, None, None, speed=None, up=False, role=None, label="Éteint")]
+r = SR(st(PORTS), 1000.0)
+check("switch_rates : 8 Mb/s → 1 000 000 o/s, 4 Mb/s → 500 000 o/s (vus du switch)", r[2]["rx"] == 1_000_000 and r[2]["tx"] == 500_000)
+check("switch_rates : 0,8 Mb/s → 100 000 o/s, entiers", r[8]["rx"] == 100_000 and r[8]["tx"] == 87_500
+      and all(isinstance(r[n][k], int) for n in r for k in ("rx", "tx", "cap")))
+check("switch_rates : seulement les ports allumés", sorted(r) == [2, 8])
+check("switch_rates : rôle et MAC repris", r[2]["role"] == "routeur" and r[2]["macs"] == [m(4)] and r[8]["macs"] == [m(1), m(2)])
+check("switch_rates : 1 000 Mb/s → 125 000 000 o/s, 100 Mb/s → 12 500 000 o/s", r[2]["cap"] == 125_000_000 and r[8]["cap"] == 12_500_000)
+check("switch_rates : vitesse 0 ou None → 1 000 Mb/s",
+      SR(st([pt(1, 1, 1, speed=0)]), 1000.0)[1]["cap"] == 125_000_000 and SR(st([pt(1, 1, 1, speed=None)]), 1000.0)[1]["cap"] == 125_000_000)
+check("switch_rates : relevé de 45 s, débits gardés", SR(st(PORTS, t=955.0), 1000.0)[2]["rx"] == 1_000_000)
+r46 = SR(st(PORTS, t=954.0), 1000.0)
+check("switch_rates : relevé de 46 s, débits inconnus (None), ports, rôles et capacités gardés",
+      r46[2]["rx"] is None and r46[2]["tx"] is None and r46[8]["rx"] is None and r46[2]["role"] == "routeur" and r46[2]["cap"] == 125_000_000
+      and r46[8]["macs"] == [m(1), m(2)])
+check("switch_rates : statut « error », débits inconnus", SR(st(PORTS, status="error"), 1000.0)[2]["rx"] is None
+      and SR(st(PORTS, status="error"), 1000.0)[2]["tx"] is None)
+check("switch_rates : heure du relevé ou heure courante inconnue, débits inconnus",
+      SR(st(PORTS, t=None), 1000.0)[2]["rx"] is None and SR(st(PORTS), None)[2]["rx"] is None and SR(st(PORTS, t="x"), 1000.0)[2]["tx"] is None)
+check("switch_rates : débit d'un seul sens inconnu", SR(st([pt(1, None, 2)]), 1000.0)[1] == {"rx": None, "tx": 250_000, "cap": 125_000_000,
+                                                                                        "role": "appareils", "macs": []})
+try:
+    rb = SR({"status": "ok", "t": 1000.0, "ports": [None, 3, {"n": "2", "up": True}, {"n": True, "up": True},
+                                                     {"n": 5, "up": True, "speed_mbps": "1000", "rx_mbps": "x", "tx_mbps": -3,
+                                                      "macs": "zz", "role": 5},
+                                                     {"n": 6, "up": True, "speed_mbps": 10 ** 400, "rx_mbps": 1e308, "tx_mbps": float("nan"),
+                                                      "macs": [m(6), None, 7]},
+                                                     {"n": 7, "up": 1, "rx_mbps": 1, "tx_mbps": 1}]}, 1000.0)
+    ok = rb == {5: {"rx": None, "tx": None, "cap": 125_000_000, "role": None, "macs": []},
+                6: {"rx": None, "tx": None, "cap": 125_000_000, "role": None, "macs": [m(6)]}}
+except Exception:   # noqa: BLE001 — le contrôle porte justement sur l'absence d'exception
+    ok = False
+check("switch_rates : entrée hostile (n non entier, vitesse en texte, débits absurdes, MAC abîmées, up non booléen) : sans exception", ok)
+check("switch_rates : état absent ou abîmé", SR(None, 1000.0) == {} and SR({"ports": "x"}, 1000.0) == {} and SR([], 1000.0) == {})
+
+O = cablage.orient
+check("orient : bout b = switch (box-switch) → (reçu, émis) du switch", O("box", "switch", {"rx": 1, "tx": 2}) == (1, 2))
+check("orient : bout a = switch (switch-homelab) → (émis, reçu) du switch", O("switch", "homelab", {"rx": 1, "tx": 2}) == (2, 1))
+check("orient : ni l'un ni l'autre, débits inconnus ou abîmés", O("box", "nas", {"rx": 1, "tx": 2}) == (None, None)
+      and O("switch", "lan1", {"rx": None, "tx": 2}) == (2, None) and O("box", "switch", None) == (None, None)
+      and O("box", "switch", {"rx": "x", "tx": -1}) == (None, None))
+
+B = cablage.switch_block
+b = B(st(PORTS), 1000.0)
+check("switch_block : état ok, ports triés, débits en octets/s vus du switch, vitesse en Mb/s",
+      b == {"state": "ok", "ports": [
+          {"n": 2, "up": True, "label": "Routeur", "role": "routeur", "speed": 1000, "rx": 1_000_000, "tx": 500_000},
+          {"n": 4, "up": False, "label": "Éteint", "role": None, "speed": None, "rx": None, "tx": None},
+          {"n": 8, "up": True, "label": "Port", "role": "appareils", "speed": 100, "rx": 100_000, "tx": 87_500}]})
+check("switch_block : aucune MAC dans sa sortie", not re.search(r"([0-9a-fA-F]{2}[:-]){5}", json.dumps(b))
+      and all("macs" not in p for p in b["ports"]))
+bs = B(st(PORTS, t=900.0), 1000.0)
+check("switch_block : relevé périmé → « stale », ports gardés, débits inconnus",
+      bs["state"] == "stale" and [p["n"] for p in bs["ports"]] == [2, 4, 8] and all(p["rx"] is None and p["tx"] is None for p in bs["ports"])
+      and bs["ports"][0]["label"] == "Routeur")
+check("switch_block : statut « error » → « stale »", B(st(PORTS, status="error"), 1000.0)["state"] == "stale")
+check("switch_block : sans ports → « off »", B(None, 1000.0) == {"state": "off", "ports": []} and B(st([]), 1000.0) == {"state": "off", "ports": []}
+      and B({"t": None, "status": "off", "ports": []}, 1000.0) == {"state": "off", "ports": []} and B({"ports": [None, {"n": "x"}]}, 1000.0)["state"] == "off")
+check("switch_block : libellé et rôle abîmés, doublon de numéro (le premier gagne)",
+      B(st([pt(3, 1, 1, role=["x"], label=None), pt(3, 2, 2, label="b")]), 1000.0)["ports"]
+      == [{"n": 3, "up": True, "label": "", "role": None, "speed": 1000, "rx": 125_000, "tx": 125_000}])
+
+NA = cablage.na_strand
+ME = {"src": "switch", "ab": 1000, "ba": 500, "cap": 125_000_000, "est": False}
+check("na_strand : mesure moins attribué, par sens", NA(ME, 300, 100, False) == {"proto": "na", "ab": 700, "ba": 400, "est": False})
+check("na_strand : jamais négatif", NA(ME, 3000, 100, False) == {"proto": "na", "ab": 0, "ba": 400, "est": False})
+check("na_strand : est repris", NA(ME, 0, 0, True) == {"proto": "na", "ab": 1000, "ba": 500, "est": True})
+check("na_strand : None si la mesure manque", NA(dict(ME, ab=None), 0, 0, False) is None and NA(dict(ME, ba=None), 0, 0, False) is None
+      and NA(None, 0, 0, False) is None and NA({"ab": "x", "ba": 1}, 0, 0, False) is None)
+check("na_strand : None si les deux sens valent 0", NA(ME, 1000, 500, False) is None and NA(ME, 5000, 900, True) is None)
+check("na_strand : attribué abîmé compté 0", NA(ME, "x", None, False) == {"proto": "na", "ab": 1000, "ba": 500, "est": False})
 
 # pureté du module
 src = open(os.path.join(ROOT, "infradash", "cablage.py"), encoding="utf-8").read()
