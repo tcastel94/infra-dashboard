@@ -2649,9 +2649,18 @@ des règles de câblage est dans `infradash/cablage.py` (fonctions pures, sans m
 
 Écrites toutes les 15 s avec la carte, jamais sur une instance de test (`INFRADASH_STAGING`), jamais une valeur absente remplacée par un zéro :
 
-- `fm_strand_bytes` : les pistes des pièces portent maintenant le câble qui les transporte (`switch-lanN`, `box-lanN`, `repeater-lanN`) au lieu de
-  `homelab-lanN` / `nas-lanN`. Un tableau ou une requête sur les anciens noms voit la série s'arrêter le 2026-12-21.
-- `fm_unattributed_bytes` : la valeur vient maintenant des compteurs du switch, écrêtée par sens (jamais négative) : son niveau change à cette date.
+- `fm_strand_bytes` : l'étiquette `track` suit le graphe physique. Les pistes des pièces sont additionnées sous le câble qui les transporte
+  (`switch-lan`, `box-lan`, `repeater-lan`, toutes pièces confondues) au lieu de `homelab-lan` / `nas-lan`, et le squelette porte ses nouveaux noms
+  (`box-switch`, `switch-homelab`…). Un tableau ou une requête sur les anciens noms voit la série s'arrêter le 2026-12-21. **Une conversation est
+  maintenant écrite sur chaque piste de son chemin** (Homelab → NAS : `switch-homelab`, `box-switch` et `box-nas`) : additionner `fm_strand_bytes`
+  entre pistes la compte plusieurs fois ; pour un total, lire une seule piste, ou `fm_total_bytes`. Le brin gris « non attribué » d'un câble mesuré
+  y est écrit avec `proto="na"`.
+- `fm_unattributed_bytes` : toujours le port de chaque serveur moins les conversations dessinées qui le touchent, avec trois changements à cette
+  date, donc un niveau qui change : chaque sens est écrêté à 0 avant d'additionner les deux (jamais négatif) ; le homelab et le NAS gardent leur
+  carte réseau, mais clawhost prend son port du switch quand le relevé est frais dans les deux sens (sinon l'estimation d'avant) ; les échanges avec le boîtier
+  Home Assistant (`192.168.2.243`) sont maintenant des conversations dessinées, donc attribuées : ils ne comptent plus dans le non attribué.
+- `flow_bytes{src="nas",dst="ha",proto="domotique"}` (l'interface `vnet` de l'ancienne VM, lue sur le NAS) n'est plus écrite : la série s'arrête le
+  2026-12-21. Les autres `flow_bytes` sont inchangées.
 - **Nouvelle** `fm_cable_bytes{cable, dir}` (`dir` = `ab` ou `ba`) : débit de chaque câble mesuré ; les câbles des pièces sont additionnés sous
   `cable="switch-lan"` (une somme partielle est écrite quand un port de pièce est inconnu).
 
@@ -2675,20 +2684,29 @@ kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance 
 curl -fsS http://127.0.0.1:7070/api/health
 ```
 
-Attendre une minute, puis lister les pistes : identifiant, ports, débits mesurés dans chaque sens, « à confirmer » si la mesure est incertaine :
+Attendre une minute, puis lister les pistes : identifiant, ports, débits mesurés dans chaque sens (`None` : mesure à confirmer, ou câble non
+mesuré), puis « chemin à confirmer » pour le câble d'une pièce dont aucun appareil n'a de chemin connu :
 
 ```bash
-curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; fm=json.load(sys.stdin)["flowmap"]; [print(t["id"], t.get("ports"), (t.get("meas") or {}).get("ab"), (t.get("meas") or {}).get("ba"), "à confirmer" if t.get("unsure") else "") for t in fm["tracks"]]'
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; fm=json.load(sys.stdin)["flowmap"]; [print(t["id"], t.get("ports"), (t.get("meas") or {}).get("ab"), (t.get("meas") or {}).get("ba"), "chemin à confirmer" if t.get("unsure") else "") for t in fm["tracks"]]'
 ```
 
-Attendu : d'abord les 9 pistes du squelette (`internet-box` … `homelab-mobile`), puis les câbles des pièces (`switch-lan3`…). Ensuite, la veille de
-Home Assistant :
+Attendu : d'abord les 9 pistes du squelette (`internet-box` … `homelab-mobile`), puis les câbles des pièces (`switch-lan3`…). Ensuite, l'état du
+switch tel que la carte le publie :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; print(json.load(sys.stdin)["flowmap"]["switch"]["state"])'
+```
+
+Attendu : `ok` (`stale` : relevé de plus de 45 s ou en erreur ; `off` : switch jamais relevé, `switch.json` absent). Ensuite, la veille de Home
+Assistant :
 
 ```bash
 curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; s=json.load(sys.stdin)["slow"]["watch"]["ha"]; print(s.get("url"), s.get("ok"), s.get("fails"))'
 ```
 
-Attendu : `http://192.168.2.243:8123`, `True`, `0`. Si l'adresse affichée est celle de la VM, `INFRADASH_HA_URL` est encore réglé dans
+Attendu, au moins une minute après le redémarrage (la sonde passe une fois par minute) : `http://192.168.2.243:8123`, `True`, `0`. Si l'adresse
+affichée est celle de la VM, `INFRADASH_HA_URL` est encore réglé dans
 `~/.config/infradash/env` : corrige-le (voir « Pièges »). Tests sans réseau :
 
 ```bash
@@ -2696,6 +2714,7 @@ python3 -I tools/test-cablage.py && python3 -I tools/test-flowmap.py && python3 
 ```
 
 Puis ouvre `#flows`, `#flows/switch` et une pièce, et regarde : les 16 voyants, les étiquettes « reçu / émis », aucun « 0 » faute de mesure.
+Ouvre enfin « Flux sortants » et lis la note de couverture (carte « Visibilité ») : le boîtier Home Assistant est dans « Non vu ».
 
 ### Retour arrière
 
@@ -2718,8 +2737,14 @@ Si `--keep` refuse (un fichier du lot est aussi modifié localement), arrête-to
 ### Pièges
 
 - **Rattachements perdus au redémarrage.** La mémoire « sur quel câble cet appareil a été vu » vit en mémoire seulement (jamais publiée, jamais sur
-  disque). Après un redémarrage d'InfraDash, les pièces affichent « chemin à confirmer » jusqu'au premier relevé utilisable : un relevé du switch avec un
-  port de rôle « routeur », et le relevé Wi-Fi du routeur.
+  disque). Après un redémarrage d'InfraDash, jusqu'au premier relevé utilisable (un relevé du switch avec un port de rôle « routeur », et le relevé
+  Wi-Fi du routeur), seule une pièce dont **aucun** appareil n'a de chemin connu affiche « chemin à confirmer ». Dans une pièce qui a déjà un câble
+  connu, un appareil sans rattachement n'est pas dessiné (jamais sur un câble qui n'est pas le sien) : son trafic avec les serveurs est compté dans le
+  débit de la pièce, marqué « ≈ », et la fiche de la pièce affiche « 1 appareil au chemin inconnu : trafic compté, non dessiné » (ou « N appareils
+  … »). **C'est permanent pour un appareil filaire sans `switch.json`** (branché sur le routeur ou sur le switch) : le routeur range parmi ses clients
+  « filaires » tout ce qui est derrière ses ports, ce renseignement est donc ignoré, et seul le switch dirait où il est branché.
+- **« Wi-Fi de la box » couvre aussi les ports du routeur.** Avec `switch.json`, un appareil branché directement sur un port du routeur est vu par le
+  switch sur son port de rôle « routeur » : il est rattaché à la box, et son câble (`box-lanN`) s'appelle « Wi-Fi de la box » même s'il n'a pas de Wi-Fi.
 - **Routeur non configuré (`router.json` absent) et port 15.** Sans la liste des nœuds du routeur, le port 15 reste un port d'« appareils » : ses
   appareils sont dessinés sur le switch (port 15), ce qui est vrai de ce qu'on sait, et `switch-repeater` est « à confirmer ». Aucun numéro de port n'est écrit dans le code.
 - **`INFRADASH_HA_URL` l'emporte.** S'il est réglé dans `~/.config/infradash/env`, il prime sur la valeur par défaut : vérifie qu'il ne pointe pas sur la VM
