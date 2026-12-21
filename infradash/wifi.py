@@ -141,7 +141,7 @@ def parse(text):
 # --- collecte (seule partie qui touche au fichier de réglage, à la clé et au SSH) ---
 
 _LOCK = threading.Lock()
-_S = {"ssh": {}, "t": None, "clients": {}, "configured": False}   # état du module, toujours sous _LOCK
+_S = {"ssh": {}, "t": None, "clients": {}, "configured": False, "node_macs": {}}   # état du module, toujours sous _LOCK
 
 
 def load_cfg():
@@ -202,6 +202,7 @@ def _run():
         return
     with _LOCK:
         _S["t"], _S["clients"] = time.time(), r["clients"]
+        _S["node_macs"] = {n["mac"]: n["label"] for n in r["nodes"]}   # gardées même sans router.json (_reset n'y touche pas)
     _publish("ok", "", [{"label": n["label"], "wifi": n["wifi"], "wired": n["wired"]} for n in r["nodes"]])
 
 
@@ -214,6 +215,13 @@ def run():
             _publish("error", f"relevé du routeur impossible ({type(e).__name__})")
         except Exception:  # noqa: BLE001
             pass
+
+
+def node_macs():
+    """{MAC de nœud: libellé} du dernier bon relevé (« Box », « Répéteur », « Point d'accès 1 »…) ; copie. Jamais vidé
+    tant qu'InfraDash tourne : le switch s'en sert pour reconnaître les ports du routeur et des répéteurs."""
+    with _LOCK:
+        return dict(_S["node_macs"])
 
 
 def snapshot(now=None):

@@ -1,9 +1,9 @@
 """Switch D-Link DGS-1100-16 : débits, table MAC et rôle des ports (SNMP v2c) — lecture seule.
 
 Rôle : relever le switch toutes les 15 s, calculer le débit de chaque port, le rôle du port (routeur, répéteur, machine,
-appareils, inconnu, silencieux, éteint) et le port de chaque appareil. Cette partie du module est PURE : ni réseau, ni
-horloge, ni état global ; le relevé SNMP (`snmp.py`) et la publication viennent ensuite. Rien n'est écrit dans
-VictoriaMetrics.
+appareils, inconnu, silencieux, éteint) et le port de chaque appareil. Les fonctions de calcul sont PURES (ni réseau, ni
+horloge, ni état global) ; le relevé SNMP (`snmp.py`), le suivi d'un relevé à l'autre (`Tracker`) et la publication
+(`run`, `snapshot`) sont en bas du module. Rien n'est écrit dans VictoriaMetrics.
 
 Lecture seule : hôte fixe `HOST` (entrée « switch » de KNOWN_IPS), port UDP 161, jamais un paramètre ; seules les requêtes
 GetRequest et GetNextRequest existent dans `snmp.py`.
@@ -18,8 +18,12 @@ Intégration : loop("switch", 15, switch.run) ; état publié dans STATE slow.sw
 import json
 import os
 import re
+import threading
+import time
 
+from . import snmp, wifi
 from .config import KNOWN_IPS
+from .state import STATE
 
 HOST = next(ip for ip, v in KNOWN_IPS.items() if v[0] == "switch")
 PORT = 161
@@ -229,3 +233,231 @@ def port_label(role, macs, ctx):
     else:
         txt = "Inconnu" if len(macs) <= 1 else f"{len(macs)} adresses inconnues"
     return txt[:LABEL_MAX]
+
+
+# --- relevé SNMP (lecture seule : GetRequest et GetNextRequest, via `snmp.py`) ---
+
+def _column(query, root):
+    """{dernier nombre de l'OID: valeur entière} d'une colonne de table ; vide si rien n'est revenu."""
+    rows, _ = snmp.walk(query, root, WALK_MAX_ROWS, WALK_MAX_S)
+    return {oid[-1]: v for oid, v in rows if isinstance(oid, tuple) and oid[:len(root)] == root and len(oid) == len(root) + 1
+            and isinstance(v, int) and not isinstance(v, bool)}
+
+
+def read_fast(query):
+    """Relevé rapide : {"uptime", "oper", "in", "out", "errs"} (les quatre derniers : {ifIndex: entier}). Commence par
+    sysUpTime et rend None aussitôt s'il manque ; None aussi si une colonne revient vide."""
+    up = snmp.get(query, [SYS_UPTIME])
+    uptime = up.get(SYS_UPTIME) if up else None
+    if isinstance(uptime, bool) or not isinstance(uptime, int):
+        return None
+    out = {"uptime": uptime}
+    for key, root in (("oper", IF_OPER), ("in", IF_IN), ("out", IF_OUT), ("errs", IF_IN_ERR)):
+        out[key] = _column(query, root)
+        if not out[key]:
+            return None
+    return out
+
+
+def read_slow(query):
+    """Relevé lent : {"model", "ifdescr", "speed", "base", "fdb", "fdb_complete"}. La table MAC vient de Bridge
+    (`FDB_PORT`), et de Q-BRIDGE (`QFDB_PORT`) seulement si Bridge revient vide. None si ifDescr ou dot1dBasePortIfIndex
+    revient vide."""
+    descr = snmp.get(query, [SYS_DESCR])
+    model = clean_descr(descr.get(SYS_DESCR)) if descr else ""
+    rows, _ = snmp.walk(query, IF_DESCR, WALK_MAX_ROWS, WALK_MAX_S)
+    ifdescr = {oid[-1]: clean_descr(v.decode("latin-1")) for oid, v in rows
+               if isinstance(v, (bytes, bytearray)) and isinstance(oid, tuple) and len(oid) == len(IF_DESCR) + 1}
+    base = _column(query, BASE_PORT)
+    if not ifdescr or not base:
+        return None
+    numbers = {i: port_number(ifdescr.get(i, ""), i) for i in base.values()}
+    rows, complete = snmp.walk(query, FDB_PORT, WALK_MAX_ROWS, WALK_MAX_S)
+    root, length = FDB_PORT, 6
+    if not rows:
+        rows, complete = snmp.walk(query, QFDB_PORT, WALK_MAX_ROWS, WALK_MAX_S)
+        root, length = QFDB_PORT, 7
+    return {"model": model, "ifdescr": ifdescr, "speed": _column(query, IF_SPEED), "base": base,
+            "fdb": fdb_map(rows, root, length, base, numbers), "fdb_complete": complete}
+
+
+# --- suivi d'un relevé à l'autre ---
+
+ERR_INCOMPLET = "relevé du switch incomplet (noms des ports ou table MAC)"
+ERR_DOWN = "switch injoignable (aucune réponse SNMP)"
+FDB_MISS_MAX = 2             # relevés lents de suite sans voir une MAC avant de l'oublier
+
+
+def _state(t, status, error="", model="", fdb_complete=False, total=None, ports=None):
+    return {"t": t, "status": status, "error": error, "model": model, "fdb_complete": fdb_complete,
+            "total_mbps": total, "ports": ports or []}
+
+
+class Tracker:
+    """Garde d'un relevé à l'autre ce qu'il faut pour les débits, les erreurs et la table MAC. Pur (les horloges sont
+    passées en paramètre) ; non partagé entre fils."""
+
+    def __init__(self):
+        self.slow = None          # dernier relevé lent réussi
+        self.fdb = {}             # {mac: {"port": numéro affiché, "miss": relevés lents manqués}}
+        self.prev = None          # {"uptime", "mono", "in", "out", "errs"} du dernier relevé rapide réussi
+        self.errlog = {}          # {ifIndex: [(heure, écart d'erreurs)]}
+        self.err_event = {}       # {ifIndex: heure du dernier évènement d'erreurs}
+        self.first_wall = None    # heure du premier relevé rapide réussi
+        self.first_call = None    # heure du premier appel de update
+        self.t = None             # heure du dernier relevé rapide réussi
+        self.down_sent = False
+        self.last = None          # dernier état publié par un relevé réussi
+        self.links = {}
+
+    def _fdb_update(self, slow):
+        seen = slow["fdb"]
+        for mac in list(self.fdb):
+            if mac not in seen:
+                self.fdb[mac]["miss"] += 1
+                if self.fdb[mac]["miss"] >= FDB_MISS_MAX:
+                    del self.fdb[mac]
+        for mac, num in seen.items():
+            self.fdb[mac] = {"port": num, "miss": 0}
+
+    def _failure(self, wall):
+        events = []
+        ref = self.t if self.t is not None else self.first_call
+        if not self.down_sent and wall - ref > DOWN_S:
+            self.down_sent = True
+            events.append(("warn", "Switch injoignable", "aucune réponse SNMP depuis 3 min"))
+        if self.last is None:
+            return _state(self.t, "error", ERR_DOWN), events
+        stale = wall - self.t > STALE_S
+        ports = [dict(p, rx_mbps=None if stale else p["rx_mbps"], tx_mbps=None if stale else p["tx_mbps"])
+                 for p in self.last["ports"]]
+        out = dict(self.last, status="error", error=ERR_DOWN, ports=ports, total_mbps=None if stale else self.last["total_mbps"])
+        return out, events
+
+    def update(self, fast, slow, mono, wall, ctx):
+        """(valeur de slow.switch, [(niveau, titre, détail)]). `fast` None : relevé rapide raté ; `slow` None : pas de
+        relevé lent à ce passage (ou raté)."""
+        if self.first_call is None:
+            self.first_call = wall
+        if fast is None:
+            return self._failure(wall)
+        events = []
+        if self.down_sent:
+            self.down_sent = False
+            events.append(("ok", "Switch de nouveau joignable", ""))
+        if slow is not None:
+            self.slow = slow
+            self._fdb_update(slow)
+        if self.first_wall is None:
+            self.first_wall = wall
+        prev = self.prev
+        rebooted = prev is not None and fast["uptime"] < prev["uptime"]
+        dt = mono - prev["mono"] if prev else 0
+        self.prev = {"uptime": fast["uptime"], "mono": mono, "in": fast["in"], "out": fast["out"], "errs": fast["errs"]}
+        self.t = wall
+        if self.slow is None:
+            return _state(wall, "error", ERR_INCOMPLET), events
+        sl = self.slow
+        # erreurs : écart entre deux relevés réussis, ni au premier, ni après un redémarrage
+        if prev and not rebooted:
+            for i, cur in fast["errs"].items():
+                old = prev["errs"].get(i)
+                if old is not None:
+                    self.errlog.setdefault(i, []).append((wall, (cur - old) % 2 ** 32))
+        since = self.first_wall if wall - self.first_wall < ERR_WINDOW_S else None
+        up = {}
+        macs_by_port = {}
+        rows = []
+        for ifindex in sl["base"].values():
+            n = port_number(sl["ifdescr"].get(ifindex, ""), ifindex)
+            up[n] = fast["oper"].get(ifindex) == 1
+            rows.append((n, ifindex))
+        for mac, d in self.fdb.items():
+            macs_by_port.setdefault(d["port"], []).append(mac)
+        roles = port_roles(macs_by_port, up, ctx)
+        ports = []
+        for n, ifindex in sorted(rows):
+            is_up = up[n]
+            speed = (sl["speed"].get(ifindex) or 0) // 1_000_000 or None
+
+            def rate(key):
+                if not is_up or not prev:
+                    return None
+                return rate_mbps(prev[key].get(ifindex), fast[key].get(ifindex), dt, speed, rebooted)
+            log = [(w, d) for w, d in self.errlog.get(ifindex, []) if wall - w <= ERR_WINDOW_S]
+            self.errlog[ifindex] = log
+            hour = sum(d for _, d in log)
+            if hour >= ERR_JOURNAL_MIN and wall - self.err_event.get(ifindex, wall - ERR_WINDOW_S) >= ERR_WINDOW_S:
+                self.err_event[ifindex] = wall
+                events.append(("warn", f"Port {n} : {hour} nouvelles erreurs en réception sur la dernière heure (câble ?)", ""))
+            macs = sorted(macs_by_port.get(n, ())) if is_up else []
+            role = roles.get(n)
+            ports.append({"n": n, "up": is_up, "speed_mbps": speed, "rx_mbps": rate("in"), "tx_mbps": rate("out"),
+                          "errors_total": fast["errs"].get(ifindex), "errors_hour": hour, "errors_since": since,
+                          "role": role, "label": port_label(role, macs, ctx), "macs": macs})
+        active = [p["rx_mbps"] for p in ports if p["up"]]
+        total = None if not active or None in active else round(sum(active), 3)
+        self.links = device_links(macs_by_port, roles, ctx)
+        out = _state(wall, "ok", "", sl["model"], sl["fdb_complete"], total, ports)
+        self.last = out
+        return out, events
+
+
+# --- collecte (seule partie qui touche au fichier de réglage, au réseau et à l'horloge) ---
+
+_LOCK = threading.Lock()
+_S = {"tracker": Tracker(), "runs": 0, "t": None, "links": {}, "configured": False}   # état du module, toujours sous _LOCK
+
+
+def _reset():
+    with _LOCK:
+        _S["tracker"], _S["runs"], _S["t"], _S["links"], _S["configured"] = Tracker(), 0, None, {}, False
+
+
+def _publish(value):
+    STATE.set("slow", "switch", value)
+
+
+def _run():
+    cfg, err = load_cfg()
+    if cfg is None:
+        _reset()
+        _publish(_state(None, "error", err) if err else _state(None, "off"))
+        return
+    with _LOCK:
+        _S["configured"] = True
+        tracker, n = _S["tracker"], _S["runs"]
+        _S["runs"] = n + 1
+    query = snmp.udp_query(HOST, cfg["community"], PORT, TIMEOUT_S, RETRIES)
+    wall, mono = time.time(), time.monotonic()
+    fast = read_fast(query)
+    slow = read_slow(query) if fast is not None and (tracker.slow is None or n % SLOW_EVERY == 0) else None
+    inv = STATE.get("slow", "lan_inventory")
+    devices = inv.get("devices") if isinstance(inv, dict) else None
+    value, events = tracker.update(fast, slow, mono, wall, context(devices, wifi.node_macs()))
+    with _LOCK:
+        _S["t"], _S["links"] = tracker.t, tracker.links
+    _publish(value)
+    for level, title, detail in events:
+        STATE.event(level, "lan", title, detail, "lan")
+
+
+def run():
+    """Un relevé du switch ; ne lève jamais d'exception. Un échec garde le dernier bon relevé (la fraîcheur le périme)."""
+    try:
+        _run()
+    except Exception as e:  # noqa: BLE001 — le collecteur ne doit jamais faire tomber le serveur ; seul le type est publié
+        try:
+            with _LOCK:
+                t = _S["t"]
+            _publish(_state(t, "error", f"relevé du switch impossible ({type(e).__name__})"))
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def snapshot(now=None):
+    """{"configured", "fresh", "t", "links"} ; `links` est lu seulement par l'appelant (dictionnaire remplacé, jamais modifié)."""
+    now = time.time() if now is None else now
+    with _LOCK:
+        t, links, configured = _S["t"], _S["links"], _S["configured"]
+    return {"configured": configured, "fresh": t is not None and 0 <= now - t <= STALE_S, "t": t, "links": links}

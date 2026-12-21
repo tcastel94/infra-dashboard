@@ -488,4 +488,383 @@ check("clean_descr : imprimables, espaces réduits", switch.clean_descr(b"DGS-11
 check("clean_descr : 64 caractères au plus", len(switch.clean_descr("x" * 200)) == 64)
 check("clean_descr : type inattendu → vide", switch.clean_descr(None) == "")
 
+# ================================================================ switch.py : relevé, suivi, état publié et journal
+from infradash import wifi  # noqa: E402
+from infradash.state import STATE  # noqa: E402
+
+EVENTS = []                                                  # le journal réel (data/events.jsonl) n'est jamais touché
+STATE.event = lambda niveau, hote, titre, detail="", kind="info": EVENTS.append((niveau, hote, titre, detail, kind))
+
+SECRET = "p@ss!#1"
+
+
+class Sim:
+    """Un switch de 16 ports (ifIndex 1 à 16, port du pont = ifIndex) plus une interface « CPU » (17) hors du pont."""
+
+    def __init__(self):
+        self.agent = FakeAgent({})
+        self.uptime = 100000
+        self.up = {i: i <= 6 for i in range(1, 18)}
+        self.ins = {i: 0 for i in range(1, 18)}
+        self.outs = {i: 0 for i in range(1, 18)}
+        self.errs = {i: 0 for i in range(1, 18)}
+        self.fdb = {BOX: 1, REP: 2, M(20): 3, M(30): 4, M(31): 4, M(90): 5}
+        self.speed = 1_000_000_000
+        self.muet = False
+        self.sans_uptime = self.sans_entrees = self.sans_base = self.en_q = False
+        self.leve = None
+
+    def add(self, port, rx=0, tx=0, err=0):
+        self.ins[port] += rx
+        self.outs[port] += tx
+        self.errs[port] += err
+
+    def build(self):
+        t = {switch.SYS_DESCR: b"DGS-1100-16 Gigabit\x00 Switch"}
+        if not self.sans_uptime:
+            t[switch.SYS_UPTIME] = self.uptime
+        for i in range(1, 18):
+            t[switch.IF_DESCR + (i,)] = b"Port %d" % i if i <= 16 else b"CPU"
+            t[switch.IF_SPEED + (i,)] = self.speed
+            t[switch.IF_OPER + (i,)] = 1 if self.up[i] else 2
+            if not self.sans_entrees:
+                t[switch.IF_IN + (i,)] = self.ins[i] % 2 ** 32
+            t[switch.IF_OUT + (i,)] = self.outs[i] % 2 ** 32
+            t[switch.IF_IN_ERR + (i,)] = self.errs[i] % 2 ** 32
+        if not self.sans_base:
+            for i in range(1, 17):
+                t[switch.BASE_PORT + (i,)] = i
+        for mac, port in self.fdb.items():
+            idx = tuple(int(x, 16) for x in mac.split(":"))
+            t[(switch.QFDB_PORT + (1,) + idx) if self.en_q else (switch.FDB_PORT + idx)] = port
+        return t
+
+    def query(self, kind, oids):
+        if self.leve:
+            raise self.leve
+        if self.muet:
+            return None
+        self.agent.table = self.build()
+        cles = [o for o in self.agent.table if o[:len(switch.FDB_PORT)] == switch.FDB_PORT]
+        random.Random(7).shuffle(cles)
+        self.agent.order = cles or None
+        return self.agent.query(kind, oids)
+
+
+# --- read_fast
+sim = Sim()
+f = switch.read_fast(sim.query)
+check("read_fast : uptime et quatre colonnes", f["uptime"] == 100000 and set(f) == {"uptime", "oper", "in", "out", "errs"}
+      and len(f["oper"]) == 17 and f["oper"][1] == 1 and f["oper"][7] == 2 and f["in"][3] == 0 and f["errs"][17] == 0)
+sim.sans_uptime = True
+n0 = sim.agent.appels
+check("read_fast : sysUpTime absent → None après une seule requête", switch.read_fast(sim.query) is None and sim.agent.appels == n0 + 1)
+sim.sans_uptime, sim.sans_entrees = False, True
+check("read_fast : une colonne vide → None", switch.read_fast(sim.query) is None)
+sim.sans_entrees, sim.muet = False, True
+check("read_fast : pas de réponse → None", switch.read_fast(sim.query) is None)
+sim.muet = False
+
+# --- read_slow
+s = switch.read_slow(sim.query)
+check("read_slow : modèle nettoyé, noms, vitesses, ports du pont", s["model"] == "DGS-1100-16 Gigabit Switch" and s["ifdescr"][1] == "Port 1"
+      and s["ifdescr"][17] == "CPU" and s["speed"][5] == 1_000_000_000 and s["base"] == {i: i for i in range(1, 17)})
+check("read_slow : table MAC (désordre d'arrivée), complète", s["fdb"] == {BOX: 1, REP: 2, M(20): 3, M(30): 4, M(31): 4, M(90): 5} and s["fdb_complete"] is True)
+sim.en_q = True
+check("read_slow : Q-BRIDGE seulement si Bridge est vide", switch.read_slow(sim.query)["fdb"] == s["fdb"])
+sim.en_q, sim.sans_base = False, True
+check("read_slow : ports du pont absents → None", switch.read_slow(sim.query) is None)
+sim.sans_base, sim.muet = False, True
+check("read_slow : pas de réponse → None", switch.read_slow(sim.query) is None)
+sim.muet = False
+
+# --- Tracker
+W0 = 1_800_000_000.0
+
+
+def pas(sim, tr, wall, slow=False, ctx_=None, fast=True):
+    """Un relevé à l'heure `wall` (l'horloge monotone a un autre décalage)."""
+    f = switch.read_fast(sim.query) if fast else None
+    sl = switch.read_slow(sim.query) if slow else None
+    return tr.update(f, sl, wall - 500_000.0, wall, ctx if ctx_ is None else ctx_)
+
+
+def port(etat, n):
+    return next(p for p in etat["ports"] if p["n"] == n)
+
+
+sim, tr = Sim(), switch.Tracker()
+sim.add(6, rx=2 ** 32 - 1000)                       # compteur près du tour
+st, ev = pas(sim, tr, W0, slow=True)
+check("tracker : premier relevé → ok, 16 ports triés, l'interface CPU absente",
+      st["status"] == "ok" and st["error"] == "" and st["t"] == W0 and [p["n"] for p in st["ports"]] == list(range(1, 17)))
+check("tracker : premier relevé → débits None, total None", all(p["rx_mbps"] is None and p["tx_mbps"] is None for p in st["ports"]) and st["total_mbps"] is None)
+check("tracker : modèle, vitesse, table complète", st["model"] == "DGS-1100-16 Gigabit Switch" and port(st, 1)["speed_mbps"] == 1000 and st["fdb_complete"] is True)
+check("tracker : rôles, libellés et MAC", port(st, 1)["role"] == "routeur" and port(st, 1)["label"] == "Routeur" and port(st, 1)["macs"] == [BOX]
+      and port(st, 2)["label"] == "Répéteur" and port(st, 3)["label"] == "NAS" and port(st, 4)["macs"] == [M(30), M(31)] and port(st, 6)["label"] == "Silencieux")
+check("tracker : port éteint → Éteint, débits None, aucune MAC", port(st, 9)["up"] is False and port(st, 9)["label"] == "Éteint"
+      and port(st, 9)["role"] is None and port(st, 9)["macs"] == [] and port(st, 9)["rx_mbps"] is None)
+check("tracker : aucun évènement au premier relevé", ev == [])
+sim.uptime += 1500
+sim.add(1, rx=187_500_000, tx=18_750_000)
+sim.add(6, rx=187_500_000)
+st, ev = pas(sim, tr, W0 + 15)
+check("tracker : débits sur 15 s (100 Mb/s reçus, 10 Mb/s émis)", port(st, 1)["rx_mbps"] == 100.0 and port(st, 1)["tx_mbps"] == 10.0 and port(st, 2)["rx_mbps"] == 0.0)
+check("tracker : tour de compteur 32 bits", port(st, 6)["rx_mbps"] == 100.0)
+check("tracker : total = somme des ports actifs, éteints ignorés", st["total_mbps"] == 200.0 and port(st, 7)["rx_mbps"] is None)
+sim.up[5] = False
+sim.add(1, rx=187_500_000)
+st, ev = pas(sim, tr, W0 + 30)
+check("tracker : port qui vient de s'éteindre → débits None, total sans lui", port(st, 5)["rx_mbps"] is None and port(st, 5)["label"] == "Éteint" and st["total_mbps"] == 100.0)
+sim.up[5] = True
+st, ev = pas(sim, tr, W0 + 45)
+sim.speed = 100_000_000
+sim.add(1, rx=187_500_000)
+st, ev = pas(sim, tr, W0 + 60, slow=True)
+check("tracker : vitesse du port en Mb/s, 100 Mb/s sur 100 Mb/s accepté", port(st, 1)["speed_mbps"] == 100 and port(st, 1)["rx_mbps"] == 100.0)
+sim.add(1, rx=187_500_000 * 2)
+st, ev = pas(sim, tr, W0 + 75)
+check("tracker : 200 Mb/s sur un port à 100 Mb/s → None", port(st, 1)["rx_mbps"] is None and st["total_mbps"] is None)
+sim.speed = 0
+st, ev = pas(sim, tr, W0 + 90, slow=True)
+check("tracker : vitesse 0 → speed_mbps None", port(st, 1)["speed_mbps"] is None)
+sim.speed = 1_000_000_000
+st, ev = pas(sim, tr, W0 + 105, slow=True)
+
+# redémarrage
+sim.add(3, err=7)
+sim.uptime = 500
+sim.ins = {i: 0 for i in sim.ins}
+sim.outs = {i: 0 for i in sim.outs}
+sim.errs = {i: 0 for i in sim.errs}
+st, ev = pas(sim, tr, W0 + 120)
+check("redémarrage : débits None, total None, jamais de pic", all(p["rx_mbps"] is None and p["tx_mbps"] is None for p in st["ports"]) and st["total_mbps"] is None)
+check("redémarrage : erreurs non comptées pour ce relevé", all(p["errors_hour"] == 0 for p in st["ports"]) and ev == [])
+sim.uptime += 1500
+sim.add(1, rx=187_500_000)
+st, ev = pas(sim, tr, W0 + 135)
+check("redémarrage : relevé suivant normal", port(st, 1)["rx_mbps"] == 100.0 and st["total_mbps"] == 100.0)
+
+# erreurs
+sim, tr = Sim(), switch.Tracker()
+sim.add(3, err=100)
+st, ev = pas(sim, tr, W0, slow=True)
+check("erreurs : premier relevé → total gardé, aucune erreur comptée, aucun évènement",
+      port(st, 3)["errors_total"] == 100 and port(st, 3)["errors_hour"] == 0 and port(st, 3)["errors_since"] == W0 and ev == [])
+sim.add(3, err=3)
+sim.add(4, err=4)
+st, ev = pas(sim, tr, W0 + 15)
+check("erreurs : +3 sur la fenêtre", port(st, 3)["errors_hour"] == 3 and ev == [])
+sim.add(3, err=9)
+sim.add(4, err=5)
+st, ev = pas(sim, tr, W0 + 30)
+TXT = "Port 3 : 12 nouvelles erreurs en réception sur la dernière heure (câble ?)"
+check("erreurs : +3 puis +9 → 12 et un seul évènement", port(st, 3)["errors_hour"] == 12 and port(st, 3)["errors_total"] == 112 and ev == [("warn", TXT, "")])
+check("erreurs : 9 erreurs → aucun évènement", port(st, 4)["errors_hour"] == 9)
+sim.add(3, err=1)
+st, ev = pas(sim, tr, W0 + 45)
+check("erreurs : pas de second évènement avant une heure", port(st, 3)["errors_hour"] == 13 and ev == [] and port(st, 3)["errors_since"] == W0)
+st, ev = pas(sim, tr, W0 + 3646)
+check("erreurs : fenêtre écoulée → 0 et errors_since None", port(st, 3)["errors_hour"] == 0 and port(st, 3)["errors_since"] is None and ev == [])
+sim.add(3, err=12)
+st, ev = pas(sim, tr, W0 + 3661)
+check("erreurs : nouvel évènement une heure après le premier", ev == [("warn", "Port 3 : 12 nouvelles erreurs en réception sur la dernière heure (câble ?)", "")])
+sim, tr = Sim(), switch.Tracker()
+sim.add(5, err=2 ** 32 - 5)
+pas(sim, tr, W0, slow=True)
+sim.errs[5] = 4
+st, ev = pas(sim, tr, W0 + 15)
+check("erreurs : tour du compteur d'erreurs (modulo 2³²)", port(st, 5)["errors_hour"] == 9 and ev == [])
+
+# relevé raté
+sim, tr = Sim(), switch.Tracker()
+pas(sim, tr, W0, slow=True)
+sim.add(1, rx=187_500_000)
+st, ev = pas(sim, tr, W0 + 15)
+T = W0 + 15
+st, ev = pas(sim, tr, T + 10, fast=False)
+check("raté : error, t inchangé, débits gardés", st["status"] == "error" and st["error"] == "switch injoignable (aucune réponse SNMP)" and st["t"] == T
+      and port(st, 1)["rx_mbps"] == 100.0 and st["total_mbps"] == 100.0 and len(st["ports"]) == 16 and ev == [])
+st, ev = pas(sim, tr, T + 45, fast=False)
+check("raté : débits encore gardés à 45 s", port(st, 1)["rx_mbps"] == 100.0)
+st, ev = pas(sim, tr, T + 46, fast=False)
+check("raté : au-delà de 45 s, débits et total None", port(st, 1)["rx_mbps"] is None and port(st, 1)["tx_mbps"] is None and st["total_mbps"] is None
+      and port(st, 1)["label"] == "Routeur")
+st, ev = pas(sim, tr, T + 180, fast=False)
+check("raté : à 180 s, pas encore d'évènement", ev == [])
+st, ev = pas(sim, tr, T + 181, fast=False)
+check("raté : à 181 s, un seul « Switch injoignable »", ev == [("warn", "Switch injoignable", "aucune réponse SNMP depuis 3 min")])
+st, ev = pas(sim, tr, T + 196, fast=False)
+check("raté : pas de second évènement", ev == [])
+st, ev = pas(sim, tr, T + 210)
+check("retour : un seul « Switch de nouveau joignable »", st["status"] == "ok" and st["t"] == T + 210 and ev == [("ok", "Switch de nouveau joignable", "")])
+check("retour : débits None (relevé précédent trop ancien)", port(st, 1)["rx_mbps"] is None)
+st, ev = pas(sim, tr, T + 225)
+check("retour : rien de plus ensuite", ev == [])
+sim, tr = Sim(), switch.Tracker()
+pas(sim, tr, W0, slow=True)
+pas(sim, tr, W0 + 15, fast=False)
+st, ev = pas(sim, tr, W0 + 30)
+check("raté court : pas d'évènement de retour sans évènement d'arrêt", ev == [] and st["status"] == "ok")
+sim, tr = Sim(), switch.Tracker()
+st, ev = pas(sim, tr, W0, fast=False)
+check("jamais joint : error, t None, aucun port", st["status"] == "error" and st["t"] is None and st["ports"] == [] and ev == [])
+st, ev = pas(sim, tr, W0 + 181, fast=False)
+check("jamais joint : « Switch injoignable » 181 s après le premier essai", ev == [("warn", "Switch injoignable", "aucune réponse SNMP depuis 3 min")])
+
+# table MAC
+sim, tr = Sim(), switch.Tracker()
+st, ev = pas(sim, tr, W0, slow=True)
+del sim.fdb[M(31)]
+st, ev = pas(sim, tr, W0 + 60, slow=True)
+check("MAC : absente d'un seul relevé lent → garde son port", port(st, 4)["macs"] == [M(30), M(31)])
+st, ev = pas(sim, tr, W0 + 75)
+check("MAC : relevé rapide seul → rien ne change", port(st, 4)["macs"] == [M(30), M(31)])
+sim.fdb[M(31)] = 4
+st, ev = pas(sim, tr, W0 + 120, slow=True)
+del sim.fdb[M(31)]
+st, ev = pas(sim, tr, W0 + 180, slow=True)
+check("MAC : retour remet le compteur à zéro", port(st, 4)["macs"] == [M(30), M(31)])
+st, ev = pas(sim, tr, W0 + 240, slow=True)
+check("MAC : absente deux relevés lents de suite → retirée", port(st, 4)["macs"] == [M(30)])
+sim.fdb[M(30)] = 8
+st, ev = pas(sim, tr, W0 + 300, slow=True)
+check("MAC : changement de port pris tout de suite", port(st, 4)["macs"] == [] and port(st, 4)["label"] == "Silencieux" and port(st, 8)["macs"] == [])
+sim.up[8] = True
+st, ev = pas(sim, tr, W0 + 315)
+check("MAC : visible dès que le port est actif", port(st, 8)["macs"] == [M(30)] and port(st, 8)["label"] == "PC")
+sim.fdb[M(60)] = 7
+st, ev = pas(sim, tr, W0 + 330, slow=True)
+check("MAC : port éteint → aucune MAC publiée", port(st, 7)["macs"] == [] and port(st, 7)["label"] == "Éteint")
+f, sl = switch.read_fast(sim.query), switch.read_slow(sim.query)
+st, ev = tr.update(f, dict(sl, fdb_complete=False), W0 - 499_000.0, W0 + 345, ctx)
+check("MAC : fdb_complete False publié tel quel", st["fdb_complete"] is False)
+check("liens : un lien par MAC des ports actifs", tr.links[BOX] == {"port": 1, "role": "direct", "others": 0}
+      and tr.links[M(30)] == {"port": 8, "role": "direct", "others": 0} and M(60) not in tr.links)
+
+sim, tr = Sim(), switch.Tracker()
+st, ev = pas(sim, tr, W0)
+check("jamais de relevé lent → error « incomplet », t à jour, aucun port",
+      st["status"] == "error" and st["error"] == "relevé du switch incomplet (noms des ports ou table MAC)" and st["t"] == W0 and st["ports"] == [])
+sim.add(1, rx=187_500_000)
+st, ev = pas(sim, tr, W0 + 15, slow=True)
+check("relevé lent ensuite → ok, débit déjà calculé", st["status"] == "ok" and port(st, 1)["rx_mbps"] == 100.0)
+
+# --- run() : réglage, fabrique de requêtes, horloge simulée
+class Horloge:
+    wall = W0 + 10_000_000.0
+
+    @classmethod
+    def time(cls):
+        return cls.wall
+
+    @classmethod
+    def monotonic(cls):
+        return cls.wall - 500_000.0
+
+
+_time0, _udp0, _slow0 = switch.time, switch.snmp.udp_query, switch.read_slow
+switch.time = Horloge
+APPELS, LENTS = [], [0]
+sim = Sim()
+
+
+def fabrique(host, community, port=161, timeout=2.0, retries=1):
+    APPELS.append((host, community, port, timeout, retries))
+    return sim.query
+
+
+def lent(query):
+    LENTS[0] += 1
+    return _slow0(query)
+
+
+switch.snmp.udp_query, switch.read_slow = fabrique, lent
+OFF = {"t": None, "status": "off", "error": "", "model": "", "fdb_complete": False, "total_mbps": None, "ports": []}
+etat = lambda: STATE.get("slow", "switch")  # noqa: E731
+
+if os.path.exists(_CFG):
+    os.remove(_CFG)
+switch._reset()
+switch.run()
+check("run : réglage absent → off, aucune requête", etat() == OFF and APPELS == [] and switch.snapshot()["configured"] is False
+      and switch.snapshot()["t"] is None and switch.snapshot()["fresh"] is False)
+ecrire_cfg({"community": "a b"})
+switch.run()
+check("run : communauté refusée → error, aucune requête", etat()["status"] == "error" and etat()["error"] == ILLISIBLE and etat()["ports"] == [] and APPELS == [])
+
+ecrire_cfg({"community": SECRET})
+STATE.set("slow", "lan_inventory", {"devices": inv})
+wifi._S["node_macs"] = {BOX: "Box", REP: "Répéteur"}
+sim.add(1, rx=0)
+switch.run()
+check("run : hôte fixe, port 161, délai 2 s, une nouvelle tentative", APPELS[0] == ("192.168.2.2", SECRET, 161, 2.0, 1))
+check("run : premier passage → ok, 16 ports, contexte de l'inventaire et du Wi-Fi",
+      etat()["status"] == "ok" and len(etat()["ports"]) == 16 and port(etat(), 1)["label"] == "Routeur" and port(etat(), 2)["label"] == "Répéteur"
+      and port(etat(), 3)["label"] == "NAS")
+sn = switch.snapshot(now=Horloge.wall)
+check("snapshot : configuré, t, liens du dernier relevé", sn["configured"] is True and sn["t"] == Horloge.wall
+      and sn["links"][BOX] == {"port": 1, "role": "direct", "others": 0} and sn["links"][REP] == {"port": 2, "role": "direct", "others": 0})
+T = Horloge.wall
+check("snapshot : frais jusqu'à 45 s", switch.snapshot(now=T + 45)["fresh"] is True and switch.snapshot(now=T + 46)["fresh"] is False
+      and switch.snapshot(now=T - 1)["fresh"] is False)
+for _ in range(4):
+    Horloge.wall += 15
+    sim.add(1, rx=187_500_000)
+    switch.run()
+check("run : relevé lent au premier passage puis un passage sur 4", LENTS[0] == 2 and len(APPELS) == 5)
+check("run : débits calculés avec l'horloge monotone", port(etat(), 1)["rx_mbps"] == 100.0 and etat()["t"] == Horloge.wall)
+
+# relevé lent raté au premier passage : retenté au passage suivant
+switch._reset()
+LENTS[0] = 0
+sim.sans_base = True
+switch.run()
+check("run : relevé lent raté → error incomplet", etat()["status"] == "error" and etat()["error"] == "relevé du switch incomplet (noms des ports ou table MAC)" and etat()["ports"] == [])
+sim.sans_base = False
+Horloge.wall += 15
+switch.run()
+check("run : relevé lent retenté au passage suivant", LENTS[0] == 2 and etat()["status"] == "ok")
+
+# switch muet puis évènements, sans fuite de la communauté
+EVENTS.clear()
+sim.muet = True
+Horloge.wall += 15
+switch.run()
+check("run : muet → error « injoignable », ports gardés", etat()["status"] == "error" and etat()["error"] == "switch injoignable (aucune réponse SNMP)" and len(etat()["ports"]) == 16)
+Horloge.wall += 200
+switch.run()
+check("run : injoignable depuis plus de 3 min → évènement sur « lan »", EVENTS == [("warn", "lan", "Switch injoignable", "aucune réponse SNMP depuis 3 min", "lan")])
+check("run : liens gardés du dernier bon relevé", switch.snapshot()["links"][BOX]["role"] == "direct")
+sim.muet = False
+Horloge.wall += 15
+switch.run()
+check("run : retour → évènement « de nouveau joignable »", EVENTS[-1] == ("ok", "lan", "Switch de nouveau joignable", "", "lan") and len(EVENTS) == 2)
+sim.leve = RuntimeError("secret " + SECRET)
+Horloge.wall += 15
+switch.run()
+check("run : exception inattendue → error « (NomDuType) », jamais levée", etat()["status"] == "error" and etat()["error"] == "relevé du switch impossible (RuntimeError)")
+sim.leve = None
+sim.muet = True
+Horloge.wall += 15
+switch.run()
+EVENTS.append(("x", "x", str(switch.snapshot()), "", ""))
+check("communauté jamais publiée (état, snapshot, évènements)",
+      SECRET not in json.dumps(etat(), ensure_ascii=False) and SECRET not in json.dumps(switch.snapshot(), ensure_ascii=False)
+      and SECRET not in json.dumps(EVENTS, ensure_ascii=False) and SECRET not in json.dumps(STATE.get("slow", "switch")))
+for com in ("a" * 64, "x" * 65, "", 5):
+    ecrire_cfg({"community": com})
+    switch.run()
+    if com == "a" * 64:
+        check("communauté de 64 caractères acceptée", etat()["status"] != "error" or etat()["error"] != ILLISIBLE)
+    else:
+        check("communauté %r refusée, non publiée" % (com,), etat()["error"] == ILLISIBLE and "xxxxx" not in json.dumps(etat()))
+os.remove(_CFG)
+switch.run()
+check("run : réglage retiré → off, plus rien de périmé", etat() == OFF and switch.snapshot()["configured"] is False
+      and switch.snapshot()["links"] == {} and switch.snapshot()["t"] is None)
+check("wifi : node_macs lu par le switch", wifi.node_macs() == {BOX: "Box", REP: "Répéteur"})
+switch.time, switch.snmp.udp_query, switch.read_slow = _time0, _udp0, _slow0
+
+
 print(f"{NB[0]} tests passés.")
