@@ -110,6 +110,7 @@ infradash/night.py     opérateur de nuit : faits qualifiés, IA locale, rapport
 infradash/pilot.py     pilote : mandats signés, conditions de signature, décision, boucle, disjoncteur, arrêt d'urgence
 infradash/pilot_enquete.py  enquête du pilote en lecture seule (relevé du conteneur, lignes d'erreur Loki expurgées)
 infradash/wifi.py      point d'accès Wi-Fi de chaque appareil (routeur ASUS, SSH lecture seule)
+infradash/cablage.py   câblage réel de Flux live : câble de chaque pièce, chemin d'une conversation, mesures des câbles (fonctions pures)
 tools/                 tests (test-watch.py, test-night.py, test-pilot.py…), banc de l'IA (night-bench.py, bench/), démo (night-demo.py)
 static/                interface (HTML/CSS/JS, ECharts embarqué)
 data/                  journal d'événements persistant, verrou, socket SSH
@@ -251,7 +252,7 @@ Première brique de l'« opérateur de nuit » (IA locale qui résume la nuit et
 | SMART usure NVMe | « Percentage Used » ≥ 90 % | attention | `smart:<disque>` |
 | Hausse de température | disque ≥ 40 °C et +6 °C ou plus en 1 h (25 min d'historique au moins) | attention | `disk-temp-rise:<disque>` |
 | Boucle de redémarrage | même conteneur : 3 arrêts/redémarrages ou plus en 30 min, hors épisode collectif (5 conteneurs en moins de 5 min : reboot, auto-update) | critique, visible 1 h | `container:<nom>:restarting` |
-| Home Assistant | VM arrêtée (`virsh list`), ou 2 sondes ratées de suite sur `/manifest.json` (sans jeton) | critique | `home-assistant` |
+| Home Assistant | 2 sondes ratées de suite sur `/manifest.json` du boîtier (sans jeton) : « Home Assistant ne répond plus » ; plus de règle « VM arrêtée » depuis le 2026-12-21 | critique | `home-assistant` |
 
 - **Relevé SMART** toutes les 6 h par SSH (`smartctl -n standby -i -H -A`, lecture seule) : un disque en veille n'est **pas réveillé** et garde son dernier relevé. Historique dans `data/smart-hist.json` ; un disque remplacé (numéro de série différent) repart d'une base neuve. NAS injoignable : nouvel essai 15 min plus tard, le dernier relevé reste affiché avec sa date (jamais de faux « corrigé »).
 - **Conteneurs en cours de retrait** (`RETIRED_CONTAINERS` dans `infradash/config.py` : `nexus*`, `n8n`) : plus de diagnostic ni d'alerte sur leur état ; ils restent visibles dans l'inventaire.
@@ -464,7 +465,7 @@ install -m 600 /dev/null ~/.config/infradash/env && vi ~/.config/infradash/env
 | `INFRADASH_NIGHT_FROM` | `22:00` | début de la nuit couverte par le rapport |
 | `INFRADASH_NIGHT_MODEL` | (vide) | force un modèle Ollama ; sinon `qwen3.5:9b`, puis `gemma4:e4b` si la VRAM manque |
 | `INFRADASH_NIGHT_AI` | `1` (`0` en instance de test) | `0` = rapports sans IA, alertes brutes seulement |
-| `INFRADASH_HA_URL` | `http://192.168.2.240:8123` | adresse sondée pour Home Assistant |
+| `INFRADASH_HA_URL` | `http://192.168.2.243:8123` | adresse sondée pour Home Assistant (le boîtier ; l'ancienne VM n'est plus sondée) |
 | `INFRADASH_OLLAMA_URL` | `http://192.168.2.3:11434` | Ollama (commun à toutes les fonctions IA) |
 
 Les seuils de détection sont des constantes en tête de `infradash/watch.py` ; les conteneurs en cours de retrait dans `RETIRED_CONTAINERS` (`infradash/config.py`) ; les notes de la supervision (`NOTES`), la liste noire d'actions (`FORBIDDEN`) et les gabarits de commande autorisés (`ALLOWED_CMDS`) dans `infradash/night.py`.
@@ -1923,7 +1924,7 @@ contacte aucune machine).
 
 Rien à configurer. La vue marche **dès le redémarrage du serveur**, avec les relevés déjà collectés. Le serveur écrit aussi, toutes les 15 s,
 des séries `infradash_fm_*` dans VictoriaMetrics (`fm_total_bytes`, `fm_port_load`, `fm_strand_bytes`, `fm_app_bytes`, `fm_app_peer_bytes`,
-`fm_unattributed_bytes`). Une valeur absente (port non mesuré, serveur injoignable) n'est pas écrite, jamais remplacée par un zéro. Rien
+`fm_unattributed_bytes`). Depuis le 2026-12-21, les noms de pistes de `fm_strand_bytes`, le niveau de `fm_unattributed_bytes` et une série `fm_cable_bytes` changent : voir « Flux live : le câblage réel du switch ». Une valeur absente (port non mesuré, serveur injoignable) n'est pas écrite, jamais remplacée par un zéro. Rien
 ne les lit encore : elles s'accumulent pour la future frise des dernières 24 h (lot 4). Les séries `flow_bytes`, `container_net_bytes` et
 `ping_ms` sont inchangées, et une erreur dans les séries de la carte ne les empêche pas de partir.
 
@@ -2581,3 +2582,162 @@ au code d'avant, utilise le commit noté dans « Vérifier » avant le `git pull
 - **Elle ne relève que ce switch**, à l'adresse fixe `192.168.2.2` ; aucun autre équipement SNMP.
 - **Aucune alerte** hors le journal des erreurs de réception et de la perte du switch.
 - **Elle ne dessine pas le câblage derrière un petit switch ou un point d'accès** : elle dit seulement que le port est partagé.
+
+Le dessin du switch dans « Flux live » (lot B) est décrit dans la section suivante, « Flux live : le câblage réel du switch ».
+
+## Flux live : le câblage réel du switch (2026-12-21)
+
+« Flux live » ne dessine plus des liaisons logiques (le routeur relié à chaque serveur, une ligne droite Homelab ⇄ NAS) mais **ton vrai réseau** :
+Internet, le routeur, le **Switch** D-Link entre le routeur et les serveurs, le **Répéteur**, puis les pièces reliées par leurs vrais chemins. Chaque
+câble porte le débit que le switch mesure, et les conversations suivent le chemin physique (Homelab → Switch → Routeur → NAS). Dans la même
+livraison, **« Home Assistant » désigne partout le boîtier `192.168.2.243`**, plus la VM du NAS. **Aucune route HTTP nouvelle**, aucune commande
+nouvelle, aucun accès réseau nouveau : la carte n'utilise que les relevés déjà faits (switch du lot A, routeur du lot Wi-Fi, inventaire). Le calcul
+des règles de câblage est dans `infradash/cablage.py` (fonctions pures, sans machine contactée), la carte dans `infradash/flowmap.py`.
+
+### Où le voir
+
+- **Flux live** (`#flows`) : le nouveau plan en vue d'ensemble.
+- **Focus** : `#flows/switch` (les conversations qui traversent le switch, « en transit », et la liste des ports), `#flows/repeater`, `#flows/lan3`
+  (une pièce : ses câbles arrivent comme points d'arrivée), plus les liens d'avant (`#flows/homelab`, `#flows/nas`, `#flows/clawhost`, `#flows/ha`).
+- Sans machine, avec un jeu d'exemple (chiffres générés par le code, aucune machine contactée) :
+  `http://127.0.0.1:7070/?demo=calme#flows/switch`, `?demo=calme#flows/repeater`, `?demo=calme#flows/lan3` et `?demo=sature#flows`.
+
+### Ce que ça montre
+
+- **Le squelette est fixe** (écrit dans le code) : Internet–Routeur, Routeur–NAS, Routeur–Switch, Switch–Homelab, Switch–clawhost, Switch–Home Assistant,
+  Switch–Répéteur. Les numéros de port et les débits viennent du switch ; si tu recâbles un serveur, il faut retoucher le code. Les arcs Tailscale
+  (Homelab–VPS, Homelab–mobiles) restent des arcs logiques.
+- **Les câbles arrivent dans les pièces.** Une pièce reçoit un câble par chemin réellement utilisé par au moins un de ses appareils : un port du
+  switch (`switch-lan3`, étiqueté « port 16 », ou « ports 8 · 13 » si deux ports la desservent), le « Wi-Fi de la box » (`box-lan3`) ou le « Wi-Fi du
+  répéteur » (`repeater-lan3`). Les câbles ne clignotent pas : ils sont l'ensemble des chemins mémorisés pour **tous** les appareils de la pièce,
+  présents ou non. Une pièce dont aucun appareil n'a de chemin connu a un seul câble tireté, « chemin à confirmer ». Un port dont aucun appareil
+  n'est dans l'inventaire (le port 1) n'a pas de câble : il reste visible par son voyant et dans le focus Switch.
+- **Comment un appareil est rattaché.** Dans l'ordre : son port sur le switch (lien direct ou partagé), le port du répéteur, son point d'accès
+  Wi-Fi relevé sur le routeur, le port du routeur (tout ce qui est derrière lui), puis le champ « point d'accès » de l'inventaire. Les clients « filaires »
+  du routeur sont ignorés (le routeur y range tout ce qui est derrière ses ports, switch compris). Le relevé du switch n'est utilisé que s'il est frais
+  (45 s au plus) **et** qu'un port a déjà le rôle « routeur » ; sinon il est ignoré pour ce tour.
+- **Mesures.** Le switch donne des Mb/s, la carte travaille en octets/s (× 125 000). `box-switch` : port du routeur ; `switch-ha` : port où se trouve Home
+  Assistant ; `switch-repeater` : port du répéteur ; `switch-clawhost` : port du switch quand il est frais (sinon l'estimation d'avant) ;
+  `switch-homelab` et `box-nas` : les cartes réseau des machines, comme avant ; `switch-lanN` : le port de la pièce, **seulement** si un seul port la
+  dessert et que tous les appareils vus sur ce port sont dans cette pièce. Le Wi-Fi n'a aucun compteur : `box-lanN` et `repeater-lanN` sont « non mesuré ».
+  Vitesse de port inconnue : 1 Gb/s. Seuils de charge inchangés.
+- **« non attribué ».** Sur chaque câble mesuré, et dans chaque sens, le brin gris est ce que le switch compte en plus des conversations connues
+  (jamais négatif). Sur les câbles des serveurs, c'est le « non attribué » d'avant (une seule valeur). Un câble non mesuré n'a pas de brin gris.
+- **Voyants du Switch.** 16 voyants : allumé = port actif. **Tous gris dès que le relevé n'est pas frais** (switch non configuré, ou relevé de plus de
+  45 s) : un relevé ancien ne dit plus quel port est actif.
+- **Mise en page.** clawhost et Home Assistant sont sous le Switch, à côté du Homelab ; Home Assistant est presque au niveau du Switch. Dans le focus d'une
+  pièce, les étiquettes de câble sont sous chaque appareil qui arrive, en escalier.
+- **Chemins.** Homelab → NAS : Homelab, Switch, Routeur, NAS ; NAS → Internet : NAS, Routeur, Internet ; Homelab ⇄ clawhost : Homelab, Switch, clawhost ;
+  NAS → un appareil du Wi-Fi du répéteur : NAS, Routeur, Switch, Répéteur, la pièce. Au survol, un nœud garde vifs les câbles des conversations qui le touchent.
+- **États dégradés.** Switch muet : le squelette reste dessiné, ses câbles mesurés par le switch passent « à confirmer » (jamais 0), les chemins mémorisés
+  restent. Routeur non configuré : voir « Pièges ».
+
+### Home Assistant : le boîtier
+
+- **Adresse.** `KNOWN_IPS` reconnaît `192.168.2.243` comme « Home Assistant » ; l'entrée de l'ancienne VM (`192.168.2.240`) est retirée. La
+  reconnaissance se fait par l'adresse, jamais par le nom : l'inventaire a deux fiches « Homeassistant » (deux MAC) sur cette adresse, aucune ne
+  tombe dans une pièce.
+- **Veille.** `INFRADASH_HA_URL` vaut par défaut `http://192.168.2.243:8123` ; la sonde lit `/manifest.json` (sans jeton). La règle « VM arrêtée
+  (`virsh list`) » a disparu : Home Assistant n'alerte qu'après **2 sondes ratées de suite** (`HA_FAILS = 2` dans `infradash/watch.py`), avec le constat
+  « Home Assistant ne répond plus ». Éteindre la VM ne déclenche donc plus rien.
+- **`infradash/nas.py` n'est pas modifié** : il relève toujours les VM `virsh` du NAS (panneau NAS, assistant), mais Home Assistant n'est plus lu de là.
+- **« Flux sortants » ne le voit plus.** Le boîtier ne traverse plus le NAS : le suivi de connexions du NAS ne voit pas son trafic, donc Home Assistant
+  sort de cette liste (perte acceptée). Le lire sur le routeur demanderait une commande nouvelle. La VM, si elle parle encore, apparaît comme un
+  appareil ordinaire du réseau local. Sur la carte d'accueil, le nœud Home Assistant porte le sous-titre « boîtier ».
+
+### Séries VictoriaMetrics
+
+Écrites toutes les 15 s avec la carte, jamais sur une instance de test (`INFRADASH_STAGING`), jamais une valeur absente remplacée par un zéro :
+
+- `fm_strand_bytes` : les pistes des pièces portent maintenant le câble qui les transporte (`switch-lanN`, `box-lanN`, `repeater-lanN`) au lieu de
+  `homelab-lanN` / `nas-lanN`. Un tableau ou une requête sur les anciens noms voit la série s'arrêter le 2026-12-21.
+- `fm_unattributed_bytes` : la valeur vient maintenant des compteurs du switch, écrêtée par sens (jamais négative) : son niveau change à cette date.
+- **Nouvelle** `fm_cable_bytes{cable, dir}` (`dir` = `ab` ou `ba`) : débit de chaque câble mesuré ; les câbles des pièces sont additionnés sous
+  `cable="switch-lan"` (une somme partielle est écrite quand un port de pièce est inconnu).
+
+### Vérifier
+
+Note le commit en place (pour le retour arrière) :
+
+```bash
+git -C ~/infra-dashboard rev-parse --short HEAD
+```
+
+```bash
+cd ~/infra-dashboard && git pull --ff-only origin <branche>
+```
+
+```bash
+kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
+```
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/health
+```
+
+Attendre une minute, puis lister les pistes : identifiant, ports, débits mesurés dans chaque sens, « à confirmer » si la mesure est incertaine :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; fm=json.load(sys.stdin)["flowmap"]; [print(t["id"], t.get("ports"), (t.get("meas") or {}).get("ab"), (t.get("meas") or {}).get("ba"), "à confirmer" if t.get("unsure") else "") for t in fm["tracks"]]'
+```
+
+Attendu : d'abord les 9 pistes du squelette (`internet-box` … `homelab-mobile`), puis les câbles des pièces (`switch-lan3`…). Ensuite, la veille de
+Home Assistant :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; s=json.load(sys.stdin)["slow"]["watch"]["ha"]; print(s.get("url"), s.get("ok"), s.get("fails"))'
+```
+
+Attendu : `http://192.168.2.243:8123`, `True`, `0`. Si l'adresse affichée est celle de la VM, `INFRADASH_HA_URL` est encore réglé dans
+`~/.config/infradash/env` : corrige-le (voir « Pièges »). Tests sans réseau :
+
+```bash
+python3 -I tools/test-cablage.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-watch.py
+```
+
+Puis ouvre `#flows`, `#flows/switch` et une pièce, et regarde : les 16 voyants, les étiquettes « reçu / émis », aucun « 0 » faute de mesure.
+
+### Retour arrière
+
+Le dernier commit d'avant ce lot est `f2031ce`. Le homelab porte une modification locale non commitée de `infradash/nas.py` et un fichier non suivi
+`infradash/nas.py.avant-si` : **n'utilise jamais `git reset --hard`**, qui écraserait la première. `--keep` refuse de toucher à un fichier modifié
+localement dont le contenu changerait, et laisse le reste intact :
+
+```bash
+cd ~/infra-dashboard && git reset --keep f2031ce
+```
+
+```bash
+kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
+```
+
+Si `--keep` refuse (un fichier du lot est aussi modifié localement), arrête-toi et dis-le : rien n'a été changé. Les séries VictoriaMetrics déjà
+écrites peuvent rester : rien ne les lit encore. Après le retour arrière, la veille redevient celle d'avant (VM `virsh` + sonde) : vérifie alors
+`INFRADASH_HA_URL`.
+
+### Pièges
+
+- **Rattachements perdus au redémarrage.** La mémoire « sur quel câble cet appareil a été vu » vit en mémoire seulement (jamais publiée, jamais sur
+  disque). Après un redémarrage d'InfraDash, les pièces affichent « chemin à confirmer » jusqu'au premier relevé utilisable : un relevé du switch avec un
+  port de rôle « routeur », et le relevé Wi-Fi du routeur.
+- **Routeur non configuré (`router.json` absent) et port 15.** Sans la liste des nœuds du routeur, le port 15 reste un port d'« appareils » : ses
+  appareils sont dessinés sur le switch (port 15), ce qui est vrai de ce qu'on sait, et `switch-repeater` est « à confirmer ». Aucun numéro de port n'est écrit dans le code.
+- **`INFRADASH_HA_URL` l'emporte.** S'il est réglé dans `~/.config/infradash/env`, il prime sur la valeur par défaut : vérifie qu'il ne pointe pas sur la VM
+  (`192.168.2.240`), sinon la veille sonde une machine abandonnée et alerte à tort.
+- **Sens « reçu / émis ».** Sur le dessin, « reçu » et « émis » sont ceux de l'appareil en aval du câble : `switch-homelab`, « reçu » = reçu par le
+  homelab ; `box-switch`, « reçu » = reçu par le switch (port 2). Dans la liste des ports du focus Switch, c'est comme la carte du lot A : « vu du
+  switch : reçu = envoyé par l'appareil ».
+- **Deux unités pour la même mesure.** « Flux live » donne des octets/s (ko/s, Mo/s) ; la carte Switch de « Réseau local » des bits/s (Mb/s).
+  Divise les Mb/s par 8 pour comparer.
+- **Voyants gris ≠ ports éteints.** Gris veut dire « relevé pas frais », pas « aucun lien ».
+- **Port partagé avec une adresse inconnue** (le port 1) : le câble de la pièce n'est pas mesuré et aucun brin gris n'est dessiné.
+- **Session cloud** : seul le jeu `?demo=` montre le switch ; le reste est vide, c'est attendu.
+
+### Ce que la fonction ne fait pas
+
+- **Pas de frise des 24 h** : seules les séries sont enregistrées, pour qu'elle les retrouve plus tard.
+- **Pas de dessin du petit switch de la salle de cinéma** : son port reste un port partagé. Pour qu'il devienne un câble mesuré, donne la pièce
+  « Salle ciné » à l'ampli, à la Shield et à la caméra du port 8 dans l'inventaire.
+- **Un seul Répéteur dessiné** : tous les nœuds AiMesh autres que la box sont « le Répéteur ».
+- **Pas de trafic sortant du boîtier Home Assistant** (voir plus haut).
+- **Rien n'est écrit sur le switch ni sur le routeur** : aucune commande nouvelle.
