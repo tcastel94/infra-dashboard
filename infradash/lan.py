@@ -19,7 +19,7 @@ import subprocess
 import threading
 import time
 
-from . import wifi
+from . import switch, wifi
 from .config import DATA_DIR, HOSTS, KNOWN_IPS
 from .state import STATE
 
@@ -449,6 +449,19 @@ def _ap_field(link_type, rec, snap, alive):
     return {"node": None} if snap.get("configured") else None
 
 
+def _sw_field(mac, snap):
+    """Port du switch d'un appareil : {"port", "role", "others"} (copie) si le relevé est frais et la MAC présente dans la table, sinon None. Ne lève jamais."""
+    try:
+        if not snap or not snap.get("fresh"):
+            return None
+        ent = (snap.get("links") or {}).get(str(mac).lower())
+        if not ent:
+            return None
+        return {"port": ent.get("port"), "role": ent.get("role"), "others": ent.get("others")}
+    except Exception:
+        return None
+
+
 def _base_name(r, d):
     return r.get("name") or d.get("name") or r.get("hostname") or d.get("vendor") or "Appareil inconnu"
 
@@ -495,6 +508,7 @@ def publish():
             hl[ip] = dict(v, host=hk)
     fresh = time.time() - scan_t < 900
     snap = wifi.snapshot()
+    ssnap = switch.snapshot()
     out = []
     for mac, d in base.items():
         r = reg.get(mac) or {}
@@ -522,7 +536,7 @@ def publish():
             "icon": r.get("icon") or _guess_icon(d, ports), "custom_icon": bool(r.get("icon")), "custom_conn": r.get("conn") or "", "known": known, "trusted": trusted,
             "risk": d.get("risk") or "safe", "risk_score": d.get("risk_score"), "risk_factors": d.get("risk_factors") or [],
             "services": d.get("services") or [], "ports": ri, "banners": {str(k): v for k, v in ban.items()}, "ports_t": h.get("deep_t"),
-            "rtt": h.get("rtt"), "link": link, "ap": _ap_field(link["type"], rec, snap, bool(d.get("alive"))), "ns_conn": d.get("ns_conn"), "ns_mbps": d.get("ns_mbps"), "switch_port": d.get("switch_port"),
+            "rtt": h.get("rtt"), "link": link, "ap": _ap_field(link["type"], rec, snap, bool(d.get("alive"))), "ns_conn": d.get("ns_conn"), "ns_mbps": d.get("ns_mbps"), "switch_port": d.get("switch_port"), "sw": _sw_field(mac, ssnap),
             "random_mac": _random_mac(mac), "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen"), "ips": r.get("ips") or [],
             "note": r.get("note") or "", "room": clean_room(r.get("room")), "is_new": is_new, "flags": flags, "ns_ip": d.get("ns_ip"), "in_ns": d.get("in_ns"), "ns_id": d.get("ns_id"),
             "state": h.get("state")})

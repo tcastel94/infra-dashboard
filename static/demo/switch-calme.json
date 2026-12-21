@@ -1,0 +1,239 @@
+{
+ "t": null,
+ "status": "ok",
+ "error": "",
+ "model": "DGS-1100-16 (exemple)",
+ "fdb_complete": true,
+ "total_mbps": 26.0,
+ "ports": [
+  {
+   "n": 1,
+   "up": true,
+   "speed_mbps": 100,
+   "rx_mbps": 0.8,
+   "tx_mbps": 0.7,
+   "errors_total": 0,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": "inconnu",
+   "label": "Inconnu",
+   "macs": [
+    "02:00:00:00:00:01"
+   ]
+  },
+  {
+   "n": 2,
+   "up": true,
+   "speed_mbps": 1000,
+   "rx_mbps": 1.1,
+   "tx_mbps": 1.2,
+   "errors_total": 0,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": "routeur",
+   "label": "Routeur",
+   "macs": [
+    "02:00:00:00:00:02"
+   ]
+  },
+  {
+   "n": 3,
+   "up": true,
+   "speed_mbps": 1000,
+   "rx_mbps": 1.4,
+   "tx_mbps": 1.7,
+   "errors_total": 0,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": "machine",
+   "label": "Boîtier domotique",
+   "macs": [
+    "02:00:00:00:00:03"
+   ]
+  },
+  {
+   "n": 4,
+   "up": false,
+   "speed_mbps": null,
+   "rx_mbps": null,
+   "tx_mbps": null,
+   "errors_total": null,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": null,
+   "label": "Éteint",
+   "macs": []
+  },
+  {
+   "n": 5,
+   "up": false,
+   "speed_mbps": null,
+   "rx_mbps": null,
+   "tx_mbps": null,
+   "errors_total": null,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": null,
+   "label": "Éteint",
+   "macs": []
+  },
+  {
+   "n": 6,
+   "up": false,
+   "speed_mbps": null,
+   "rx_mbps": null,
+   "tx_mbps": null,
+   "errors_total": null,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": null,
+   "label": "Éteint",
+   "macs": []
+  },
+  {
+   "n": 7,
+   "up": true,
+   "speed_mbps": 1000,
+   "rx_mbps": 2.8,
+   "tx_mbps": 3.7,
+   "errors_total": 0,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": "machine",
+   "label": "clawhost",
+   "macs": [
+    "02:00:00:00:00:07"
+   ]
+  },
+  {
+   "n": 8,
+   "up": true,
+   "speed_mbps": 1000,
+   "rx_mbps": 3.2,
+   "tx_mbps": 4.2,
+   "errors_total": 0,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": "appareils",
+   "label": "Salle de cinéma · 3",
+   "macs": [
+    "02:00:00:00:00:08",
+    "02:00:00:00:08:01",
+    "02:00:00:00:08:02"
+   ]
+  },
+  {
+   "n": 9,
+   "up": false,
+   "speed_mbps": null,
+   "rx_mbps": null,
+   "tx_mbps": null,
+   "errors_total": null,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": null,
+   "label": "Éteint",
+   "macs": []
+  },
+  {
+   "n": 10,
+   "up": false,
+   "speed_mbps": null,
+   "rx_mbps": null,
+   "tx_mbps": null,
+   "errors_total": null,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": null,
+   "label": "Éteint",
+   "macs": []
+  },
+  {
+   "n": 11,
+   "up": false,
+   "speed_mbps": null,
+   "rx_mbps": null,
+   "tx_mbps": null,
+   "errors_total": null,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": null,
+   "label": "Éteint",
+   "macs": []
+  },
+  {
+   "n": 12,
+   "up": false,
+   "speed_mbps": null,
+   "rx_mbps": null,
+   "tx_mbps": null,
+   "errors_total": null,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": null,
+   "label": "Éteint",
+   "macs": []
+  },
+  {
+   "n": 13,
+   "up": true,
+   "speed_mbps": 1000,
+   "rx_mbps": 5.0,
+   "tx_mbps": 6.7,
+   "errors_total": 0,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": "machine",
+   "label": "Raspberry",
+   "macs": [
+    "02:00:00:00:00:13"
+   ]
+  },
+  {
+   "n": 14,
+   "up": false,
+   "speed_mbps": null,
+   "rx_mbps": null,
+   "tx_mbps": null,
+   "errors_total": null,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": null,
+   "label": "Éteint",
+   "macs": []
+  },
+  {
+   "n": 15,
+   "up": true,
+   "speed_mbps": 1000,
+   "rx_mbps": 5.7,
+   "tx_mbps": 7.7,
+   "errors_total": 0,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": "répéteur",
+   "label": "Répéteur",
+   "macs": [
+    "02:00:00:00:00:15",
+    "02:00:00:00:15:01",
+    "02:00:00:00:15:02",
+    "02:00:00:00:15:03"
+   ]
+  },
+  {
+   "n": 16,
+   "up": true,
+   "speed_mbps": 1000,
+   "rx_mbps": 6.0,
+   "tx_mbps": 8.2,
+   "errors_total": 0,
+   "errors_hour": 0,
+   "errors_since": null,
+   "role": "machine",
+   "label": "Homelab",
+   "macs": [
+    "02:00:00:00:00:16"
+   ]
+  }
+ ]
+}

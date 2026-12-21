@@ -277,6 +277,10 @@ REPONSE["texte"] = txt(nominal)
 wifi.run()
 wifi.run()
 check("cache : un seul SSH pour le même réglage", len(CREES) == 1 and etat()["status"] == "ok")
+check("node_macs : MAC de nœud → libellé", wifi.node_macs() == {BOX: "Box", REP: "Répéteur"})
+_copie = wifi.node_macs()
+_copie["x"] = "y"
+check("node_macs : copie", wifi.node_macs() == {BOX: "Box", REP: "Répéteur"})
 ecrire({"user": "admin", "port": 22})
 wifi.run()
 check("cache : port changé, nouveau SSH", len(CREES) == 2 and CREES[1].port == 22)
@@ -284,6 +288,7 @@ check("cache : port changé, nouveau SSH", len(CREES) == 2 and CREES[1].port == 
 # retour arrière : le fichier disparaît, plus rien de périmé
 os.remove(wifi.CFG_FILE)
 wifi.run()
+check("node_macs : gardées sans router.json", wifi.node_macs() == {BOX: "Box", REP: "Répéteur"})
 check("retour arrière : statut off, t et clients effacés",
       etat()["status"] == "off" and etat()["t"] is None and wifi.snapshot()["clients"] == {}
       and wifi.snapshot()["configured"] is False and wifi.snapshot()["t"] is None)

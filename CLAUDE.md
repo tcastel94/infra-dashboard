@@ -15,6 +15,7 @@ Le code tourne normalement **sur le homelab** (`192.168.2.4`, utilisateur `jeff`
 | Réseau / LAN (`network.py`, `lan.py`) | Le /24 balayé est fixé sur `192.168.2.0/24` : rien ne répond |
 | Vulnérabilités (`vulns.py`) | Inventaire vide ou faux → analyse sans valeur. Les appels OSV.dev / GitHub / endoflife.date passent par le proxy et peuvent être refusés. |
 | Routeur (`wifi.py`, SSH `192.168.2.1:2211`) | Pas de réponse → « non configuré » (sans `router.json`) ou « à confirmer » |
+| Switch (`switch.py`, SNMP `192.168.2.2`) | Pas de réponse → « non configuré » sans `switch.json`, sinon « injoignable » |
 
 Règles en session cloud :
 - **Ne jamais interpréter les valeurs** affichées (CPU, RAM, conteneurs, ports, notes, alertes) : elles ne décrivent pas l'infra réelle.
@@ -34,7 +35,7 @@ for f in static/js/*.js; do node --check "$f" || echo "ÉCHEC $f"; done
 bash -n run.sh install-autostart.sh tools/clawhost-ro-setup.sh
 
 # Règles de veille, opérateur de nuit et créneaux de maintenance : exemples écrits à la main, ni machine ni IA contactée
-python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-wifi.py
+python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-wifi.py && python3 -I tools/test-widget.py && python3 -I tools/test-switch.py
 ```
 
 Le banc de l'IA (`tools/night-bench.py`) interroge l'Ollama du NAS : il ne tourne que sur le homelab, jamais dans le cloud.
@@ -54,6 +55,7 @@ INFRADASH_STAGING=1 INFRADASH_HOST=127.0.0.1 python3 -I server.py
 - L'écran est « dégradé » : on vérifie la mise en page et l'absence d'erreur JS, pas les valeurs.
 - Vue « Flux live » avec un jeu d'exemple (chiffres écrits à la main, aucune machine contactée) : `http://127.0.0.1:7070/?demo=calme#flows`, ou `?demo=sature` ; focus sur une pièce : `http://127.0.0.1:7070/?demo=calme#flows/lan4`.
 - Contrôle visuel de « Flux live » (serveur de test lancé, session cloud seulement, jamais sur le homelab) : `node tools/visu-flux.js <dossier hors dépôt>` ; la dernière ligne doit dire « N contrôles passés. », sans aucune ligne « ÉCHEC ».
+- Contrôle visuel de la carte « Switch » (mêmes contraintes) : `node tools/visu-switch.js <dossier hors dépôt>` ; dernière ligne « N contrôles passés. », sans aucune ligne « ÉCHEC ».
 - Arrêter le serveur et ne rien committer de `data/` ni `logs/` (déjà dans `.gitignore`).
 
 ## Validation sur le homelab (à donner à l'utilisateur)
@@ -83,12 +85,13 @@ Puis fournir les `curl` ciblés sur les routes `/api/...` concernées par la mod
 - **Exécution planifiée** (`agenda.py`) : seul un créneau validé par l'utilisateur avec la phrase secrète s'exécute, **ou un créneau déposé par le pilote (`pilot.py`) au titre d'un mandat signé avec la phrase secrète, pour une classe listée dans `pilot.CLASSES` (décision de l'utilisateur du 2026-12-03)**, par `remedy.py` et
   sa grammaire inchangée. `remedy.execute_approved` ne doit être reliée à aucune route HTTP. Une instance de test n'exécute rien.
 - **Pilote** (`pilot.py`) : il n'agit que sur un élément déjà proposé par `maint.py`, ne passe que par `agenda.approve(via="pilote")`, et n'appelle jamais `remedy` pour exécuter. `via` n'est passé par aucune route HTTP. Ajouter une classe à `pilot.CLASSES` demande l'accord explicite de l'utilisateur. Classes en service : `redemarrage` (2026-12-03), `maj_images` (accord de l'utilisateur du 2026-12-03 : mises à jour par `pull` / `up` de services nommés, NAS, projets sans base de données) et `maj_maison` (accord de l'utilisateur du 2026-12-03 : reconstruction pure `build --pull` / `up` de services nommés, NAS, projets sans base de données). Un mandat ne se signe et un arrêt ne se lève que dans l'app.
+- **Switch** (`snmp.py`, `switch.py`) : SNMP v2c GetRequest et GetNextRequest seulement, aucune SetRequest fabricable (accord de l'utilisateur du 2026-12-21 pour cet accès en lecture seule) ; communauté dans `~/.config/infradash/switch.json`, jamais affichée, publiée ni journalisée.
 - **Telegram** (`tgbot.py`) : ne valide que les actions `remote_ok`, pour le seul `chat_id` configuré, et `/stop`, qui arrête le pilote. Aucun message ne doit contenir
   d'adresse IP, de commande ni de détail de faille ; le jeton (`~/.config/infradash/telegram.json`) ne va ni au dépôt ni aux journaux.
 - **Sans dépendance** : Python 3 standard uniquement (pas de pip), ECharts embarqué dans `static/vendor`.
 - Toute route d'écriture (`POST`) exige l'en-tête `X-InfraDash: 1`.
 - **Jamais de faux « corrigé »** : si une machine n'a pas pu être relue, l'état est « à confirmer ».
-- Secrets : rien dans le dépôt (`exec.json`, `netscan.json`, clés, `.env`) ; les commandes cron affichées sont expurgées.
+- Secrets : rien dans le dépôt (`exec.json`, `netscan.json`, `arr.json`, clés, `.env`) ; les commandes cron affichées sont expurgées.
 - `data/` contient l'inventaire réseau réel (MAC, IP, ports, journal d'audit) : ne jamais le versionner.
 - Code, commentaires, interface et doc en **français**. Toute nouvelle fonctionnalité est documentée dans `README.md`
   (section datée, comme les précédentes).

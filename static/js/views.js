@@ -1145,16 +1145,16 @@ function renderInsights() {
   const ins = (D().insights || []).filter((i) => UI.inLevel === "all" || i.level === UI.inLevel);
   setHTML($("#in-list"), ins.map(insightHTML).join("") || '<div class="empty">Rien dans cette catégorie</div>');
   const names = { "homelab.fast": "Homelab /proc (2 s)", "homelab.containers": "Homelab cAdvisor (5 s)", "homelab.slow": "Homelab crons/timers/montages", "homelab.dns": "Test DNS AdGuard",
-    "homelab.apt": "Mises à jour apt (simulation)", "nas.fast": "NAS /proc + cgroups + sockets (3 s)", "nas.slow": "NAS Docker, disques, UPS, GPU", "nas.conntrack": "NAS conntrack (10 s)", "wifi": "Routeur : point d'accès Wi-Fi des appareils (60 s)",
+    "homelab.apt": "Mises à jour apt (simulation)", "nas.fast": "NAS /proc + cgroups + sockets (3 s)", "nas.slow": "NAS Docker, disques, UPS, GPU", "nas.conntrack": "NAS conntrack (10 s)", "wifi": "Routeur : point d'accès Wi-Fi des appareils (60 s)", "switch": "Switch : ports, débits et table MAC (15 s)",
     "nas.sched": "NAS crons, User Scripts, NPM", "nas.backups": "Inventaire des sauvegardes", "nas.claw_etc": "clawhost /etc (sauvegarde)", "clawhost.probes": "clawhost sondes (10 s)",
     "net.tailscale": "Tailscale", "net.lan": "Voisins ARP", "net.latency": "Latences", "net.public": "Domaines publics + TLS", "net.wan": "IP publique", "net.speedtest": "Speedtest (VictoriaMetrics)",
     "derived.fast": "Calcul des flux", "derived.slow": "Planning, sauvegardes, diagnostics", "vm.push": "Écriture VictoriaMetrics" };
-  // Le relevé du routeur ne lève jamais d'exception : l'état réel est dans SL().wifi (erreur, ou « non configuré »).
-  const wf = SL().wifi, wfErr = wf && wf.status === "error", wfOff = !wf || wf.status === "off";
+  // Les relevés du routeur et du switch ne lèvent jamais d'exception : l'état réel est dans SL().wifi / SL().switch (erreur, ou « non configuré »).
+  const real = { wifi: SL().wifi, switch: SL().switch };
   setHTML($("#in-coll"), `<tr><th>Collecteur</th><th>État</th><th class="num">Durée</th><th class="num">Exéc.</th><th>Dernière</th></tr>` + Object.entries(S.collectors || {}).sort().map(([k, v]) => {
-    const w = k === "wifi";
-    const err = w ? (wfErr ? wf.error || "erreur du relevé" : "") : (v.last_error && !v.ok ? v.last_error : "");
-    const tag = w && wfErr ? ["crit", "erreur"] : w && wfOff ? ["mute", "non configuré"] : v.ok ? ["ok", "ok"] : ["crit", "erreur"];
+    const w = k in real, r = real[k], rErr = w && r && r.status === "error", rOff = w && (!r || r.status === "off");
+    const err = w ? (rErr ? r.error || "erreur du relevé" : "") : (v.last_error && !v.ok ? v.last_error : "");
+    const tag = rErr ? ["crit", "erreur"] : rOff ? ["mute", "non configuré"] : v.ok ? ["ok", "ok"] : ["crit", "erreur"];
     return `<tr><td>${esc(names[k] || k)}<div class="cell-sub mono">${esc(k)}</div>${err ? `<div class="cell-sub" style="color:var(--crit)">${esc(err)}</div>` : ""}</td><td><span class="tag ${tag[0]}">${tag[1]}</span></td>
     <td class="num">${v.dur_ms != null ? v.dur_ms + " ms" : "–"}</td><td class="num">${v.runs}${v.errors ? `<div class="cell-sub">${v.errors} err.</div>` : ""}</td><td class="cell-sub">${ago(v.last)}</td></tr>`;
   }).join(""));

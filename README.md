@@ -2384,3 +2384,200 @@ ssh -T -i ~/.ssh/infradash_router -p 2211 -o IdentitiesOnly=yes -o BatchMode=yes
 - **Elle ne force aucun changement de point d'accès** : elle lit, elle ne règle rien sur le routeur.
 - **Elle n'affiche pas le débit de liaison (PHY)**, seulement la bande et le signal quand le routeur les donne.
 - **Elle ne lit pas l'interface web du routeur** (pas de mot de passe stocké) et n'exécute rien d'autre que la commande fixe.
+
+## Widget iPhone (2026-12-16)
+
+`GET /api/widget` (`infradash/widget.py`) : résumé de moins de 4 Ko pour un widget d'écran d'accueil. Machines, alertes critiques, failles
+urgentes, appareils inconnus du réseau, dernier téléchargement. Lecture seule, aucune machine interrogée, aucune règle nouvelle : pannes et
+failles viennent du centre d'alertes, donc **une alerte acquittée dans InfraDash disparaît aussi du widget**. Un PC éteint est normal, pas en
+panne. Les adresses de `tempo-pi` et du PC sont dans `config.WIDGET_IPS`.
+
+### HTTPS par Tailscale
+
+Un widget iOS n'appelle que du HTTPS. `tailscale serve` termine le HTTPS avec un vrai certificat, pour le tailnet seulement, et relaie vers
+InfraDash. Toute l'interface devient joignable à cette adresse, comme elle l'est déjà sur `http://<ip tailscale>:7070` : un toucher sur le
+widget ouvre ainsi la bonne page.
+
+```bash
+sudo tailscale serve status        # à lire d'abord : ne pas écraser un partage existant sur le port 443
+```
+
+```bash
+sudo tailscale serve --bg 7070
+```
+
+```bash
+curl -fsS https://homelab-netnode.<tailnet>.ts.net/api/widget | python3 -m json.tool
+```
+
+- **Ne jamais utiliser `tailscale funnel`** : il publierait InfraDash sur Internet.
+- Par cette adresse, le journal d'audit voit `127.0.0.1` (le relais local) au lieu de l'IP Tailscale de l'appareil.
+- Retour arrière : `sudo tailscale serve --https=443 off`.
+
+### Dernier téléchargement (facultatif)
+
+`infradash/media.py` lit l'historique de Sonarr et Radarr toutes les 5 min (GET seulement). Sans `~/.config/infradash/arr.json`, la fonction
+est éteinte. Ce script lit les clés API dans les `config.xml` du NAS, les essaie et crée le fichier (mode 600), sans jamais les afficher :
+
+```bash
+python3 -I tools/arr-setup.py
+```
+
+Port différent de celui par défaut : `--sonarr http://192.168.2.3:8990`. À la main, le format est :
+
+```json
+{"sonarr": {"url": "http://192.168.2.3:8989", "key": "…"}, "radarr": {"url": "http://192.168.2.3:7878", "key": "…"}}
+```
+
+Pris en compte au passage suivant, sans redémarrage.
+
+### Appareils inconnus
+
+Un appareil compte comme inconnu tant que sa fiche n'a jamais été modifiée dans « Réseau local ». Le nommer, le classer ou le marquer « de
+confiance » le retire du widget.
+
+### Tests
+
+```bash
+python3 -I tools/test-widget.py
+```
+
+## Switch : ports, débits et câblage réel (2026-12-21)
+
+« Réseau local » montre maintenant le **switch D-Link DGS-1100-16** (`192.168.2.2`) : ses 16 ports, leur rôle, leurs débits et leurs erreurs, et la
+fiche de chaque appareil dit sur quel port il est branché. Le serveur interroge le switch en **SNMP v2c, en lecture seule** (UDP 161,
+`infradash/snmp.py` et `infradash/switch.py`) : seules les requêtes GetRequest et GetNextRequest existent dans le code, aucune requête d'écriture
+ne peut être fabriquée. L'hôte est fixe (entrée « switch » de `KNOWN_IPS`) et ne se règle pas. Le relevé utilise la table de base `ifTable`
+(compteurs 32 bits) et la table MAC du switch, qui revient dans le désordre. Le répéteur est branché sur le **port 15**, le routeur sur le
+**port 2**. Toutes les 15 s les débits, l'état des liens et les erreurs sont relus ; les noms des ports et la table MAC le sont une passe sur quatre
+(toutes les 60 s). **Aucune route HTTP nouvelle** (l'état voyage dans `/api/state`, clé `slow.switch`, et chaque appareil de `/api/lan/inventory`
+gagne un champ `sw`), rien dans VictoriaMetrics, aucune dépendance, aucun outil externe.
+
+### Où le voir
+
+- **Réseau local** (`#lan`), carte « Switch » : 16 tuiles en deux rangées (ports impairs en haut, pairs en bas), avec le libellé, la vitesse et les débits
+  de chaque port ; un clic déplie le détail du port. L'en-tête donne le débit total « traversant le switch ». Le navigateur applique lui-même la péremption :
+  relevé de plus de 45 s, débits et total « à confirmer » ; de plus de 180 s, « injoignable depuis HH:MM » et carte grisée (le serveur peut rester une minute
+  sans publier quand le switch perd des réponses). Une erreur de réglage (« communauté illisible… ») s'affiche telle quelle, pas comme « injoignable ».
+- **Réseau local**, fiche d'un appareil, sous « Point d'accès » : la ligne « Switch ». Appareil seul sur son port : « Switch : port 16 · 1 Gb/s · reçu
+  1,2 Mb/s · émis 2,6 Mb/s ». Port partagé : « Switch : port 8, avec 2 autres appareils (petit switch ou point d'accès en aval ?) ». Appareil vu
+  derrière le routeur ou le répéteur : « Switch : derrière le port 2 (routeur) » ou « (répéteur) ». La ligne « Débit NetScan » garde son port, suivi de
+  « (NetScan) » seulement tant que le switch ne donne pas le sien (sinon seule la ligne « Switch » donne le port). Sur la ligne « Switch », survoler les débits
+  rappelle « vu du switch : reçu = envoyé par l'appareil ».
+- **Diagnostics** (`#insights`, « Santé des collecteurs »), ligne « switch » : « Switch : ports, débits et table MAC (15 s) », avec « non configuré » tant que
+  `switch.json` n'existe pas, ou « erreur » et la phrase d'erreur.
+- Sans switch, avec un jeu d'exemple : `http://127.0.0.1:7070/?demo=calme#lan` ou `?demo=sature`.
+
+### Ce que ça montre
+
+- **Rôles des ports.** « Routeur » (port du routeur), « Répéteur » (port du répéteur), le nom de l'appareil quand un seul est connu, « Silencieux » (lien
+  établi, aucune adresse vue), « Inconnu » (adresse sans appareil dans l'inventaire), « Éteint » (pas de lien).
+- **Derrière le port.** Un appareil dont l'adresse est vue sur le port du routeur ou du répéteur n'est pas branché là : il est « derrière » ce port.
+  Seule l'adresse qui donne son rôle au port a le lien « direct ». Un port qui voit plusieurs adresses n'est jamais « direct » : il est « partagé ».
+- **Débits.** Calculés entre deux relevés réussis, plafonnés à la vitesse du port × 1,05 : au-delà, la valeur est écartée.
+- **Erreurs.** Erreurs de réception comptées entre deux relevés réussis, cumulées sur la dernière heure. Dès 10 nouvelles erreurs sur l'heure, un
+  évènement « Port N : X nouvelles erreurs en réception sur la dernière heure (câble ?) » est écrit au journal (au plus un par heure et par port).
+- **« à confirmer ».** Un relevé de plus de 45 s : débits « à confirmer ». De plus de 180 s : « Switch injoignable » (et « Switch de nouveau
+  joignable » au retour). Un débit inconnu n'est jamais affiché 0. Après un redémarrage du switch, les débits et les erreurs de ce relevé sont écartés.
+  Table MAC non lue en entier : « table MAC incomplète ».
+- **Erreurs publiées** (`slow.switch.error`) : « communauté illisible dans switch.json », « switch injoignable (aucune réponse SNMP) », « relevé du
+  switch incomplet (noms des ports ou table MAC) ». La communauté n'y figure jamais.
+
+### Mise en service
+
+À faire une fois : d'abord dans l'interface web du switch, puis sur le homelab (`jeff@192.168.2.4`).
+
+1. Dans l'interface du switch : **Management → SNMP → SNMP Global Settings**, activer SNMP ; créer une communauté **en lecture seule** (Read Only), avec un
+   nom de ton choix (de 1 à 64 caractères imprimables, sans espace) ; **supprimer la communauté « private »**, en lecture-écriture, laissée par défaut.
+   Puis **Save → Save Configuration** : sur ce D-Link, « Apply » seul ne conserve rien après un redémarrage.
+2. Sur le homelab, écrire le fichier de réglage en mode 600 (`umask` ne change pas les droits d'un fichier qui existe déjà : le `chmod 600` final s'en charge). La commande te demande la communauté sans l'afficher ; elle ne passe ni par l'écran,
+   ni par l'historique du shell, ni par la ligne de commande d'un processus (`printf` est interne au shell ; `python3` lit la valeur sur son entrée standard) :
+
+```bash
+( umask 077; mkdir -p ~/.config/infradash; IFS= read -rs -p "Communauté SNMP en lecture seule : " c; echo; printf '%s' "$c" | python3 -c 'import json,sys; print(json.dumps({"community": sys.stdin.read()}))' > ~/.config/infradash/switch.json; chmod 600 ~/.config/infradash/switch.json; unset c )
+```
+
+3. Contrôler les droits, sans afficher le contenu :
+
+```bash
+stat -c '%a %n' ~/.config/infradash/switch.json
+```
+
+Attendu : un résultat qui commence par `600`.
+
+4. Une fois le code à jour (voir « Vérifier »), le relevé démarre à la passe suivante, sans redémarrage. Le fichier est relu à **chaque passe** :
+   changer de communauté se fait en refaisant l'étape 2, toujours sans redémarrage.
+
+### Vérifier
+
+Avant le `git pull`, note le commit en place (utile pour le retour arrière) :
+
+```bash
+git -C ~/infra-dashboard rev-parse --short HEAD
+```
+
+```bash
+cd ~/infra-dashboard && git pull origin <branche>
+```
+
+```bash
+kill "$(cat ~/infra-dashboard/data/infradash.pid)"   # le watchdog cron relance le serveur sous 2 min
+```
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/health
+```
+
+Attendre une minute, puis lire l'état du switch (statut, modèle, puis numéro, lien, rôle et libellé de chaque port ; aucune adresse MAC n'est affichée) :
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/state | python3 -c 'import json,sys; s=(json.load(sys.stdin).get("slow") or {}).get("switch") or {}; print(s.get("status"), s.get("model"), s.get("error")); [print(p.get("n"), p.get("up"), p.get("role"), p.get("label")) for p in s.get("ports") or []]'
+```
+
+Attendu : `ok` puis le modèle et une erreur vide (`error` vaut `""`, ce qui n'affiche rien après le modèle), puis 16 lignes ; le port 2 a le rôle `routeur`
+et le port 15 le rôle `répéteur` — ce dernier seulement une fois le relevé du routeur (`router.json`) lu au moins une fois : sans lui, InfraDash ne connaît pas
+l'adresse du répéteur et le port 15 reste « Inconnu » ou « appareils ». `off` veut dire que `switch.json` n'existe pas ; `error` s'accompagne de la phrase d'erreur (voir « Pièges »).
+
+```bash
+curl -fsS http://127.0.0.1:7070/api/lan/inventory | python3 -c 'import json,sys; d=json.load(sys.stdin).get("devices") or []; [print(x.get("name"), x.get("sw")) for x in [y for y in d if y.get("sw")][:12]]'
+```
+
+Attendu : des lignes « nom {'port': 16, 'role': 'direct', 'others': 0} » ; les appareils que le switch ne voit pas n'ont pas de `sw` et ne sont pas listés. Tests sans réseau :
+
+```bash
+python3 -I tools/test-switch.py
+```
+
+### Retour arrière
+
+Supprime le fichier de réglage :
+
+```bash
+rm ~/.config/infradash/switch.json
+```
+
+À la passe suivante, l'état redevient `off`, la carte « Switch » disparaît et les fiches ne montrent plus que « port switch X (NetScan) ». Si tu veux
+aussi fermer l'accès, désactive SNMP dans l'interface du switch (Management → SNMP → SNMP Global Settings, puis Save → Save Configuration). Pour revenir
+au code d'avant, utilise le commit noté dans « Vérifier » avant le `git pull` : `git reset --hard <commit noté>`, comme pour les lots précédents.
+
+### Pièges
+
+- **Compteurs 32 bits.** La table de base `ifTable` n'a pas de compteurs 64 bits : un tour complet prend 34,4 s à 1 Gb/s. Le débit est refusé (« à confirmer »)
+  dès qu'un tour complet est possible entre deux relevés (au-delà de 32,7 s à 1 Gb/s, plus tard sur un port plus lent), en plus du plafond de vitesse : un relevé
+  raté garde donc son débit, deux relevés ratés de suite le rendent « à confirmer ». Un « Clear counters » sur le switch (compteur d'erreurs qui baisse) n'est
+  pas compté comme des erreurs : la référence est reprise sans évènement.
+- **Table MAC dans le désordre.** Le switch rend ses entrées sans ordre ; le parcours le tolère et s'arrête sur une entrée répétée (table « incomplète »). Les entrées
+  abîmées sont ignorées, le reste est gardé.
+- **Communauté jamais collée dans un message.** Ne la mets ni dans une conversation, ni dans un ticket, ni dans une commande tapée en clair. Elle n'est saisie que
+  par la commande de « Mise en service », et InfraDash ne l'écrit ni dans l'état, ni dans le journal, ni dans une erreur.
+- **« communauté illisible dans switch.json ».** Refaire l'étape 2 : 1 à 64 caractères imprimables, sans espace.
+- **Le répéteur est sur le port 15** (et le routeur sur le port 2) : les appareils du Wi-Fi du répéteur apparaissent « derrière le port 15 », pas sur un port à eux.
+- **Session cloud** : le switch y est injoignable, donc « non configuré » (sans `switch.json`) ou « injoignable ». C'est attendu.
+
+### Ce que la fonction ne fait pas
+
+- **Elle n'écrit rien sur le switch** : pas de requête d'écriture, pas de réglage de port, de VLAN ou de mot de passe.
+- **Elle ne garde aucun historique** et n'écrit rien dans VictoriaMetrics.
+- **Elle ne relève que ce switch**, à l'adresse fixe `192.168.2.2` ; aucun autre équipement SNMP.
+- **Aucune alerte** hors le journal des erreurs de réception et de la perte du switch.
+- **Elle ne dessine pas le câblage derrière un petit switch ou un point d'accès** : elle dit seulement que le port est partagé.
