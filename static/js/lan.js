@@ -48,6 +48,17 @@
     if (a.rssi != null) bits.push(`signal ${nf0.format(a.rssi)} dBm`);
     return `<div class="cell-sub">Point d'accès : ${esc(bits.join(" · "))}${a.t ? ` (relevé ${esc(ago(a.t))})` : ""}</div>`;
   }
+  // Ligne « Switch » de la fiche (champ sw, relevé SNMP) ; valeurs lues comme sur les tuiles de la carte, « à confirmer » si absentes.
+  function swLine(d) {
+    const sw = d.sw;
+    if (!sw || sw.port == null) return "";
+    const n = esc(sw.port);
+    if (sw.role === "routeur" || sw.role === "répéteur") return `<div class="cell-sub">Switch : derrière le port ${n} (${esc(sw.role)})</div>`;
+    if (sw.role === "partagé") return `<div class="cell-sub">Switch : port ${n}, avec ${esc(sw.others)} autre${sw.others > 1 ? "s" : ""} appareil${sw.others > 1 ? "s" : ""} (petit switch ou point d'accès en aval ?)</div>`;
+    const p = ((SL().switch || {}).ports || []).find((x) => x.n === sw.port) || {};
+    const rate = (v) => (v == null ? "à confirmer" : swRate(v));
+    return `<div class="cell-sub">Switch : port ${n} · ${p.speed_mbps != null ? esc(fmtMbps(p.speed_mbps)) : "à confirmer"} · reçu ${esc(rate(p.rx_mbps))} · émis ${esc(rate(p.tx_mbps))}</div>`;
+  }
   function devCard(d) {
     const bad = lanBad().has(d.mac), risky = (d.ports || []).some((p) => p.risk);
     return `<button class="dev-card ${d.alive ? "" : "off"} ${d.is_new ? "is-new" : ""} ${bad ? "bad" : ""}" data-mac="${esc(d.mac)}">${devIcon(d)}
@@ -243,13 +254,13 @@
     <label class="chk"><input type="checkbox" id="dv-trust" ${d.trusted ? "checked" : ""}> Appareil de confiance (reconnu, il ne remonte plus comme « à identifier »)</label>
     <div class="dr-actions"><button class="btn primary" data-save>Enregistrer</button><button class="btn ghost" data-reset>Nom automatique</button><span class="dr-msg" id="dv-msg" role="status"></span></div>
     <h3>Liaison réseau</h3>
-    <div class="link-big">${icon(lk.type === "wired" ? "cable" : lk.type === "wifi" ? "wifi" : "unknown")}<div><b>${esc(LINK[lk.type] || "Indéterminée")}</b>${lk.speed_mbps ? ` · <b>${fmtMbps(lk.speed_mbps)}</b> négociés` : ""}<div class="cell-sub">source : ${esc(lk.source || "?")} · confiance ${esc(lk.confidence || "?")}</div>${apLine(d, lk)}</div></div>
+    <div class="link-big">${icon(lk.type === "wired" ? "cable" : lk.type === "wifi" ? "wifi" : "unknown")}<div><b>${esc(LINK[lk.type] || "Indéterminée")}</b>${lk.speed_mbps ? ` · <b>${fmtMbps(lk.speed_mbps)}</b> négociés` : ""}<div class="cell-sub">source : ${esc(lk.source || "?")} · confiance ${esc(lk.confidence || "?")}</div>${apLine(d, lk)}${swLine(d)}</div></div>
     ${(lk.evidence || []).length ? `<ul class="ev-list">${lk.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
     <dl class="dd mt">
       <dt>Latence</dt><dd>${rtt.avg != null ? `${nf1.format(rtt.avg)} ms (min ${nf1.format(rtt.min)} · max ${nf1.format(rtt.max)})` : d.state === "LOCAL" ? "machine locale" : d.alive ? "ne répond pas au ping" : "–"}</dd>
       <dt>Gigue</dt><dd>${rtt.jitter != null ? nf1.format(rtt.jitter) + " ms" : "–"}${rtt.loss ? ` · perte ${nf0.format(rtt.loss)} %` : ""}</dd>
       <dt>Débit avec le NAS</dt><dd>${cl ? `${fmtRate(cl.rx + cl.tx)} <span class="cell-sub">(↓ ${fmtRate(cl.rx)} · ↑ ${fmtRate(cl.tx)})</span>` : "aucun échange en cours"}</dd>
-      <dt>Débit NetScan</dt><dd>${d.ns_mbps ? nf1.format(d.ns_mbps) + " Mb/s" : "non mesuré"}${d.switch_port ? ` · port switch ${esc(d.switch_port)}` : ""}</dd>
+      <dt>Débit NetScan</dt><dd>${d.ns_mbps ? nf1.format(d.ns_mbps) + " Mb/s" : "non mesuré"}${d.switch_port ? ` · port switch ${esc(d.switch_port)}${d.sw ? "" : " (NetScan)"}` : ""}</dd>
     </dl>
     ${lk.type === "wifi" || lk.type === "unknown" ? `<div class="hint mt">Le débit de liaison Wi-Fi (PHY) n'est connu que du routeur : InfraDash ne l'invente pas.${(SL().wifi && SL().wifi.status !== "off") ? "" : " Le point d'accès et le signal s'affichent une fois le relevé du routeur en service (README)."}</div>` : ""}
     <h3>Réseau</h3>

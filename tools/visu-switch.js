@@ -119,6 +119,15 @@ const range = (a, b) => Array.from({ length: (b - a) / 2 + 1 }, (_, i) => a + 2 
     await page.waitForTimeout(800);
     assert(!(await page.isVisible("#sw-card")), "#sw-card est visible sans données");
   });
+  await check("Diagnostics : ligne « switch » avec son libellé et « non configuré » (pas de switch.json dans le cloud)", async () => {
+    await goto(page, "/#insights");
+    await page.waitForSelector("#v-insights #in-coll tr", { state: "attached", timeout: 10000 });
+    await page.waitForFunction(() => /switch/.test(document.querySelector("#in-coll").textContent), null, { timeout: 30000 });
+    const row = await page.$$eval("#in-coll tr", (trs) => { const r = trs.find((t) => t.querySelector(".mono") && t.querySelector(".mono").textContent === "switch"); return r ? r.textContent : ""; });
+    assert(row.includes("Switch : ports, débits et table MAC (15 s)"), `ligne switch : « ${row} »`);
+    assert(row.includes("non configuré"), `« non configuré » absent : « ${row} »`);
+    await shot(page, "diagnostics");
+  });
   await page.context().close();
 
   page = await openPage({ width: 420, height: 900 });
