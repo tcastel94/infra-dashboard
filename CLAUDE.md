@@ -35,7 +35,7 @@ for f in static/js/*.js; do node --check "$f" || echo "ÉCHEC $f"; done
 bash -n run.sh install-autostart.sh tools/clawhost-ro-setup.sh
 
 # Règles de veille, opérateur de nuit et créneaux de maintenance : exemples écrits à la main, ni machine ni IA contactée
-python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-wifi.py && python3 -I tools/test-switch.py
+python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-wifi.py && python3 -I tools/test-widget.py && python3 -I tools/test-switch.py
 ```
 
 Le banc de l'IA (`tools/night-bench.py`) interroge l'Ollama du NAS : il ne tourne que sur le homelab, jamais dans le cloud.
@@ -91,7 +91,7 @@ Puis fournir les `curl` ciblés sur les routes `/api/...` concernées par la mod
 - **Sans dépendance** : Python 3 standard uniquement (pas de pip), ECharts embarqué dans `static/vendor`.
 - Toute route d'écriture (`POST`) exige l'en-tête `X-InfraDash: 1`.
 - **Jamais de faux « corrigé »** : si une machine n'a pas pu être relue, l'état est « à confirmer ».
-- Secrets : rien dans le dépôt (`exec.json`, `netscan.json`, clés, `.env`) ; les commandes cron affichées sont expurgées.
+- Secrets : rien dans le dépôt (`exec.json`, `netscan.json`, `arr.json`, clés, `.env`) ; les commandes cron affichées sont expurgées.
 - `data/` contient l'inventaire réseau réel (MAC, IP, ports, journal d'audit) : ne jamais le versionner.
 - Code, commentaires, interface et doc en **français**. Toute nouvelle fonctionnalité est documentée dans `README.md`
   (section datée, comme les précédentes).

@@ -2385,6 +2385,63 @@ ssh -T -i ~/.ssh/infradash_router -p 2211 -o IdentitiesOnly=yes -o BatchMode=yes
 - **Elle n'affiche pas le débit de liaison (PHY)**, seulement la bande et le signal quand le routeur les donne.
 - **Elle ne lit pas l'interface web du routeur** (pas de mot de passe stocké) et n'exécute rien d'autre que la commande fixe.
 
+## Widget iPhone (2026-12-16)
+
+`GET /api/widget` (`infradash/widget.py`) : résumé de moins de 4 Ko pour un widget d'écran d'accueil. Machines, alertes critiques, failles
+urgentes, appareils inconnus du réseau, dernier téléchargement. Lecture seule, aucune machine interrogée, aucune règle nouvelle : pannes et
+failles viennent du centre d'alertes, donc **une alerte acquittée dans InfraDash disparaît aussi du widget**. Un PC éteint est normal, pas en
+panne. Les adresses de `tempo-pi` et du PC sont dans `config.WIDGET_IPS`.
+
+### HTTPS par Tailscale
+
+Un widget iOS n'appelle que du HTTPS. `tailscale serve` termine le HTTPS avec un vrai certificat, pour le tailnet seulement, et relaie vers
+InfraDash. Toute l'interface devient joignable à cette adresse, comme elle l'est déjà sur `http://<ip tailscale>:7070` : un toucher sur le
+widget ouvre ainsi la bonne page.
+
+```bash
+sudo tailscale serve status        # à lire d'abord : ne pas écraser un partage existant sur le port 443
+```
+
+```bash
+sudo tailscale serve --bg 7070
+```
+
+```bash
+curl -fsS https://homelab-netnode.<tailnet>.ts.net/api/widget | python3 -m json.tool
+```
+
+- **Ne jamais utiliser `tailscale funnel`** : il publierait InfraDash sur Internet.
+- Par cette adresse, le journal d'audit voit `127.0.0.1` (le relais local) au lieu de l'IP Tailscale de l'appareil.
+- Retour arrière : `sudo tailscale serve --https=443 off`.
+
+### Dernier téléchargement (facultatif)
+
+`infradash/media.py` lit l'historique de Sonarr et Radarr toutes les 5 min (GET seulement). Sans `~/.config/infradash/arr.json`, la fonction
+est éteinte. Ce script lit les clés API dans les `config.xml` du NAS, les essaie et crée le fichier (mode 600), sans jamais les afficher :
+
+```bash
+python3 -I tools/arr-setup.py
+```
+
+Port différent de celui par défaut : `--sonarr http://192.168.2.3:8990`. À la main, le format est :
+
+```json
+{"sonarr": {"url": "http://192.168.2.3:8989", "key": "…"}, "radarr": {"url": "http://192.168.2.3:7878", "key": "…"}}
+```
+
+Pris en compte au passage suivant, sans redémarrage.
+
+### Appareils inconnus
+
+Un appareil compte comme inconnu tant que sa fiche n'a jamais été modifiée dans « Réseau local ». Le nommer, le classer ou le marquer « de
+confiance » le retire du widget.
+
+### Tests
+
+```bash
+python3 -I tools/test-widget.py
+```
+
 ## Switch : ports, débits et câblage réel (2026-12-21)
 
 « Réseau local » montre maintenant le **switch D-Link DGS-1100-16** (`192.168.2.2`) : ses 16 ports, leur rôle, leurs débits et leurs erreurs, et la
