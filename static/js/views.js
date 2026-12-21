@@ -242,24 +242,24 @@ const flMs = (ms) => `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`;
 const flTileHtml = (T) => T.map(([k, v, w, c, u]) => `<div class="fl-tile"${c ? ` style="--c:${c}"` : ""}><small>${esc(k)}</small><span class="fl-tv">${esc(v)}</span>${w ? `<span class="fl-chip">${esc(w)}</span>` : ""}${u ? `<small>${esc(u)}</small>` : ""}</div>`).join("");
 /* tuile sur toute la largeur [titre, valeur, sous-ligne] (un texte de câble est long) : le texte passe par esc */
 const flTileWide = (k, v, u) => `<div class="fl-tile fl-tile-w"><small>${esc(k)}</small><span class="fl-tv">${esc(v)}</span>${u ? `<small>${esc(u)}</small>` : ""}</div>`;
-/* ports allumés du switch (focus Switch), dans l'ordre des numéros : « port N · libellé », puis « reçu X · émis Y » comme
-   sur les câbles du dessin, c'est-à-dire vus du bout aval du câble du port : l'appareil branché dessus reçoit ce que le
-   switch émet sur ce port (tx) ; pour le port du routeur, dont le câble descend du routeur vers le switch, c'est le switch
-   qui reçoit (rx). Ainsi « port 8 · reçu 3 Mo/s » se lit pareil ici et sur le câble de la Salle de cinéma. Relevé ancien
-   ou débit inconnu : « à confirmer », jamais 0 ; moins de 1 ko/s : « moins de 1 ko/s » (CX.Iso.cableText). Le libellé
-   (saisi par l'utilisateur) passe par esc. */
+/* ports allumés du switch (focus Switch), dans l'ordre des numéros : « port N · libellé », puis « reçu X · émis Y » vus du
+   switch, pour chaque port, celui du routeur compris, comme la carte « Switch » et la liste « Réseau local » (lot A) :
+   « reçu » = ce que le switch reçoit sur ce port, c'est-à-dire ce qu'envoie l'appareil branché (rx), « émis » = ce qu'il
+   lui envoie (tx), avec la même infobulle. Les étiquettes des câbles du dessin, elles, se lisent depuis l'appareil au
+   bout du câble. Relevé ancien ou débit inconnu : « à confirmer », jamais 0 ; moins de 1 ko/s : « moins de 1 ko/s »
+   (CX.Iso.cableText). Le libellé (saisi par l'utilisateur) passe par esc. */
+const FL_SW_TIP = "vu du switch : reçu = envoyé par l'appareil";
 function flSwitchPorts(sw) {
   if (sw.state === "off") return '<p class="fl-none fl-tile-w">switch non relevé : ports à confirmer</p>';
   const ok = sw.state === "ok", up = sw.ports.filter((p) => p.up);
   let html = flTileHtml([["Ports actifs", ok ? `${up.length}/${sw.ports.length}` : "à confirmer"]]);
   if (!up.length) return html;
-  html += '<ol class="fl-arows fl-ports fl-tile-w">' + up.map((p) => {
-    const rx = ok ? p.rx : null, tx = ok ? p.tx : null, router = p.role === "routeur";
-    const val = CX.Iso.cableText({ ports: [], meas: { ab: router ? rx : tx, ba: router ? tx : rx } });
+  html += `<ol class="fl-arows fl-ports fl-tile-w" title="${esc(FL_SW_TIP)}">` + up.map((p) => {
+    const val = CX.Iso.cableText({ ports: [], meas: { ab: ok ? p.rx : null, ba: ok ? p.tx : null } });   // ab : reçu, ba : émis
     const name = p.label ? `port ${p.n} · ${p.label}` : `port ${p.n}`;
-    return `<li class="fl-arow" title="${esc(name)}"><span class="fl-an">${esc(name)}</span> <small class="fl-as">${esc(val)}</small></li>`;
+    return `<li class="fl-arow" title="${esc(FL_SW_TIP)}"><span class="fl-an" title="${esc(name)}">${esc(name)}</span> <small class="fl-as">${esc(val)}</small></li>`;
   }).join("") + "</ol>";
-  html += `<p class="fl-tile-w fl-note">${esc("« Reçu » et « émis » se lisent comme sur les câbles du dessin : du côté de l'appareil branché sur le port (du côté du switch pour le port du routeur).")}</p>`;
+  html += `<p class="fl-tile-w fl-note">${esc("Ports vus du switch, comme dans Réseau local : « reçu » = envoyé par l'appareil branché. Les étiquettes des câbles du dessin se lisent, elles, depuis l'appareil au bout du câble.")}</p>`;
   if (!ok) html += `<p class="fl-tile-w fl-note">${esc("Relevé du switch ancien : ports et débits à confirmer.")}</p>`;
   return html;
 }

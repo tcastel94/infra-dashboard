@@ -472,7 +472,8 @@ async function check(name, fn) {
   /* liste des ports du focus Switch : [numéro et libellé, débits] */
   const portRows = (page) => page.$$eval("#fl-tiles .fl-ports li", (els) => els.map((li) => [li.querySelector(".fl-an").textContent, li.querySelector(".fl-as").textContent]));
   const RATE = "([\\d,]+ [kMG]?o\\/s|moins de 1 ko\\/s)";
-  await check("focus Switch (#flows/switch) : lignes « en transit », chaque port allumé dans le panneau (reçu, émis), comme sur ses câbles", async () => {
+  const SW_TIP = "vu du switch : reçu = envoyé par l'appareil";      // infobulle de la liste des ports du lot A (lan.js)
+  await check("focus Switch (#flows/switch) : lignes « en transit », chaque port allumé dans le panneau (reçu, émis), vu du switch comme au lot A", async () => {
     await goto(page, "/?demo=calme#flows/switch");
     await flowsReady(page);
     await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
@@ -482,12 +483,13 @@ async function check(name, fn) {
     assert((await texts(page, "#fl-fhead h3"))[0] === "Switch", `titre de la fiche : ${(await texts(page, "#fl-fhead h3"))[0]}`);
     const rows = await focusRows(page), bad = notTransit(rows, "switch");
     assert(rows.length >= 2 && !bad.length, `focus Switch : ${rows.length} lignes, hors transit : ${bad.map((x) => x.path.join(">")).join(" | ")}`);
-    const r = await page.evaluate(() => {
-      const M = FLOW_CIRCUIT.M, cab = {};
-      // câble mesuré d'un seul port du switch : ce que dit son étiquette après « port N », sans le non attribué
-      for (const id in M.edges) { const e = M.edges[id]; if (e.ports.length === 1 && e.meas) cab[e.ports[0]] = CX.Iso.cableText({ ...e, ports: [], strands: [] }); }
-      return { cab, up: FLOW_DEMO.switch.ports.filter((p) => p.up).map((p) => [p.n, p.label]), tiles: document.querySelector("#fl-tiles").textContent.replace(/\s+/g, " ") };
-    });
+    const r = await page.evaluate((tip) => {
+      // vu du switch, pour chaque port, celui du routeur compris : reçu = rx (envoyé par l'appareil), émis = tx (lot A)
+      const want = Object.fromEntries(FLOW_DEMO.switch.ports.filter((p) => p.up).map((p) => [p.n, `reçu ${fmtRate(p.rx)} · émis ${fmtRate(p.tx)}`]));
+      const ol = document.querySelector("#fl-tiles .fl-ports");
+      return { want, up: FLOW_DEMO.switch.ports.filter((p) => p.up).map((p) => [p.n, p.label]), tiles: document.querySelector("#fl-tiles").textContent.replace(/\s+/g, " "),
+        tips: [ol && ol.title, ...[...document.querySelectorAll("#fl-tiles .fl-ports li")].map((li) => li.title)].filter((t) => t !== tip) };
+    }, SW_TIP);
     const list = await portRows(page);
     assert(r.up.length === 8 && list.length === r.up.length, `ports listés : ${list.map((x) => x[0]).join(" | ")} (attendu : ${r.up.map((p) => p[0]).join(", ")})`);
     r.up.forEach(([n, label], i) => {
@@ -495,14 +497,14 @@ async function check(name, fn) {
       assert(name === `port ${n} · ${label}`, `ligne ${i + 1} : « ${name} » (attendu « port ${n} · ${label} »)`);
       assert(new RegExp(`^reçu ${RATE} · émis ${RATE}$`).test(val), `port ${n} : « ${val} »`);
     });
-    // « reçu » se lit comme sur le câble du port : port 8 comme switch-lan3 (reçu par la pièce), port 2 comme box-switch (reçu par le switch)
-    const nums = Object.keys(r.cab).map(Number);
-    assert(nums.length >= 6 && nums.includes(2) && nums.includes(8), `câbles mesurés à un seul port : ${nums}`);
-    for (const n of nums) {
+    // « reçu » et « émis » vus du switch, comme la carte « Switch » et « Réseau local » : même sens pour le port du routeur (2)
+    // et pour celui d'une pièce (8), à l'inverse de l'étiquette du câble de la pièce, lue depuis la pièce
+    for (const n of [2, 3, 7, 8, 15, 16]) {
       const row = list.find((x) => x[0].startsWith(`port ${n} ·`));
-      assert(row && row[1] === r.cab[n], `port ${n} : « ${row && row[1]} » dans la liste, « ${r.cab[n]} » sur son câble`);
+      assert(row && row[1] === r.want[n], `port ${n} : « ${row && row[1]} » dans la liste, attendu « ${r.want[n]} » (vu du switch)`);
     }
-    for (const m of ["En transit", "Ports actifs", "8/16", "comme sur les câbles du dessin"]) assert(r.tiles.includes(m), `fiche du switch sans « ${m} » : ${r.tiles}`);
+    assert(!r.tips.length, `infobulle « ${SW_TIP} » absente de la liste des ports : ${JSON.stringify(r.tips)}`);
+    for (const m of ["En transit", "Ports actifs", "8/16", "Ports vus du switch, comme dans Réseau local"]) assert(r.tiles.includes(m), `fiche du switch sans « ${m} » : ${r.tiles}`);
     assert(!/(^|[^\d,])0 o\/s|au repos|NaN|null|undefined/.test(r.tiles), `fiche du switch : ${r.tiles}`);
     await shot(page, "focus-switch-calme");
   });
