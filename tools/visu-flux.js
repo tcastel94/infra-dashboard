@@ -463,6 +463,97 @@ async function check(name, fn) {
     await page.context().close();
   }
 
+  /* ---- focus Switch et Répéteur (lot B) : les conversations qui les traversent, les ports du switch, le câble du répéteur ---- */
+  page = await openPage();
+  /* lignes de flux du focus ouvert : clé, bouts, chemin ; une ligne « en transit » a le nœud ouvert au milieu de son chemin et
+     deux bouts (ceux du chemin) */
+  const focusRows = (page) => page.evaluate(() => FLOW_CIRCUIT.FM.rows.filter((r) => r.f).map((r) => ({ key: r.key, ends: r.ends.slice(), path: r.f.path.slice() })));
+  const notTransit = (rows, id) => rows.filter((r) => { const i = r.path.indexOf(id); return !(i > 0 && i < r.path.length - 1 && r.ends.length === 2); });
+  /* liste des ports du focus Switch : [numéro et libellé, débits] */
+  const portRows = (page) => page.$$eval("#fl-tiles .fl-ports li", (els) => els.map((li) => [li.querySelector(".fl-an").textContent, li.querySelector(".fl-as").textContent]));
+  const RATE = "([\\d,]+ [kMG]?o\\/s|moins de 1 ko\\/s)";
+  await check("focus Switch (#flows/switch) : lignes « en transit », chaque port allumé dans le panneau (reçu, émis), comme sur ses câbles", async () => {
+    await goto(page, "/?demo=calme#flows/switch");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await focusIs(page, "switch");
+    await page.waitForSelector("#fl-focus", { state: "visible", timeout: 5000 });
+    await page.waitForTimeout(1200);
+    assert((await texts(page, "#fl-fhead h3"))[0] === "Switch", `titre de la fiche : ${(await texts(page, "#fl-fhead h3"))[0]}`);
+    const rows = await focusRows(page), bad = notTransit(rows, "switch");
+    assert(rows.length >= 2 && !bad.length, `focus Switch : ${rows.length} lignes, hors transit : ${bad.map((x) => x.path.join(">")).join(" | ")}`);
+    const r = await page.evaluate(() => {
+      const M = FLOW_CIRCUIT.M, cab = {};
+      // câble mesuré d'un seul port du switch : ce que dit son étiquette après « port N », sans le non attribué
+      for (const id in M.edges) { const e = M.edges[id]; if (e.ports.length === 1 && e.meas) cab[e.ports[0]] = CX.Iso.cableText({ ...e, ports: [], strands: [] }); }
+      return { cab, up: FLOW_DEMO.switch.ports.filter((p) => p.up).map((p) => [p.n, p.label]), tiles: document.querySelector("#fl-tiles").textContent.replace(/\s+/g, " ") };
+    });
+    const list = await portRows(page);
+    assert(r.up.length === 8 && list.length === r.up.length, `ports listés : ${list.map((x) => x[0]).join(" | ")} (attendu : ${r.up.map((p) => p[0]).join(", ")})`);
+    r.up.forEach(([n, label], i) => {
+      const [name, val] = list[i];
+      assert(name === `port ${n} · ${label}`, `ligne ${i + 1} : « ${name} » (attendu « port ${n} · ${label} »)`);
+      assert(new RegExp(`^reçu ${RATE} · émis ${RATE}$`).test(val), `port ${n} : « ${val} »`);
+    });
+    // « reçu » se lit comme sur le câble du port : port 8 comme switch-lan3 (reçu par la pièce), port 2 comme box-switch (reçu par le switch)
+    const nums = Object.keys(r.cab).map(Number);
+    assert(nums.length >= 6 && nums.includes(2) && nums.includes(8), `câbles mesurés à un seul port : ${nums}`);
+    for (const n of nums) {
+      const row = list.find((x) => x[0].startsWith(`port ${n} ·`));
+      assert(row && row[1] === r.cab[n], `port ${n} : « ${row && row[1]} » dans la liste, « ${r.cab[n]} » sur son câble`);
+    }
+    for (const m of ["En transit", "Ports actifs", "8/16", "comme sur les câbles du dessin"]) assert(r.tiles.includes(m), `fiche du switch sans « ${m} » : ${r.tiles}`);
+    assert(!/(^|[^\d,])0 o\/s|au repos|NaN|null|undefined/.test(r.tiles), `fiche du switch : ${r.tiles}`);
+    await shot(page, "focus-switch-calme");
+  });
+
+  await check("focus Switch : libellé de port hostile écrit tel quel ; switch non relevé ; relevé ancien (jeu « sature ») « à confirmer », jamais 0", async () => {
+    await withMap(page, `fm.switch.ports.find((p) => p.n === 1).label = "<b>x</b>";`);
+    await page.waitForTimeout(300);
+    const h = await page.evaluate(() => ({ name: [...document.querySelectorAll("#fl-tiles .fl-ports .fl-an")].map((e) => e.textContent).find((t) => t.startsWith("port 1 ")),
+      made: [...document.querySelectorAll("#fl-rail b")].filter((e) => e.textContent === "x").length }));
+    assert(h.name === "port 1 · <b>x</b>" && h.made === 0, `libellé de port hostile : « ${h.name} », ${h.made} élément <b> créé`);
+    await restoreMap(page);
+    await withMap(page, "delete fm.switch;");
+    await page.waitForTimeout(300);
+    const off = await page.evaluate(() => ({ n: document.querySelectorAll("#fl-tiles .fl-ports li").length, t: document.querySelector("#fl-tiles").textContent }));
+    assert(off.n === 0 && off.t.includes("switch non relevé"), `switch non relevé : ${off.n} ports, « ${off.t} »`);
+    await restoreMap(page);
+    await goto(page, "/?demo=sature#flows/switch");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await focusIs(page, "switch");
+    await page.waitForSelector("#fl-tiles .fl-ports li", { timeout: 5000 });
+    const list = await portRows(page), up = (await demoMap(page, "sature")).switch.ports.filter((p) => p.up).length;
+    const t = (await texts(page, "#fl-tiles"))[0];
+    assert(list.length === up && list.every((x) => x[1] === "à confirmer"), `relevé ancien : ${list.map((x) => x.join(" = ")).join(" | ")}`);
+    assert(t.includes("Relevé du switch ancien") && /Ports actifs\s*à confirmer/.test(t) && !/(^|[^\d,])0 o\/s|reçu \d/.test(t), `fiche du switch (relevé ancien) : ${t}`);
+    await shot(page, "focus-switch-sature");
+  });
+
+  await check("focus Répéteur (#flows/repeater) : lignes « en transit », mesure de son câble, pièces qu'il dessert", async () => {
+    await goto(page, "/?demo=calme#flows/repeater");
+    await flowsReady(page);
+    await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+    await focusIs(page, "repeater");
+    await page.waitForSelector("#fl-focus", { state: "visible", timeout: 5000 });
+    await page.waitForTimeout(1200);
+    assert((await texts(page, "#fl-fhead h3"))[0] === "Répéteur", `titre de la fiche : ${(await texts(page, "#fl-fhead h3"))[0]}`);
+    const rows = await focusRows(page), bad = notTransit(rows, "repeater");
+    assert(rows.length >= 2 && !bad.length, `focus Répéteur : ${rows.length} lignes, hors transit : ${bad.map((x) => x.path.join(">")).join(" | ")}`);
+    const r = await page.evaluate(() => ({ cable: CX.Iso.cableText(FLOW_CIRCUIT.M.edges["switch-repeater"]),
+      rooms: FLOW_DEMO.tracks.filter((t) => t.a === "repeater").map((t) => FLOW_DEMO.nodes[t.b].label),
+      tiles: [...document.querySelectorAll("#fl-tiles .fl-tile")].map((e) => [...e.querySelectorAll("small, .fl-tv")].map((x) => x.textContent.trim())),
+      at: Object.keys(FLOW_CIRCUIT.stats().at) }));
+    const cab = r.tiles.find((x) => x[0] === "Câble du switch") || [], pcs = r.tiles.find((x) => x[0] === "Pièces desservies") || [];
+    assert(/^port 15 · reçu .+ · émis .+/.test(r.cable) && cab[1] === r.cable, `tuile « Câble du switch » : ${cab.join(" | ")} (câble : ${r.cable})`);
+    assert(r.rooms.length === 3 && pcs[1] === "3" && pcs[2] === r.rooms.join(" · "), `tuile « Pièces desservies » : ${pcs.join(" | ")} (attendu : ${r.rooms.join(" · ")})`);
+    assert(r.tiles.some((x) => x[0] === "En transit"), `tuiles du répéteur : ${r.tiles.map((x) => x[0]).join(" | ")}`);
+    assert(["switch", "lan2", "lan4", "lan5"].every((k) => r.at.includes(k)), `pairs du répéteur sur la scène : ${r.at.join(" ")}`);
+    await shot(page, "focus-repeater-calme");
+  });
+  await page.context().close();
+
   page = await openPage();
   await check("focus : applications (débit, au repos, non mesurée, lien, pairs, clawhost)", async () => {
     await goto(page, "/?demo=calme#flows/nas");
@@ -675,7 +766,8 @@ async function check(name, fn) {
 
   /* les six îlots du jeu « calme », dans l'ordre de leurs emplacements */
   const ISLETS6 = ["lan1", "lan2", "lan3", "lan4", "lan5", "lan6"];
-  const NEAR = { homelab: ["internet", "box", "vps", "mobile", "nas", "clawhost"], nas: ["internet", "box", "homelab", "clawhost", "ha"] };
+  /* voisinage fixe du homelab et du NAS (CX.neigh, câblage réel : le switch au fond, Home Assistant devant) */
+  const NEAR = { homelab: ["internet", "box", "switch", "vps", "mobile", "nas", "clawhost", "ha"], nas: ["internet", "box", "switch", "homelab", "clawhost", "ha"] };
   await check("relevés changeants : le focus garde ses pairs à leur place et ses barres dans l'ordre", async () => {
     for (const id of ["homelab", "nas"]) {
       await goto(page, `/?demo=calme#flows/${id}`);
@@ -1118,7 +1210,7 @@ async function check(name, fn) {
   });
 
   await check("adresses chargées directement : focus, réseau local, topo, inconnue", async () => {
-    for (const [id, label] of [["homelab", "Homelab"], ["nas", "NAS Unraid"]]) {
+    for (const [id, label] of [["homelab", "Homelab"], ["nas", "NAS Unraid"], ["clawhost", "clawhost"], ["ha", "Home Assistant"], ["switch", "Switch"], ["repeater", "Répéteur"]]) {
       await goto(page, `/?demo=calme#flows/${id}`);
       await flowsReady(page);
       await focusIs(page, id);
@@ -1166,8 +1258,12 @@ async function check(name, fn) {
   });
   await page.context().close();
 
-  /* ---- focus sur une pièce : ses objets, leurs fils vers le point d'accès, les deux serveurs, sa fiche ---- */
-  const NOTE = "Les débits précédés de « ≈ » sont estimés. Ce que ces appareils envoient directement vers Internet n'est pas mesuré : ça passe par le routeur, sans traverser tes serveurs. Les requêtes DNS ne sont pas réparties par appareil.";
+  /* ---- focus sur une pièce : ses objets, leurs fils vers le point d'accès, ses câbles, sa fiche ---- */
+  /* note de la fiche d'une pièce : un câble au moins n'est pas mesuré (NOTE), ou tous le sont (NOTE_MESURE : le seul câble de
+     la pièce est un port du switch, son non attribué tient lieu du fil fantôme) */
+  const NOTE = "Les débits précédés de « ≈ » sont estimés. Ce que ces appareils envoient directement vers Internet par un chemin non mesuré n'est pas compté : ça passe par le routeur, sans traverser tes serveurs. Les requêtes DNS ne sont pas réparties par appareil.";
+  const NOTE_MESURE = "Les débits précédés de « ≈ » sont estimés. Le câble de cette pièce est mesuré par le switch : ce que ces appareils échangent sans passer par tes serveurs (Internet, par exemple) est compté dans son « non attribué ». Les requêtes DNS ne sont pas réparties par appareil.";
+  const GHOST = "direct vers Internet · non mesuré";
   const ZERO = /(^|[^\d,])0 o\/s|au repos/;                     // jamais « au repos » ni « 0 o/s » pour un appareil ou une pièce
   /* une pièce ouverte par son adresse, une fois le zoom d'entrée fini */
   const openRoom = async (page, url, isl) => {
@@ -1229,9 +1325,9 @@ async function check(name, fn) {
       const lig = (nom) => (lignes.find((x) => x[0] === nom) || [])[1] || "";
       assert(lig("Tablette").includes("point d'accès à confirmer"), `ligne « Tablette » : ${lig("Tablette")}`);
       assert(lig("Ordinateur portable").startsWith("Wi-Fi répéteur") && !lig("Ordinateur portable").includes("à confirmer"), `ligne « Ordinateur portable » : ${lig("Ordinateur portable")}`);
-      // fil fantôme, toujours là ; les deux serveurs, seuls cliquables
-      assert(s.subs.direct === "direct vers Internet · non mesuré" && s.labels.direct, `pastille du fil fantôme : ${s.subs.direct}`);
-      assert(Object.keys(s.at).sort().join(" ") === "homelab nas", `points cliquables : ${Object.keys(s.at).join(" ")}`);
+      // fil fantôme : le Salon n'a que des câbles non mesurés (Wi-Fi de la box, Wi-Fi du répéteur) ; ses câbles, seuls cliquables
+      assert(s.subs.direct === GHOST && s.labels.direct, `pastille du fil fantôme : ${s.subs.direct}`);
+      assert(Object.keys(s.at).sort().join(" ") === "box repeater", `points cliquables : ${Object.keys(s.at).join(" ")}`);
       await roomLabels(p2, s);
       // la fiche de la pièce
       const txt = (await texts(p2, "#fl-focus"))[0];
@@ -1247,6 +1343,89 @@ async function check(name, fn) {
       const [sw, iw] = await p2.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
       assert(sw <= iw, `scrollWidth ${sw} > innerWidth ${iw}`);
       await shot(p2, `piece-salon-${width}`);
+    });
+    await p2.context().close();
+  }
+
+  /* ---- une pièce reçoit ses câbles (lot B) : port du switch, Wi-Fi de la box, Wi-Fi du répéteur, chacun avec son texte ---- */
+  page = await openPage();
+  /* tuiles d'une fiche : [titre, valeur, sous-ligne] */
+  const tileRows = (page) => page.$$eval("#fl-tiles .fl-tile", (els) => els.map((e) => [...e.querySelectorAll("small, .fl-tv")].map((x) => x.textContent.trim())));
+  const tileOf = (tiles, title) => (tiles.find((x) => x[0] === title) || [])[1];
+  await check("focus pièce par câble : la Salle de cinéma reçoit le port 8 et le Wi-Fi de la box, chacun avec son texte ; fil fantôme seulement si un câble n'est pas mesuré", async () => {
+    await openRoom(page, "/?demo=calme#flows/lan3", "lan3");
+    assert((await texts(page, "#fl-fhead h3"))[0] === "Salle de cinéma", `titre de la fiche : ${(await texts(page, "#fl-fhead h3"))[0]}`);
+    let s = await stats(page);
+    const port8 = await page.evaluate(() => CX.Iso.cableText(FLOW_CIRCUIT.M.edges["switch-lan3"]));
+    assert(Object.keys(s.at).sort().join(" ") === "box switch", `arrivées (cliquables) : ${Object.keys(s.at).join(" ")}`);
+    assert(/^port 8 · reçu .+ · émis .+/.test(port8) && s.subs.switch === port8, `arrivée du switch : « ${s.subs.switch} » (câble : « ${port8} »)`);
+    assert(s.subs.box === "Wi-Fi de la box · non mesuré", `arrivée de la box : « ${s.subs.box} »`);
+    assert(s.subs.direct === GHOST && s.labels.direct, `Wi-Fi de la box non mesuré : fil fantôme « ${s.subs.direct} »`);
+    let tiles = await tileRows(page);
+    assert(tileOf(tiles, "Switch") === port8 && tileOf(tiles, "Routeur") === "Wi-Fi de la box · non mesuré", `tuiles des câbles : ${tiles.map((x) => x.join(" = ")).join(" | ")}`);
+    let txt = (await texts(page, "#fl-focus"))[0];
+    assert(txt.includes(NOTE) && !txt.includes(NOTE_MESURE), `note de la fiche : ${txt}`);
+    const peers = await page.$$eval("#fl-peers [data-id]", (els) => els.map((b) => b.dataset.id));
+    assert(peers.join(" ") === "homelab nas", `« Parle avec » : les machines qui lui parlent (${peers.join(" ")})`);
+    await roomLabels(page, s);
+    // tous ses câbles mesurés (le Wi-Fi de la box retiré : il reste le port 8) : plus de fil fantôme, son non attribué en tient lieu
+    await withMap(page, `fm.tracks = fm.tracks.filter((t) => t.id !== "box-lan3");`);
+    await page.waitForTimeout(800);
+    s = await stats(page);
+    assert(s.focus === "lan3" && Object.keys(s.at).join(" ") === "switch", `arrivées sans le Wi-Fi de la box : ${Object.keys(s.at).join(" ")}`);
+    assert(!("direct" in s.subs) && !s.labels.direct, `câble mesuré : fil fantôme « ${s.subs.direct} » encore dessiné`);
+    tiles = await tileRows(page);
+    txt = (await texts(page, "#fl-focus"))[0];
+    assert(tileOf(tiles, "Switch") === port8 && !tileOf(tiles, "Routeur") && txt.includes(NOTE_MESURE) && !txt.includes(NOTE), `fiche, câble mesuré : ${txt}`);
+    await roomLabels(page, s);
+    await shot(page, "piece-cinema-mesuree");
+    await restoreMap(page);
+    // le Salon : Wi-Fi de la box et Wi-Fi du répéteur, non mesurés ; les Mobiles : un seul câble, « chemin à confirmer »
+    for (const [isl, want] of [["lan4", { box: "Wi-Fi de la box · non mesuré", repeater: "Wi-Fi du répéteur · non mesuré" }], ["lan6", { box: "chemin à confirmer" }]]) {
+      await page.evaluate((k) => setFlowFocus(k), isl);
+      await focusIs(page, isl);
+      await page.waitForTimeout(1500);
+      s = await stats(page);
+      assert(Object.keys(s.at).sort().join(" ") === Object.keys(want).sort().join(" "), `${isl} : arrivées ${Object.keys(s.at).join(" ")}`);
+      for (const k in want) assert(s.subs[k] === want[k], `${isl}, arrivée ${k} : « ${s.subs[k]} » (attendu « ${want[k]} »)`);
+      assert(s.subs.direct === GHOST, `${isl} : fil fantôme absent`);
+      tiles = await tileRows(page);
+      for (const k in want) assert(tiles.some((x) => x[1] === want[k]), `${isl} : tuile « ${want[k]} » absente (${tiles.map((x) => x.join(" = ")).join(" | ")})`);
+      await roomLabels(page, s);
+    }
+    // une arrivée se clique comme un pair : le switch de la Salle de cinéma ouvre son focus
+    await page.evaluate(() => setFlowFocus("lan3"));
+    await focusIs(page, "lan3");
+    await page.waitForTimeout(1500);
+    const r = await page.$eval("#fl-stage canvas", (c) => { const b = c.getBoundingClientRect(); return { l: b.left, t: b.top }; });
+    const a0 = (await stats(page)).at.switch;
+    await page.mouse.move(r.l + a0[0], r.t + a0[1]);
+    await page.waitForTimeout(200);
+    const a1 = (await stats(page)).at.switch;
+    await page.mouse.click(r.l + a1[0], r.t + a1[1]);
+    await focusIs(page, "switch");
+    assert((await hash(page)) === "#flows/switch", `adresse après le clic sur l'arrivée du switch : ${await hash(page)}`);
+  });
+  await page.context().close();
+
+  for (const width of [1500, 1280]) {
+    const p2 = await openPage({ width, height: 900 });
+    await check(`focus Switch, Répéteur et Salle de cinéma (${width} px) : aucune étiquette n'en recouvre une autre`, async () => {
+      for (const [id, name] of [["switch", "focus-switch"], ["repeater", "focus-repeater"], ["lan3", "piece-cinema"]]) {
+        await goto(p2, `/?demo=calme#flows/${id}`);
+        await flowsReady(p2);
+        await p2.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
+        await focusIs(p2, id);
+        await p2.waitForSelector("#fl-focus", { state: "visible", timeout: 5000 });
+        await p2.mouse.move(5, 5);
+        await p2.waitForTimeout(1500);
+        const s = await stats(p2);
+        assert(Object.keys(s.labels).length >= 3, `focus ${id} : ${Object.keys(s.labels).length} étiquettes`);
+        await roomLabels(p2, s);
+        const [sw, iw] = await p2.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+        assert(sw <= iw, `focus ${id} : scrollWidth ${sw} > innerWidth ${iw}`);
+        await shot(p2, `${name}-${width}`);
+      }
     });
     await p2.context().close();
   }
@@ -1351,7 +1530,9 @@ async function check(name, fn) {
     const aps = await page.evaluate(() => ({ lignes: [...document.querySelectorAll("#fl-devs li .fl-nm small")].map((e) => e.textContent),
       tuile: [...document.querySelectorAll("#fl-tiles .fl-tile")].filter((t) => t.querySelector("small").textContent === "Filaire / Wi-Fi").map((t) => t.querySelectorAll("small").length) }));
     assert(!aps.lignes.some((t) => /répéteur|box|point d'accès/i.test(t)), `ligne d'appareil avec un point d'accès : ${aps.lignes.join(" | ")}`);
-    assert(!Object.values(s.subs).some((t) => /répéteur|box|point d'accès/i.test(t || "")), `seconde ligne avec un point d'accès : ${Object.values(s.subs).join(" | ")}`);
+    // toutes les secondes lignes sauf les arrivées des câbles de la pièce, qui disent « Wi-Fi de la box » par construction (lot B)
+    const l2s = Object.entries(s.subs).filter(([k]) => !["box", "switch", "repeater"].includes(k)).map(([, t]) => t || "");
+    assert(s.slots.length && !l2s.some((t) => /répéteur|box|point d'accès/i.test(t)), `seconde ligne avec un point d'accès : ${l2s.join(" | ")}`);
     assert(aps.tuile.every((n) => n === 1), `sous-ligne de points d'accès sur la tuile : ${aps.tuile}`);
     await roomLabels(page, s);
   });
@@ -1393,7 +1574,9 @@ async function check(name, fn) {
     await withMap(page, NAS_DOWN);
     await page.waitForTimeout(800);
     const s = await stats(page), l2 = s.slots.map((k) => s.subs[k] || "");
-    assert(s.focus === "lan4" && s.subs.nas === "injoignable", `NAS de la scène : ${s.subs.nas}`);
+    // la pièce reçoit ses câbles, pas les serveurs : le NAS injoignable est dit par « Parle avec » (sans chiffre) et par la tuile
+    const nasChip = (await texts(page, '#fl-peers [data-id="nas"]'))[0] || "";
+    assert(s.focus === "lan4" && !("nas" in s.subs) && nasChip.startsWith("NAS Unraid") && !/o\/s/.test(nasChip), `NAS injoignable : scène « ${s.subs.nas} », « Parle avec » « ${nasChip} »`);
     assert(!l2.some((t) => t.includes("rien vers les serveurs")), `NAS injoignable, un objet dit « rien vers les serveurs » : ${l2.join(" | ")}`);
     assert(s.subs["g:plug"] === "3/3 présents · à confirmer" && s.subs["d:ex-salon-portable"] === "Wi-Fi répéteur · à confirmer", `objets sans débit : ${l2.join(" | ")}`);
     assert(/^filaire · [\d,]+ [kMG]?o\/s$/.test(s.subs["d:ex-salon-tele"] || ""), `Grande télé (lien mesuré avec le homelab) : ${s.subs["d:ex-salon-tele"]}`);

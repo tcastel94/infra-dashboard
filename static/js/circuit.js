@@ -102,6 +102,18 @@ const [CX, Circuit] = (() => {
      relevé (aucun port connu). */
   /* mesure d'un câble telle que la carte l'envoie : un objet { ab, ba, est, src, cap } (débit inconnu : null), ou null */
   const measOf = (m) => (m && typeof m === "object" ? { ab: num(m.ab), ba: num(m.ba), est: !!m.est, src: txt(m.src, null), cap: num(m.cap) } : null);
+  const portsOf = (l) => (Array.isArray(l) ? l.filter((n) => Number.isInteger(n) && n > 0) : []);
+  /* piste `id` d'une carte : celle du modèle de travail (M.edges), ou celle de la carte reçue (son tableau `tracks`), ramenée
+     à { id, a, b, meas, ports, unsure, strands } comme dans le modèle ; null si la carte ne l'a pas. Sert au voisinage d'une
+     pièce (neigh) et aux tuiles de câble du panneau (views.js), qui lisent la carte reçue. */
+  function trackOf(fm, id) {
+    const src = fm && typeof fm === "object" ? fm : {};
+    if (src.edges && typeof src.edges === "object") return Object.hasOwn(src.edges, id) ? src.edges[id] : null;
+    const t = Array.isArray(src.tracks) ? src.tracks.find((x) => x && typeof x === "object" && (x.id || x.a + "-" + x.b) === id) : null;
+    return t ? { id, a: t.a, b: t.b, meas: measOf(t.meas), ports: portsOf(t.ports), unsure: t.unsure === true,
+      strands: (Array.isArray(t.strands) ? t.strands : []).filter((s) => s && typeof s === "object")
+        .map((s) => ({ proto: String(s.proto || "tcp"), ab: num(s.ab) || 0, ba: num(s.ba) || 0, est: !!s.est })) } : null;
+  }
   /* état du switch : « ok » (relevé frais), « stale » (relevé ancien), « off » (non relevé : aucun port connu) ; ports triés
      par numéro, sans doublon. Un port n'est actif que si la carte le dit (`up` vrai). */
   function switchOf(sw) {
@@ -152,7 +164,7 @@ const [CX, Circuit] = (() => {
       const id = t.id || t.a + "-" + t.b, old = prev && prev.edges[id];
       const e = { id, a: t.a, b: t.b, load: num(t.load), state: t.state ?? null, est: !!t.est, rate: num(t.rate), strands: [], flows: [], top: null,
         dead: M.nodes[t.a].up === false || M.nodes[t.b].up === false,   // un bout injoignable : piste au repos, sans chiffre
-        meas: measOf(t.meas), ports: Array.isArray(t.ports) ? t.ports.filter((n) => Number.isInteger(n) && n > 0) : [], unsure: t.unsure === true };
+        meas: measOf(t.meas), ports: portsOf(t.ports), unsure: t.unsure === true };
       for (const s of t.strands || []) {
         const ab = num(s.ab) || 0, ba = num(s.ba) || 0, os = old && old.strands.find((x) => x.proto === s.proto);
         e.strands.push({ proto: String(s.proto || "tcp"), est: !!s.est, ab, ba, rate: ab + ba, shown: os ? os.shown : ab + ba, w: 0, off: 0 });
@@ -323,36 +335,49 @@ const [CX, Circuit] = (() => {
      Les lignes = les flux qui touchent le nœud, plus ses applications en marche sans aucun flux (barre sans brin) : 8 au
      plus, à place tenue (steady). La carte n'envoie pas un flux tombé à zéro : sa ligne reste alors 20 s à sa place, en
      « fantôme » (gone : tuile plate, brin au repos, aucun chiffre), au lieu de disparaître et de revenir.
-     Les pairs ont une place fixe : le voisinage de la machine (neigh), dans cet ordre, qu'il y ait un échange ou non ; un
+     Les pairs ont une place fixe : le voisinage du nœud (neigh), dans cet ordre, qu'il y ait un échange ou non ; un
      pair inattendu est ajouté à la suite et y reste jusqu'à la fin du focus. Rangée du fond (right) : Internet, routeur,
-     VPS, mobiles ; rangée de devant (left) : les autres machines ; îlots (rooms) : troisième groupe, à part des machines,
-     toujours dans l'ordre lan1 … lan6 (la place d'un îlot ne dépend que de son numéro). r.ends : le ou les pairs d'une
-     ligne (deux pour un flux en transit par le routeur) ; live : pairs qui ont un échange visible. st : état du focus
-     (focusState), neuf à chaque ouverture. */
-  const NEIGH = { homelab: ["internet", "box", "vps", "mobile", "nas", "clawhost"], nas: ["internet", "box", "homelab", "clawhost", "ha"],
-    clawhost: ["homelab", "nas"], box: ["internet", "homelab", "nas"], internet: ["homelab", "nas"], ha: ["nas"], vps: ["homelab"], mobile: ["homelab"] };
-  /* voisinage d'un nœud, dans un ordre fixe. `fm` : la carte des flux (ou le modèle de travail) ; ses îlots s'ajoutent, dans
-     l'ordre lan1 … lan6, à la suite des pairs du homelab et du NAS. Un îlot n'échange qu'avec ces deux serveurs. */
+     switch, répéteur, VPS, mobiles ; rangée de devant (left) : les autres machines ; îlots (rooms) : troisième groupe, à
+     part des machines, toujours dans l'ordre lan1 … lan6 (la place d'un îlot ne dépend que de son numéro). r.ends : le ou
+     les pairs d'une ligne (deux pour un flux qui traverse le nœud : « en transit » par le routeur, le switch ou le
+     répéteur) ; live : pairs qui ont un échange visible. st : état du focus (focusState), neuf à chaque ouverture. */
+  const NEIGH = { homelab: ["internet", "box", "switch", "vps", "mobile", "nas", "clawhost", "ha"], nas: ["internet", "box", "switch", "homelab", "clawhost", "ha"],
+    clawhost: ["homelab", "nas"], box: ["internet", "nas", "switch", "homelab"], switch: ["box", "homelab", "clawhost", "ha", "repeater"], repeater: ["switch"],
+    internet: ["homelab", "nas"], ha: ["homelab", "nas"], vps: ["homelab"], mobile: ["homelab"] };
+  /* ce par quoi une pièce est reliée au réseau (ses câbles « <rattachement>-lanN »), dans cet ordre */
+  const VIAS = ["switch", "box", "repeater"];
+  /* voisinage d'un nœud, dans un ordre fixe. `fm` : la carte des flux (ou le modèle de travail).
+     - une pièce (lan1 … lan6) : ses câbles, c'est-à-dire les rattachements (switch, box, repeater) dont la piste
+       « <rattachement>-lanN » existe ;
+     - le homelab et le NAS : leurs voisins, puis tous les îlots de la carte (ils échangent avec chacun) ;
+     - le switch, le routeur et le répéteur : leurs voisins, puis les îlots qu'ils câblent ;
+     les îlots s'ajoutent toujours dans l'ordre lan1 … lan6. */
   function neigh(fm, id) {
-    if (isIslet(id)) return ["homelab", "nas"];
+    if (isIslet(id)) return VIAS.filter((v) => !!trackOf(fm, v + "-" + id));
     const base = typeof id === "string" && Object.hasOwn(NEIGH, id) ? NEIGH[id].slice() : [];
-    if (id !== "homelab" && id !== "nas") return base;
     const nodes = fm && typeof fm === "object" && fm.nodes && typeof fm.nodes === "object" ? fm.nodes : {};
-    return base.concat(ISLETS.filter((k) => nodes[k] && typeof nodes[k] === "object"));
+    const rooms = ISLETS.filter((k) => nodes[k] && typeof nodes[k] === "object");
+    if (id === "homelab" || id === "nas") return base.concat(rooms);
+    if (VIAS.includes(id)) return base.concat(rooms.filter((k) => !!trackOf(fm, id + "-" + k)));
+    return base;
   }
-  const BACKROW = ["internet", "box", "vps", "mobile"];
-  /* room : objets d'une pièce ouverte (roomSlots) ; peers : débit lissé de chacun de ses deux serveurs */
+  const BACKROW = ["internet", "box", "switch", "repeater", "vps", "mobile"];
+  /* room : objets d'une pièce ouverte (roomSlots) ; peers : débit lissé de chacun de ses câbles */
   const focusState = () => ({ rank: steadyState(), rows: {}, extra: [], room: steadyState(), peers: steadyState() });
-  /* une pièce ouverte : ses objets (slots), ses deux serveurs à place fixe (peers : homelab puis NAS, qu'il y ait un échange
-     ou non) et ceux qui échangent avec elle (live). Un serveur est dit en échange sur le débit de sa piste lissé comme
-     dans un focus machine (CALM.floor) : il ne passe pas en retrait et n'en revient pas à chaque relevé. */
+  /* une pièce ouverte : ses objets (slots), ses câbles à place fixe (peers : switch, box, repeater, ceux que la carte trace
+     vers elle, qu'il y ait un échange ou non) et ceux où passe un échange (live). Un câble est dit en échange sur le débit de
+     sa piste (conversations et non attribué) lissé comme dans un focus machine (CALM.floor) : il ne passe pas en retrait et
+     n'en revient pas à chaque relevé. ghost : un câble au moins n'est pas mesuré (Wi-Fi, câble sans compteur, chemin à
+     confirmer) ; ce que la pièce envoie droit vers Internet par lui n'est alors pas mesuré (fil fantôme). Un câble mesuré,
+     même relevé il y a trop longtemps (« à confirmer »), a son compteur : son non attribué tient lieu du fil fantôme. */
   function roomModel(M, id, st, now) {
     const n = M.nodes[id], slots = n ? roomSlots(n.devs, st.room, now) : [], peers = neigh(M, id).filter((p) => M.nodes[p]);
     const items = peers.map((p) => { const e = M.edges[p + "-" + id]; return { key: p, rate: e && !e.dead && !M.waiting ? num(e.rate) || 0 : 0 }; });
     steady(st.peers, items, now);
     const live = {};
     for (const it of items) if (Math.max(it.rate, st.peers.ema[it.key] || 0) >= CALM.floor) live[it.key] = true;
-    return { id, room: true, rows: [], slots, peers, left: [], right: [], rooms: [], live };
+    const ghost = !peers.length || peers.some((p) => !(M.edges[p + "-" + id] || {}).meas);
+    return { id, room: true, rows: [], slots, peers, left: [], right: [], rooms: [], live, ghost };
   }
   /* identité d'un îlot : son libellé (sans la casse) et sa sorte (pièce, famille…). Le serveur numérote les îlots dans
      l'ordre alphabétique des pièces (flowmap.py) : une pièce ajoutée ou vidée peut donner le numéro de la pièce ouverte à
@@ -437,7 +462,7 @@ const [CX, Circuit] = (() => {
   };
 
   const CX = { W, H, lerp, clamp, smooth, ease, inten, LIT, strandW, rgba, mix, sprite, rr, pill, heatCol, protoCol, protoName, num,
-    BUSY, SAT, STATE_COL, SANS, MONO, model, step, focusModel, parts, Iso: null, steady, steadyState, neigh, isIslet, ISLETS,
+    BUSY, SAT, STATE_COL, SANS, MONO, model, step, focusModel, parts, Iso: null, steady, steadyState, neigh, trackOf, switchOf, isIslet, ISLETS,
     devState, apWord, linkWord, blind, roomSlots, DEV_WORD,
     now: () => performance.now() / 1000,          // horloge des classements calmes, en secondes (les contrôles la remplacent)
     get REDUCED() { return RM.matches; } };
