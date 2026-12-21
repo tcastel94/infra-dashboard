@@ -52,7 +52,7 @@ function setFlowFocus(id) {
    d'ensemble, adresse réécrite « #flows », voir applyFlowAddr) ;
    #flows/lan (ancien lien du schéma « Réseau local », retiré) -> vue d'ensemble, adresse réécrite « #flows » ;
    toute autre valeur -> vue d'ensemble */
-const FLOW_FOCUS_IDS = ["internet", "box", "homelab", "nas", "clawhost", "ha", "vps", "mobile"];
+const FLOW_FOCUS_IDS = ["internet", "box", "switch", "repeater", "homelab", "nas", "clawhost", "ha", "vps", "mobile"];
 function flowAddr() {
   const sub = (location.hash || "").split("/")[1] || "";
   return { oldLan: sub === "lan", focus: FLOW_FOCUS_IDS.includes(sub) || CX.isIslet(sub) ? sub : null };
@@ -116,10 +116,11 @@ const flRate = (rate, est) => (est ? "≈ " : "") + fmtRate(rate);
 const FL_STATE = { ok: "fluide", busy: "chargé", sat: "saturé" };
 const FL_STATE_COL = { ok: "#30D158", busy: "#FF9F0A", sat: "#FF453A" };
 const FL_PORT = { homelab: "Port du homelab", nas: "Port du NAS", clawhost: "Port de clawhost", fibre: "Fibre" };
-/* les 8 machines : libellé de repli et couleur du dessin (les libellés de la carte priment). Les îlots (pièces et familles
-   d'appareils) viennent de la carte : flIslets ; teinte neutre, libellé de la carte ou « Pièce ». */
-const FL_NODES = [["internet", "Internet", "#AEAEB2"], ["box", "Routeur", "#4A9EFF"], ["homelab", "Homelab", "#64D2FF"], ["nas", "NAS Unraid", "#BF5AF2"],
-  ["clawhost", "clawhost", "#FF375F"], ["ha", "Home Assistant", "#A3D977"], ["vps", "VPS", "#7D7AFF"], ["mobile", "Mobiles (Tailscale)", "#30D158"]];
+/* les 10 machines (switch et répéteur compris) : libellé de repli et couleur du dessin (les libellés de la carte priment).
+   Les îlots (pièces et familles d'appareils) viennent de la carte : flIslets ; teinte neutre, libellé de la carte ou « Pièce ». */
+const FL_NODES = [["internet", "Internet", "#AEAEB2"], ["box", "Routeur", "#4A9EFF"], ["switch", "Switch", "#C7C7CC"], ["repeater", "Répéteur", "#7FB8FF"],
+  ["homelab", "Homelab", "#64D2FF"], ["nas", "NAS Unraid", "#BF5AF2"], ["clawhost", "clawhost", "#FF375F"], ["ha", "Home Assistant", "#A3D977"],
+  ["vps", "VPS", "#7D7AFF"], ["mobile", "Mobiles (Tailscale)", "#30D158"]];
 const FL_ROOM_COL = "#D7DBE2";
 const flMapNode = (fm, id) => { const n = ((fm || {}).nodes || {})[id]; return n && typeof n === "object" ? n : null; };
 /* îlots de la carte, dans l'ordre de leurs emplacements (lan1 … lan6) */
@@ -217,7 +218,7 @@ function flowsRail(fm) {
   none.textContent = fm && !fm.waiting && !rank.length ? FL_NONE : ""; none.hidden = !none.textContent;   // hors de la liste : jamais prise pour une ligne
   setHTML($("#fl-links"), flLinks(fm));
   setHTML($("#fl-protos"), flProtos(fm));
-  // « Ouvrir » : les 8 machines, puis un bouton par îlot de la carte (libellé de la carte, échappé)
+  // « Ouvrir » : les 10 machines, puis un bouton par îlot de la carte (libellé de la carte, échappé)
   setHTML($("#fl-nodes"), FL_NODES.map((n) => n[0]).concat(flIslets(fm)).map((id) => `<button type="button" class="fl-pc" data-id="${id}" style="--c:${flNode(id, fm)[2]}"><i></i>${esc(flNodeLabel(fm, id))}</button>`).join(""));
 }
 /* ---- panneau d'un focus : fiche de la machine ---- */
@@ -228,6 +229,7 @@ const FLOW_MORE = {
     ["Stockage", "storage"], ["Sauvegardes", "backups"]],
   clawhost: [["Fiche de la machine", "machines"], ["Vulnérabilités", "vulns"], ["Ports", "ports"]],
   box: [["Réseau local", "lan"], ["Réseau", "network"]],
+  switch: [["Réseau local", "lan"]], repeater: [["Réseau local", "lan"]],
   internet: [["Flux sortants", "egress"], ["Réseau", "network"]],
   ha: [["Réseau local", "lan"]], vps: [["Réseau", "network"]], mobile: [["Réseau", "network"]],
 };

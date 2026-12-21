@@ -2,7 +2,8 @@
    pièce (`CX.Iso`).
    Porté de la maquette validée (docs/superpowers/specs/2026-12-11-flux-live-maquette/iso.js) : projection isométrique,
    briques 3D, objets des machines, pistes au sol et arches Tailscale, barres des applications, étiquettes, paquets.
-   Chaque machine est un petit objet posé sur le plateau ; les appareils de la maison sont rangés par îlots (pièces ou
+   Chaque machine est un petit objet posé sur le plateau (le switch : boîtier plat à 16 voyants, un par port ; le
+   répéteur : petite borne Wi-Fi) ; les appareils de la maison sont rangés par îlots (pièces ou
    familles), six au plus, chacun sur sa dalle ; chaque piste se décompose en brins (un par protocole,
    épaisseur = débit, tirets si le débit est estimé) ; le socle d'un serveur passe à l'orange ou au rouge quand son port
    est chargé ou saturé. N'ajoute aucun nom global : `CX.Iso` est posé sur l'objet de circuit.js. */
@@ -18,46 +19,64 @@ CX.Iso = (() => {
   const cam = (t, ox, oy) => { T = t; OX = ox; OY = oy; ZU = t * 0.42; };
   const OVER = [114, 680, 74];                           // cadrage de la vue d'ensemble
 
-  /* positions sur la grille : les machines (celles de la maquette), puis les six emplacements d'îlots, lus de gauche à
-     droite à l'écran. L'emplacement d'un îlot est celui de son identifiant, qu'il y en ait deux ou six : les autres
-     restent vides. Quatre en rangée le long du bas à gauche, deux en bas à droite. */
-  const GP = { internet: [1.5, 1.5], box: [4.5, 4.5], homelab: [4.5, 10], nas: [8.5, 8.5], clawhost: [10, 4.5], ha: [10.6, 10.6],
-    vps: [9.2, 1.2], mobile: [1.3, 7.0],
-    lan1: [4.3, 14.1], lan2: [6.6, 14.1], lan3: [8.9, 14.1], lan4: [11.2, 14.1], lan5: [14.9, 10.3], lan6: [15.0, 7.6] };
+  /* positions sur la grille : le réseau tel qu'il est câblé, lu de haut en bas à l'écran. Internet en haut, le routeur
+     dessous avec le NAS à sa droite (relié au routeur), le switch sous le routeur ; homelab, clawhost et Home Assistant
+     en éventail sous le switch (à gauche, à droite, plus bas à droite), le répéteur au milieu, près des pièces ; VPS et
+     Mobiles (arcs Tailscale du homelab) au-dessus du homelab. Le coin en haut à gauche reste vide : le bandeau de la vue
+     (HTML) y est posé. Puis les six emplacements d'îlots, lus de gauche à droite à l'écran, en V ouvert vers le haut le
+     long du bas. L'emplacement d'un îlot est celui de son identifiant, qu'il y en ait deux ou six : les autres restent
+     vides. */
+  const GP = { internet: [1.15, 1.15], box: [3.35, 3.35], nas: [6.05, 0.7], switch: [5.7, 5.7], homelab: [2.95, 10.4], clawhost: [8.6, 0.7],
+    ha: [12.45, 2.45], repeater: [8.8, 8.8], vps: [-1.65, 5], mobile: [1.75, 5.8],
+    lan1: [4.9, 14.6], lan2: [7.75, 14.4], lan3: [10.6, 13.9], lan4: [13.9, 10.6], lan5: [14.65, 8], lan6: [15.3, 5.6] };
   const RK = 0.78;                                       // échelle de la dalle d'un îlot (1,87 × 1,17 case)
   const ROOM_NAME = 150;                                 // largeur maximale du nom d'un îlot sur son étiquette, en pixels du monde
-  /* étiquette à côté du globe plutôt qu'au-dessus ; celle de l'îlot lan5 en bas à gauche de sa dalle : au-dessus, elle
-     couvrirait l'arrivée des tracés de l'îlot voisin (lan6) */
-  const LABEL_OFF = { internet: [92, 74], lan5: [-162, 102] };
+  /* étiquette à côté du globe plutôt qu'au-dessus (le routeur est dessous) ; celle du homelab un peu à droite (à sa gauche,
+     la pastille de sa première barre), celle de clawhost aussi (à sa gauche, le coin du NAS) */
+  const LABEL_OFF = { internet: [92, 74], homelab: [26, 0], clawhost: [26, 0] };
   const ROOM_OFF = [0, -18];                             // étiquette d'un îlot : un peu plus haut, pour ne pas mordre sur la dalle voisine
-  const TOPZ = { rack: 2.2, nas: 1.25, router: 0.36, mini: 0.8, house: 1.1, globe: 2.45, cloud: 1.95, phone: 0.72, room: 0.92 };
-  /* pistes au sol, par identifiant de piste : chaque tracé part du premier nœud de l'identifiant (track.a).
-     homelab-clawhost n'existe pas dans la maquette : tracé à part, sans traverser d'objet ni longer un autre tracé
-     (il croise seulement la piste routeur–NAS, à angle droit). */
+  const TOPZ = { rack: 2.2, nas: 1.25, router: 0.36, switch: 0.3, ap: 1.0, mini: 0.8, house: 1.1, globe: 2.45, cloud: 1.95, phone: 0.72, room: 0.92 };
+  /* demi-côté du socle de chaque objet, en cases (le cadre extérieur du socle est 0,16 plus loin) */
+  const PAD = { nas: 1.2, rack: 0.95, switch: 0.72, ap: 0.6 };
+  const padR = (kind) => PAD[kind] ?? 0.82;
+  /* pistes au sol, par identifiant de piste : chaque tracé part du premier nœud de l'identifiant (track.a), du centre de
+     son objet ; il arrive au centre de l'autre machine, ou au bord de la dalle d'un îlot. Règles (contrôlées par
+     tools/visu-flux.js pour le premier point) : aucun tracé ne coupe l'emprise d'un objet ou d'une dalle (socle et son
+     cadre) autre que ses deux bouts ; deux tracés se croisent plutôt que de se longer (jamais deux segments à moins de 12°
+     et à moins de 26 pixels l'un de l'autre) ; au départ d'un objet, ses tracés s'ouvrent en éventail, à 12° au moins
+     les uns des autres (angles mesurés à l'écran, vue d'ensemble). Les arcs Tailscale (homelab-vps, homelab-mobile) n'ont
+     pas de tracé au sol. */
   const ROUTE = {
-    "internet-box": [[1.5, 1.5], [4.5, 4.5]], "box-homelab": [[4.5, 4.5], [4.5, 10]], "box-nas": [[4.5, 4.5], [8.5, 8.5]],
-    "box-clawhost": [[4.5, 4.5], [10, 4.5]], "homelab-nas": [[4.5, 10], [7, 10], [8.5, 8.5]],
-    "homelab-clawhost": [[4.5, 10], [6.3, 8.2], [6.3, 5.4], [9.1, 5.4], [10, 4.5]],
-    "nas-clawhost": [[8.5, 8.5], [8.5, 6.2], [10, 6.2], [10, 4.5]], "nas-ha": [[8.5, 8.5], [10.6, 10.6]],
-    /* îlots : chaque tracé s'arrête au bord de la dalle. Aucun ne traverse une machine ni une dalle, et deux tracés ne
-       se longent jamais (ils se croisent) : chaque serveur ouvre ses tracés en éventail, à 12° au moins (angle mesuré
-       au sol, avant la mise en perspective) les uns des autres et de ses tracés du lot 1. Le NAS -> lan1 part donc
-       plus au sud que la piste homelab–NAS, puis oblique.
-       Les deux îlots de droite sont derrière la maison : le homelab rejoint lan5 par un rayon qui passe juste au sud
-       de celle-ci, et lan6 par un seul couloir (y = 13,05) qui remonte entre la maison et lan5. */
-    "homelab-lan1": [[4.5, 10], [4.5, 13.515]], "nas-lan1": [[8.5, 8.5], [6.674, 11.6], [5.0, 13.515]],
-    "homelab-lan2": [[4.5, 10], [5.885, 13.515]], "nas-lan2": [[8.5, 8.5], [7.0, 13.515]],
-    "homelab-lan3": [[4.5, 10], [8.2, 13.515]], "nas-lan3": [[8.5, 8.5], [8.6, 13.515]],
-    "homelab-lan4": [[4.5, 10], [10.5, 13.515]], "nas-lan4": [[8.5, 8.5], [9.45, 12.2], [10.8, 13.515]],
-    "homelab-lan5": [[4.5, 10], [12.1, 12.5], [13.964, 10.6]], "nas-lan5": [[8.5, 8.5], [13.964, 10.1]],
-    "homelab-lan6": [[4.5, 10], [6.557, 13.05], [12.8, 13.05], [12.8, 9.3], [14.7, 8.185]],
-    "nas-lan6": [[8.5, 8.5], [14.064, 7.9]],
+    /* squelette : chaque câble en ligne droite. Le switch est juste sous le routeur ; ses câbles vers les serveurs partent
+       presque à l'horizontale (homelab à gauche, clawhost à droite, sous le NAS) et vers Home Assistant en descendant. */
+    "internet-box": [[1.15, 1.15], [3.35, 3.35]], "box-nas": [[3.35, 3.35], [6.05, 0.7]], "box-switch": [[3.35, 3.35], [5.7, 5.7]],
+    "switch-homelab": [[5.7, 5.7], [2.95, 10.4]], "switch-clawhost": [[5.7, 5.7], [8.6, 0.7]], "switch-ha": [[5.7, 5.7], [12.45, 2.45]],
+    "switch-repeater": [[5.7, 5.7], [8.8, 8.8]],
+    /* câbles des pièces : jusqu'à trois par îlot (port du switch, Wi-Fi de la box, Wi-Fi du répéteur), chacun arrive sur
+       un bord arrière de la dalle (côté haut de l'écran), à un point à lui. Le switch et le répéteur rayonnent en ligne droite vers les six pièces
+       (seul switch-lan3 plie un peu, pour passer au large du répéteur). Le routeur est au-dessus du switch : ses câbles
+       vers les pièces du milieu le contournent (box-lan2, box-lan3 par la gauche, box-lan4 par la droite) avant de
+       descendre, et box-lan1 plie à droite du homelab ; ils croisent ceux du switch et du répéteur sans jamais les
+       longer. */
+    "switch-lan1": [[5.7, 5.7], [4.981, 14.015]], "box-lan1": [[3.35, 3.35], [3.91, 7.25], [5.398, 14.015]],
+    "repeater-lan1": [[8.8, 8.8], [5.788, 14.015]],
+    "switch-lan2": [[5.7, 5.7], [7.538, 13.815]], "box-lan2": [[3.35, 3.35], [3.16, 4.91], [7.983, 13.815]],
+    "repeater-lan2": [[8.8, 8.8], [8.379, 13.815]],
+    "switch-lan3": [[5.7, 5.7], [8.68, 10.96], [10.269, 13.315]], "box-lan3": [[3.35, 3.35], [4.32, 6.07], [9.853, 13.315]],
+    "repeater-lan3": [[8.8, 8.8], [11.034, 13.315]],
+    "switch-lan4": [[5.7, 5.7], [13.185, 10.015]], "box-lan4": [[3.35, 3.35], [4.74, 3.33], [13.668, 10.015]],
+    "repeater-lan4": [[8.8, 8.8], [12.964, 10.768]],
+    "switch-lan5": [[5.7, 5.7], [13.835, 7.415]], "box-lan5": [[3.35, 3.35], [13.714, 7.731]], "repeater-lan5": [[8.8, 8.8], [13.714, 8.454]],
+    "switch-lan6": [[5.7, 5.7], [14.364, 5.316]], "box-lan6": [[3.35, 3.35], [13.95, 5.7], [14.364, 5.8]], "repeater-lan6": [[8.8, 8.8], [14.364, 6.182]],
   };
-  const PILL_T = { "box-nas": 0.4, "homelab-nas": 0.3, "nas-clawhost": 0.52, "homelab-clawhost": 0.5 };
-  const DOCK = { homelab: [[1.9, 10.1], [0, 0.56]], nas: [[10.05, 7.3], [0.56, 0]], clawhost: [[11.6, 3.7], [0, 0.56]] };   // 1re barre et pas
+  const PILL_T = {};                                     // position de l'étiquette d'un câble le long de son tracé (0,5 par défaut)
+  /* barres des applications : 1re barre et pas, en cases. Homelab : à sa gauche, en descendant ; NAS : à sa droite, au-dessus
+     de clawhost, la 1re la plus loin (sa pastille ne touche pas celle du port du NAS) ; clawhost : à sa droite, en remontant */
+  const DOCK = { homelab: [[0.89, 10.62], [0, 0.56]], nas: [[6.68, -2.54], [0, 0.56]], clawhost: [[9.67, 0.37], [0, -0.56]] };
   const PORT_TXT = { homelab: "port du homelab", nas: "port du NAS", clawhost: "port de clawhost", internet: "fibre" };
   const OFF = "#636366";                                 // couleur d'un objet éteint (machine injoignable)
   const EST = [9, 6];                                    // tirets d'un brin dont le débit est estimé
+  const UNSURE = [3, 7];                                 // tirets courts d'un câble dont le chemin est à confirmer
 
   let M = null, SUBS = {};          // SUBS : seconde ligne affichée sous chaque machine de la scène courante (contrôles)
   let LBL = {}, ROOMS = [];        // LBL : cadre [x, y, largeur, hauteur] de chaque étiquette de la scène courante (vue d'ensemble ou focus) ; ROOMS : îlots dessinés
@@ -67,6 +86,9 @@ CX.Iso = (() => {
   /* pièce ouverte (contrôles) : SPOTS[clé d'un objet] = son pied, en pixels du monde ; GLOW = clés des objets dont le fil
      est allumé et identifiants des appareils allumés ; vides ailleurs */
   let SPOTS = {}, GLOW = { wires: [], devs: [] };
+  /* vue d'ensemble (contrôles) : DIM = pistes estompées par le survol ; PILLS = étiquette de chaque câble affichée au
+     survol ; LEDS = les 16 voyants du switch tels que dessinés */
+  let DIM = [], PILLS = {}, LEDS = new Array(16).fill(false);
   /* nœuds de la vue d'ensemble : les machines, puis les îlots que la carte envoie (un emplacement sans îlot reste vide) */
   const drawn = () => Object.keys(GP).filter((id) => M.nodes[id]);
   /* texte raccourci par « … » pour tenir dans `max` pixels (police déjà posée sur g) */
@@ -212,7 +234,7 @@ CX.Iso = (() => {
     const act = off ? 0 : clamp(inten(n.shown || 0) / 5, 0.12, 1), blink = (i, sp) => !off && Math.sin(t * (2 + sp * 9 * act) + i * 2.4) > 0.2 - act * 0.6;
     const st = n.port && !off && !M.waiting ? STATE_COL[n.port.state] : null;   // en attente : socle neutre
     if (off) g.globalAlpha = a0 * 0.45;
-    pad(g, x, y, (n.kind === "nas" ? 1.2 : n.kind === "rack" ? 0.95 : 0.82) * k, c, hl, st, t);
+    pad(g, x, y, padR(n.kind) * k, c, hl, st, t);
     const green = off ? OFF : "#30D158";
     if (n.kind === "rack") {
       const f = box(g, x, y, 1.25 * k, 1.25 * k, 2.2 * k, 0, c);
@@ -230,6 +252,20 @@ CX.Iso = (() => {
       for (let i = 0; i < 5; i++) led(g, f.L(0.18 + i * 0.16, 0.5), i === 4 ? green : c, blink(i, 1), 10);
       for (const sx of [-0.55, 0.55]) { const a = P(x + sx * k, y - 0.35 * k, 0.36 * k), b = P(x + sx * 1.15 * k, y - 0.42 * k, 1.5 * k);
         g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.strokeStyle = mix("#2c2c34", c, 0.45); g.lineWidth = 2.5; g.lineCap = "round"; g.stroke(); led(g, b, c, !off, 16); }
+    } else if (n.kind === "switch") {
+      /* boîtier plat, une rangée de 16 voyants sur sa face avant : allumé = port actif (état publié par la carte), tous
+         gris si le switch n'est pas relevé */
+      const f = box(g, x, y, 1.3 * k, 0.6 * k, 0.24 * k, 0, c), on = ledsOf(M.switch).map((v) => v && !off);
+      quad(g, f.L(0.03, 0.18), f.L(0.97, 0.18), f.L(0.97, 0.82), f.L(0.03, 0.82), "#0b0b0e", "rgba(255,255,255,.06)");
+      on.forEach((v, i) => led(g, f.L(0.07 + i * 0.86 / 15, 0.5), green, v, 7));
+      LEDS = on;
+    } else if (n.kind === "ap") {
+      /* petite borne Wi-Fi : ondes au sol (comme le routeur) et trois arcs au-dessus */
+      if (!off) for (let j = 0; j < 2; j++) { const fr = (t * 0.35 + j / 2) % 1; ring(g, x, y, 0.35 + fr * 0.9 * k, 0, rgba(c, (1 - fr) * 0.3), 1.1); }
+      const f = box(g, x, y, 0.46 * k, 0.46 * k, 0.6 * k, 0, c), top = P(x, y, 0.6 * k);
+      led(g, f.L(0.5, 0.72), c, !off, 10);
+      g.lineWidth = 1.6; g.lineCap = "round";
+      for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(top[0], top[1] + 2, (5 + i * 5) * k, -Math.PI * 0.78, -Math.PI * 0.22); g.strokeStyle = rgba(c, off ? 0.2 : 0.9 - i * 0.22); g.stroke(); }
     } else if (n.kind === "mini") {
       const f = box(g, x, y, 1.05 * k, 1.05 * k, 0.8 * k, 0, c), pu = 0.5 + 0.5 * Math.sin(t * 2.2);
       if (!off) { ring(g, x, y, 0.3 * k, 0.8 * k, rgba(c, 0.55 + 0.4 * pu), 2); glowAt(g, P(x, y, 0.8 * k), c, 60 * k, 30 * k, 0.35 + 0.4 * pu); }
@@ -282,8 +318,25 @@ CX.Iso = (() => {
   /* largeur d'une pastille (mêmes mesures que CX.pill), pour la caler sur une étiquette */
   function pillW(g, txt, fs, dot) { g.font = `600 ${fs}px ${SANS}`; return g.measureText(txt).width + 16 + (dot ? 11 : 0); }
   const rateTxt = (v, est) => (est ? "≈ " : "") + fmtRate(v);
+  /* étiquette d'un câble au sol (survol) : ses ports du switch (« port 16 », « ports 8 · 13 », rien hors du switch), puis sa
+     mesure vue du bout b de la piste (l'appareil en aval) : « reçu X · émis Y », et « non attribué Z » s'il porte un brin
+     gris. Câble sans compteur : « non mesuré », ou « chemin à confirmer » si la pièce n'a pas de rattachement sûr ;
+     mesure inconnue (switch muet, relevé ancien) : « à confirmer », pour un sens ou pour les deux. Jamais « 0 » : un
+     débit mesuré sous 1 ko/s s'écrit « moins de 1 ko/s ». « ≈ » si la mesure est estimée (la fibre). */
+  function cableText(e) {
+    const ports = Array.isArray(e && e.ports) ? e.ports : [], m = e && e.meas && typeof e.meas === "object" ? e.meas : null, out = [];
+    if (ports.length) out.push(`${ports.length > 1 ? "ports" : "port"} ${ports.join(" · ")}`);
+    if (!m) { out.push(e && e.unsure ? "chemin à confirmer" : "non mesuré"); return out.join(" · "); }
+    const v = (x) => (typeof x !== "number" || !isFinite(x) ? "à confirmer" : x < 1000 ? `${m.est ? "≈ " : ""}moins de 1 ko/s` : rateTxt(x, m.est));
+    if (v(m.ab) === "à confirmer" && v(m.ba) === "à confirmer") { out.push("à confirmer"); return out.join(" · "); }
+    out.push(`reçu ${v(m.ab)}`, `émis ${v(m.ba)}`);
+    const na = (Array.isArray(e.strands) ? e.strands : []).find((x) => x && x.proto === "na"), z = na ? (+na.ab || 0) + (+na.ba || 0) : 0;
+    if (z > 0) out.push(`non attribué ${v(z)}`);
+    return out.join(" · ");
+  }
+  /* voyants du switch : 16, allumé = port actif ; tous éteints si le switch n'est pas relevé (« off ») */
+  const ledsOf = (sw) => Array.from({ length: 16 }, (_, i) => !!sw && sw.state !== "off" && Array.isArray(sw.ports) && sw.ports.some((p) => p.n === i + 1 && p.up));
   const flowName = (f) => f.app || protoName(f.proto);                                   // nom d'application, sinon libellé du protocole
-  const contributor = (f) => (f.kind === "app" && f.app ? `app:${f.host}:${f.app}` : `flux:${f.id}`);
   /* seconde ligne : « injoignable », ou le débit (« ≈ » si estimé) puis le processeur. Pour un îlot : « 3/4 présents »
      (présents / rangés là), puis son débit avec les serveurs s'il échange, et rien d'autre : jamais « au repos » ni
      « 0 o/s » (ce que ses appareils font ailleurs n'est pas mesuré). Une valeur absente n'est pas écrite. */
@@ -363,13 +416,15 @@ CX.Iso = (() => {
   function drawOver(g, V, t, dt, live) {
     overCam(V); buildOver();
     const hov = V.hover, td = CX.REDUCED ? 0 : t;      // animations réduites : pas de pulsation
-    const dimE = (e) => (hov ? e.a !== hov && e.b !== hov : anyHover(V) ? !e.flows.some((f) => flowLit(V, f)) : false);
+    /* survol d'un nœud : restent vives ses pistes et celles de toutes les conversations dont le chemin le contient (le
+       homelab qui parle au NAS garde vifs switch–homelab, routeur–switch et routeur–NAS) */
+    const dimE = (e) => (hov ? e.a !== hov && e.b !== hov && !e.flows.some((f) => f.path.includes(hov)) : anyHover(V) ? !e.flows.some((f) => flowLit(V, f)) : false);
     gridFloor(g);
     for (const id in M.edges) {                          // pistes au sol
       const e = M.edges[id]; if (!ROUTE[id]) continue;
-      const a = dimE(e) ? 0.13 : 1, live = e.strands.filter((s) => s.w > 0);
-      if (!live.length) { idle(g, LN.get(id + "|"), a, e.est && !e.dead && !M.waiting ? EST : null); continue; }
-      for (const s of live) line(g, LN.get(id + "|" + s.proto), s.w, protoCol(s.proto), s.shown, s.ab >= s.ba ? 1 : -1, td, a, s.est ? EST : null);
+      const a = dimE(e) ? 0.13 : 1, live = e.strands.filter((s) => s.w > 0);   // brin « na » : gris « non attribué », sans paquets (aucun flux)
+      if (!live.length) { idle(g, LN.get(id + "|"), a, e.unsure ? UNSURE : e.est && !e.dead && !M.waiting ? EST : null); continue; }
+      for (const s of live) line(g, LN.get(id + "|" + s.proto), s.w, protoCol(s.proto), s.shown, s.ab >= s.ba ? 1 : -1, td, a, e.unsure ? UNSURE : s.est ? EST : null);
     }
     g.globalAlpha = 1;
     const items = [], tags = [], ids = drawn();          // machines, îlots et barres, du fond vers l'avant
@@ -416,13 +471,13 @@ CX.Iso = (() => {
       occupy(px, py, pw, 20.5);
       pill(g, px, py, txt, { size: 11.5, weight: 600, border: col, col: "#fff", dot: top ? protoCol(top.proto) : col, bg: rgba(mix("#101013", col, 0.22), 0.94) });
     }
-    /* survol : sur chaque piste de la machine, son débit. Le débit total n'est attribué à un nom que si ce nom est le seul
-       à porter la piste ; sinon « {total} · surtout {nom} ». Un contributeur = une application (tous ses flux), ou un flux. */
-    if (hov) for (const id in M.edges) {
+    /* survol : sur chaque câble au sol du nœud survolé, son étiquette (cableText : ports, reçu, émis, non attribué, ou ce
+       qui manque). Les arches Tailscale n'en ont pas : le débit est sous VPS et Mobiles. */
+    const pills = {};
+    if (hov && !M.waiting) for (const id in M.edges) {
       const e = M.edges[id], L = LN.get(id + "|");
-      if (!ROUTE[id] || e.dead || M.waiting || (e.a !== hov && e.b !== hov) || !e.top || !(e.top.rate > 0) || e.shown < LIT || L.len < 130) continue;   // arches : le débit est sous VPS et Mobiles
-      const f = e.top, pc = protoCol(f.proto), name = flowName(f), rate = rateTxt(e.shown, e.est);
-      const alone = new Set(e.flows.filter((x) => x.rate > 0).map(contributor)).size <= 1, txt = alone ? `${name} · ${rate}` : `${rate} · surtout ${name}`;
+      if (!ROUTE[id] || (e.a !== hov && e.b !== hov) || L.len < 60) continue;
+      const txt = cableText(e), top = e.top || e.strands.find((x) => x.proto === "na"), pc = top ? protoCol(top.proto) : "#8E8E93";
       /* place libre le long de la piste : la position prévue, puis de part et d'autre, par pas de 6 % (la première qui ne
          coupe ni une étiquette de machine ni une autre pastille) ; à défaut, la position prévue */
       const w = pillW(g, txt, 11.5, true) + 6, h = 24, t0 = PILL_T[id] ?? 0.5;
@@ -436,9 +491,11 @@ CX.Iso = (() => {
       occupy(at[0], at[1], w, h);
       g.globalAlpha = 1;
       pill(g, at[0], at[1], txt, { size: 11.5, dot: pc, border: rgba(pc, 0.55) });
+      pills[id] = txt;
     }
     g.globalAlpha = 1;
-    if (live) { SUBS = subs; LBL = lbl; ROOMS = ids.filter((id) => M.nodes[id].kind === "room"); TIPS = { ends: [], peers: {}, slab: 0 }; SPOTS = {}; GLOW = { wires: [], devs: [] }; }
+    if (live) { SUBS = subs; LBL = lbl; ROOMS = ids.filter((id) => M.nodes[id].kind === "room"); TIPS = { ends: [], peers: {}, slab: 0 }; SPOTS = {}; GLOW = { wires: [], devs: [] };
+      DIM = Object.keys(M.edges).filter((id) => dimE(M.edges[id])); PILLS = pills; }
     // « en attente de mesures » est dit par le bandeau de la vue (HTML), pas par le dessin
   }
 
@@ -825,6 +882,21 @@ CX.Iso = (() => {
     comp(cur, CX.smooth(0.4, 1, tr), into ? 0.82 + 0.18 * e : out ? 1.5 - 0.5 * e : 1, tr > 0.5);
     if (tr >= 1) old = cur;
   }
+  /* emprise au sol de chaque objet de la vue d'ensemble, en cases : [x0, y0, x1, y1]. Une machine : son socle et le cadre
+     autour (0,16 case) ; un emplacement d'îlot (lan1 … lan6, qu'il soit occupé ou non) : sa dalle et son cadre. Sert au
+     contrôle des tracés (tools/visu-flux.js) : aucun ne coupe l'emprise d'un objet autre que ses deux bouts. */
+  function feet() {
+    const out = {}, q = 0.16;
+    for (const id in GP) {
+      const [x, y] = GP[id];
+      if (CX.isIslet(id)) { const w = 1.2 * RK + q, d = 0.75 * RK + q; out[id] = [x - w, y - d, x + w, y + d]; continue; }
+      const r = padR(M && M.nodes[id] ? M.nodes[id].kind : null) + q;
+      out[id] = [x - r, y - r, x + r, y + r];
+    }
+    return out;
+  }
+  /* tracés au sol, en lecture seule (contrôles) */
+  const ROUTES = Object.freeze(Object.fromEntries(Object.entries(ROUTE).map(([k, v]) => [k, Object.freeze(v.map((p) => Object.freeze(p.slice())))])));
   /* points cliquables de la scène courante (coordonnées du monde) : ceux que `pick` reconnaît */
   function anchors() {
     const out = {};
@@ -843,7 +915,8 @@ CX.Iso = (() => {
     }
     return hit;
   }
-  return { init, setModel, setFocus, draw, pick, anchors, roomMid, subs: () => ({ ...SUBS }), labels: () => ({ ...LBL }), rooms: () => ROOMS.slice(),
+  return { init, setModel, setFocus, draw, pick, anchors, roomMid, ROUTES, feet, cableText, dim: () => DIM.slice(), pills: () => ({ ...PILLS }),
+    leds: () => LEDS.slice(), subs: () => ({ ...SUBS }), labels: () => ({ ...LBL }), rooms: () => ROOMS.slice(),
     tips: () => ({ ends: TIPS.ends.map((e) => e.slice()), peers: { ...TIPS.peers }, slab: TIPS.slab }),
     spots: () => Object.fromEntries(Object.entries(SPOTS).map(([k, p]) => [k, p.slice()])), glow: () => ({ wires: GLOW.wires.slice(), devs: GLOW.devs.slice() }) };
 })();

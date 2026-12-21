@@ -83,7 +83,21 @@ async function check(name, fn) {
   browser = await chromium.launch();
 
   let page = await openPage();
-  await check("jeu « calme » : scène, pastille, 22 pistes, paquets, animation", async () => {
+  /* jeu d'exemple tel que le serveur le sert, et ses comptes : pistes, machines (nœuds hors îlots), îlots (lan1 … lan6) */
+  const demoMap = (page, name) => page.evaluate((n) => fetch(`/demo/flowmap-${n}.json`).then((r) => r.json()), name);
+  const countOf = (fm) => {
+    const ids = Object.keys(fm.nodes), isl = ids.filter((id) => /^lan[1-6]$/.test(id));
+    return { tracks: fm.tracks.length, machines: ids.length - isl.length, islets: isl.length, nodes: ids.length,
+      fixed: fm.tracks.filter((t) => !/^lan/.test(t.a) && !/^lan/.test(t.b)).length };
+  };
+  let CALME = null, SATURE = null;
+  /* carte modifiée dans la page (`fm` : copie du jeu d'exemple courant, que les rendus suivants gardent), puis rétablie par restoreMap */
+  const withMap = (page, edit) => page.evaluate((src) => {
+    const fm = JSON.parse(JSON.stringify(FLOW_DEMO)); new Function("fm", src)(fm);
+    window.__flSaved = FLOW_DEMO; FLOW_DEMO = fm; renderFlows(false);
+  }, edit);
+  const restoreMap = (page) => page.evaluate(() => { FLOW_DEMO = window.__flSaved; renderFlows(false); });
+  await check("jeu « calme » : scène, pastille, pistes du jeu, paquets, animation", async () => {
     await goto(page, "/?demo=calme#flows");
     await page.waitForSelector("#fl-stage canvas", { timeout: 10000 });
     const w = await page.$eval("#fl-stage canvas", (c) => c.getBoundingClientRect().width);
@@ -92,14 +106,126 @@ async function check(name, fn) {
     const txt = await page.$eval("#fl-demo", (e) => e.textContent);
     assert(txt.includes("données d'exemple"), `#fl-demo dit « ${txt} »`);
     await flowsReady(page);
-    // 10 pistes entre machines, puis deux par îlot (homelab et NAS) : le jeu « calme » a six îlots
-    assert((await stats(page)).tracks === 22, `stats().tracks vaut ${(await stats(page)).tracks} au lieu de 22`);
+    // toutes les pistes du jeu sont dessinées : squelette (10 machines), puis les câbles des pièces (lan1 … lan6)
+    CALME = countOf(await demoMap(page, "calme")); SATURE = countOf(await demoMap(page, "sature"));
+    assert(CALME.machines === 10 && CALME.islets === 6 && SATURE.machines === 10, `jeux d'exemple : ${JSON.stringify([CALME, SATURE])}`);
+    assert((await stats(page)).tracks === CALME.tracks, `stats().tracks vaut ${(await stats(page)).tracks} au lieu de ${CALME.tracks}`);
     const f0 = (await stats(page)).frames;
     await page.waitForTimeout(2000);
     const s = await stats(page);
     assert(s.particles > 0 && s.particles <= 900, `particles = ${s.particles}`);
     assert(s.frames > f0, "frames n'augmente pas");
     await shot(page, "calme-1500");
+  });
+
+  /* ---- câblage réel (lot B) : tracés au sol, objets Switch et Répéteur, étiquettes de câble, survol ---- */
+  const SKELETON = ["internet-box", "box-nas", "box-switch", "switch-homelab", "switch-clawhost", "switch-ha", "switch-repeater"];
+  await check("vue d'ensemble : chaque tracé au sol relie ses deux bouts sans couper un autre objet ni une dalle", async () => {
+    const r = await page.evaluate(() => {
+      const R = CX.Iso.ROUTES, F = CX.Iso.feet(), out = { cut: [], ends: [], frozen: Object.isFrozen(R) && Object.values(R).every(Object.isFrozen),
+        ids: Object.keys(R), feet: Object.keys(F).sort().join(" ") };
+      // segment [p, q] contre le rectangle [x0, y0, x1, y1] (cases de la grille, Liang–Barsky) : vrai si le segment le touche
+      const cuts = (p, q, [x0, y0, x1, y1]) => {
+        let t0 = 0, t1 = 1; const dx = q[0] - p[0], dy = q[1] - p[1];
+        for (const [pp, qq] of [[-dx, p[0] - x0], [dx, x1 - p[0]], [-dy, p[1] - y0], [dy, y1 - p[1]]]) {
+          if (pp === 0) { if (qq < 0) return false; continue; }
+          const t = qq / pp;
+          if (pp < 0) { if (t > t1) return false; t0 = Math.max(t0, t); } else { if (t < t0) return false; t1 = Math.min(t1, t); }
+        }
+        return t0 <= t1;
+      };
+      const inside = (p, [x0, y0, x1, y1]) => p[0] >= x0 - 1e-9 && p[0] <= x1 + 1e-9 && p[1] >= y0 - 1e-9 && p[1] <= y1 + 1e-9;
+      for (const id in R) {
+        const [a, b] = id.split("-"), pts = R[id];
+        if (!F[a] || !F[b] || pts.length < 2 || !inside(pts[0], F[a]) || !inside(pts[pts.length - 1], F[b])) out.ends.push(id);
+        for (let i = 0; i + 1 < pts.length; i++) for (const o in F) if (o !== a && o !== b && cuts(pts[i], pts[i + 1], F[o])) out.cut.push(`${id} (segment ${i}) coupe ${o}`);
+      }
+      return out;
+    });
+    const objets = ["box", "clawhost", "ha", "homelab", "internet", "lan1", "lan2", "lan3", "lan4", "lan5", "lan6", "mobile", "nas", "repeater", "switch", "vps"];
+    assert(r.feet === objets.join(" "), `CX.Iso.feet() : ${r.feet}`);
+    assert(r.frozen, "CX.Iso.ROUTES n'est pas gelée");
+    const need = SKELETON.slice();
+    for (let n = 1; n <= 6; n++) for (const s of ["switch", "box", "repeater"]) need.push(`${s}-lan${n}`);
+    const missing = need.filter((id) => !r.ids.includes(id));
+    assert(!missing.length, `tracés manquants : ${missing.join(", ")}`);
+    assert(!r.ids.includes("homelab-vps") && !r.ids.includes("homelab-mobile"), "Tailscale (VPS, Mobiles) doit rester en arc");
+    assert(!r.ends.length, `tracés qui ne partent pas de leur bout « a » ou n'arrivent pas sur leur bout « b » : ${r.ends.join(", ")}`);
+    assert(!r.cut.length, `tracés qui coupent un objet ou une dalle : ${r.cut.join(" ; ")}`);
+  });
+
+  /* étiquette de chaque câble au sol (ce que le survol affiche) ; puis, survol d'un nœud : pistes estompées et pastilles dessinées */
+  const cableTexts = (page) => page.evaluate(() => {
+    const M = FLOW_CIRCUIT.M, out = {};
+    for (const id in M.edges) if (CX.Iso.ROUTES[id]) out[id] = CX.Iso.cableText(M.edges[id]);
+    return out;
+  });
+  const hoverNode = async (page, id) => {
+    await page.evaluate((n) => FLOW_CIRCUIT.setHover(n ? { node: n } : null), id);
+    await page.waitForTimeout(250);
+    return stats(page);
+  };
+  await check("étiquettes de câble (jeu « calme ») : « port N · reçu · émis », « non mesuré », « chemin à confirmer », jamais « 0 o/s »", async () => {
+    const t = await cableTexts(page), all = Object.entries(t);
+    assert(all.length === CALME.tracks - 2, `${all.length} câbles au sol au lieu de ${CALME.tracks - 2}`);
+    for (const [id, x] of all) assert(typeof x === "string" && x && !/(^|[^\d,])0 o\/s|au repos|NaN|null|undefined/.test(x), `câble ${id} : « ${x} »`);
+    assert(/^port 2 · reçu [\d,]+ [kMG]?o\/s · émis [\d,]+ [kMG]?o\/s( · non attribué .+)?$/.test(t["box-switch"]), `box-switch : « ${t["box-switch"]} »`);
+    assert(/^port 16 · reçu [\d,]+ [kMG]?o\/s · émis [\d,]+ [kMG]?o\/s/.test(t["switch-homelab"]), `switch-homelab : « ${t["switch-homelab"]} »`);
+    assert(/^reçu ≈ .+ · émis ≈ .+/.test(t["internet-box"]), `fibre (estimée, sans port) : « ${t["internet-box"]} »`);
+    assert(/^port 3 · reçu .+ · émis .+ · non attribué .+/.test(t["switch-ha"]), `Home Assistant (brin gris seul) : « ${t["switch-ha"]} »`);
+    assert(t["box-lan1"] === "non mesuré", `Wi-Fi de la box vers le Bureau : « ${t["box-lan1"]} »`);
+    assert(t["box-lan6"] === "chemin à confirmer", `Mobiles (chemin à confirmer) : « ${t["box-lan6"]} »`);
+    assert(/^port 8 · /.test(t["switch-lan3"]), `Salle de cinéma (port 8) : « ${t["switch-lan3"]} »`);
+    // le texte suit la mesure, jamais un 0 faute de mesure ; plusieurs ports ; un débit nul mesuré
+    const x = await page.evaluate(() => {
+      const c = (e) => CX.Iso.cableText(Object.assign({ id: "switch-lan9", a: "switch", b: "lan9", meas: null, ports: [], unsure: false, strands: [] }, e));
+      return [c({ ports: [8, 13] }), c({ ports: [8, 13], unsure: true }), c({ ports: [7], meas: { ab: null, ba: null, est: false } }),
+        c({ ports: [7], meas: { ab: 1500, ba: null, est: false } }), c({ ports: [5], meas: { ab: 0, ba: 0, est: false } }),
+        c({ ports: [8, 13], meas: { ab: 2e6, ba: 1e6, est: false }, strands: [{ proto: "na", ab: 5e5, ba: 0 }] })];
+    });
+    assert(x[0] === "ports 8 · 13 · non mesuré" && x[1] === "ports 8 · 13 · chemin à confirmer", `plusieurs ports : ${x.slice(0, 2).join(" | ")}`);
+    assert(x[2] === "port 7 · à confirmer", `mesure inconnue : « ${x[2]} »`);
+    assert(/^port 7 · reçu 1,5 ko\/s · émis à confirmer$/.test(x[3]), `un sens inconnu : « ${x[3]} »`);
+    assert(x[4] === "port 5 · reçu moins de 1 ko/s · émis moins de 1 ko/s", `débit nul mesuré : « ${x[4]} »`);
+    assert(/^ports 8 · 13 · reçu 2 Mo\/s · émis 1 Mo\/s · non attribué 500 ko\/s$/.test(x[5]), `non attribué : « ${x[5]} »`);
+    // survol des Mobiles (lan6) : leur câble montre « chemin à confirmer » ; survol du switch : « port 2 · reçu … · émis … »
+    let s = await hoverNode(page, "lan6");
+    assert(s.pills["box-lan6"] === "chemin à confirmer", `survol des Mobiles : pastilles ${JSON.stringify(s.pills)}`);
+    s = await hoverNode(page, "switch");
+    assert(/^port 2 · reçu .+ · émis .+/.test(s.pills["box-switch"] || ""), `survol du switch : pastille de box-switch « ${s.pills["box-switch"]} »`);
+    for (const [id, x2] of Object.entries(s.pills)) assert(!/(^|[^\d,])0 o\/s|au repos/.test(x2), `pastille ${id} : « ${x2} »`);
+    await hoverNode(page, null);
+  });
+
+  await check("survol du homelab : les câbles de ses conversations restent vifs (box-switch, homelab → NAS)", async () => {
+    const s = await hoverNode(page, "homelab");
+    const r = await page.evaluate(() => {
+      const M = FLOW_CIRCUIT.M, keep = new Set();
+      for (const f of M.flows) if (f.path.includes("homelab")) for (const e of f.edges) keep.add(e.id);
+      for (const id in M.edges) if (M.edges[id].a === "homelab" || M.edges[id].b === "homelab") keep.add(id);
+      return { dim: Object.keys(M.edges).filter((id) => !keep.has(id)).sort().join(" "),
+        nas: M.flows.some((f) => f.path.join(">") === "homelab>switch>box>nas" || f.path.join(">") === "nas>box>switch>homelab") };
+    });
+    assert(r.nas, "le jeu « calme » n'a plus de conversation homelab → NAS par le switch");
+    assert(!s.dim.includes("box-switch") && !s.dim.includes("box-nas"), `survol du homelab : box-switch ou box-nas estompé (${s.dim.join(" ")})`);
+    assert(s.dim.length && s.dim.slice().sort().join(" ") === r.dim, `pistes estompées : ${s.dim.join(" ")} (attendu ${r.dim})`);
+    await hoverNode(page, null);
+    assert(!(await stats(page)).dim.length, "pistes estompées sans survol");
+  });
+
+  await check("objet Switch : 16 voyants lus dans l'état du switch (allumé = port actif, tous gris sans relevé)", async () => {
+    const fm = await demoMap(page, "calme"), up = fm.switch.ports.filter((p) => p.up).length;
+    let s = await stats(page);
+    assert(Array.isArray(s.leds) && s.leds.length === 16, `voyants : ${JSON.stringify(s.leds)}`);
+    assert(s.leds.filter(Boolean).length === up && up > 0, `${s.leds.filter(Boolean).length} voyants allumés au lieu de ${up}`);
+    assert(fm.switch.ports.every((p) => s.leds[p.n - 1] === p.up), `voyants dans le désordre : ${s.leds.map(Number).join("")}`);
+    await withMap(page, "delete fm.switch;");
+    await page.waitForTimeout(300);
+    s = await stats(page);
+    assert(s.leds.length === 16 && !s.leds.some(Boolean), `switch non relevé : ${s.leds.map(Number).join("")}`);
+    assert((await page.evaluate(() => FLOW_CIRCUIT.M.switch.state)) === "off", "M.switch.state sans bloc switch");
+    await restoreMap(page);
+    await page.waitForTimeout(300);
   });
 
   await check("jeu « sature » : port du NAS et fibre saturés", async () => {
@@ -112,6 +238,19 @@ async function check(name, fn) {
     assert(s.ports.fibre === "sat", `ports.fibre = ${s.ports.fibre}`);
     await page.waitForTimeout(2000);
     await shot(page, "sature-1500");
+  });
+
+  await check("étiquettes de câble (jeu « sature ») : switch relevé il y a longtemps, « à confirmer » et jamais « 0 o/s »", async () => {
+    const t = await cableTexts(page), all = Object.entries(t);
+    assert(all.length === SATURE.tracks - 2, `${all.length} câbles au sol au lieu de ${SATURE.tracks - 2}`);
+    for (const [id, x] of all) assert(typeof x === "string" && x && !/(^|[^\d,])0 o\/s|au repos|NaN|null|undefined/.test(x), `câble ${id} : « ${x} »`);
+    const sw = all.filter(([id]) => id.split("-").includes("switch") && /à confirmer/.test(t[id]));
+    assert(sw.length, `aucun câble du switch « à confirmer » : ${JSON.stringify(t)}`);
+    assert(t["box-switch"] === "port 2 · à confirmer" && t["switch-clawhost"] === "port 7 · à confirmer", `box-switch « ${t["box-switch"]} », switch-clawhost « ${t["switch-clawhost"]} »`);
+    assert(t["box-lan3"] === "chemin à confirmer", `« Sans pièce » : « ${t["box-lan3"]} »`);
+    const s = await hoverNode(page, "switch");
+    assert(s.pills["box-switch"] === "port 2 · à confirmer", `survol du switch : pastilles ${JSON.stringify(s.pills)}`);
+    await hoverNode(page, null);
   });
 
   const texts = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent.replace(/\s+/g, " ").trim()));
@@ -131,7 +270,7 @@ async function check(name, fn) {
     for (const t of links) assert(/fluide|chargé|saturé/.test(t), `ligne sans mot d'état : ${t}`);
     assert((await texts(page, "#fl-protos"))[0].includes("Non attribué"), "#fl-protos sans « Non attribué »");
     const nb = (await page.$$("#fl-nodes button[data-id]")).length;
-    assert(nb === 14, `#fl-nodes : ${nb} boutons au lieu de 14 (8 machines, 6 îlots)`);
+    assert(nb === CALME.nodes, `#fl-nodes : ${nb} boutons au lieu de ${CALME.nodes} (${CALME.machines} machines, ${CALME.islets} îlots)`);
     const hud = (await texts(page, "#fl-hud"))[0];
     for (const m of ["Direct", "Fibre utilisée par les serveurs", "Débit total"]) assert(hud.includes(m), `#fl-hud sans « ${m} » : ${hud}`);
     assert((hud.match(/≈/g) || []).length >= 2, `#fl-hud : moins de deux « ≈ » : ${hud}`);
@@ -357,12 +496,6 @@ async function check(name, fn) {
     await shot(page, "sature-focus-clawhost");
   });
 
-  /* carte modifiée dans la page : le jeu d'exemple courant est remplacé (les rendus suivants le gardent), puis rétabli */
-  const withMap = (page, edit) => page.evaluate((src) => {
-    const fm = JSON.parse(JSON.stringify(FLOW_DEMO)); new Function("fm", src)(fm);
-    window.__flSaved = FLOW_DEMO; FLOW_DEMO = fm; renderFlows(false);
-  }, edit);
-  const restoreMap = (page) => page.evaluate(() => { FLOW_DEMO = window.__flSaved; renderFlows(false); });
   await check("focus : serveur injoignable avec des applications dans la carte, et carte en attente", async () => {
     await goto(page, "/?demo=calme#flows/nas");
     await flowsReady(page);
@@ -408,7 +541,7 @@ async function check(name, fn) {
       Object.assign(fm.ports.clawhost, { rx: 0, tx: 0, load: 0, state: "ok", top: null }); Object.assign(fm.nodes.clawhost, { rate: 0, est: false });`);
     await page.waitForFunction(() => /au repos/.test(FLOW_CIRCUIT.stats().subs.clawhost || ""), null, { timeout: 8000 });
     const subs = (await stats(page)).subs, servers = ["homelab", "nas", "clawhost"];
-    assert(Object.keys(subs).length === 14, `sous-titres : ${Object.keys(subs).length} nœuds au lieu de 14 (8 machines, 6 îlots)`);
+    assert(Object.keys(subs).length === CALME.nodes, `sous-titres : ${Object.keys(subs).length} nœuds au lieu de ${CALME.nodes} (${CALME.machines} machines, ${CALME.islets} îlots)`);
     for (const [id, t] of Object.entries(subs)) assert(servers.includes(id) || !/au repos/.test(t || ""), `« ${id} » porte « au repos » : ${t}`);
     assert(!/au repos/.test(subs.ha || ""), `Home Assistant sans flux : ${subs.ha}`);
     const est = await page.evaluate(() => Object.keys(FLOW_CIRCUIT.M.nodes).filter((id) => { const n = FLOW_CIRCUIT.M.nodes[id]; return n.est && n.up !== false && n.rate > 0; }));
@@ -606,7 +739,7 @@ async function check(name, fn) {
       await p2.waitForTimeout(1500);
       const s = await stats(p2);
       assert(s.rooms.join(" ") === ISLETS.join(" "), `stats().rooms = ${s.rooms}`);
-      assert(Object.keys(s.labels).length === 14, `stats().labels : ${Object.keys(s.labels).length} étiquettes au lieu de 14`);
+      assert(Object.keys(s.labels).length === CALME.nodes, `stats().labels : ${Object.keys(s.labels).length} étiquettes au lieu de ${CALME.nodes}`);
       const bad = overlaps(s.labels);
       assert(!bad.length, `étiquettes qui se recouvrent : ${bad.join(", ")}`);
       // emplacements lus de gauche à droite ; toutes les étiquettes tiennent dans la scène
@@ -638,7 +771,7 @@ async function check(name, fn) {
     const r = await page.evaluate(() => ({ scene: Object.keys(FLOW_CIRCUIT.stats().labels).map((id) => FLOW_CIRCUIT.M.nodes[id].label),
       boutons: [...document.querySelectorAll("#fl-nodes button[data-id]")].map((b) => b.textContent.trim()) }));
     const doubles = (l) => [...new Set(l.filter((x, i) => l.indexOf(x) !== i))];
-    assert(r.scene.length === 14 && r.boutons.length === 14, `${r.scene.length} étiquettes et ${r.boutons.length} boutons au lieu de 14`);
+    assert(r.scene.length === CALME.nodes && r.boutons.length === CALME.nodes, `${r.scene.length} étiquettes et ${r.boutons.length} boutons au lieu de ${CALME.nodes}`);
     assert(!doubles(r.scene).length, `étiquettes de la scène en double : ${doubles(r.scene).join(", ")}`);
     assert(!doubles(r.boutons).length, `boutons de « Ouvrir » en double : ${doubles(r.boutons).join(", ")}`);
     assert(r.scene.includes("Mobiles (Tailscale)") && r.scene.includes("Mobiles"), `libellés de la scène : ${r.scene.join(" | ")}`);
@@ -671,11 +804,11 @@ async function check(name, fn) {
     await page.waitForFunction(() => (FLOW_CIRCUIT.stats().rooms || []).length === 3, null, { timeout: 5000 });
     await page.waitForSelector("#fl-rank li", { timeout: 5000 });
     const s = await stats(page);
-    assert(s.rooms.join(" ") === "lan1 lan2 lan3" && s.tracks === 16, `îlots ${s.rooms}, ${s.tracks} pistes au lieu de 16`);
+    assert(s.rooms.join(" ") === "lan1 lan2 lan3" && s.tracks === SATURE.tracks, `îlots ${s.rooms}, ${s.tracks} pistes au lieu de ${SATURE.tracks}`);
     assert(!overlaps(s.labels).length, `étiquettes qui se recouvrent : ${overlaps(s.labels).join(", ")}`);
     const btn = await page.$$eval("#fl-nodes button[data-id]", (els) => els.map((b) => ({ id: b.dataset.id, t: b.textContent,
       kids: [...b.children].map((c) => c.tagName + ":" + c.textContent).join(",") })));
-    assert(btn.length === 11, `#fl-nodes : ${btn.length} boutons au lieu de 11 (8 machines, 3 îlots)`);
+    assert(btn.length === SATURE.nodes, `#fl-nodes : ${btn.length} boutons au lieu de ${SATURE.nodes} (${SATURE.machines} machines, ${SATURE.islets} îlots)`);
     const b1 = btn.find((b) => b.id === "lan1"), b3 = btn.find((b) => b.id === "lan3");
     assert(b1 && b1.t === 'a<b>&"c', `bouton de la pièce au nom hostile : ${b1 && b1.t}`);
     assert(b3 && b3.t === "Sans pièce" && btn[btn.length - 1].id === "lan3", `dernier îlot : ${b3 && b3.t}`);
@@ -693,20 +826,20 @@ async function check(name, fn) {
     await shot(page, "sature-ensemble-1500");
   });
 
-  await check("carte sans îlot (registre vide) : 8 machines, « en attente de mesures », aucune erreur ; carte abîmée sans erreur", async () => {
+  await check(`carte sans îlot (registre vide) : ${CALME.machines} machines, « en attente de mesures », aucune erreur ; carte abîmée sans erreur`, async () => {
     await goto(page, "/?demo=calme#flows");
     await flowsReady(page);
     await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
-    // ce que rend le serveur pour un registre vide et aucune mesure : les 8 machines, les 10 pistes fixes, aucun appareil
+    // ce que rend le serveur pour un registre vide et aucune mesure : les machines, les pistes du squelette, aucun appareil
     await withMap(page, `for (const id of Object.keys(fm.nodes)) if (/^lan/.test(id)) delete fm.nodes[id];
       fm.tracks = fm.tracks.filter((t) => !/^lan/.test(t.b)); fm.tracks.forEach((t) => { t.strands = []; t.ab = t.ba = t.rate = 0; });
       fm.flows = []; fm.rank = []; fm.apps = []; fm.protos = []; fm.devices = []; fm.present = 0; fm.waiting = true;`);
     await page.waitForFunction(() => FLOW_CIRCUIT.stats().rooms.length === 0, null, { timeout: 5000 });
     await page.waitForTimeout(600);
     const s = await stats(page);
-    assert(s.tracks === 10 && Object.keys(s.labels).length === 8 && Object.keys(s.at).length === 8,
+    assert(s.tracks === CALME.fixed && Object.keys(s.labels).length === CALME.machines && Object.keys(s.at).length === CALME.machines,
       `sans îlot : ${s.tracks} pistes, ${Object.keys(s.labels).length} étiquettes, ${Object.keys(s.at).length} points cliquables`);
-    assert((await page.$$("#fl-nodes button[data-id]")).length === 8, "#fl-nodes : 8 boutons attendus sans îlot");
+    assert((await page.$$("#fl-nodes button[data-id]")).length === CALME.machines, `#fl-nodes : ${CALME.machines} boutons attendus sans îlot`);
     const hud = (await texts(page, "#fl-hud"))[0];
     assert(hud.includes("en attente de mesures") && !/Appareils présents|Débit total/.test(hud), `bandeau : ${hud}`);
     await assertWaitingOnce(page, true);
@@ -724,9 +857,10 @@ async function check(name, fn) {
       return { out, failed: !!FLOW_CIRCUIT.failed };
     });
     assert(!r.failed, "le dessin a levé une erreur sur une carte abîmée");
-    assert(r.out[0] === "|8", `carte sans îlot donnée au moteur : ${r.out[0]}`);
-    assert(r.out[1] === "lan1|9", `carte abîmée : seul l'îlot lan1 (un dictionnaire, identifiant connu) est dessiné : ${r.out[1]}`);
-    assert(r.out[2] === "|8" && r.out[3] === "|8", `cartes abîmées : ${r.out.slice(2).join(" ; ")}`);
+    const m = CALME.machines;
+    assert(r.out[0] === `|${m}`, `carte sans îlot donnée au moteur : ${r.out[0]}`);
+    assert(r.out[1] === `lan1|${m + 1}`, `carte abîmée : seul l'îlot lan1 (un dictionnaire, identifiant connu) est dessiné : ${r.out[1]}`);
+    assert(r.out[2] === `|${m}` && r.out[3] === `|${m}`, `cartes abîmées : ${r.out.slice(2).join(" ; ")}`);
     await restoreMap(page);
   });
 
@@ -811,20 +945,22 @@ async function check(name, fn) {
      homelab (emplacements au pas de 1,04 case), et le homelab dans le focus du NAS (machines de devant resserrées).
      La carte est donnée au moteur par FLOW_CIRCUIT.setData (et gardée comme jeu d'exemple pour les rendus suivants). */
   await check("focus : huit lignes vers un même pair, chaque brin aboutit sur lui (îlot du homelab, homelab dans le focus du NAS)", async () => {
+    // chemin physique de chaque ligne (câblage réel) : le Bureau (lan1) est sur le Wi-Fi de la box, le homelab sur le switch
+    const PATHS = { "homelab>lan1": ["homelab", "switch", "box", "lan1"], "nas>homelab": ["nas", "box", "switch", "homelab"] };
     for (const [id, to] of [["homelab", "lan1"], ["nas", "homelab"]]) {
       await goto(page, "/?demo=calme#flows");
       await flowsReady(page);
       await page.waitForSelector("#fl-demo", { state: "visible", timeout: 10000 });
-      await page.evaluate(([id, to]) => {
+      await page.evaluate(([id, to, path]) => {
         const fm = JSON.parse(JSON.stringify(FLOW_DEMO)), protos = ["smb", "https", "ssh", "tailscale", "media", "dns", "tcp", "nfs"];
         fm.flows = fm.flows.filter((f) => !f.path.includes(id));     // seules lignes de la machine : les huit vers `to`
         fm.apps = fm.apps.filter((a) => a.host !== id);
         protos.forEach((proto, i) => {
           const rate = (8 - i) * 100000;
-          fm.flows.push({ a: id, b: to, ab: rate * 0.75, ba: rate * 0.25, rate, est: false, app: null, host: null, id: `h:${id}>${to}:${proto}`, kind: "hote", path: [id, to], proto });
+          fm.flows.push({ a: id, b: to, ab: rate * 0.75, ba: rate * 0.25, rate, est: false, app: null, host: null, id: `h:${id}>${to}:${proto}`, kind: "hote", path, proto });
         });
         window.__flSaved = FLOW_DEMO; FLOW_DEMO = fm; FLOW_CIRCUIT.setData(fm);
-      }, [id, to]);
+      }, [id, to, PATHS[`${id}>${to}`]]);
       await openFocus(page, id);
       await page.waitForTimeout(1800);                          // fin du zoom d'entrée et des glissements
       const s = await stats(page), t = s.tips || { ends: [], peers: {} }, mine = t.ends.filter((e) => e[0] === to);

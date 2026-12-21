@@ -71,14 +71,18 @@ const [CX, Circuit] = (() => {
   const num = (x) => (typeof x === "number" && isFinite(x) ? x : null);
 
   /* ------------------------------------------------------------------ modèle de travail du dessin */
-  /* objet dessiné et couleur de chaque nœud de la carte (positions : circuit-iso.js) */
-  const DRAW = { internet: ["globe", "#AEAEB2"], box: ["router", "#4A9EFF"], homelab: ["rack", "#64D2FF"], nas: ["nas", "#BF5AF2"],
-    clawhost: ["mini", "#FF375F"], ha: ["house", "#A3D977"], vps: ["cloud", "#7D7AFF"], mobile: ["phone", "#30D158"] };
-  const LABELS = { internet: "Internet", box: "Routeur", homelab: "Homelab", nas: "NAS Unraid", clawhost: "clawhost", ha: "Home Assistant",
-    vps: "VPS", mobile: "Mobiles (Tailscale)" };
+  /* objet dessiné et couleur de chaque nœud de la carte (positions : circuit-iso.js). Le switch est un boîtier plat à
+     16 voyants, le répéteur une petite borne Wi-Fi ; Home Assistant est le boîtier domotique (sa maison). */
+  const DRAW = { internet: ["globe", "#AEAEB2"], box: ["router", "#4A9EFF"], switch: ["switch", "#C7C7CC"], repeater: ["ap", "#7FB8FF"],
+    homelab: ["rack", "#64D2FF"], nas: ["nas", "#BF5AF2"], clawhost: ["mini", "#FF375F"], ha: ["house", "#A3D977"], vps: ["cloud", "#7D7AFF"],
+    mobile: ["phone", "#30D158"] };
+  const LABELS = { internet: "Internet", box: "Routeur", switch: "Switch", repeater: "Répéteur", homelab: "Homelab", nas: "NAS Unraid",
+    clawhost: "clawhost", ha: "Home Assistant", vps: "VPS", mobile: "Mobiles (Tailscale)" };
   const PORT_OF = { homelab: "homelab", nas: "nas", clawhost: "clawhost", internet: "fibre" };   // port mesuré de chaque nœud
-  const TRACKS = [["internet", "box"], ["box", "homelab"], ["box", "nas"], ["box", "clawhost"], ["homelab", "nas"], ["homelab", "clawhost"],
-    ["nas", "clawhost"], ["nas", "ha"], ["homelab", "vps"], ["homelab", "mobile"]];
+  /* squelette physique, si la carte n'envoie pas ses pistes : routeur, switch, serveurs, Home Assistant, répéteur, puis les
+     deux arcs Tailscale du homelab (même ordre que flowmap.py) */
+  const TRACKS = [["internet", "box"], ["box", "nas"], ["box", "switch"], ["switch", "homelab"], ["switch", "clawhost"], ["switch", "ha"],
+    ["switch", "repeater"], ["homelab", "vps"], ["homelab", "mobile"]];
   /* îlots de la carte : pièces ou familles d'appareils, six au plus, toujours dans l'ordre lan1 … lan6 (teinte neutre).
      Liste figée : exportée (CX.ISLETS), elle ne peut être modifiée ni par une vue ni par la console */
   const ISLETS = Object.freeze(["lan1", "lan2", "lan3", "lan4", "lan5", "lan6"]), ROOM_COL = "#D7DBE2";
@@ -91,7 +95,25 @@ const [CX, Circuit] = (() => {
      les plus bavardes sur cette valeur (le moteur les remplace par un classement à place tenue, calmBars) ; M.top : premier
      du classement ; M.rooms : îlots de la carte (lan1 … lan6, ceux qu'elle envoie), leurs nœuds portent `devs`, leurs
      appareils dans l'ordre reçu ; M.devices[id] : les mêmes appareils, par identifiant. `prev` (modèle précédent) garde les
-     débits affichés. */
+     débits affichés.
+     Une piste porte aussi sa mesure de câble (`meas` : { ab, ba, est, src, cap }, ab = reçu par le bout b, ba = émis par
+     lui, null si inconnu ; `meas` vaut null pour un câble sans compteur), ses ports du switch (`ports`) et `unsure` (pièce
+     dont le chemin est à confirmer). M.switch : état du switch publié par la carte ({ state, ports }), « off » s'il n'est pas
+     relevé (aucun port connu). */
+  /* mesure d'un câble telle que la carte l'envoie : un objet { ab, ba, est, src, cap } (débit inconnu : null), ou null */
+  const measOf = (m) => (m && typeof m === "object" ? { ab: num(m.ab), ba: num(m.ba), est: !!m.est, src: txt(m.src, null), cap: num(m.cap) } : null);
+  /* état du switch : « ok » (relevé frais), « stale » (relevé ancien), « off » (non relevé : aucun port connu) ; ports triés
+     par numéro, sans doublon. Un port n'est actif que si la carte le dit (`up` vrai). */
+  function switchOf(sw) {
+    const s0 = sw && typeof sw === "object" ? sw : {}, seen = new Set(), ports = [];
+    for (const p of Array.isArray(s0.ports) ? s0.ports : []) {
+      if (!p || typeof p !== "object" || !Number.isInteger(p.n) || p.n < 1 || seen.has(p.n)) continue;
+      seen.add(p.n);
+      ports.push({ n: p.n, up: p.up === true, label: txt(p.label, ""), role: txt(p.role, null), speed: num(p.speed), rx: num(p.rx), tx: num(p.tx) });
+    }
+    ports.sort((x, y) => x.n - y.n);
+    return { state: ports.length && (s0.state === "ok" || s0.state === "stale") ? s0.state : "off", ports };
+  }
   function model(fm, prev) {
     const ok = !!fm && typeof fm === "object", src = ok ? fm : {};
     const nodes0 = src.nodes || {}, ports = src.ports || {};
@@ -122,13 +144,15 @@ const [CX, Circuit] = (() => {
       M.rooms.push(id);
     }
     for (const k of ["homelab", "nas", "clawhost", "fibre"]) M.ports[k] = ports[k] ? ports[k].state ?? null : null;
+    M.switch = switchOf(src.switch);
     const has = (id) => typeof id === "string" && Object.hasOwn(M.nodes, id);
     const tracks = Array.isArray(src.tracks) && src.tracks.length ? src.tracks : TRACKS.map(([a, b]) => ({ id: a + "-" + b, a, b, strands: [] }));
     for (const t of tracks) {
       if (!t || !has(t.a) || !has(t.b)) continue;
       const id = t.id || t.a + "-" + t.b, old = prev && prev.edges[id];
       const e = { id, a: t.a, b: t.b, load: num(t.load), state: t.state ?? null, est: !!t.est, rate: num(t.rate), strands: [], flows: [], top: null,
-        dead: M.nodes[t.a].up === false || M.nodes[t.b].up === false };   // un bout injoignable : piste au repos, sans chiffre
+        dead: M.nodes[t.a].up === false || M.nodes[t.b].up === false,   // un bout injoignable : piste au repos, sans chiffre
+        meas: measOf(t.meas), ports: Array.isArray(t.ports) ? t.ports.filter((n) => Number.isInteger(n) && n > 0) : [], unsure: t.unsure === true };
       for (const s of t.strands || []) {
         const ab = num(s.ab) || 0, ba = num(s.ba) || 0, os = old && old.strands.find((x) => x.proto === s.proto);
         e.strands.push({ proto: String(s.proto || "tcp"), est: !!s.est, ab, ba, rate: ab + ba, shown: os ? os.shown : ab + ba, w: 0, off: 0 });
@@ -521,7 +545,9 @@ const [CX, Circuit] = (() => {
        `slots` = dans une pièce ouverte, la clé de chaque objet dessiné, dans l'ordre de leurs places (`subs` et `labels` y
        ajoutent la seconde ligne et le cadre de l'étiquette de chaque objet, et la pastille du fil fantôme sous la clé
        « direct »), `spots` = dans une pièce ouverte, le pied de chaque objet, en pixels du canevas, `lit` = dans une pièce
-       ouverte, les clés des objets dont le fil est allumé (wires) et les identifiants des appareils allumés (devs) */
+       ouverte, les clés des objets dont le fil est allumé (wires) et les identifiants des appareils allumés (devs),
+       `dim` = vue d'ensemble : les pistes estompées par le survol, `pills` = vue d'ensemble : l'étiquette de chaque câble
+       affichée au survol (identifiant de piste -> texte), `leds` = les 16 voyants du switch tels que dessinés (vrai = allumé) */
     stats() {
       const V = this.V, at = {}, A = CX.Iso.anchors(), bars = {}, labels = {}, L = CX.Iso.labels(), spots = {}, SP = CX.Iso.spots();
       for (const id in A) at[id] = [A[id][0] * V.s + V.ox, A[id][1] * V.s + V.oy];
@@ -531,7 +557,8 @@ const [CX, Circuit] = (() => {
       return { tracks: Object.keys(this.M.edges).length, particles: parts.list.length, frames: this.frames, focus: this.focus,
         hover: V.hover || V.hoverApp || V.hoverFlow || null, reduced: CX.REDUCED, ports: { ...this.M.ports }, subs: CX.Iso.subs(), at,
         rows: this.FM ? this.FM.rows.map((r) => r.key) : [], bars, rooms: CX.Iso.rooms(), labels, tips: CX.Iso.tips(),
-        slots: this.FM && this.FM.slots ? this.FM.slots.map((o) => o.key) : [], spots, lit: CX.Iso.glow() };
+        slots: this.FM && this.FM.slots ? this.FM.slots.map((o) => o.key) : [], spots, lit: CX.Iso.glow(),
+        dim: CX.Iso.dim(), pills: CX.Iso.pills(), leds: CX.Iso.leds() };
     }
   }
 
