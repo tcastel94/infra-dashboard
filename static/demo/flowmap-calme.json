@@ -1193,7 +1193,7 @@
    "loss": 0,
    "mem": 63,
    "ms": 0.4,
-   "rate": 50000000,
+   "rate": 54000000,
    "up": true
   },
   "repeater": {
@@ -1272,7 +1272,7 @@
    "cap": 125000000,
    "est": false,
    "load": 0.36,
-   "rx": 5000000,
+   "rx": 9000000,
    "state": "ok",
    "top": {
     "est": false,
@@ -1325,7 +1325,7 @@
   {
    "est": false,
    "proto": "na",
-   "rate": 8529500
+   "rate": 9073500
   }
  ],
  "rank": [
@@ -1489,9 +1489,9 @@
     "label": "Routeur",
     "n": 2,
     "role": "routeur",
-    "rx": 137500,
+    "rx": 40000000,
     "speed": 1000,
-    "tx": 150000,
+    "tx": 6750000,
     "up": true
    },
    {
@@ -1545,7 +1545,7 @@
     "role": "appareils",
     "rx": 400000,
     "speed": 1000,
-    "tx": 525000,
+    "tx": 3000000,
     "up": true
    },
    {
@@ -1608,16 +1608,16 @@
     "role": "répéteur",
     "rx": 712500,
     "speed": 1000,
-    "tx": 962500,
+    "tx": 35000000,
     "up": true
    },
    {
     "label": "Homelab",
     "n": 16,
     "role": "machine",
-    "rx": 750000,
+    "rx": 6000000,
     "speed": 1000,
-    "tx": 1025000,
+    "tx": 2000000,
     "up": true
    }
   ],
@@ -1626,7 +1626,7 @@
  "t": 0,
  "total": {
   "est": true,
-  "rate": 54486000
+  "rate": 58486000
  },
  "tracks": [
   {
@@ -1671,21 +1671,21 @@
   },
   {
    "a": "box",
-   "ab": 8456000,
+   "ab": 9000000,
    "b": "nas",
    "ba": 45000000,
    "est": true,
    "id": "box-nas",
    "load": 0.36,
    "meas": {
-    "ab": 5000000,
+    "ab": 9000000,
     "ba": 45000000,
     "cap": 125000000,
     "est": false,
     "src": "port"
    },
    "ports": [],
-   "rate": 53456000,
+   "rate": 54000000,
    "state": "ok",
    "strands": [
     {
@@ -1719,7 +1719,7 @@
      "proto": "ssh"
     },
     {
-     "ab": 0,
+     "ab": 544000,
      "ba": 4601500,
      "est": true,
      "proto": "na"
@@ -1729,15 +1729,15 @@
   },
   {
    "a": "box",
-   "ab": 37274167,
+   "ab": 40000000,
    "b": "switch",
-   "ba": 4569667,
+   "ba": 6750000,
    "est": true,
    "id": "box-switch",
-   "load": 0.0012,
+   "load": 0.32,
    "meas": {
-    "ab": 137500,
-    "ba": 150000,
+    "ab": 40000000,
+    "ba": 6750000,
     "cap": 125000000,
     "est": false,
     "src": "switch"
@@ -1745,7 +1745,7 @@
    "ports": [
     2
    ],
-   "rate": 41843834,
+   "rate": 46750000,
    "state": "ok",
    "strands": [
     {
@@ -1789,6 +1789,12 @@
      "ba": 1000,
      "est": false,
      "proto": "ssh"
+    },
+    {
+     "ab": 2725833,
+     "ba": 2180333,
+     "est": true,
+     "proto": "na"
     }
    ],
    "unsure": false
@@ -1927,14 +1933,14 @@
   },
   {
    "a": "switch",
-   "ab": 34425000,
+   "ab": 35000000,
    "b": "repeater",
    "ba": 712500,
    "est": true,
    "id": "switch-repeater",
-   "load": 0.0077,
+   "load": 0.28,
    "meas": {
-    "ab": 962500,
+    "ab": 35000000,
     "ba": 712500,
     "cap": 125000000,
     "est": false,
@@ -1943,7 +1949,7 @@
    "ports": [
     15
    ],
-   "rate": 35137500,
+   "rate": 35712500,
    "state": "ok",
    "strands": [
     {
@@ -1971,7 +1977,7 @@
      "proto": "https"
     },
     {
-     "ab": 0,
+     "ab": 575000,
      "ba": 427500,
      "est": true,
      "proto": "na"
@@ -2068,14 +2074,14 @@
   },
   {
    "a": "switch",
-   "ab": 2666667,
+   "ab": 3000000,
    "b": "lan3",
    "ba": 400000,
    "est": true,
    "id": "switch-lan3",
-   "load": 0.0042,
+   "load": 0.024,
    "meas": {
-    "ab": 525000,
+    "ab": 3000000,
     "ba": 400000,
     "cap": 125000000,
     "est": false,
@@ -2084,7 +2090,7 @@
    "ports": [
     8
    ],
-   "rate": 3066667,
+   "rate": 3400000,
    "state": "ok",
    "strands": [
     {
@@ -2094,7 +2100,7 @@
      "proto": "media"
     },
     {
-     "ab": 0,
+     "ab": 333333,
      "ba": 333333,
      "est": true,
      "proto": "na"
@@ -2228,7 +2234,7 @@
  "unattributed": {
   "clawhost": 510500,
   "homelab": 3417500,
-  "nas": 4601500
+  "nas": 5145500
  },
  "waiting": false
 }

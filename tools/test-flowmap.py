@@ -14,7 +14,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from infradash import flowmap, procfs, vm  # noqa: E402
+from infradash import cablage, flowmap, procfs, vm  # noqa: E402
 from infradash.state import STATE  # noqa: E402
 from infradash.config import HOSTS  # noqa: E402
 
@@ -1055,10 +1055,19 @@ carte = {"tracks": [
     {"id": "box-nas", "a": "box", "b": "nas", "meas": {"src": "port", "ab": 5, "ba": 6, "cap": 1, "est": False}},
     {"id": "internet-box", "a": "internet", "b": "box", "meas": {"src": "fibre", "ab": 5, "ba": 6, "cap": None, "est": True}},
     {"id": "box-lan1", "a": "box", "b": "lan1", "meas": None}]}
-check("séries : câbles des pièces additionnés sous « switch-lan » par sens (un sens inconnu sur l'un d'eux : rien pour ce sens), "
-      "un 0 mesuré écrit, None jamais",
+check("séries : câbles des pièces additionnés sous « switch-lan » par sens (somme des mesures connues, un sens inconnu sur l'un "
+      "d'eux n'efface pas les autres), un 0 mesuré écrit, None jamais",
       sorted((v, lb["cable"], lb["dir"]) for m, v, lb in vm.flowmap_series(carte) if m == "fm_cable_bytes")
-      == [(0, "switch-ha", "ab"), (300, "switch-lan", "ab")])
+      == [(0, "switch-ha", "ab"), (10, "switch-lan", "ba"), (300, "switch-lan", "ab")])
+x = nu()
+x["devices"].append(dev("ex-bureau-pc", "PC du bureau", "Bureau", "Ordinateurs & serveurs", conn="wired", ms=0.4))
+x["attach"]["ex-bureau-pc"] = {"via": "switch", "port": 4}   # port 4 éteint : le PC dort
+fx = flowmap.build(x)
+s = vm.flowmap_series(fx)
+check("séries : une pièce mesurée, une autre seule sur un port éteint (mesure à confirmer) → « switch-lan » = la pièce mesurée",
+      sorted(t["id"] for t in fx["tracks"] if t["ports"] == [4]) == ["switch-lan1"]
+      and [(t["meas"]["ab"], t["meas"]["ba"]) for t in fx["tracks"] if t["ports"] == [4]] == [(None, None)]
+      and sorted((v, lb["dir"]) for m, v, lb in s if m == "fm_cable_bytes" and lb["cable"] == "switch-lan") == [(250_000, "ba"), (7_000_000, "ab")])
 try:
     ok = isinstance(vm.flowmap_series({"tracks": [{"id": "box-switch", "meas": "x"}, {"id": ["x"], "b": "lan1", "a": 5, "meas": {"src": "switch", "ab": 1}},
                                                   {"meas": {"src": "switch", "ab": "x", "ba": 10 ** 400}}, None]}), list)
@@ -1570,15 +1579,29 @@ EX_MACS = {"02:00:00:00:00:01": "ex-inconnu", "02:00:00:00:00:02": "ex-routeur",
 SWITCH_DEMO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "demo", "switch-calme.json")
 
 
-def switch_demo(t):
-    """Bloc `switch` (état `slow.switch`) du jeu d'exemple : les ports de static/demo/switch-calme.json (rôles, libellés,
-    débits), relevés à l'heure `t`, leurs MAC remplacées par des identifiants `ex-…` (seul le port 1 porte une MAC inconnue
-    de l'inventaire, `ex-inconnu`)."""
+# Débits des ports du switch (Mb/s, reçu puis émis par le switch) propres à chaque jeu, choisis d'après ses échanges : chaque
+# câble mesuré porte au moins les brins qui lui sont attribués, dans chaque sens (son gris n'est jamais rogné), et le switch
+# reçoit à peu près autant qu'il émet. Les ports absents gardent les débits de switch-calme.json.
+#   « calme » : box-switch 320 / 54 (brins 298 / 37 Mb/s, gris visible), Salle de cinéma (port 8) 3,2 / 24 (brins 0,5 /
+#   21 Mb/s, gris visible), répéteur 5,7 / 280 (brins 2,3 / 275 Mb/s), homelab = sa carte réseau (48 / 16) ; charges ≤ 0,32.
+#   « sature » : relevé périmé (débits jamais publiés), mais cohérent avec ses échanges : box-switch 760 / 54, répéteur 5,7 / 740.
+DEBITS_CALME = {2: (320, 54), 8: (3.2, 24), 15: (5.7, 280), 16: (48, 16)}
+DEBITS_SATURE = {2: (760, 54), 15: (5.7, 740), 16: (48, 16)}
+
+
+def switch_demo(t, debits):
+    """Bloc `switch` (état `slow.switch`) d'un jeu d'exemple : les ports de static/demo/switch-calme.json (numéros, état,
+    vitesses, rôles, libellés), relevés à l'heure `t`, leurs MAC remplacées par des identifiants `ex-…` (seul le port 1 porte
+    une MAC inconnue de l'inventaire, `ex-inconnu`) ; débits du jeu (`debits` : {port: (reçu, émis)} en Mb/s), total = somme
+    des débits reçus des ports allumés, comme switch.Tracker."""
     with open(SWITCH_DEMO, encoding="utf-8") as f:
         sw = json.load(f)
     sw["t"] = t
     for p in sw["ports"]:
         p["macs"] = [EX_MACS[m] for m in p["macs"]]
+        if p["n"] in debits:
+            p["rx_mbps"], p["tx_mbps"] = debits[p["n"]]
+    sw["total_mbps"] = round(sum(p["rx_mbps"] for p in sw["ports"] if p["up"]), 3)
     return sw
 
 
@@ -1602,9 +1625,13 @@ def maison_calme():
     Salon en Wi-Fi de la box et derrière le répéteur (la tablette, point d'accès « à confirmer », n'est rattachée à rien) ; la
     Chambre, tout éteinte, derrière le répéteur (souvenir d'un relevé ancien) ; Maison connectée en Wi-Fi de la box et du
     répéteur (le pont, sans rattachement, ne parle pas) ; les Mobiles sans aucun rattachement (« chemin à confirmer »). Le
-    switch est relevé à l'heure de la carte ; une MAC inconnue de l'inventaire, `ex-inconnu`, est seule sur son port 1.
-    Home Assistant, clawhost et le homelab (`MACHINES_EX`, hors îlots) donnent leur port (3, 7, 16) à leur câble."""
+    switch est relevé à l'heure de la carte, avec les débits `DEBITS_CALME` ; une MAC inconnue de l'inventaire, `ex-inconnu`,
+    est seule sur son port 1. Home Assistant, clawhost et le homelab (`MACHINES_EX`, hors îlots) donnent leur port (3, 7, 16) à
+    leur câble. La carte réseau du NAS reçoit 9 Mo/s (5 dans base()) : assez pour les échanges qui lui sont attribués, aucun
+    câble mesuré n'est rogné."""
     x = base()
+    x["topology"]["edges"] = [up("nas", 9_000_000, 45_000_000) if e["to"] == "nas" and e["kind"] == "uplink" else e
+                              for e in x["topology"]["edges"]]
     x["devices"] = [
         # Bureau : le PC fixe (Tailscale avec le homelab, partage du NAS) et ses voisins
         dev("ex-bureau-borne", "Borne Wi-Fi", "Bureau", "Réseau", icon="wifi", conn="wired", ms=0.5),
@@ -1655,7 +1682,7 @@ def maison_calme():
                               "ex-salon-prise-2", "ex-salon-prise-3", "ex-salon-thermostat"),
                    **rattache("repeater", "ex-camera"), **rattache("box", "ex-prise-garage", "ex-serrure")}
     x["ap_macs"] = ["ex-repeteur"]
-    x["switch"] = switch_demo(x["t"])
+    x["switch"] = switch_demo(x["t"], DEBITS_CALME)
     return x
 
 
@@ -1663,10 +1690,10 @@ def maison_sature():
     """sature() et 9 appareils inventés, en trois îlots : deux pièces (dont une au nom hostile, comme un appareil) et cinq
     familles d'appareils sans pièce, qui ne tiennent pas dans les emplacements restants : une seule dalle « Sans pièce ».
 
-    Le switch s'est tu : son dernier relevé date de 60 s avant la carte (périmé, plus de 45 s). Les rattachements mémorisés
-    restent : la pièce au nom hostile derrière la box, le Salon en Wi-Fi de la box et derrière le répéteur ; « Sans pièce »
-    n'a aucun rattachement connu (« chemin à confirmer »). Les câbles du switch gardent leur port (`MACHINES_EX`), leurs
-    mesures sont « à confirmer »."""
+    Le switch s'est tu : son dernier relevé (débits `DEBITS_SATURE`) date de 60 s avant la carte (périmé, plus de 45 s). Les
+    rattachements mémorisés restent : la pièce au nom hostile derrière la box, le Salon en Wi-Fi de la box et derrière le
+    répéteur ; « Sans pièce » n'a aucun rattachement connu (« chemin à confirmer »). Les câbles du switch gardent leur port
+    (`MACHINES_EX`), leurs mesures sont « à confirmer »."""
     x = sature()
     x["devices"] = [
         dev("ex-h-tele", "<i>x</i>", 'a<b>&"c', MM, D1, icon="tv", conn="wired", ms=0.8),
@@ -1680,7 +1707,7 @@ def maison_sature():
         dev("ex-sp-serveur", "Mini-serveur", "", ORDI, alive=False, icon="server", conn="wired", last_seen=900.0)] + MACHINES_EX
     x["attach"] = {**rattache("box", "ex-h-tele", "ex-h-enceinte", "ex-s-ampoule"), **rattache("repeater", "ex-s-portable")}
     x["ap_macs"] = ["ex-repeteur"]
-    x["switch"] = switch_demo(x["t"] - 60)
+    x["switch"] = switch_demo(x["t"] - 60, DEBITS_SATURE)
     return x
 
 
@@ -1724,15 +1751,30 @@ check("jeu « calme » : la Chambre éteinte garde son câble du répéteur (mé
 sw_in = maison_calme()["switch"]
 with open(SWITCH_DEMO, encoding="utf-8") as f_:
     sw_ref = json.load(f_)
-check("jeu « calme » : bloc switch d'entrée = ports, rôles, libellés et débits de switch-calme.json, MAC remplacées par des ex-…",
-      [{k: v for k, v in p.items() if k != "macs"} for p in sw_in["ports"]] == [{k: v for k, v in p.items() if k != "macs"} for p in sw_ref["ports"]]
+PORT_FIXE = ("n", "up", "role", "label", "speed_mbps")   # ce que le jeu reprend de switch-calme.json ; les débits sont les siens
+check("jeu « calme » : bloc switch d'entrée = numéros, état, rôles, libellés et vitesses de switch-calme.json, MAC remplacées par des ex-…",
+      [[p[k] for k in PORT_FIXE] for p in sw_in["ports"]] == [[p[k] for k in PORT_FIXE] for p in sw_ref["ports"]]
       and all(m.startswith("ex-") for p in sw_in["ports"] for m in p["macs"]) and not re.search(r"([0-9a-fA-F]{2}[:-]){5}", json.dumps(sw_in))
       and [p["macs"] for p in sw_in["ports"] if p["n"] in (1, 8)] == [["ex-inconnu"], ["ex-cine-ampli", "ex-cine-console", "ex-cine-lecteur"]]
       and sw_in["t"] == maison_calme()["t"])
 check("jeu « calme » : bloc switch publié = numéros, état, rôles et libellés de switch-calme.json (16 ports), débits en octets/s, sans MAC",
       [(p["n"], p["up"], p["role"], p["label"], p["speed"]) for p in fmc["switch"]["ports"]]
       == [(p["n"], p["up"], p["role"], p["label"], p["speed_mbps"]) for p in sw_ref["ports"]] and len(fmc["switch"]["ports"]) == 16
-      and [p["rx"] for p in fmc["switch"]["ports"] if p["n"] == 2] == [137_500] and "macs" not in json.dumps(fmc["switch"]))
+      and [(p["rx"], p["tx"]) for p in fmc["switch"]["ports"] if p["n"] == 2] == [(40_000_000, 6_750_000)] and "macs" not in json.dumps(fmc["switch"]))
+MESURES_C = [t for t in fmc["tracks"] if t["meas"] and None not in (t["meas"]["ab"], t["meas"]["ba"])]
+ATTRIB = lambda t, dr: sum(s[dr] for s in t["strands"] if s["proto"] != "na")   # noqa: E731
+check("jeu « calme » : chaque câble mesuré porte au moins ses brins attribués, dans chaque sens (gris jamais rogné)",
+      len(MESURES_C) == 8 and all(t["meas"]["ab"] >= ATTRIB(t, "ab") and t["meas"]["ba"] >= ATTRIB(t, "ba") for t in MESURES_C))
+check("jeu « calme » : gris visible dans les deux sens sur box-switch et switch-lan3, charges des câbles mesurés bien sous « chargé »",
+      all(s["ab"] > 0 and s["ba"] > 0 for k in ("box-switch", "switch-lan3") for s in TC[k]["strands"] if s["proto"] == "na")
+      and all(any(s["proto"] == "na" for s in TC[k]["strands"]) for k in ("box-switch", "switch-lan3"))
+      and all(t["load"] <= 0.4 < flowmap.LOAD_BUSY and t["state"] == "ok" for t in MESURES_C))
+SW_IN_S = maison_sature()["switch"]
+check("jeu « sature » : débits du relevé (périmé) cohérents avec ses échanges, mêmes ports que switch-calme.json",
+      [[p[k] for k in PORT_FIXE] for p in SW_IN_S["ports"]] == [[p[k] for k in PORT_FIXE] for p in sw_ref["ports"]]
+      and all(cablage.orient(t["a"], t["b"], {"rx": p["rx_mbps"] * 125_000, "tx": p["tx_mbps"] * 125_000})[0] >= ATTRIB(t, "ab")
+              and cablage.orient(t["a"], t["b"], {"rx": p["rx_mbps"] * 125_000, "tx": p["tx_mbps"] * 125_000})[1] >= ATTRIB(t, "ba")
+              for t in flowmap.build(maison_sature())["tracks"] for p in SW_IN_S["ports"] if t["ports"] == [p["n"]]))
 salon = [d for d in fmc["devices"] if d["islet"] == "lan4"]
 check("jeu « calme » : le Salon compte 11 appareils dont 3 prises et 2 ampoules, un seul hors ligne",
       len(salon) == 11 and sum(d["icon"] == "plug" for d in salon) == 3 and sum(d["icon"] == "bulb" for d in salon) == 2
