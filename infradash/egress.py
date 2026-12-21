@@ -470,7 +470,7 @@ def _lan_name(ip):
 
 
 def collect_nas():
-    """Flux sortants vus par le conntrack du NAS (hôte, conteneurs, VM Home Assistant)."""
+    """Flux sortants vus par le conntrack du NAS (hôte, conteneurs). Le boîtier Home Assistant n'y passe pas : non vu."""
     from . import nas
     want_dnet = time.time() - CTX["dnet_t"] > DNET_EVERY
     cmd = "echo @@ct; " + _CT_AWK + "; echo @@ss; " + _SS_NAS + ("; echo @@dnet; " + _DNET if want_dnet else "")
@@ -1221,12 +1221,12 @@ def run():
             e["categories"] = sorted(e["categories"])
             by_source.append(e)
         coverage = {
-            "nas": {"ok": bool(CTX["nas_ok"]), "method": "conntrack du NAS (hôte, conteneurs en bridge, VM Home Assistant)"},
+            "nas": {"ok": bool(CTX["nas_ok"]), "method": "conntrack du NAS (hôte, conteneurs en bridge)"},
             "homelab": {"ok": bool(CTX["homelab_ok"]), "method": "ss (sockets de l'hôte uniquement)"},
             "clawhost": {"ok": False, "method": "aucun accès"},
-            "note": ("Vu : le NAS, ses conteneurs (bridge et host) et la VM Home Assistant via le conntrack du NAS ; les "
-                     "sockets de l'hôte homelab. Non vu : les conteneurs du homelab (AdGuard, Unbound… : root requis), "
-                     "clawhost (pas d'accès), les conteneurs du NAS en ipvlan (br0), les autres appareils du LAN "
+            "note": ("Vu : le NAS et ses conteneurs (bridge et host) via le conntrack du NAS ; les sockets de l'hôte "
+                     "homelab. Non vu : les conteneurs du homelab (AdGuard, Unbound… : root requis), clawhost (pas "
+                     "d'accès), le boîtier Home Assistant, les conteneurs du NAS en ipvlan (br0), les autres appareils du LAN "
                      "(téléphones, TV…). Instantané toutes les 30 s : les connexions très brèves peuvent échapper à la "
                      "mesure ; pas de volumes (compteurs d'octets conntrack désactivés)."),
         }

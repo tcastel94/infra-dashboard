@@ -17,7 +17,7 @@ Règles et seuils (tout est en constantes ci-dessous, à ajuster ici et nulle pa
 | SMART usure NVMe | « Percentage Used » ≥ 90 % | attention |
 | Hausse de température | disque ≥ 40 °C et +6 °C ou plus en 1 h | attention |
 | Boucle de redémarrage | même conteneur : 3 arrêts/redémarrages ou plus en 30 min (hors épisode collectif) | critique (visible 1 h) |
-| Home Assistant | VM arrêtée, ou interface muette 2 sondes de suite (1 par minute) | critique |
+| Home Assistant | boîtier muet : 2 sondes ratées de suite sur `/manifest.json` (1 par minute) | critique |
 
 Lecture seule : `smartctl -n standby` ne réveille pas un disque en veille (il garde alors son dernier relevé) ; la sonde
 Home Assistant est un simple GET sans jeton sur `/manifest.json`.
