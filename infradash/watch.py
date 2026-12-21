@@ -34,7 +34,7 @@ import urllib.request
 from collections import deque
 from datetime import datetime
 
-from .config import DATA_DIR, HA_URL, HA_VM_RX, NIGHT_SNAPSHOT_AT, is_retired
+from .config import DATA_DIR, HA_URL, NIGHT_SNAPSHOT_AT, is_retired
 from .state import STATE
 from .util import TZ
 
@@ -311,17 +311,13 @@ def _ha_probe():
         return False, type(e).__name__
 
 
-def ha_findings(vms, fails, last_error, vms_known=True):
-    """vms = liste virsh du NAS ; fails = sondes ratées de suite. Fonction pure."""
-    vm = next((v for v in vms or [] if HA_VM_RX.search(v.get("name", ""))), None)
-    if vms_known and vm and vm.get("state") != "running":
-        return [_finding("crit", "nas", "Home Assistant : VM arrêtée", f"La VM {vm['name']} est dans l'état « {vm.get('state')} » sur le NAS.",
-                         "Unraid → VMS → démarrer la VM, puis lire son journal si elle retombe.", "domotique")]
+def ha_findings(fails, last_error):
+    """fails = sondes ratées de suite sur le boîtier Home Assistant. Fonction pure."""
     if fails >= HA_FAILS:
-        return [_finding("crit", "nas", "Home Assistant ne répond plus",
-                         f"{fails} sondes ratées de suite sur {HA_URL} ({last_error})."
-                         + (" La VM est pourtant en marche : le service est planté à l'intérieur." if vm else ""),
-                         "Ouvrir la console de la VM (Unraid → VMS → VNC) ; en dernier recours la redémarrer.", "domotique")]
+        return [_finding("crit", "lan", "Home Assistant ne répond plus",
+                         f"{fails} sondes ratées de suite sur {HA_URL} ({last_error}).",
+                         "Vérifier l'alimentation et le câble réseau du boîtier Home Assistant, puis le redémarrer "
+                         "(Paramètres → Système → Redémarrer, ou en le débranchant).", "domotique")]
     return []
 
 
@@ -419,12 +415,10 @@ def run():
     _S["ha_fails"] = 0 if ok else _S["ha_fails"] + 1
     _S["ha"] = {"ok": ok, "fails": _S["ha_fails"], "error": "" if ok else err, "url": HA_URL, "t": now}
     _temps_sample(now)
-    nslow = STATE.get("slow", "nas") or {}
     parity = int(((STATE.get("live", "nas") or {}).get("array") or {}).get("mdResyncPos") or 0) > 0
-    nas_fresh = now - (nslow.get("t") or 0) < 300
     findings = (smart_findings(_S["smart"], now) + temp_findings(list(_S["temps"]), now, parity)
                 + loop_findings(STATE.recent_events(3000), now)
-                + ha_findings(nslow.get("vms"), _S["ha_fails"], err, vms_known=nas_fresh))
+                + ha_findings(_S["ha_fails"], err))
     _maybe_snapshot(now)
     STATE.set("slow", "watch", {"findings": findings, "ha": _S["ha"], "t": now,
                                 "smart": {"t": (_S["smart"] or {}).get("t"), "disks": len((_S["smart"] or {}).get("disks") or {}),

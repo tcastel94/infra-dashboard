@@ -175,7 +175,7 @@ _CATS = [  # (catégorie, mots-clés dans nom / fabricant / type NetScan)
     ("Mobiles", ("phone", "iphone", "ipad", "pixel", "android", "galaxy")),
     ("Ordinateurs & serveurs", ("server", "pc", "mac", "win-", "qemu", "vm", "nas", "homelab", "clawhost", "home assistant", "raspberry")),
 ]
-_INFRA = {"nas": "NAS Unraid", "homelab": "Homelab", "clawhost": "clawhost", "ha": "Home Assistant (VM)", "box": "Routeur / Box", "pc": "PC fixe Jeff"}
+_INFRA = {"nas": "NAS Unraid", "homelab": "Homelab", "clawhost": "clawhost", "ha": "Home Assistant", "box": "Routeur / Box", "pc": "PC fixe Jeff"}
 _OWN_MACS = set()
 
 

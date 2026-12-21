@@ -130,7 +130,7 @@ def facts():
     if len(iot) >= 8 and srv:
         add("securite", "warn", "lan", f"{len(iot)} objets connectés partagent le réseau des serveurs", f"{len(alive)} appareils présents sur un seul /24 avec NAS, homelab, clawhost",
             "Créer un réseau invité / IoT sur la box (isolation des clients) pour caméras, ampoules, prises ; garder serveurs et ordinateurs sur le réseau principal. "
-            "Vérifier que Home Assistant (192.168.2.240) garde l'accès nécessaire aux objets (mDNS/MQTT).", "iot-flat")
+            "Vérifier que Home Assistant (192.168.2.243) garde l'accès nécessaire aux objets (mDNS/MQTT).", "iot-flat")
     unk = [d for d in alive if not d["known"]]
     if len(unk) >= 5:
         add("supervision", "info", "lan", f"{len(unk)} appareils présents non identifiés", ", ".join(d["ip"] for d in unk[:8]),

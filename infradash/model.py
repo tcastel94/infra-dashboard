@@ -298,11 +298,6 @@ def build_topology():
     # DNS : tout le LAN -> AdGuard (homelab)
     adg = next((c for c in hcont if c["name"] == "adguardhome"), {})
     edge("lan", "homelab", adg.get("rx", 0), adg.get("tx", 0), "dns", "requêtes DNS → AdGuard", estimated=True)
-    # VM Home Assistant (interface vnet du NAS)
-    for name, v in (nas.get("ifaces") or {}).items():
-        if name.startswith("vnet"):
-            edge("nas", "ha", v.get("tx", 0), v.get("rx", 0), "domotique", f"VM Home Assistant ({name})")
-            break
     # Tailscale (vue du homelab)
     for p in ts.get("peers", []):
         if not p["online"]:
@@ -329,7 +324,7 @@ def build_topology():
         "clawhost": {"label": "clawhost", "sub": HOSTS["clawhost"]["ip"], "up": claw.get("up", False)},
         "pc": {"label": "PC fixe", "sub": "192.168.2.208"},
         "lan": {"label": "Appareils LAN", "sub": f"{(STATE.get('slow', 'lan') or {}).get('count', 0)} vus"},
-        "ha": {"label": "Home Assistant", "sub": "VM sur le NAS"},
+        "ha": {"label": "Home Assistant", "sub": "boîtier"},
         "vps": {"label": "VPS Hostinger", "sub": "n8n · Tailscale"},
         "mobile": {"label": "Mobiles", "sub": "iPhone · Mac · iPad"},
     }
@@ -576,7 +571,7 @@ def build_insights():
         if l["host"] == HOSTS["homelab"]["ip"] and l["port"] in listen_local:
             why = "écoute seulement sur 127.0.0.1 depuis le durcissement du homelab"
         elif l["host"] in old or l["host"] == "192.168.2.164":
-            why = "ancienne IP" + (" (Home Assistant est en 192.168.2.240)" if l["host"] == "192.168.2.164" else " (clawhost est en 192.168.2.5)")
+            why = "ancienne IP" + (" (Home Assistant est en 192.168.2.243)" if l["host"] == "192.168.2.164" else " (clawhost est en 192.168.2.5)")
         dead.append(f"{l['host']}:{l['port']} ({why})")
     if dead:
         add("warn", "nas", f"{len(dead)} lien(s) morts sur la page Homepage",
