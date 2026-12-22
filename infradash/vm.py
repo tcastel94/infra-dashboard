@@ -52,7 +52,9 @@ def flowmap_series(fm):
     """Séries de la carte des flux [(métrique, valeur, étiquettes)] ; fonction pure, [] si la carte est absente ou vide.
     Une valeur absente (serveur injoignable, port sans mesure) n'est pas écrite : jamais de zéro à sa place.
     Rien n'est enregistré par îlot : les pistes et les pairs d'îlot sont additionnés sous le nom « lan » du lot 1 ;
-    seul l'identifiant d'un appareil (jamais sa pièce) l'enregistre."""
+    seul l'identifiant d'un appareil (jamais sa pièce) l'enregistre. `fm_cable_bytes{cable, dir}` : débit des câbles
+    mesurés par le switch (lot B), en octets/s par sens (`ab`, `ba`), câbles des pièces sous « switch-lan » (somme de leurs
+    mesures connues)."""
     if not isinstance(fm, dict) or not fm:
         return []
     out = []
@@ -84,6 +86,25 @@ def flowmap_series(fm):
                                                          "est": "1" if s.get("est") else "0"}))
     for (piste, proto, dr), (v, est) in ilots.items():
         out.append(("fm_strand_bytes", v, {"track": piste, "proto": proto, "dir": dr, "est": "1" if est else "0"}))
+    # débit mesuré par le switch de chaque câble (lot B, § 6), par sens ; câbles des pièces additionnés sous « switch-lan » :
+    # somme des mesures connues dans ce sens, une pièce sans mesure (port éteint, débit pas encore relevé) n'efface pas les
+    # autres ; un relevé périmé n'a aucune valeur, donc rien n'est écrit ; jamais une valeur None
+    cables = {}   # (câble, sens) -> somme des mesures connues
+    for t in l(fm.get("tracks")):
+        t = d(t)
+        m = d(t.get("meas"))
+        if m.get("src") != "switch":
+            continue
+        vers_ilot = isinstance(t.get("b"), str) and _ILOT.match(t["b"]) and isinstance(t.get("a"), str)
+        if not vers_ilot and not isinstance(t.get("id"), str):
+            continue
+        cable = f"{t['a']}-lan" if vers_ilot else t["id"]
+        for dr in ("ab", "ba"):
+            v = _num(m.get(dr))
+            if v is not None:
+                cables[(cable, dr)] = cables.get((cable, dr), 0) + v
+    for (cable, dr), v in cables.items():
+        out.append(("fm_cable_bytes", v, {"cable": cable, "dir": dr}))
     for a in l(fm.get("apps")):
         a = d(a)
         if a.get("state") != "on":   # ni « au repos » ni « non mesurée » : pas de série

@@ -28,7 +28,7 @@ GEO_DIR = os.path.join(DATA_DIR, "geo")
 PTR_FILE = os.path.join(DATA_DIR, "egress-ptr.json")
 HIST_FILE = os.path.join(DATA_DIR, "egress-hist.json")
 
-NAS_IP, HOMELAB_IP, HA_IP, ROUTER_IP = "192.168.2.3", "192.168.2.4", "192.168.2.240", "192.168.2.1"
+NAS_IP, HOMELAB_IP, ROUTER_IP = "192.168.2.3", "192.168.2.4", "192.168.2.1"
 ADGUARD_URL = "http://192.168.2.4:8085"
 ROUTER_URL = "http://192.168.2.1"
 LOCAL_DNS = "192.168.2.4"
@@ -470,7 +470,7 @@ def _lan_name(ip):
 
 
 def collect_nas():
-    """Flux sortants vus par le conntrack du NAS (hôte, conteneurs, VM Home Assistant)."""
+    """Flux sortants vus par le conntrack du NAS (hôte, conteneurs). Le boîtier Home Assistant n'y passe pas : non vu."""
     from . import nas
     want_dnet = time.time() - CTX["dnet_t"] > DNET_EVERY
     cmd = "echo @@ct; " + _CT_AWK + "; echo @@ss; " + _SS_NAS + ("; echo @@dnet; " + _DNET if want_dnet else "")
@@ -514,8 +514,6 @@ def collect_nas():
                 f.update(name=cont, kind="conteneur", process=proc)
             else:
                 f.update(name="NAS Unraid (hôte)", kind="hote", process=proc)
-        elif src == HA_IP:
-            f.update(name="Home Assistant (VM)", kind="vm")
         elif src in ip2name:
             f.update(name=ip2name[src], kind="conteneur")
         elif src.startswith("192.168.2."):
@@ -804,11 +802,6 @@ def block_options(d, rule):
     kinds = {s["kind"] for s in d["sources"]}
     # 1. Réglage applicatif
     if rule.get("eufy"):
-        if "Home Assistant (VM)" in names:
-            add("app", "Home Assistant → module complémentaire / intégration Eufy Security : régler la connexion P2P sur "
-                       "« uniquement locale » si caméras et HomeBase sont sur le même réseau, puis tester le blocage de l'UDP 32100 sortant.",
-                "p2pConnectionSetup = ONLY_LOCAL",
-                "Plus de flux vidéo à distance via le cloud Eufy (l'accès distant passe alors par Tailscale).")
         if "eufy-security-ws" in names or "NAS Unraid (hôte)" in names:
             add("app", "Conteneur eufy-security-ws (NAS) : dans sa configuration, passer la connexion P2P en mode local uniquement.",
                 "p2pConnectionSetup = ONLY_LOCAL (config eufy-security-ws)",
@@ -819,11 +812,6 @@ def block_options(d, rule):
         add("app", rule["app"][0], rule["app"][1], rule.get("impact", ""))
     # 2. Contournement DNS
     if rule.get("dns_resolver"):
-        if "Home Assistant (VM)" in names:
-            add("dns", "Home Assistant : Paramètres → Système → Réseau → serveur DNS 192.168.2.4, puis couper le repli "
-                       "DNS-over-TLS vers 1.1.1.1 du plugin DNS (terminal SSH de HA). 192.168.2.1 reste en secours : "
-                       "sans lui, HA n'a plus de DNS pendant un redémarrage du homelab.",
-                "ha dns options --servers dns://192.168.2.4 --servers dns://192.168.2.1 && ha dns options --fallback=false")
         if names & {"NAS Unraid (hôte)"} or any(s["host"] == "nas" and s["kind"] == "conteneur" for s in d["sources"]):
             add("dns", "NAS Unraid : Settings → Network Settings → DNS server 1 = 192.168.2.4 et DNS server 2 = 192.168.2.1, "
                        "en remplaçant TOUS les serveurs actuels (aucun résolveur public ne doit rester, même en secours), "
@@ -837,7 +825,7 @@ def block_options(d, rule):
     # 3. AdGuard (efficace seulement si l'appareil utilise AdGuard)
     doms = rule.get("adguard") or []
     if doms:
-        bypass = (names & {"Home Assistant (VM)", "NAS Unraid (hôte)"}) or any(s["host"] == "nas" for s in d["sources"])
+        bypass = (names & {"NAS Unraid (hôte)"}) or any(s["host"] == "nas" for s in d["sources"])
         add("adguard", f"AdGuard Home ({ADGUARD_URL}) → Filtres → Règles de blocage personnalisées."
             + (" Domaine déduit de l'IP (partagée ou nom inverse) : vérifier d'abord dans le journal des requêtes."
                if rule.get("domain_shared") or rule.get("domain_guess") else "")
@@ -861,16 +849,12 @@ def block_options(d, rule):
         elif s["kind"] == "hote" and s["host"] == "nas":
             add("iptables", "NAS (hôte) : règle OUTPUT, persistante via User Scripts (« At Startup of Array »).",
                 f"iptables -I OUTPUT -d {dst}{pspec} -j REJECT")
-        elif s["kind"] == "vm":
-            add("iptables", "VM Home Assistant : son trafic traverse le pont br0 du NAS (filtrable grâce à br_netfilter) ; "
-                            "règle FORWARD sur le NAS, persistante via User Scripts.",
-                f"iptables -I FORWARD -s {HA_IP} -d {dst}{pspec} -j DROP")
         elif s["host"] == "homelab":
             add("iptables", "Homelab : règle OUTPUT (sudo), à rendre persistante dans /etc/nftables.conf.",
                 f"sudo iptables -I OUTPUT -d {dst}{pspec} -j REJECT")
     # 5. Routeur (vaut pour tout le LAN ; les conteneurs NATés apparaissent comme le NAS)
     if not rule.get("dns_resolver"):
-        srcs = sorted({s["src_ip"] if s["kind"] in ("vm", "appareil") or s["host"] == "homelab" else NAS_IP for s in d["sources"]})
+        srcs = sorted({s["src_ip"] if s["kind"] == "appareil" or s["host"] == "homelab" else NAS_IP for s in d["sources"]})
         add("routeur", f"Routeur ASUS ({ROUTER_URL}) → Pare-feu → Filtre des services réseau (liste noire). Les conteneurs du "
                        f"NAS sortent avec l'IP du NAS : la règle s'applique alors à tout le NAS.",
             f"Source {', '.join(srcs)} → destination {dst}, {ports_h}")
@@ -1003,11 +987,7 @@ def build_findings(dests, coverage):
     for g, e in sorted(groups.items()):
         svcs = ", ".join(sorted({d["service"] for d in e["dests"].values()}))
         who = g + (f" (hôte + {len(e['conts'])} conteneur{'s' if len(e['conts']) > 1 else ''})" if e["conts"] else "")
-        if g == "Home Assistant (VM)":
-            act = ("Terminal SSH de HA : ha dns options --servers dns://192.168.2.4 --servers dns://192.168.2.1 puis "
-                   "ha dns options --fallback=false (coupe le repli DNS-over-TLS vers 1.1.1.1 du plugin DNS de HA OS ; "
-                   "192.168.2.1 sert de secours pendant un redémarrage du homelab)")
-        elif g == "NAS Unraid":
+        if g == "NAS Unraid":
             act = ("Unraid : Settings → Network Settings → DNS server 1 = 192.168.2.4, DNS server 2 = 192.168.2.1 "
                    "(remplacer TOUS les serveurs actuels : aucun résolveur public, même en secours), vérifier avec "
                    "nslookup ; les conteneurs suivent au redémarrage")
@@ -1241,12 +1221,12 @@ def run():
             e["categories"] = sorted(e["categories"])
             by_source.append(e)
         coverage = {
-            "nas": {"ok": bool(CTX["nas_ok"]), "method": "conntrack du NAS (hôte, conteneurs en bridge, VM Home Assistant)"},
+            "nas": {"ok": bool(CTX["nas_ok"]), "method": "conntrack du NAS (hôte, conteneurs en bridge)"},
             "homelab": {"ok": bool(CTX["homelab_ok"]), "method": "ss (sockets de l'hôte uniquement)"},
             "clawhost": {"ok": False, "method": "aucun accès"},
-            "note": ("Vu : le NAS, ses conteneurs (bridge et host) et la VM Home Assistant via le conntrack du NAS ; les "
-                     "sockets de l'hôte homelab. Non vu : les conteneurs du homelab (AdGuard, Unbound… : root requis), "
-                     "clawhost (pas d'accès), les conteneurs du NAS en ipvlan (br0), les autres appareils du LAN "
+            "note": ("Vu : le NAS et ses conteneurs (bridge et host) via le conntrack du NAS ; les sockets de l'hôte "
+                     "homelab. Non vu : les conteneurs du homelab (AdGuard, Unbound… : root requis), clawhost (pas "
+                     "d'accès), le boîtier Home Assistant, les conteneurs du NAS en ipvlan (br0), les autres appareils du LAN "
                      "(téléphones, TV…). Instantané toutes les 30 s : les connexions très brèves peuvent échapper à la "
                      "mesure ; pas de volumes (compteurs d'octets conntrack désactivés)."),
         }

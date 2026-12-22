@@ -1054,7 +1054,8 @@ def dossier(rep, logs=None, ctx=None):
         L += ["", f"## 8. Changements ({rep.get('changes_label') or 'depuis hier'})", ""] + [f"- {c}" for c in rep["changes"]]
     L += ["", "## 9. Contexte de l'infrastructure", ""]
     L += [f"- **{h['label']}** ({h['ip']}) : {h['role']} — {h['os']}, {h['hw']}" for h in HOSTS.values()]
-    L += ["- Sur le NAS : conteneurs Docker (médias, applications, bases), VM Home Assistant, GPU partagé (Ollama, Frigate, Jellyfin).",
+    L += ["- Sur le NAS : conteneurs Docker (médias, applications, bases), GPU partagé (Ollama, Frigate, Jellyfin).",
+          "- Home Assistant : boîtier séparé, sondé par la veille.",
           "- Tâches nocturnes habituelles : sauvegardes à 03:30 et 04:00, mover à 04:00, mise à jour automatique des conteneurs à 07:00.", "",
           "## 10. Ce qui est demandé", "",
           "1. Quelle est la cause la plus probable de chaque incident sans cause établie, et quel élément du dossier l'appuie ?",

@@ -18,8 +18,7 @@ CADVISOR_URL = "http://127.0.0.1:8081"
 SSH_KEY = os.path.expanduser("~/.ssh/id_ed25519")
 
 # --- Veille (infradash/watch.py) -----------------------------------------------------
-HA_URL = os.environ.get("INFRADASH_HA_URL", "http://192.168.2.240:8123").rstrip("/")   # sonde sans jeton sur /manifest.json
-HA_VM_RX = re.compile(r"home.?assistant|haos", re.I)                                    # nom de la VM dans « virsh list »
+HA_URL = os.environ.get("INFRADASH_HA_URL", "http://192.168.2.243:8123").rstrip("/")   # sonde sans jeton sur /manifest.json
 NIGHT_SNAPSHOT_AT = os.environ.get("INFRADASH_NIGHT_AT", "06:45")                       # instantané quotidien + rapport du matin, avant l'auto-update de 07:00
 NIGHT_FROM = os.environ.get("INFRADASH_NIGHT_FROM", "22:00")                            # début de la « nuit » couverte par le rapport
 
@@ -70,7 +69,7 @@ KNOWN_IPS = {
     "192.168.2.5": ("clawhost", "clawhost"),
     "192.168.2.180": ("clawhost-old", "clawhost (ancienne IP)"),
     "192.168.2.208": ("pc", "PC fixe Jeff"),
-    "192.168.2.240": ("ha", "Home Assistant (VM)"),
+    "192.168.2.243": ("ha", "Home Assistant"),
     "192.168.2.164": ("ha-old", "Home Assistant (ancienne IP)"),
 }
 

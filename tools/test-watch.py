@@ -6,11 +6,12 @@
 Lancer :  python3 -I tools/test-watch.py
 Sortie :  une ligne par test, code retour 1 au premier échec (utilisable comme test de non-régression).
 """
+import inspect
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from infradash import alerts, watch  # noqa: E402
+from infradash import alerts, config, watch  # noqa: E402
 
 NOW = 1_800_000_000.0
 N = [0]
@@ -104,13 +105,18 @@ check("Boucle : conteneur en cours de retrait ignoré", watch.restart_loops([ev(
 check("Boucle : oubliée 1 h après", watch.restart_loops(E, NOW + 3 * 3600) == [])
 
 # ----------------------------------------------------------------------------------------------- Home Assistant
-VM = [{"name": "Homeassistant", "state": "running"}]
-check("HA : tout va bien", watch.ha_findings(VM, 0, "") == [])
-check("HA : une seule sonde ratée ne suffit pas", watch.ha_findings(VM, 1, "timeout") == [])
-f = watch.ha_findings(VM, 2, "timeout")
+check("HA : tout va bien", watch.ha_findings(0, "") == [])
+check("HA : une seule sonde ratée ne suffit pas", watch.ha_findings(1, "timeout") == [])
+f = watch.ha_findings(2, "timeout")
 check("HA : 2 sondes ratées = critique", f[0]["level"] == "crit" and alerts.insight_key(f[0], []) == "home-assistant")
-check("HA : VM arrêtée", "VM arrêtée" in watch.ha_findings([{"name": "Homeassistant", "state": "shut off"}], 0, "")[0]["title"])
-check("HA : NAS illisible = pas de faux « VM arrêtée »", watch.ha_findings([{"name": "Homeassistant", "state": "shut off"}], 0, "", vms_known=False) == [])
+check("HA : rattachée au réseau local, plus au NAS", f[0]["host"] == "lan" and f[0]["title"] == "Home Assistant ne répond plus")
+check("HA : le conseil parle du boîtier, jamais de la VM",
+      "boîtier" in f[0]["action"] and "VM" not in f[0]["title"] + f[0]["detail"] + f[0]["action"])
+check("HA : plus de règle « VM arrêtée »", list(inspect.signature(watch.ha_findings).parameters) == ["fails", "last_error"]
+      and not hasattr(config, "HA_VM_RX"))
+check("HA : sonde par défaut sur le boîtier", "INFRADASH_HA_URL" in os.environ or config.HA_URL == "http://192.168.2.243:8123")
+check("HA : le boîtier est la machine « ha », la VM n'en est plus une",
+      config.KNOWN_IPS.get("192.168.2.243") == ("ha", "Home Assistant") and "192.168.2.240" not in config.KNOWN_IPS)
 
 # ----------------------------------------------------------------------------------------------- instantanés
 A = {"t": NOW - 86400, "containers": {"a": {"image": "x:1", "id": "111", "state": "running"}, "b": {"image": "y", "id": "222", "state": "running"},
