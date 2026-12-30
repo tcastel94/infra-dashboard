@@ -2811,3 +2811,24 @@ install -m 600 /dev/null ~/.config/infradash/tempo.json && vi ~/.config/infradas
 
 **Limites** : le PC n'est pas concerné (un PC éteint n'a jamais été une panne ici). Les heures 05:30 et 22:00 sont celles du cron de
 tempo-pi : si elles changent là-bas, les changer aussi en tête de `tempo.py`. Tests : `python3 -I tools/test-tempo.py`.
+
+## « À faire » : un bouton par ligne (2026-12-30)
+
+Constat : la file disait quoi corriger, mais aucune ligne ne permettait de le faire. Les corrections exécutables étaient cachées
+dans Vulnérabilités et Planning.
+
+Chaque ligne porte maintenant un bouton, choisi par `todo._boutons` :
+
+| Bouton | Quand | Effet |
+|---|---|---|
+| **Lancer** | InfraDash sait exécuter la correction (élément `auto` de `maint.py`) | ouvre le panneau : contenu, durée, phrase secrète, puis « Lancer maintenant » ou « Programmer » au créneau calme proposé |
+| **Prévu 01/01 01:30** | un créneau est déjà validé | ouvre Planning & crons |
+| **Valider** | appareils inconnus sur le réseau | ouvre Réseau local |
+| **Agir** / **Vérifier** | une action du catalogue `actions.py` s'applique | ouvre le panneau |
+| **Étapes** | InfraDash ne peut pas le faire lui-même | mode opératoire et commandes à copier |
+
+La ligne vague « Appliquer les corrections de priorité basse » est remplacée par les vraies actions, regroupées en lots comme dans
+Planning. Celles qui n'ont pas de commande sont nommées dans une ligne « Traiter à la main ».
+
+**Aucun nouveau droit.** « Lancer » passe par la route existante `POST /api/maint/approve` : phrase secrète, grammaire de `remedy.py`,
+contrôles juste avant et retour arrière inchangés. `todo.py` n'exécute rien. Tests : `python3 -I tools/test-todo.py`.

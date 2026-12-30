@@ -72,11 +72,28 @@
 
   /* ---------- file « À faire » ---------- */
   const findItem = (key) => { const t = D().todo || {}; return (t.items || []).concat(t.parked || []).find((i) => i.key === key); };
+  /* bouton de la ligne : choisi par le serveur (todo.py, `_boutons`) ; « Lancer » ouvre le panneau, où la phrase secrète est demandée */
+  function rowBtn(it) {
+    const b = it.btn || { kind: "steps", label: "Étapes" };
+    if (b.kind === "page") return `<a class="btn small" href="${esc(b.page)}">${esc(b.label)}</a>`;
+    if (b.kind === "scheduled") return `<a class="btn small ghost" href="#planning">${esc(b.label)}</a>`;
+    return `<button class="btn small ${b.kind === "run" ? "primary" : ""}" data-key="${esc(it.key)}">${esc(b.label)}</button>`;
+  }
+  /* formulaire « Lancer » : mêmes classes et mêmes attributs que la vue Planning, donc même code d'envoi (maintAct, views.js) */
+  function runForm(r) {
+    if (r.entry) return `<div class="td-run"><b>${esc(r.title)}</b><div class="cell-sub">${r.entry.status === "en cours" ? "En cours d'exécution" : "Prévu " + esc(maintWhen(r.entry.start))} · <a href="#planning" data-close>suivre ou annuler</a></div></div>`;
+    return `<div class="td-run mt-item" data-id="${esc(r.id)}"><b>${esc(r.title)}</b>
+      <div class="cell-sub">Environ ${maintDur(r.duration_min || 0)} · ${esc(r.impact || "")}</div>
+      ${r.titles.length > 1 ? `<ul class="td-list">${r.titles.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+      <input class="mt-pin search" type="password" autocomplete="off" placeholder="Phrase secrète" aria-label="Phrase secrète">
+      <div class="row-flex wrap"><button class="btn small primary" data-mt="1" data-mt-now="1">Lancer maintenant</button>${r.slot ? `<button class="btn small" data-mt="1" data-mt-slot="0">Programmer : ${esc(r.slot)}</button>` : ""}</div>
+      <span class="mt-err" role="alert"></span></div>`;
+  }
   function todoRow(it) {
     const sub = [HOST_LABEL[it.host] || it.host, it.domain, it.gain ? "+" + nf1.format(it.gain) + " pts" : "", it.status === "stale" ? it.status_label : ""].filter(Boolean).join(" · ");
-    return `<button class="td-row ${it.status && it.status !== "stale" ? "parked" : ""}" data-key="${esc(it.key)}"><span class="td-dot ${it.status && it.status !== "stale" ? "mute" : it.level}"></span>
-      <span><span class="td-title">${esc(it.title)}</span><span class="cell-sub">${esc(sub)}${it.meta ? " · " + esc(it.meta) : ""}</span></span>
-      <span class="tag ${it.status && it.status !== "stale" ? "mute" : ""}">${esc(it.status && it.status !== "stale" ? it.status_label.split(" · ")[0] : "effort " + it.effort)}</span></button>`;
+    return `<div class="td-row ${it.status && it.status !== "stale" ? "parked" : ""}" data-key="${esc(it.key)}"><span class="td-dot ${it.status && it.status !== "stale" ? "mute" : it.level}"></span>
+      <span><button class="td-title" data-key="${esc(it.key)}">${esc(it.title)}</button><span class="cell-sub">${esc(sub)}${it.meta ? " · " + esc(it.meta) : ""}</span></span>
+      ${it.status && it.status !== "stale" ? `<span class="tag mute">${esc(it.status_label.split(" · ")[0])}</span>` : rowBtn(it)}</div>`;
   }
   function renderTodo() {
     const t = D().todo, el = $("#td-todo");
@@ -112,8 +129,9 @@
     d.innerHTML = `<div class="td-dh"><span class="td-dot ${parked ? "mute" : it.level}"></span><h2>${esc(it.title)}</h2><button class="btn ghost small" data-close aria-label="Fermer">${icon("close")}</button></div>
       <div class="cell-sub">${esc(meta)}</div>
       ${it.status_label ? `<div><span class="tag ${parked ? "mute" : "warn"}">${esc(it.status_label)}</span></div>` : ""}
-      ${it.meta ? `<p class="td-meta">${esc(it.meta)}</p>` : ""}
+      ${it.meta && !(it.runs || []).some((r) => r.titles.length > 1) ? `<p class="td-meta">${esc(it.meta)}</p>` : ""}
       ${it.why ? `<p class="td-why">${esc(it.why)}</p>` : ""}
+      ${!parked && (it.runs || []).length ? `<div><h3>Corriger depuis InfraDash</h3>${it.runs.map(runForm).join("")}</div>` : ""}
       ${(it.facts || []).length ? `<div><h3>Constats</h3><ul class="td-list">${it.facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>` : ""}
       ${(it.steps || []).length ? `<div><h3>Pour corriger</h3><ol class="td-list">${it.steps.map((s) => `<li>${esc(s.text)}${s.cmd ? `<div class="vuln-cmd"><pre>${esc(s.cmd)}</pre>${copyBtn(s.cmd)}</div>` : ""}</li>`).join("")}</ol></div>` : ""}
       ${(it.safe || []).length ? `<div><h3>Depuis le dashboard</h3><div class="row-flex wrap">${it.safe.map((s) => `<button class="btn small ${s.kind === "change" ? "primary" : ""}" data-safe="${esc(s.id)}" data-kind="${esc(s.kind || "")}" data-confirm="${esc(s.confirm || "")}" title="${esc(s.about || "")}" ${TD.busy ? "disabled" : ""}>${TD.busy === s.id ? '<span class="ai-spin"></span>' : icon(s.kind === "change" ? "refresh" : "info")}${esc(s.title)}</button>`).join("")}</div>${it.safe.map((s) => actResult(s.id, s.title)).join("")}</div>` : ""}
@@ -227,7 +245,10 @@
       if (sub) { try { TD.want = decodeURIComponent(sub); } catch (e) { TD.want = sub; } }
     }
     if (TD.want && findItem(TD.want)) { TD.open = TD.want; TD.want = null; }
-    if (TD.open) renderDrawer();
+    // pas de nouveau rendu pendant une saisie ou un message d'erreur : il effacerait la phrase secrète en cours de frappe
+    const dr = $("#td-drawer"), saisie = [...dr.querySelectorAll(".mt-pin")].some((i) => i.value || i === document.activeElement)
+      || [...dr.querySelectorAll(".mt-err")].some((x) => x.textContent);
+    if (TD.open && !saisie) renderDrawer();
   }
   RENDER.today = renderToday;
 
@@ -366,7 +387,13 @@
     $("#td-todo").addEventListener("click", (e) => {
       const t = e.target.closest("[data-toggle-later]"), r = e.target.closest("[data-key]");
       if (t) { TD.later = !TD.later; localStorage.setItem("infradash.todo.later", TD.later ? "1" : "0"); renderTodo(); }
-      else if (r) openTodo(r.dataset.key);
+      else if (r && !e.target.closest("a")) openTodo(r.dataset.key);
+    });
+    $("#td-drawer").addEventListener("click", async (e) => {   // « Lancer » : validation par l'agenda, avec la phrase secrète
+      const b = e.target.closest("button[data-mt]"); if (!b || b.disabled) return;
+      const err = b.closest(".mt-item").querySelector(".mt-err");
+      await maintAct(b);
+      if (!err.textContent && ((D().agenda || {}).entries || []).some((x) => x.item_id === b.closest(".mt-item").dataset.id && ["planifié", "en cours"].includes(x.status))) { closeDrawer(); location.hash = "#planning"; }
     });
     $("#td-back").addEventListener("click", closeDrawer);
     $("#td-digest").addEventListener("click", async (e) => {   // dossier d'escalade : généré côté serveur (logs + hypothèses de l'IA locale), copié ici

@@ -13,12 +13,18 @@ Règles (déterministes) :
 * Titre = l'action (plan de correction, puis axe), pas le constat : une liste de choses à faire, pas d'alertes.
 * Urgence : score = base + gain / poids(effort). base = 10 (critique), 2 (attention), ou 2 / 1 / 0 pour un axe seul
   de priorité haute / moyenne / basse. score > 3 : « maintenant » ; ≥ 2 : « cette semaine » ; sinon « quand tu veux ».
+* Un bouton par ligne (`btn`), choisi par `_boutons` : « Lancer » si InfraDash sait exécuter la correction (élément `auto` de
+  maint.py : la validation passe par agenda.approve, phrase secrète comprise ; ce module n'exécute rien), « Prévu … » si un créneau
+  est déjà validé, « Valider » pour les appareils inconnus, « Agir » / « Vérifier » pour les actions du catalogue, sinon « Étapes ».
+* La ligne vague « corrections de priorité basse » est remplacée par les vraies actions (lots de maint.py) et, s'il en reste
+  sans commande, par une ligne qui les nomme.
 * Statuts persistés dans data/todo.json, jamais de faux « corrigé » :
   - fait : l'item reste visible « à confirmer » tant que la cause est encore constatée ; si elle disparaît, il est
     confirmé (événement dans le journal) ; si elle est toujours là après 48 h, il revient avec la mention ;
   - plus tard : jusqu'au prochain 08:00 (au moins 2 h), ou N jours ;
   - ignoré : 30 jours, puis il revient.
 """
+import hashlib
 import json
 import os
 import re
@@ -52,11 +58,11 @@ ALIAS = {"backup-offsite": "offsite", "parity-errors-recurrent": "parity-root-ca
          "nas-cache-full": "nas-cache", "homepage-dead-links": "homepage-links", "ip-change:clawhost": "clawhost-ip",
          "host-down:nas": "host-nas", "host-down:clawhost": "host-clawhost", "host-down:homelab": "host-homelab",
          "nas-docker-img": "nas-dockerimg"}
-PAGES = [(r"^(vuln:|vuln-|pin-versions|outdated)", "#vulns"), (r"^egress", "#egress"), (r"^backup", "#backups"), (r"^netscan", "#lan"),
+PAGES = [(r"^maj:", "#planning"), (r"^(vuln:|vuln-|pin-versions|outdated)", "#vulns"), (r"^egress", "#egress"), (r"^backup", "#backups"), (r"^netscan", "#lan"),
          (r"^(parity|nas-cache|disk-|cooling|ups-)", "#storage"), (r"^(npm|homepage|ip-change|clawhost-ip|cert:)", "#network"),
          (r"^db-exposed", "#ports"), (r"^(claw-probe|host-down|dns-down)", "#machines"), (r"^architect:", "#architect")]
 DOMAIN_BY_SOURCE = {"vulnérabilités": "Sécurité", "flux sortants": "Confidentialité", "sauvegardes": "Résilience", "supervision": "Santé",
-                    "réseau local": "Sécurité", "prévision": "Santé", "diagnostic": "Santé", "architecte": "Sécurité"}
+                    "réseau local": "Sécurité", "prévision": "Santé", "diagnostic": "Santé", "architecte": "Sécurité", "plan de correction": "Sécurité"}
 # constats de l'architecte (pas d'identifiant stable) -> entrée existante ou nouvelle clé
 ARCH_MAP = [(r"base.*joignable", "db-exposed-lan"), (r"tag flottant", "pin-versions"), (r"jamais valid|non identifi|services à risque", "netscan:unknown"),
             (r"^Conflit de port", "architect:port-conflict")]
@@ -160,6 +166,8 @@ def _steps(entry):
                 return
         out.append({"text": text, "cmd": cmd})
 
+    for c in entry.get("cmds") or []:
+        add("Commande du plan de correction", c)
     v = entry.get("vuln")
     if v:
         if v.get("remediation"):
@@ -268,6 +276,83 @@ def _entries():
     return entries
 
 
+def _maint():
+    """(éléments de maint.py, {action: élément}, créneaux actifs {élément: créneau}, éléments refusés)."""
+    items = [i for i in (STATE.get("slow", "maint") or {}).get("items") or [] if isinstance(i, dict) and i.get("id")]
+    ag = STATE.get("derived", "agenda") or {}
+    actifs = {e.get("item_id"): e for e in ag.get("entries") or [] if e.get("status") in ("planifié", "en cours")}
+    return items, {a: i for i in items for a in i.get("actions") or []}, actifs, set(ag.get("refused") or {})
+
+
+def _eclater_basse(entries):
+    """Remplace la ligne « corrections de priorité basse » par les actions réelles. Sans propositions de maint.py (pas encore
+    calculées, ou machine jamais lue), la ligne d'origine reste : elle est vague, mais rien ne disparaît."""
+    e = entries.get("vuln-basse")
+    items, par_action, _, _ = _maint()
+    if not e or not items:
+        return
+    couvertes = {k[5:] for k in entries if k.startswith("vuln:")}
+    basses = [a for a in (STATE.get("slow", "vulns") or {}).get("actions") or [] if isinstance(a, dict) and a.get("priority", "basse") == "basse"
+              and not a.get("kev") and a.get("kind") not in ("nofix-distro", "exposition") and a.get("max_score") and a.get("id") not in couvertes]
+    lignes, reste = {}, []
+    for a in basses:
+        it = par_action.get(a["id"])
+        if it:
+            lignes[it["id"]] = it
+        else:
+            reste.append(a)
+    if not lignes:
+        return
+    del entries["vuln-basse"]
+    vide = {"level": None, "prio": "basse", "detail": "", "action": "", "sources": ["plan de correction"], "axis": None, "vuln": None, "modop": None,
+            "safe": [], "first_seen": None, "acked": False, "ranks": {}}
+    for it in lignes.values():
+        # clé tirée du contenu : un lot garde son numéro quand son contenu change, un « ignoré » ne doit pas cacher le lot suivant
+        key = "maj:" + hashlib.sha1("|".join(sorted(it.get("actions") or [])).encode()).hexdigest()[:12]
+        cmds = [c for a in basses if a["id"] in (it.get("actions") or []) for c in a.get("commands") or [] if isinstance(c, str)]
+        entries[key] = dict(vide, key=key, titre=it.get("title") or "", obs=" · ".join(it.get("titles") or []), host=it.get("host") or "",
+                            maint=it["id"], cmds=cmds)
+    if reste:
+        noms = list(dict.fromkeys(str(a.get("component") or a["id"]) for a in reste))
+        entries["vuln-basse-main"] = dict(vide, key="vuln-basse-main", titre=f"Traiter à la main : {_cut(', '.join(noms[:4]), 90)}" + (f" et {len(noms) - 4} autres" if len(noms) > 4 else ""),
+                                          obs="Pas de commande prête : InfraDash ne peut pas les corriger lui-même.",
+                                          host=reste[0].get("host") if len({a.get("host") for a in reste}) == 1 else "",
+                                          action=" ; ".join(_cut(a.get("title"), 90) for a in reste[:5]))
+
+
+def _boutons(members):
+    """(bouton de la ligne, corrections exécutables à montrer dans le panneau)."""
+    _, par_action, actifs, refuses = _maint()
+    ids = {i["id"]: i for i in par_action.values()}
+    runs = {}
+    for m in members:
+        cible = m.get("maint")
+        if not cible:
+            r = re.match(r"^container:(.+):unhealthy$", m["key"])
+            acts = [m["vuln"]["id"]] if m.get("vuln") else [f"restart:{h}:{r.group(1)}" for h in ("nas", "homelab")] if r else []
+            cible = next((par_action[a]["id"] for a in acts if a in par_action), None)
+        it = ids.get(cible)
+        if it and it.get("auto") and it["id"] not in refuses:
+            en, s = actifs.get(it["id"]), (it.get("slots") or [None])[0]
+            runs[it["id"]] = {"id": it["id"], "title": it.get("title"), "titles": it.get("titles") or [], "impact": it.get("impact"),
+                              "duration_min": it.get("duration_min"), "slot": s.get("label") if s else None,
+                              "entry": {"id": en.get("id"), "start": en.get("start"), "status": en.get("status")} if en else None}
+    runs = list(runs.values())
+    libres = [r for r in runs if not r["entry"]]
+    if libres:
+        return {"kind": "run", "label": "Lancer"}, runs
+    if runs:
+        en = min((r["entry"] for r in runs), key=lambda e: e["start"] or 0)
+        quand = datetime.fromtimestamp(en["start"] or 0, TZ).strftime("%d/%m %H:%M")
+        return {"kind": "scheduled", "label": "En cours" if en["status"] == "en cours" else f"Prévu {quand}"}, runs
+    if any(m["key"] == "netscan:unknown" for m in members):
+        return {"kind": "page", "label": "Valider", "page": "#lan"}, runs
+    safe = [s for m in members for s in m.get("safe") or []]
+    if safe:
+        return {"kind": "steps", "label": "Agir" if any(s.get("kind") == "change" for s in safe) else "Vérifier"}, runs
+    return {"kind": "steps", "label": "Étapes"}, runs
+
+
 def _item(keys, members, cause):
     lead = members[0]
     axes = {}
@@ -289,6 +374,7 @@ def _item(keys, members, cause):
             if s not in sources:
                 sources.append(s)
     ranks = [m.get("ranks") or {} for m in members]
+    btn, runs = _boutons(members)
     refs = sorted({f"axe n°{r['axe']}" for r in ranks if r.get("axe")}, key=lambda s: int(s.split("°")[1])) + \
         sorted({f"plan de correction n°{r['plan']}" for r in ranks if r.get("plan")}, key=lambda s: int(s.split("°")[1]))
     if refs and "axe du barème" in sources:
@@ -313,7 +399,7 @@ def _item(keys, members, cause):
         steps = steps[:10]
     else:
         v, a = lead.get("vuln"), lead.get("axis")
-        title = (v or {}).get("title") or (a or {}).get("title") or lead["obs"]
+        title = lead.get("titre") or (v or {}).get("title") or (a or {}).get("title") or lead["obs"]
         meta = lead["obs"] if _norm(lead["obs"]) != _norm(title) else ""
         why = _cut(lead.get("detail"), 600)
         facts, steps = _facts(lead), _steps(lead)
@@ -326,7 +412,7 @@ def _item(keys, members, cause):
     return {"key": "cause:" + cause[0] if cause else lead["key"], "cause": cause[0] if cause else None, "title": _cut(title, 160), "meta": _cut(meta, 220),
             "level": level, "urgency": urgency, "urgency_label": URGENCIES[urgency], "score": round(score, 2), "host": host, "domain": domain,
             "effort": effort, "gain": gain, "why": why, "facts": facts, "steps": steps, "safe": safe, "sources": sources + refs,
-            "page": _page_for(lead["key"], cause), "first_seen": min(first) if first else None, "members": keys, "n_members": len(keys),
+            "page": _page_for(lead["key"], cause), "first_seen": min(first) if first else None, "members": keys, "n_members": len(keys), "btn": btn, "runs": runs,
             "acked": any(m.get("acked") for m in members)}
 
 
@@ -341,6 +427,7 @@ def _suspendu(it, off):
 def build(now=None):
     now = now or time.time()
     entries = _entries()
+    _eclater_basse(entries)
     groups, singles = {}, []
     for key, e in entries.items():
         c = _cause_for([key, ALIAS.get(key), (e.get("axis") or {}).get("id")])
@@ -357,7 +444,7 @@ def build(now=None):
     for key in list(statuses):
         st = statuses[key]
         if key not in present:
-            if st.get("status") == "done":
+            if st.get("status") == "done" and key != "vuln-basse":   # ligne remplacée par ses vraies actions : rien n'est corrigé pour autant
                 STATE.event("ok", st.get("host") or "infra", f"Corrigé : {st.get('title', key)}", "Confirmé : la cause n'est plus constatée.", "todo")
             del statuses[key]
             changed = True
