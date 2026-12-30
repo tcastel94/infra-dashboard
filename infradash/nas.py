@@ -152,7 +152,7 @@ def conntrack():
 
 def slow():
     cmd = ("echo @@disks; cat /var/local/emhttp/disks.ini; echo @@shares; cat /var/local/emhttp/shares.ini; "
-           "echo @@docker; docker ps -a --format '{{json .}}'; "
+           "echo @@docker; docker ps -a --size=false --format '{{json .}}'; "
            "echo @@inspect; docker inspect $(docker ps -aq) --format "
            "'{{.Name}}|{{.State.Pid}}|{{.HostConfig.NetworkMode}}|{{.State.StartedAt}}|{{.RestartCount}}|"
            "|{{range $k,$v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}},{{end}}|{{.Id}}|{{.State.Status}}|{{.State.ExitCode}}'; "
