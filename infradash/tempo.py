@@ -75,7 +75,7 @@ def juger(nom, st, age, now, on_vu=None):
     dt = datetime.fromtimestamp(now, TZ)
     hm = dt.strftime("%H:%M")
     if not st or age > FRESH_S or st["date"] != dt.strftime("%Y-%m-%d"):
-        return "a_confirmer", "Cause à confirmer : tempo-pi ne répond pas, impossible de savoir si l'arrêt était prévu."
+        return "a_confirmer", "Cause à confirmer : état de tempo-pi non lu, impossible de savoir si l'arrêt était prévu."
     rouge = st["couleur"] == "rouge"
     pourquoi = "Jour rouge Tempo" if rouge else "Éteint par tempo-pi"
     if nom in st["eteints"]:
