@@ -261,7 +261,7 @@
     for (const [h, lab] of Object.entries(HOSTS)) {
       if (s === h || fold(lab).includes(s) || (h === "nas" && /unraid|tcastelnas/.test(s)) || (h === "homelab" && /netnode/.test(s))) {
         const r = machineRows().find((x) => x.id === h);
-        out.title = `${lab} · ${r.state === "ok" ? "en ligne" : r.state === "crit" ? "injoignable" : "inconnu"}`; out.go = "#machines"; out.host = h;
+        out.title = `${lab} · ${r.state === "ok" ? "en ligne" : r.state === "crit" ? "injoignable" : r.off ? "éteint, prévu" : "inconnu"}`; out.go = "#machines"; out.host = h;
         out.lines.push(r.sub); out.lines.push(r.chips.map(chipText).join(" · "));
         if (r.bad && r.bad.length) out.lines.push("Arrêtés ou unhealthy : " + r.bad.join(", "));
         return out;

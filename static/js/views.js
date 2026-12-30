@@ -620,7 +620,7 @@ function renderMachines(first) {
 function renderClawhost() {
   const c = L().clawhost || {}, ts = ((L().tailscale || {}).peers || []).find((p) => p.host === "clawhost") || {};
   const etc = SL().claw_etc || {}, bk = SL().nas_backups || {}, cs = SL().claw_ssh || {};
-  setHTML($("#mc-head"), `<h2>clawhost · Ubuntu 24.04 <span class="r tag ${c.up ? "ok" : "crit"}">${c.up ? "en ligne" : "injoignable"}</span></h2>
+  setHTML($("#mc-head"), `<h2>clawhost · Ubuntu 24.04 <span class="r tag ${c.up ? "ok" : (((D().tempo || {}).hosts || {}).clawhost || {}).etat === "prevu" ? "mute" : "crit"}">${c.up ? "en ligne" : (((D().tempo || {}).hosts || {}).clawhost || {}).etat === "prevu" ? "éteint, prévu" : "injoignable"}</span></h2>
     ${kv([["IP LAN", `${esc(c.ip || "")} <span class="cell-sub">(DHCP)</span>`], ["Ancienne IP", Object.entries(c.old_ip_alive || {}).map(([ip, a]) => `${ip} ${a ? "répond" : "libre"}`).join("") || "–"],
       ["Ping", c.ping != null ? nf1.format(c.ping) + " ms" : "–"], ["Tailscale", ts.online ? "en ligne" : `hors ligne${ts.last_seen ? " depuis " + fmtDate(Date.parse(ts.last_seen) / 1000, false) : ""}`],
       ["Accès SSH", c.ssh_access ? "oui, lecture seule (clé InfraDash restreinte)" : "non (sondes externes)"], ["Sauvegarde", "03:30 → NAS"],
