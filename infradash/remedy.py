@@ -331,6 +331,14 @@ def _host_reason(host):
     return None
 
 
+def _raison(a):
+    """Pourquoi une action ne peut pas être lancée d'ici, quelle que soit sa commande (None si rien ne s'y oppose)."""
+    maj = a.get("major")
+    if maj:   # relu juste avant chaque exécution (plan) : un créneau validé avant la détection est donc refusé lui aussi
+        return "changement de version majeure (" + ", ".join(f"{m['component']} {m['from']} → {m['to']}" for m in maj) + "), à tester sur une copie avant"
+    return _host_reason(a["host"])
+
+
 def catalog():
     """Par action du plan : chaque commande, exécutable ou non (avec la raison), et ses étapes lisibles."""
     v = STATE.get("slow", "vulns") or {}
@@ -339,7 +347,7 @@ def catalog():
         items = []
         for i, c in _commands(a):
             try:
-                reason, steps = _host_reason(a["host"]), None
+                reason, steps = _raison(a), None
                 if reason is None:
                     steps = parse(a["host"], c)
                 items.append({"index": i, "executable": steps is not None, "reason": reason, "steps": [s["text"] for s in steps or []]})
@@ -633,7 +641,7 @@ def plan(aid, idx, ip=""):
         return {"ok": False, "error": err}
     host = a["host"]
     try:
-        reason = _host_reason(host)
+        reason = _raison(a)
         if reason:
             raise Refused(reason)
         steps = parse(host, cmd)

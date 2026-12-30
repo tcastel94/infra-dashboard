@@ -32,6 +32,7 @@ with open(remedy.CFG_FILE, "w") as f:
     json.dump({"enabled": True, "salt": SALT, "hash": remedy.hash_pin("phrase de test", bytes.fromhex(SALT))}, f)
 os.chmod(remedy.CFG_FILE, 0o600)
 N = [0]
+PLAN_REEL = remedy.plan   # la suite du fichier remplace remedy.plan par un moteur factice
 
 
 def check(name, cond):
@@ -320,4 +321,38 @@ check("agenda : cibles du retour arrière = commandes dont un conteneur est en p
       agenda.rollback_targets([{"a"}, {"b"}, set()], [{"fresh": True, "containers": [{"name": "a", "state": "running"}, {"name": "b", "state": "exited"}]}]) == [1])
 check("agenda : le verrou « en cours » est toujours rendu", agenda._running["id"] is None)
 
+
+# ------------------------------------------------------------------------------------------ version majeure cachée derrière un tag
+from infradash import vulns  # noqa: E402
+
+
+def comp(**k):
+    return dict({"id": "nas:immich", "name": "Immich (immich_server)", "version": "3.4.3", "image": "ghcr.io/immich-app/immich-server:release",
+                 "tag": "release", "product": "immich", "gh": "immich-app/immich"}, **k)
+
+
+REF = comp()["image"]
+GH4 = {"immich-app/immich": {"tag": "v4.0.1", "published": "2026-12-21"}}
+check("majeure : lue dans l'image publiée", vulns._majeures([comp()], {REF: {"version": "v4.0.1", "env": {}}}, {}) == [{"component": "Immich", "from": "3.4.3", "to": "4.0.1"}])
+check("majeure : image muette, dernière version publiée sur GitHub", [m["to"] for m in vulns._majeures([comp()], {REF: {"version": "release", "env": {}}}, GH4)] == ["4.0.1"])
+check("majeure : l'image publiée prime sur GitHub", vulns._majeures([comp()], {REF: {"version": "v3.4.4", "env": {}}}, GH4) == [])
+check("majeure : même branche, rien", vulns._majeures([comp(version="4.0.0")], {}, GH4) == [])
+check("majeure : tag figé sur une branche, un pull n'en sort pas", vulns._majeures([comp(tag="v3")], {}, GH4) == [])
+check("majeure : version installée inconnue, rien d'affirmé", vulns._majeures([comp(version="inconnue")], {}, GH4) == [])
+check("majeure : numéro d'année (2026 → 2027), pas une majeure", vulns._majeures([comp(version="2026.12.1", gh="x/y")], {}, {"x/y": {"tag": "2027.1.0"}}) == [])
+check("majeure : runtime embarqué et image maison ignorés", vulns._majeures([comp(runtime_of="a"), comp(custom=True)], {}, GH4) == [])
+check("majeure : dernière version GitHub absente, rien", vulns._majeures([comp()], {}, {"immich-app/immich": None}) == [])
+
+MAJ = {"id": "immich", "host": "nas", "kind": "nas-compose", "priority": "basse", "title": "t",
+       "commands": ["cd /mnt/user/appdata/immich && docker compose pull && docker compose up -d"]}
+check("majeure : sans signalement, la commande reste exécutable (témoin)", remedy._raison(MAJ) is None)
+MAJ["major"] = [{"component": "Immich", "from": "3.4.3", "to": "4.0.1"}]
+STATE.set("slow", "vulns", {"actions": [MAJ]})
+cat = remedy.catalog()["actions"]["immich"]
+check("majeure : jamais exécutable, raison donnée", not any(c["executable"] for c in cat) and "Immich 3.4.3 → 4.0.1" in cat[0]["reason"])
+remedy._PLAN_T[0] = 0
+p = PLAN_REEL("immich", 0)
+check("majeure : refusée aussi à l'exécution, même pour un créneau déjà validé", p.get("refused") and "version majeure" in p["error"])
+it = maint.build_items([MAJ], *maint._executable())[0]
+check("majeure : ni bouton « Lancer », ni lot, ni validation à distance", not it["auto"] and it["kind"] != "lot" and not it["remote_ok"] and "version majeure" in it["blocked"])
 print(f"{N[0]} tests passés.")
