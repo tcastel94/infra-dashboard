@@ -333,11 +333,12 @@ def duration_min(a):
     return fixed + per * _n_cmd(a)
 
 
-def build_items(actions, executable=None):
+def build_items(actions, executable=None, raisons=None):
     """Plan de correction → éléments à planifier (actions seules et lots). Fonction pure.
 
     `executable` = {id d'action: True si remedy.py sait exécuter TOUTES ses commandes}. Sans commande (constat d'exposition,
     « attendre une image », « surveiller »), pas de créneau : il n'y a rien à lancer. Exception : la mise à jour d'Unraid OS.
+    `raisons` = {id d'action: pourquoi InfraDash ne peut pas la lancer} : affichée dans « À faire », jamais utilisée pour décider.
     """
     executable = executable or {}
     solo, lots = [], {}
@@ -350,6 +351,8 @@ def build_items(actions, executable=None):
         it = {"id": a["id"], "title": a.get("title") or a["id"], "host": a["host"], "priority": a.get("priority") or "basse",
               "kind": kind, "duration_min": duration_min(a), "impact": KINDS[kind][2], "auto": auto, "actions": [a["id"]],
               "titles": [a.get("title") or a["id"]], "exposure": a.get("exposure"), "notes": []}
+        if not auto:
+            it["blocked"] = (raisons or {}).get(a["id"]) or ""
         # Validable à distance (Telegram, sans phrase secrète) : les plus urgentes, et les simples téléchargements d'images
         # hors base de données. Jamais une reconstruction d'image maison de priorité moyenne ou basse (dépendances non épinglées),
         # jamais une base de données, jamais une action manuelle : celles-là se confirment dans l'app.
@@ -483,15 +486,18 @@ def load_profiles(now):
 
 
 def _executable():
-    """{id d'action: True si toutes ses commandes passent la grammaire de remedy.py et que la machine est exécutable}."""
+    """({id d'action: True si toutes ses commandes passent la grammaire de remedy.py et que la machine est exécutable},
+    {id d'action: première raison de refus})."""
     from . import remedy   # import tardif : remedy lit sa configuration au premier appel
     try:
         cat = remedy.catalog()
     except Exception:
-        return {}
-    if not (cat.get("caps") or {}).get("enabled"):
-        return {}
-    return {aid: bool(cmds) and all(c.get("executable") for c in cmds) for aid, cmds in (cat.get("actions") or {}).items()}
+        return {}, {}
+    acts, caps = cat.get("actions") or {}, cat.get("caps") or {}
+    if not caps.get("enabled"):
+        return {}, {aid: "exécution depuis InfraDash " + (caps.get("reason") or "désactivée") for aid in acts}
+    return ({aid: bool(cmds) and all(c.get("executable") for c in cmds) for aid, cmds in acts.items()},
+            {aid: next((c["reason"].split(" : à copier")[0] for c in cmds if not c.get("executable") and c.get("reason")), "") for aid, cmds in acts.items()})
 
 
 def compute(now=None):
@@ -511,7 +517,7 @@ def compute(now=None):
     reserved = {h: agenda.windows(h) for h in SIGNALS}
     ops = restart_actions({h: STATE.get("live", f"{h}_containers") for h in ("nas", "homelab")}, _unhealthy, now)
     STATE.set("derived", "ops_actions", ops)   # lu par remedy.all_actions : même chemin de validation que le plan de correction
-    items = plan(now, build_items(ops + list(vul.get("actions") or []), _executable()), profiles, jobs, unknown, reserved)
+    items = plan(now, build_items(ops + list(vul.get("actions") or []), *_executable()), profiles, jobs, unknown, reserved)
     return {"t": now, "unknown_hosts": unknown, "items": items, "errors": errors, "weeks": WEEKS, "horizon_days": HORIZON_DAYS,
             "vulns_t": vul.get("generated_at"),
             "profiles": {h: {"days": p["days"], "grid": grid(p), "signals": [s[3] for s in SIGNALS[h]]} for h, p in profiles.items()},

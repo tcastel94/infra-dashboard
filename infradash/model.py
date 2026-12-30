@@ -3,6 +3,7 @@ import re
 import time
 from datetime import datetime, timedelta
 
+from . import tempo
 from .config import BACKUP_CHAINS, HOSTS, KNOWN_IPS, PORT_PROTO, describe, is_retired
 from .state import STATE
 from .util import TZ, Cron, cron_human, is_private, is_tailscale, redact
@@ -353,6 +354,7 @@ def build_insights():
     ncont = STATE.get("live", "nas_containers") or []
     bk = build_backups() if STATE.get("slow", "nas_backups") is not None else {"chains": []}
 
+    nas_off, claw_off = tempo.indisponible("nas"), tempo.indisponible("clawhost")   # voir la règle 10 bis
     # 1. Anciennes adresses connues (config) : elles servent seulement à annoter les domaines publics qui les visent encore
     #    (règle 11). L'ancien diagnostic figé « clawhost a changé d'IP » est supprimé : il restait critique même acquitté.
     old = HOSTS["clawhost"].get("old_ips") or []
@@ -505,7 +507,7 @@ def build_insights():
             "Sans lui, clawhost n'est vu que par des sondes réseau (ni mises à jour, ni services, ni disques)." if todo else cs["error"],
             "Depuis le homelab : ssh -p 2211 openclaw@192.168.2.5 'bash -s' < ~/infra-dashboard/tools/clawhost-ro-setup.sh", "système")
     # 9 ter. NetScan (outil de cartographie du LAN, sur clawhost)
-    for it in ((STATE.get("slow", "netscan") or {}).get("digest") or {}).get("issues") or []:
+    for it in ((STATE.get("slow", "netscan") or {}).get("digest") or {}).get("issues") or [] if not claw_off else []:
         add(it["level"], "clawhost", it["title"], it["detail"], it.get("fix", ""), "réseau")
     # 10. Onduleur
     ups = nslow.get("ups") or {}
@@ -514,13 +516,18 @@ def build_insights():
     if ups and ups.get("LOADPCT", "").startswith("0.0"):
         add("info", "nas", "Onduleur : charge non remontée (0 %)", f"{ups.get('MODEL', 'UPS')} en ligne, batterie {ups.get('BCHARGE', '?')}, autonomie {ups.get('TIMELEFT', '?')}. La charge réelle n'est pas mesurée : impossible de savoir ce qui est protégé.",
             "Vérifier que le homelab (DNS de tout le réseau) et la box sont aussi sur l'onduleur, et que l'arrêt propre du NAS est configuré.", "énergie")
+    # 10 bis. Machines éteintes : ce qui est relevé à travers elles ne vaut rien (Nginx Proxy Manager, Homepage et la VM
+    #         Home Assistant sont sur le NAS). Sans cette règle, un NAS éteint fait passer tous les domaines pour « orphelins ».
+    if tempo.array_arrete():
+        add("crit", "nas", "Array du NAS arrêté : passphrase à saisir", "Le NAS répond, mais son array n'est pas démarré : aucun conteneur ne tourne.",
+            "Saisir la passphrase et démarrer l'array : http://192.168.2.3:15000/Main", "stockage")
     # 11. Endpoints publics en erreur (un backend sur une ancienne IP connue est annoté)
     published = set()
     for c in ncont:
         published.update(int(p) for p in re.findall(r":(\d+)->", c.get("ports") or ""))
     orphans, broken, dnsless = [], [], []
     for e in pub:
-        if e["ok"]:
+        if e["ok"] or nas_off or (claw_off and e["backend"] in [HOSTS["clawhost"]["ip"], *old]):
             continue
         port = int(e["port"]) if str(e["port"]).isdigit() else 0
         if e.get("issuer") == "gaierror":
@@ -558,6 +565,8 @@ def build_insights():
     # 11 ter. Veille (infradash/watch.py) : SMART, hausse rapide de température, boucle de redémarrage, Home Assistant
     seen = {i["title"] for i in ins}
     for f in (STATE.get("slow", "watch") or {}).get("findings") or []:
+        if f["title"].startswith("Home Assistant ") and nas_off:
+            continue
         if f["title"] not in seen:      # « x redémarre en boucle » peut déjà venir de l'état Docker (règle 7)
             ins.append(dict(f))
     # 12. Liens Homepage morts
@@ -565,7 +574,7 @@ def build_insights():
     listen_local = {p["port"] for p in (hl.get("listen") or []) if p["addr"].startswith("127.")}
     dead = []
     for l in hl_links:
-        if l["ok"]:
+        if l["ok"] or nas_off or (claw_off and l["host"] == HOSTS["clawhost"]["ip"]):
             continue
         why = "ne répond pas"
         if l["host"] == HOSTS["homelab"]["ip"] and l["port"] in listen_local:

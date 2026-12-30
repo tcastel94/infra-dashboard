@@ -3,6 +3,7 @@ import json
 import re
 import time
 
+from . import tempo
 from .config import CONTAINER_INFO, HOSTS
 from .procfs import SECTIONS_CMD, HostMetrics, agg_peers, split_sections
 from .ssh import SSH
@@ -44,7 +45,9 @@ def parse_ini(lines):
 
 def _alive(ok):
     if _prev["online"] is not None and _prev["online"] != ok:
-        STATE.event("ok" if ok else "crit", "nas", "NAS " + ("joignable" if ok else "injoignable (SSH)"), SSHC.last_error, "host")
+        etat, txt = ("", "") if ok else tempo.verdict("nas")   # arrêt prévu par tempo-pi : simple information
+        STATE.event("ok" if ok else "info" if etat == "prevu" else "crit", "nas", "NAS " + ("joignable" if ok else "injoignable (SSH)"),
+                    txt or SSHC.last_error, "host")
     _prev["online"] = ok
 
 
@@ -149,7 +152,7 @@ def conntrack():
 
 def slow():
     cmd = ("echo @@disks; cat /var/local/emhttp/disks.ini; echo @@shares; cat /var/local/emhttp/shares.ini; "
-           "echo @@docker; docker ps -a --format '{{json .}}'; "
+           "echo @@docker; docker ps -a --size=false --format '{{json .}}'; "
            "echo @@inspect; docker inspect $(docker ps -aq) --format "
            "'{{.Name}}|{{.State.Pid}}|{{.HostConfig.NetworkMode}}|{{.State.StartedAt}}|{{.RestartCount}}|"
            "|{{range $k,$v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}},{{end}}|{{.Id}}|{{.State.Status}}|{{.State.ExitCode}}'; "

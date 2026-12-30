@@ -54,23 +54,46 @@
         ...ko.map((p) => chip("", `${p.name || p.port} KO`, "crit")),
         cs.n_upgradable ? chip("MAJ", `${cs.n_upgradable}${cs.reboot_required ? " + redémarrage" : ""}`, cs.reboot_required ? "warn" : "") : null,
         chain && chain.last_time ? chip("Sauvegarde", ago(chain.last_time).replace("il y a ", ""), chain.status === "ok" ? "ok" : "warn") : null] });
-    rows.forEach((r) => { r.chips = r.chips.filter(Boolean); });
+    // machine muette : tempo-pi dit si l'arrêt est prévu (jour rouge) ; ses derniers chiffres sont périmés, on ne les montre pas
+    const tp = (D().tempo || {}).hosts || {};
+    rows.forEach((r) => {
+      const v = tp[r.id];
+      if (v && r.state === "crit") { r.sub = v.txt; r.chips = [chip("", v.etat === "prevu" ? "éteint, prévu" : v.etat === "a_confirmer" ? "à confirmer" : "ne répond pas", v.etat === "prevu" ? "" : "crit")]; if (v.etat === "prevu") { r.state = "mute"; r.off = true; } }
+      r.chips = r.chips.filter(Boolean);
+    });
     return rows;
   }
   function renderMachines() {
     const rows = machineRows();
     setHTML($("#td-machines"), rows.map((r) => `<a class="td-machine" href="#machines" data-host="${r.id}"><div class="td-mname"><span class="dot ${r.state}"></span><div><b>${esc(r.name)}</b><div class="cell-sub">${esc(r.sub)}</div></div></div><div class="td-chips">${r.chips.map(chipHTML).join("")}</div></a>`).join(""));
     const conts = allContainers().filter((c) => !c.inventory);
-    $("#td-mach-sub").textContent = `${rows.filter((r) => r.state === "ok").length} / 3 en ligne · ${conts.filter((c) => c.state === "running").length} conteneurs actifs sur ${conts.length}`;
+    $("#td-mach-sub").textContent = `${rows.filter((r) => r.state === "ok").length} / 3 en ligne${rows.some((r) => r.off) ? ` · ${rows.filter((r) => r.off).length} à l'arrêt, prévu` : ""} · ${conts.filter((c) => c.state === "running").length} conteneurs actifs sur ${conts.length}`;
   }
 
   /* ---------- file « À faire » ---------- */
   const findItem = (key) => { const t = D().todo || {}; return (t.items || []).concat(t.parked || []).find((i) => i.key === key); };
+  /* bouton de la ligne : choisi par le serveur (todo.py, `_boutons`) ; « Lancer » ouvre le panneau, où la phrase secrète est demandée */
+  function rowBtn(it) {
+    const b = it.btn || { kind: "steps", label: "Étapes" };
+    if (b.kind === "page") return `<a class="btn small" href="${esc(b.page)}">${esc(b.label)}</a>`;
+    if (b.kind === "scheduled") return `<a class="btn small ghost" href="#planning">${esc(b.label)}</a>`;
+    return `<button class="btn small ${b.kind === "run" ? "primary" : ""}" data-key="${esc(it.key)}">${esc(b.label)}</button>`;
+  }
+  /* formulaire « Lancer » : mêmes classes et mêmes attributs que la vue Planning, donc même code d'envoi (maintAct, views.js) */
+  function runForm(r) {
+    if (r.entry) return `<div class="td-run"><b>${esc(r.title)}</b><div class="cell-sub">${r.entry.status === "en cours" ? "En cours d'exécution" : "Prévu " + esc(maintWhen(r.entry.start))} · <a href="#planning" data-close>suivre ou annuler</a></div></div>`;
+    return `<div class="td-run mt-item" data-id="${esc(r.id)}"><b>${esc(r.title)}</b>
+      <div class="cell-sub">Environ ${maintDur(r.duration_min || 0)} · ${esc(r.impact || "")}</div>
+      ${r.titles.length > 1 ? `<ul class="td-list">${r.titles.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+      <input class="mt-pin search" type="password" autocomplete="off" placeholder="Phrase secrète" aria-label="Phrase secrète">
+      <div class="row-flex wrap"><button class="btn small primary" data-mt="1" data-mt-now="1">Lancer maintenant</button>${r.slot ? `<button class="btn small" data-mt="1" data-mt-slot="0">Programmer : ${esc(r.slot)}</button>` : ""}</div>
+      <span class="mt-err" role="alert"></span></div>`;
+  }
   function todoRow(it) {
     const sub = [HOST_LABEL[it.host] || it.host, it.domain, it.gain ? "+" + nf1.format(it.gain) + " pts" : "", it.status === "stale" ? it.status_label : ""].filter(Boolean).join(" · ");
-    return `<button class="td-row ${it.status && it.status !== "stale" ? "parked" : ""}" data-key="${esc(it.key)}"><span class="td-dot ${it.status && it.status !== "stale" ? "mute" : it.level}"></span>
-      <span><span class="td-title">${esc(it.title)}</span><span class="cell-sub">${esc(sub)}${it.meta ? " · " + esc(it.meta) : ""}</span></span>
-      <span class="tag ${it.status && it.status !== "stale" ? "mute" : ""}">${esc(it.status && it.status !== "stale" ? it.status_label.split(" · ")[0] : "effort " + it.effort)}</span></button>`;
+    return `<div class="td-row ${it.status && it.status !== "stale" ? "parked" : ""}" data-key="${esc(it.key)}"><span class="td-dot ${it.status && it.status !== "stale" ? "mute" : it.level}"></span>
+      <span><button class="td-title" data-key="${esc(it.key)}">${esc(it.title)}</button><span class="cell-sub">${esc(sub)}${it.meta ? " · " + esc(it.meta) : ""}</span></span>
+      ${it.status && it.status !== "stale" ? `<span class="tag mute">${esc(it.status_label.split(" · ")[0])}</span>` : rowBtn(it)}</div>`;
   }
   function renderTodo() {
     const t = D().todo, el = $("#td-todo");
@@ -85,6 +108,8 @@
       if (!collapsed) html += its.map(todoRow).join("");
     });
     if (parked.length) html += `<div class="td-grp mute"><span>Mis de côté</span><span class="cell-sub">${parked.length}</span></div>` + parked.map(todoRow).join("");
+    const ns = (t.counts || {}).suspended || 0, who = (t.suspended_hosts || []).map((h) => HOSTS[h] || h).join(" et ");
+    if (ns) html += `<div class="td-grp mute"><span>En pause : ${who} à l'arrêt ou de retour depuis peu</span><span class="cell-sub">${ns} conseil${ns > 1 ? "s" : ""}</span></div>`;
     setHTML(el, html || '<div class="empty">Rien à faire : tout est en ordre</div>');
     const c = t.counts || {};
     $("#td-todo-sub").textContent = `${c.active || 0} à faire · ${c.now || 0} maintenant${c.parked ? " · " + c.parked + " mis de côté" : ""}`;
@@ -104,8 +129,10 @@
     d.innerHTML = `<div class="td-dh"><span class="td-dot ${parked ? "mute" : it.level}"></span><h2>${esc(it.title)}</h2><button class="btn ghost small" data-close aria-label="Fermer">${icon("close")}</button></div>
       <div class="cell-sub">${esc(meta)}</div>
       ${it.status_label ? `<div><span class="tag ${parked ? "mute" : "warn"}">${esc(it.status_label)}</span></div>` : ""}
-      ${it.meta ? `<p class="td-meta">${esc(it.meta)}</p>` : ""}
+      ${it.meta && !(it.why || "").startsWith(it.meta.replace(/…$/, "")) && !(it.runs || []).some((r) => r.titles.length > 1) ? `<p class="td-meta">${esc(it.meta)}</p>` : ""}
       ${it.why ? `<p class="td-why">${esc(it.why)}</p>` : ""}
+      ${!parked && (it.runs || []).length ? `<div><h3>Corriger depuis InfraDash</h3>${it.runs.map(runForm).join("")}</div>` : ""}
+      ${!parked && it.blocked ? `<p class="td-meta">À lancer toi-même, InfraDash ne peut pas le faire : ${esc(it.blocked)}.</p>` : ""}
       ${(it.facts || []).length ? `<div><h3>Constats</h3><ul class="td-list">${it.facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>` : ""}
       ${(it.steps || []).length ? `<div><h3>Pour corriger</h3><ol class="td-list">${it.steps.map((s) => `<li>${esc(s.text)}${s.cmd ? `<div class="vuln-cmd"><pre>${esc(s.cmd)}</pre>${copyBtn(s.cmd)}</div>` : ""}</li>`).join("")}</ol></div>` : ""}
       ${(it.safe || []).length ? `<div><h3>Depuis le dashboard</h3><div class="row-flex wrap">${it.safe.map((s) => `<button class="btn small ${s.kind === "change" ? "primary" : ""}" data-safe="${esc(s.id)}" data-kind="${esc(s.kind || "")}" data-confirm="${esc(s.confirm || "")}" title="${esc(s.about || "")}" ${TD.busy ? "disabled" : ""}>${TD.busy === s.id ? '<span class="ai-spin"></span>' : icon(s.kind === "change" ? "refresh" : "info")}${esc(s.title)}</button>`).join("")}</div>${it.safe.map((s) => actResult(s.id, s.title)).join("")}</div>` : ""}
@@ -219,7 +246,10 @@
       if (sub) { try { TD.want = decodeURIComponent(sub); } catch (e) { TD.want = sub; } }
     }
     if (TD.want && findItem(TD.want)) { TD.open = TD.want; TD.want = null; }
-    if (TD.open) renderDrawer();
+    // pas de nouveau rendu pendant une saisie ou un message d'erreur : il effacerait la phrase secrète en cours de frappe
+    const dr = $("#td-drawer"), saisie = [...dr.querySelectorAll(".mt-pin")].some((i) => i.value || i === document.activeElement)
+      || [...dr.querySelectorAll(".mt-err")].some((x) => x.textContent);
+    if (TD.open && !saisie) renderDrawer();
   }
   RENDER.today = renderToday;
 
@@ -253,7 +283,7 @@
     for (const [h, lab] of Object.entries(HOSTS)) {
       if (s === h || fold(lab).includes(s) || (h === "nas" && /unraid|tcastelnas/.test(s)) || (h === "homelab" && /netnode/.test(s))) {
         const r = machineRows().find((x) => x.id === h);
-        out.title = `${lab} · ${r.state === "ok" ? "en ligne" : r.state === "crit" ? "injoignable" : "inconnu"}`; out.go = "#machines"; out.host = h;
+        out.title = `${lab} · ${r.state === "ok" ? "en ligne" : r.state === "crit" ? "injoignable" : r.off ? "éteint, prévu" : "inconnu"}`; out.go = "#machines"; out.host = h;
         out.lines.push(r.sub); out.lines.push(r.chips.map(chipText).join(" · "));
         if (r.bad && r.bad.length) out.lines.push("Arrêtés ou unhealthy : " + r.bad.join(", "));
         return out;
@@ -358,7 +388,13 @@
     $("#td-todo").addEventListener("click", (e) => {
       const t = e.target.closest("[data-toggle-later]"), r = e.target.closest("[data-key]");
       if (t) { TD.later = !TD.later; localStorage.setItem("infradash.todo.later", TD.later ? "1" : "0"); renderTodo(); }
-      else if (r) openTodo(r.dataset.key);
+      else if (r && !e.target.closest("a")) openTodo(r.dataset.key);
+    });
+    $("#td-drawer").addEventListener("click", async (e) => {   // « Lancer » : validation par l'agenda, avec la phrase secrète
+      const b = e.target.closest("button[data-mt]"); if (!b || b.disabled) return;
+      const err = b.closest(".mt-item").querySelector(".mt-err");
+      await maintAct(b);
+      if (!err.textContent && ((D().agenda || {}).entries || []).some((x) => x.item_id === b.closest(".mt-item").dataset.id && ["planifié", "en cours"].includes(x.status))) { closeDrawer(); location.hash = "#planning"; }
     });
     $("#td-back").addEventListener("click", closeDrawer);
     $("#td-digest").addEventListener("click", async (e) => {   // dossier d'escalade : généré côté serveur (logs + hypothèses de l'IA locale), copié ici

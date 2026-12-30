@@ -23,6 +23,7 @@ import shlex
 import threading
 import time
 
+from . import tempo
 from .config import DATA_DIR
 from .state import STATE
 
@@ -206,6 +207,7 @@ def insight_key(i, backups=None):
         (r"^SMART (\S+) :", lambda m: f"smart:{m.group(1)}"),
         (r"^(\S+) : \+\d+ °C en ", lambda m: f"disk-temp-rise:{m.group(1)}"),
         (r"^Home Assistant ", lambda m: "home-assistant"),
+        (r"^Array du NAS arrêté", lambda m: "nas-array-locked"),
     ]
     for rx, fn in rules:
         m = re.search(rx, t)
@@ -332,6 +334,9 @@ def _collect(now):
         }
         runs = _mem["down_runs"]
         for key, (bad, host, title, det) in checks.items():
+            if bad and key in ("host-down:nas", "host-down:clawhost"):   # croisé avec tempo-pi : arrêt prévu ou panne ?
+                etat, txt = tempo.verdict(host, now)
+                bad, det = etat != "prevu", f"{txt} {det}".strip()
             runs[key] = runs.get(key, 0) + 1 if bad else 0
             if runs[key] >= CONFIRM_DOWN_RUNS:
                 _merge(cands, _cand(key, "crit", title, det, "supervision", host,
@@ -377,6 +382,7 @@ def run():
         now = time.time()
         cands, avail = _collect(now)
         mute = _mute(now)
+        off = {h for h in tempo.HOTES if tempo.indisponible(h, now)}   # machines dont les constats ne valent plus rien
         active, resolved = _db["active"], _db["resolved"]
         bootstrap = not _db["init"]
         dirty = bootstrap
@@ -406,6 +412,15 @@ def run():
             a = active[k]
             if not all(s in avail for s in a.get("sources") or [a.get("source")]):
                 continue   # source muette (démarrage, collecteur en panne) : on ne conclut rien
+            if k in ("host-down:nas", "host-down:clawhost") and tempo.muet(a["host"]) and tempo.prevu(a["host"], now):
+                del active[k]   # alerte levée avant que tempo-pi ne confirme l'arrêt : retirée, mais pas « résolue » (la machine est éteinte)
+                dirty = True
+                STATE.event("info", a["host"], f"Arrêt prévu : {a['title']}", tempo.verdict(a["host"], now)[1], "alerte")
+                continue
+            if not k.startswith("host-down:") and k != "nas-array-locked" and (
+                    a.get("host") in off or ("nas" in off and tempo.VIA_NAS.match(k))):
+                a["miss"] = 0
+                continue
             if a.get("host") in mute or (k.startswith("egress:") and "egress" in mute):
                 a["miss"] = 0
                 continue   # machine muette (NAS injoignable…) : ses diagnostics et flux ont disparu, pas ses problèmes

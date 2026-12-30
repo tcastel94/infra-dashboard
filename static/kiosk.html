@@ -119,8 +119,8 @@
     clear($("machines"));
     for (i = 0; i < live.machines.length; i++) {
       m = live.machines[i];
-      $("machines").appendChild(el("span", !m.known ? "inconnu" : m.ok ? "" : "ko", m.label));
-      if (m.known && !m.ok) down.push(m.label);
+      $("machines").appendChild(el("span", !m.known || m.prevu ? "inconnu" : m.ok ? "" : "ko", m.label));
+      if (m.known && !m.ok && !m.prevu) down.push(m.label);
     }
     var etat = rep ? rep.etat : "", mot, sous;
     if (down.length) {                         /* une machine muette MAINTENANT passe avant le rapport de ce matin */

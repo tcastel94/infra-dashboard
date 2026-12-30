@@ -26,7 +26,7 @@ import re
 import time
 from datetime import datetime
 
-from . import ai, journal
+from . import ai, journal, tempo
 from .config import describe
 from .util import TZ, Cron, redact
 
@@ -261,6 +261,10 @@ def _outages(events, t1):
         elif not mu:
             rest.append(e)
     for name, d in down.items():
+        etat, txt = tempo.verdict(d.get("host") or "", t1)
+        if etat == "prevu":                        # éteinte par tempo-pi : ni critique, ni cause à chercher
+            out.append({"t0": d["t"], "t1": t1, "level": "info", "host": d.get("host") or "", "txt": f"{name} éteint depuis {_hm(d['t'])}. {txt}"})
+            continue
         out.append({"t0": d["t"], "t1": t1, "level": "crit", "host": d.get("host") or "",
                     "txt": f"{name} injoignable depuis {_hm(d['t'])}, toujours injoignable à {_hm(t1)}"})
     return out, rest
@@ -713,10 +717,11 @@ def live():
     for h in ("homelab", "nas", "clawhost"):
         lv = STATE.get("live", h) or {}
         ok = bool(lv.get("up")) if h == "clawhost" else bool(lv) and not lv.get("down") and now - (lv.get("t") or 0) < LIVE_STALE_S
-        ms.append({"id": h, "label": HOSTS[h]["label"], "ok": ok, "known": bool(lv)})
+        ms.append({"id": h, "label": HOSTS[h]["label"], "ok": ok, "known": bool(lv), "prevu": tempo.muet(h) and tempo.prevu(h)})
     ha = (STATE.get("slow", "watch") or {}).get("ha") or {}
     if ha:
-        ms.append({"id": "ha", "label": "Home Assistant", "ok": ha.get("fails", 0) < watch.HA_FAILS, "known": True})
+        ms.append({"id": "ha", "label": "Home Assistant", "ok": ha.get("fails", 0) < watch.HA_FAILS, "known": True,
+                   "prevu": tempo.muet("nas") and tempo.prevu("nas")})   # VM du NAS : éteinte avec lui
     return {"t": now, "machines": ms, "todo_now": ((STATE.get("derived", "todo") or {}).get("counts") or {}).get("now", 0)}
 
 

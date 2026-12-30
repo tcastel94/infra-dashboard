@@ -7,6 +7,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+from . import tempo
 from .config import HOSTS, KNOWN_IPS, VM_URL
 from .state import STATE
 from .util import RateTracker, Ring, run
@@ -120,7 +121,7 @@ def public_endpoints():
         known = KNOWN_IPS.get(backend_ip)
         d = {**e, "code": code, "ms": ms, "ok": code is not None and code < 500, "cert_days": days, "issuer": issuer,
              "cert_t": cert_t, "backend_host": known[0] if known else ("nas" if backend_ip.startswith("192.168.2.3") else "")}
-        if prev and prev.get("ok") != d["ok"]:
+        if prev and prev.get("ok") != d["ok"] and not tempo.indisponible("nas"):   # NAS éteint = reverse proxy éteint : rien à signaler par domaine
             STATE.event("ok" if d["ok"] else "crit", "internet", f"{dom} " + ("de nouveau en ligne" if d["ok"] else f"en erreur ({code})"),
                         f"→ {backend_ip}:{e['port']}", "public")
         _prev["public"][dom] = d

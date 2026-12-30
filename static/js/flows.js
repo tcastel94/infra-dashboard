@@ -118,7 +118,8 @@ class Topology {
       }
       n.querySelector(".lbl").textContent = info.label || id;
       const sub = n.querySelector(".lsub"); if (sub) sub.textContent = info.sub || "";
-      n.classList.toggle("down", info.up === false);
+      const prevu = info.up === false && (((S.derived || {}).tempo || {}).hosts || {})[id]?.etat === "prevu";   // éteint par tempo-pi : gris, pas rouge
+      n.classList.toggle("down", info.up === false && !prevu); n.classList.toggle("planned", prevu);
       n._info = info;
     }
     this.updateNodeStats();
