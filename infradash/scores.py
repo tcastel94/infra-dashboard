@@ -29,6 +29,7 @@ import re
 import time
 from datetime import datetime
 
+from . import tempo
 from .config import DATA_DIR
 from .state import STATE
 from .util import TZ
@@ -173,11 +174,11 @@ def _r_hosts(c):
     if hl.get("down"):
         c.add("dispo", "Homelab injoignable", 30, hl.get("error", ""), "Vérifier le homelab (192.168.2.4) : il porte le DNS de tout le réseau.",
               "moyen", "supervision", "host-homelab", "Remettre le homelab en service", "crit")
-    if nas.get("down"):
+    if nas.get("down") and not tempo.prevu("nas"):   # éteint par tempo-pi (jour rouge) : aucune pénalité
         c.add("dispo", "NAS injoignable (SSH)", 35, nas.get("error", ""),
               "Vérifier l'alimentation et le réseau du NAS (192.168.2.3), puis l'accès SSH.", "moyen", "supervision", "host-nas",
               "Remettre le NAS en service", "crit")
-    if cl and cl.get("up") is False:
+    if cl and cl.get("up") is False and not tempo.prevu("clawhost"):
         c.add("dispo", "clawhost injoignable", 20, f"Aucune sonde ne répond sur {cl.get('ip', '192.168.2.5')}.",
               "Vérifier clawhost : alimentation, câble réseau, IP (bail DHCP statique).", "moyen", "supervision", "host-clawhost",
               "Remettre clawhost en service", "crit")

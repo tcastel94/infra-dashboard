@@ -7,6 +7,7 @@ import socket
 import time
 import urllib.request
 
+from . import tempo
 from .config import HOSTS
 from .procfs import SECTIONS_CMD, HostMetrics, split_sections
 from .ssh import SSH
@@ -84,7 +85,9 @@ def probes():
     # anciennes IP encore référencées ?
     res["old_ip_alive"] = {o: ping(o) is not None for o in H.get("old_ips", [])}
     if _prev["up"] is not None and _prev["up"] != up:
-        STATE.event("ok" if up else "crit", "clawhost", "clawhost " + ("en ligne" if up else "injoignable"), ip, "host")
+        etat, txt = ("", "") if up else tempo.verdict("clawhost")   # arrêt prévu par tempo-pi : simple information
+        STATE.event("ok" if up else "info" if etat == "prevu" else "crit", "clawhost", "clawhost " + ("en ligne" if up else "injoignable"),
+                    txt or ip, "host")
     _prev["up"] = up
     # Collecte complète si la clé SSH du homelab est autorisée (essai toutes les 10 min, sinon silencieux)
     if SSHC.ok or now - _prev["ssh_try"] > 600:

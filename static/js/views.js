@@ -602,7 +602,7 @@ function renderMachines(first) {
       <div class="sep"></div><h2>Conteneurs du homelab</h2>${(L().homelab_containers || []).map((c) => `<span class="tag" style="margin:2px">${esc(c.name)} · ${fmtPct(c.cpu)}</span>`).join("")}`);
   } else {
     const ups = sl.ups || {}, gpu = sl.gpu, arr = m.array || {};
-    setHTML($("#mm-head"), `<h2>NAS · TCASTELNAS <span class="r tag ${m.down ? "crit" : "ok"}">${m.down ? "injoignable" : "en ligne"}</span></h2>
+    setHTML($("#mm-head"), `<h2>NAS · TCASTELNAS <span class="r tag ${!m.down ? "ok" : ((D().tempo || {}).hosts || {}).nas && D().tempo.hosts.nas.etat === "prevu" ? "mute" : "crit"}">${!m.down ? "en ligne" : ((D().tempo || {}).hosts || {}).nas && D().tempo.hosts.nas.etat === "prevu" ? "éteint, prévu" : "injoignable"}</span></h2>
       <div class="rings">${ring(m.cpu, "CPU", "var(--violet)")}${ring(m.mem, "RAM", "var(--violet)")}${ring(m.iowait, "IOwait", "var(--amber)")}${ring(gpu ? gpu.util : 0, "GPU", "var(--green)")}</div>
       ${kv([["OS", "Unraid " + esc(arr.version || "")], ["CPU", esc((sl.cpu_model || "").replace("Intel(R) Core(TM) ", "").replace(" CPU", ""))], ["Uptime", fmtDur(m.uptime)], ["Charge", (m.load || []).map((x) => nf1.format(x)).join(" / ")],
         ["RAM utilisée", `${fmtBytes(m.mem_used)} / ${fmtBytes(m.mem_total)}`], ["Cache page", fmtBytes(m.mem_cache)], ["Array", esc(arr.mdState || "–")], ["VMs", (sl.vms || []).map((v) => `${esc(v.name)} (${esc(v.state)})`).join(", ") || "–"]])}`);

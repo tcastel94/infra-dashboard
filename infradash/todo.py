@@ -26,6 +26,7 @@ import time
 import unicodedata
 from datetime import datetime, timedelta
 
+from . import tempo
 from .config import DATA_DIR
 from .state import STATE
 from .util import TZ
@@ -49,6 +50,7 @@ CAUSES = [
 ]
 ALIAS = {"backup-offsite": "offsite", "parity-errors-recurrent": "parity-root-cause", "parity-errors-current": "parity-errors",
          "nas-cache-full": "nas-cache", "homepage-dead-links": "homepage-links", "ip-change:clawhost": "clawhost-ip",
+         "host-down:nas": "host-nas", "host-down:clawhost": "host-clawhost", "host-down:homelab": "host-homelab",
          "nas-docker-img": "nas-dockerimg"}
 PAGES = [(r"^(vuln:|vuln-|pin-versions|outdated)", "#vulns"), (r"^egress", "#egress"), (r"^backup", "#backups"), (r"^netscan", "#lan"),
          (r"^(parity|nas-cache|disk-|cooling|ups-)", "#storage"), (r"^(npm|homepage|ip-change|clawhost-ip|cert:)", "#network"),
@@ -328,6 +330,14 @@ def _item(keys, members, cause):
             "acked": any(m.get("acked") for m in members)}
 
 
+def _suspendu(it, off):
+    """Item en pause : sa machine est éteinte, ou c'est un constat relevé à travers le NAS (domaines publics, Home Assistant).
+    L'alerte sur la machine elle-même et l'array à déverrouiller restent toujours affichés."""
+    if any(re.match(r"^(host-|nas-array-locked$)", k) for k in it["members"]):
+        return False
+    return it["host"] in off or ("nas" in off and any(tempo.VIA_NAS.match(k) for k in it["members"]))
+
+
 def build(now=None):
     now = now or time.time()
     entries = _entries()
@@ -377,12 +387,17 @@ def build(now=None):
         else:
             it["status_label"] = ("signalé fait le " + datetime.fromtimestamp(st["t"], TZ).strftime("%d/%m") + ", toujours constaté") if it["status"] == "stale" and st.get("t") else ""
             active.append(it)
+    # machine éteinte : ses conseils sont infaisables, et ceux qui en découlent peut-être faux → mis en pause, jamais « corrigés »
+    off = {h for h in tempo.HOTES if tempo.indisponible(h, now)}
+    suspended = [it for it in active if _suspendu(it, off)]
+    active = [it for it in active if not _suspendu(it, off)]
     rank = {"now": 0, "week": 1, "later": 2}
     active.sort(key=lambda x: (rank[x["urgency"]], -x["score"], x["title"]))
     parked.sort(key=lambda x: -(x.get("status_t") or 0))
     counts = {"active": len(active), "now": sum(1 for x in active if x["urgency"] == "now"), "week": sum(1 for x in active if x["urgency"] == "week"),
-              "later": sum(1 for x in active if x["urgency"] == "later"), "parked": len(parked)}
-    return {"t": now, "items": active, "parked": parked, "counts": counts}
+              "later": sum(1 for x in active if x["urgency"] == "later"), "parked": len(parked),
+              "suspended": len(suspended)}
+    return {"t": now, "items": active, "parked": parked, "counts": counts, "suspended_hosts": sorted(off)}
 
 
 def run():

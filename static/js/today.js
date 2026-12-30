@@ -54,14 +54,20 @@
         ...ko.map((p) => chip("", `${p.name || p.port} KO`, "crit")),
         cs.n_upgradable ? chip("MAJ", `${cs.n_upgradable}${cs.reboot_required ? " + redémarrage" : ""}`, cs.reboot_required ? "warn" : "") : null,
         chain && chain.last_time ? chip("Sauvegarde", ago(chain.last_time).replace("il y a ", ""), chain.status === "ok" ? "ok" : "warn") : null] });
-    rows.forEach((r) => { r.chips = r.chips.filter(Boolean); });
+    // machine muette : tempo-pi dit si l'arrêt est prévu (jour rouge) ; ses derniers chiffres sont périmés, on ne les montre pas
+    const tp = (D().tempo || {}).hosts || {};
+    rows.forEach((r) => {
+      const v = tp[r.id];
+      if (v && r.state === "crit") { r.sub = v.txt; r.chips = [chip("", v.etat === "prevu" ? "éteint, prévu" : v.etat === "a_confirmer" ? "à confirmer" : "ne répond pas", v.etat === "prevu" ? "" : "crit")]; if (v.etat === "prevu") { r.state = "mute"; r.off = true; } }
+      r.chips = r.chips.filter(Boolean);
+    });
     return rows;
   }
   function renderMachines() {
     const rows = machineRows();
     setHTML($("#td-machines"), rows.map((r) => `<a class="td-machine" href="#machines" data-host="${r.id}"><div class="td-mname"><span class="dot ${r.state}"></span><div><b>${esc(r.name)}</b><div class="cell-sub">${esc(r.sub)}</div></div></div><div class="td-chips">${r.chips.map(chipHTML).join("")}</div></a>`).join(""));
     const conts = allContainers().filter((c) => !c.inventory);
-    $("#td-mach-sub").textContent = `${rows.filter((r) => r.state === "ok").length} / 3 en ligne · ${conts.filter((c) => c.state === "running").length} conteneurs actifs sur ${conts.length}`;
+    $("#td-mach-sub").textContent = `${rows.filter((r) => r.state === "ok").length} / 3 en ligne${rows.some((r) => r.off) ? ` · ${rows.filter((r) => r.off).length} à l'arrêt, prévu` : ""} · ${conts.filter((c) => c.state === "running").length} conteneurs actifs sur ${conts.length}`;
   }
 
   /* ---------- file « À faire » ---------- */
@@ -85,6 +91,8 @@
       if (!collapsed) html += its.map(todoRow).join("");
     });
     if (parked.length) html += `<div class="td-grp mute"><span>Mis de côté</span><span class="cell-sub">${parked.length}</span></div>` + parked.map(todoRow).join("");
+    const ns = (t.counts || {}).suspended || 0, who = (t.suspended_hosts || []).map((h) => HOSTS[h] || h).join(" et ");
+    if (ns) html += `<div class="td-grp mute"><span>En pause : ${who} à l'arrêt ou de retour depuis peu</span><span class="cell-sub">${ns} conseil${ns > 1 ? "s" : ""}</span></div>`;
     setHTML(el, html || '<div class="empty">Rien à faire : tout est en ordre</div>');
     const c = t.counts || {};
     $("#td-todo-sub").textContent = `${c.active || 0} à faire · ${c.now || 0} maintenant${c.parked ? " · " + c.parked + " mis de côté" : ""}`;

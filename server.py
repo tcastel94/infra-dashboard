@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from infradash import (actions, agenda, ai, alerts, architect, chat, claw, egress, flowmap, forecast, homelab, journal, lan, logs_ai, media, model, nas, netscan,  # noqa: E402
-                       maint, network, night, pilot, ports, remedy, scores, switch, tgbot, todo, vm, vulns, watch, widget, wifi)
+                       maint, network, night, pilot, ports, remedy, scores, switch, tempo, tgbot, todo, vm, vulns, watch, widget, wifi)
 from infradash.config import ALLOWED_NETS, LISTEN_HOST, LISTEN_PORT, STATIC_DIR  # noqa: E402
 from infradash.runner import loop  # noqa: E402
 from infradash.state import STATE  # noqa: E402
@@ -64,6 +64,7 @@ def derived_slow():
     if STATE.get("slow", "nas_backups") is not None:   # pas de faux « sauvegarde absente » avant le premier inventaire
         STATE.set("derived", "backups", model.build_backups())
     STATE.set("derived", "insights", model.build_insights())
+    tempo.publier()
 
 
 def start_collectors():
@@ -93,6 +94,7 @@ def start_collectors():
     loop("netscan", 60, netscan.run, initial_delay=15)
     loop("wifi", 60, wifi.run, initial_delay=10)   # routeur : point d'accès Wi-Fi des appareils (SSH lecture seule)
     loop("switch", 15, switch.run, initial_delay=11)   # switch D-Link : ports, débits et table MAC (SNMP v2c lecture seule)
+    loop("tempo", 120, tempo.run, initial_delay=3)   # tempo-pi : arrêt prévu (jour rouge) ou panne ? (GET en lecture seule)
     loop("media", 300, media.run, initial_delay=22)   # dernier téléchargement (Sonarr / Radarr, lecture seule ; inactif sans arr.json)
     loop("actions", 30, actions.publish, initial_delay=8)
     loop("forecast", 600, forecast.run, initial_delay=50)

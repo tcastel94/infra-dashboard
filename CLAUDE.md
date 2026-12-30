@@ -35,7 +35,7 @@ for f in static/js/*.js; do node --check "$f" || echo "ÉCHEC $f"; done
 bash -n run.sh install-autostart.sh tools/clawhost-ro-setup.sh
 
 # Règles de veille, opérateur de nuit et créneaux de maintenance : exemples écrits à la main, ni machine ni IA contactée
-python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-wifi.py && python3 -I tools/test-widget.py && python3 -I tools/test-switch.py && python3 -I tools/test-cablage.py
+python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-wifi.py && python3 -I tools/test-widget.py && python3 -I tools/test-switch.py && python3 -I tools/test-cablage.py && python3 -I tools/test-tempo.py
 ```
 
 Le banc de l'IA (`tools/night-bench.py`) interroge l'Ollama du NAS : il ne tourne que sur le homelab, jamais dans le cloud.
@@ -86,6 +86,7 @@ Puis fournir les `curl` ciblés sur les routes `/api/...` concernées par la mod
   sa grammaire inchangée. `remedy.execute_approved` ne doit être reliée à aucune route HTTP. Une instance de test n'exécute rien.
 - **Pilote** (`pilot.py`) : il n'agit que sur un élément déjà proposé par `maint.py`, ne passe que par `agenda.approve(via="pilote")`, et n'appelle jamais `remedy` pour exécuter. `via` n'est passé par aucune route HTTP. Ajouter une classe à `pilot.CLASSES` demande l'accord explicite de l'utilisateur. Classes en service : `redemarrage` (2026-12-03), `maj_images` (accord de l'utilisateur du 2026-12-03 : mises à jour par `pull` / `up` de services nommés, NAS, projets sans base de données) et `maj_maison` (accord de l'utilisateur du 2026-12-03 : reconstruction pure `build --pull` / `up` de services nommés, NAS, projets sans base de données). Un mandat ne se signe et un arrêt ne se lève que dans l'app.
 - **Switch** (`snmp.py`, `switch.py`) : SNMP v2c GetRequest et GetNextRequest seulement, aucune SetRequest fabricable (accord de l'utilisateur du 2026-12-21 pour cet accès en lecture seule) ; communauté dans `~/.config/infradash/switch.json`, jamais affichée, publiée ni journalisée.
+- **Jours rouges Tempo** (`tempo.py`) : un seul GET sur `/api/status` de tempo-pi, jamais une route d'action. Une machine muette n'est « prévue » que si tempo-pi le dit ; s'il ne répond pas, l'état est « à confirmer » et l'alerte reste.
 - **Telegram** (`tgbot.py`) : ne valide que les actions `remote_ok`, pour le seul `chat_id` configuré, et `/stop`, qui arrête le pilote. Aucun message ne doit contenir
   d'adresse IP, de commande ni de détail de faille ; le jeton (`~/.config/infradash/telegram.json`) ne va ni au dépôt ni aux journaux.
 - **Sans dépendance** : Python 3 standard uniquement (pas de pip), ECharts embarqué dans `static/vendor`.

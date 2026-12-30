@@ -54,7 +54,7 @@ def device(d):
 
 def machines(live, devices, lan_ok):
     """live = night.live()["machines"], devices = inventaire réseau. État : ok, down (anormal), off (normal), unknown."""
-    st = {m["id"]: ("ok" if m["ok"] else "down") if m.get("known") else "unknown" for m in live}
+    st = {m["id"]: ("ok" if m["ok"] else "off" if m.get("prevu") else "down") if m.get("known") else "unknown" for m in live}
     up = {d.get("ip") for d in devices if d.get("alive")}
     for mid, ip in WIDGET_IPS.items():
         st[mid] = "unknown" if not lan_ok else "ok" if ip in up else "off" if mid == "pc" else "down"   # un PC éteint n'est pas une panne

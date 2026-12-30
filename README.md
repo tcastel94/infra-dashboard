@@ -2776,3 +2776,38 @@ Si `--keep` refuse (un fichier du lot est aussi modifié localement), arrête-to
 - **Un seul Répéteur dessiné** : tous les nœuds AiMesh autres que la box sont « le Répéteur ».
 - **Pas de trafic sortant du boîtier Home Assistant** (voir plus haut).
 - **Rien n'est écrit sur le switch ni sur le routeur** : aucune commande nouvelle.
+
+## Jours rouges Tempo : arrêt prévu ou panne ? (2026-12-30)
+
+Les jours rouges, `tempo-pi` éteint le NAS et clawhost à 05:30 et les rallume à 22:00. InfraDash ne le savait pas : il annonçait
+une panne et, comme Nginx Proxy Manager est sur le NAS, proposait de supprimer des domaines « orphelins » qui ne l'étaient pas.
+
+`infradash/tempo.py` lit toutes les 2 minutes `http://192.168.2.6:8099/api/status` (un seul GET, aucune action) et croise la
+réponse avec les machines muettes :
+
+| Ce que dit tempo-pi | InfraDash affiche |
+|---|---|
+| il a éteint la machine, rallumage pas encore dû | information « arrêt prévu, rallumage à 22:00 », ni alerte ni pénalité |
+| extinction en cours (05:30 à 06:00, jour rouge non annulé) | information « extinction en cours » |
+| il ne l'a pas éteinte (jour bleu ou blanc, extinction annulée…) | alerte |
+| toujours muette à 22:45, ou 15 min après la fin du rallumage | alerte |
+| pas de réponse, ou relevé de plus de 15 min | alerte avec « cause à confirmer », jamais « normal » |
+
+**Conseils en pause.** Tant qu'une machine est muette, que l'array du NAS est arrêté, ou pendant les 15 minutes qui suivent son
+retour, ses conseils sont mis en pause dans « À faire » et leurs alertes gelées : ni affichées comme neuves, ni « résolues ». Les
+constats relevés à travers le NAS (domaines publics, liens Homepage, Home Assistant) suivent la même règle. Cela vaut aussi pour
+une vraie panne.
+
+**Après le rallumage**, si l'array est encore arrêté au bout de 2 minutes, une ligne demande de saisir la passphrase.
+
+**Réglage.** Aucun si la page de tempo-pi est sans mot de passe. Sinon, sur le homelab, créer le fichier avec `vi` (mode 600) :
+
+```bash
+install -m 600 /dev/null ~/.config/infradash/tempo.json && vi ~/.config/infradash/tempo.json
+# contenu : {"user": "…", "password": "…"}   (WEB_USER et WEB_PASSWORD de /etc/tempo-power/secrets.env sur tempo-pi)
+```
+
+**Vérifier** : `curl -s http://127.0.0.1:7070/api/state | jq '.derived.tempo'` doit donner `"ok": true` et la couleur du jour.
+
+**Limites** : le PC n'est pas concerné (un PC éteint n'a jamais été une panne ici). Les heures 05:30 et 22:00 sont celles du cron de
+tempo-pi : si elles changent là-bas, les changer aussi en tête de `tempo.py`. Tests : `python3 -I tools/test-tempo.py`.
