@@ -2838,5 +2838,11 @@ Autres lignes vagues reprises après le premier essai sur le homelab :
   n'est pas répété, le reste est nommé machine par machine, donc mis en pause avec elle un jour rouge ;
 - correction sans bouton « Lancer » : le panneau dit pourquoi (`blocked`, raison donnée par `remedy.py`, par exemple sudo non configuré).
 
+**Version majeure cachée derrière une étiquette flottante.** Le 30/12, un lot « mise à jour de Node.js » aurait fait passer Immich de la
+3.4.3 à la 4.0.1 : l'étiquette `release` pointait déjà sur la v4. `vulns._majeures` compare maintenant le premier numéro de version
+installé à celui de l'image publiée (à défaut, à la dernière version GitHub). Si le numéro change, la ligne l'annonce, elle n'entre dans
+aucun lot, et `remedy.py` refuse de la lancer, même pour un créneau déjà validé. Limite : une image sans version ni dépôt GitHub connu
+n'est pas détectée. Tests : `python3 -I tools/test-remedy.py`.
+
 **Aucun nouveau droit.** « Lancer » passe par la route existante `POST /api/maint/approve` : phrase secrète, grammaire de `remedy.py`,
 contrôles juste avant et retour arrière inchangés. `todo.py` n'exécute rien. Tests : `python3 -I tools/test-todo.py`.

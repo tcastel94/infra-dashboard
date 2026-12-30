@@ -1847,6 +1847,27 @@ def _pull_check(ref, checks, info, verb):
     return True, None
 
 
+def _majeures(comps, remote, gh_latest):
+    """Sauts de version majeure qu'un simple « pull » provoquerait sans le dire : conteneur sur une étiquette flottante (release,
+    latest…) dont l'image publiée a changé de premier numéro. Si l'image n'indique pas sa version, on se rabat sur la dernière version
+    publiée sur GitHub : mieux vaut une vérification de trop qu'une migration de base imprévue. Une étiquette numérotée ne sort pas de
+    sa branche ; un numéro d'année (2026 → 2027) n'est pas une version majeure."""
+    out = []
+    for c in comps:
+        if c.get("runtime_of") or c.get("custom") or not c.get("image") or _tag_split(c.get("tag")):
+            continue
+        have = norm_ver(c.get("version"))
+        new = _remote_version((remote or {}).get(c["image"]), c.get("product"))
+        if not new or not re.match(r"\d", new):
+            new = norm_ver(((gh_latest or {}).get(c.get("gh")) or {}).get("tag"))
+        a, b = re.match(r"\d+", have or ""), re.match(r"\d+", new or "")
+        if a and b and int(a[0]) < int(b[0]) and int(a[0]) < 2000:
+            m = {"component": c["name"].split(" (")[0], "from": have, "to": new}
+            if m not in out:
+                out.append(m)
+    return out
+
+
 def _waiting_title(title):
     """« Mettre à jour l'image X (…) » -> « Attendre une image corrigée de X (…) » (rien à lancer pour l'instant)."""
     m = re.match(r"^(?:Mettre à jour|Reconstruire) (?:l'image (?:maison )?)?(.*)$", title)
@@ -2721,6 +2742,12 @@ def _analyze(inv, sources):
         fcomp = {f["component_id"] for f in fs}
         ecomp = {e["component_id"] for e in g["e"]}
         title, text, cmds, target = _remediate(k, comps, fs, g["e"], gh_latest, remote)
+        major = _majeures(comps, remote, gh_latest) if cmds else []
+        if major:
+            sauts = ", ".join(f"{m['component']} {m['from']} → {m['to']}" for m in major)
+            title = f"Préparer le passage de version majeure : {sauts}"
+            text = (f"Attention : la commande ferait passer {sauts}. Lire les notes de version, sauvegarder la base et les données, puis tester "
+                    f"sur une copie avant de la lancer. Pour rester sur la version actuelle, figer l'étiquette de l'image. ") + text
         # Garde-fou : jamais de « mise à jour » vers une version inférieure ou égale à celle installée
         try:
             if (target and c0.get("version") and c0.get("rem") != "apt-homelab" and re.match(r"^v?\d", str(target))
@@ -2758,7 +2785,7 @@ def _analyze(inv, sources):
             "n_critical": sum(1 for f in fs if f["priority"] == "critique"),
             "n_nofix": sum(1 for f in fs if f.get("nofix")),
             "kev": any(f["kev"] for f in fs), "exposure": expo, "exposure_detail": cexp["exposure_detail"],
-            "title": title, "remediation": text, "commands": cmds, "ssh": _ssh_prefix(c0["host"]),
+            "title": title, "remediation": text, "commands": cmds, "ssh": _ssh_prefix(c0["host"]), "major": major,
             "findings": [f["id"] for f in fs[:60]], "eol": [{k2: e[k2] for k2 in ("component", "status", "cycle", "eol_date", "latest", "days_past", "version")} for e in g["e"]],
             "components": [{"id": c["id"], "name": c["name"], "version": c.get("version")} for c in comps
                            if c["id"] in fcomp or c["id"] in ecomp][:40],
