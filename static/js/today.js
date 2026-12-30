@@ -129,9 +129,10 @@
     d.innerHTML = `<div class="td-dh"><span class="td-dot ${parked ? "mute" : it.level}"></span><h2>${esc(it.title)}</h2><button class="btn ghost small" data-close aria-label="Fermer">${icon("close")}</button></div>
       <div class="cell-sub">${esc(meta)}</div>
       ${it.status_label ? `<div><span class="tag ${parked ? "mute" : "warn"}">${esc(it.status_label)}</span></div>` : ""}
-      ${it.meta && !(it.runs || []).some((r) => r.titles.length > 1) ? `<p class="td-meta">${esc(it.meta)}</p>` : ""}
+      ${it.meta && !(it.why || "").startsWith(it.meta.replace(/…$/, "")) && !(it.runs || []).some((r) => r.titles.length > 1) ? `<p class="td-meta">${esc(it.meta)}</p>` : ""}
       ${it.why ? `<p class="td-why">${esc(it.why)}</p>` : ""}
       ${!parked && (it.runs || []).length ? `<div><h3>Corriger depuis InfraDash</h3>${it.runs.map(runForm).join("")}</div>` : ""}
+      ${!parked && it.blocked ? `<p class="td-meta">À lancer toi-même, InfraDash ne peut pas le faire : ${esc(it.blocked)}.</p>` : ""}
       ${(it.facts || []).length ? `<div><h3>Constats</h3><ul class="td-list">${it.facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>` : ""}
       ${(it.steps || []).length ? `<div><h3>Pour corriger</h3><ol class="td-list">${it.steps.map((s) => `<li>${esc(s.text)}${s.cmd ? `<div class="vuln-cmd"><pre>${esc(s.cmd)}</pre>${copyBtn(s.cmd)}</div>` : ""}</li>`).join("")}</ol></div>` : ""}
       ${(it.safe || []).length ? `<div><h3>Depuis le dashboard</h3><div class="row-flex wrap">${it.safe.map((s) => `<button class="btn small ${s.kind === "change" ? "primary" : ""}" data-safe="${esc(s.id)}" data-kind="${esc(s.kind || "")}" data-confirm="${esc(s.confirm || "")}" title="${esc(s.about || "")}" ${TD.busy ? "disabled" : ""}>${TD.busy === s.id ? '<span class="ai-spin"></span>' : icon(s.kind === "change" ? "refresh" : "info")}${esc(s.title)}</button>`).join("")}</div>${it.safe.map((s) => actResult(s.id, s.title)).join("")}</div>` : ""}

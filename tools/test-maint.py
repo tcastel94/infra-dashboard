@@ -153,6 +153,7 @@ check("actions : une base de données ne va pas dans le lot d'applications", by[
 check("actions : un lot d'un seul élément redevient une action simple", by["a8"]["title"] == "Reconstruire nexus" and by["a8"]["kind"] == "nas-custom")
 check("actions : projet retiré signalé", by["a8"]["notes"] and "retiré" in by["a8"]["notes"][0])
 check("actions : non exécutable par InfraDash → manuelle, hors lot", by["a11"]["auto"] is False and by["a11"]["actions"] == ["a11"])
+check("actions : la raison du refus suit l'élément manuel", all(i["blocked"] == "raison" for i in maint.build_items(ACTIONS, {}, {a["id"]: "raison" for a in ACTIONS})))
 check("actions : sans catalogue d'exécution, tout est manuel", not any(i["auto"] for i in maint.build_items(ACTIONS, {})))
 check("actions : ordre par priorité", [i["priority"] for i in IT] == sorted([i["priority"] for i in IT], key=["haute", "moyenne", "basse"].index))
 

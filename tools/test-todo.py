@@ -89,4 +89,48 @@ check("lot au contenu différent : autre clé, un « ignoré » ne le cache pas"
 STATE.set("slow", "maint", {"items": [mt("restart:nas:web", ["restart:nas:web"])]})
 STATE.set("derived", "alerts", {"active": [{"key": "container:web:unhealthy", "level": "crit", "title": "web : unhealthy", "host": "nas"}]})
 check("conteneur en mauvais état : « Lancer » son redémarrage", lignes()["container:web:unhealthy"]["btn"]["kind"] == "run")
+# --- lignes vagues vues sur l'écran réel (2026-12-30) ---
+STATE.set("derived", "agenda", {})
+STATE.set("derived", "scores", {"axes": []})
+STATE.set("slow", "vulns", {"actions": []})
+STATE.set("derived", "alerts", {"active": [{"key": "egress:new", "level": "warn", "title": "2 nouvelle(s) destination(s) depuis 24 h",
+                                            "detail": "immich → GitHub (États-Unis); n8n, web → Acme (France ?)", "host": "nas"}]})
+STATE.set("derived", "architect", {"facts": [
+    {"level": "warn", "host": "lan", "title": "12 objets connectés partagent le réseau des serveurs", "evidence": "e", "fix": "f"},
+    {"level": "warn", "host": "lan", "title": "7 appareil(s) apparu(s) sur le réseau et jamais validé(s)", "evidence": "e", "fix": "f"}]})
+L = lignes()
+e = L["egress:new"]
+check("nouvelle destination : le titre dit qui parle à qui", e["title"] == "Vérifier 2 nouveaux flux sortants : immich → GitHub (États-Unis), et 1 autre")
+check("nouvelle destination : « Voir » ouvre les flux", e["btn"] == {"kind": "page", "label": "Voir", "page": "#egress"})
+check("nouvelle destination : constats séparés", len(e["facts"]) == 2)
+i = L["architect:iot"]
+check("objets connectés : le titre est l'action", i["title"] == "Isoler les 12 objets connectés sur un réseau séparé")
+check("objets connectés : un projet de fond, pas « cette semaine »", i["urgency"] == "later")
+check("appareils nouveaux : titre sans « (s) »", L["netscan:unknown"]["title"] == "Valider 7 appareils nouveaux sur le réseau")
+STATE.set("derived", "alerts", {"active": [{"key": "egress:new", "level": "warn", "title": "1 nouvelle(s) destination(s) depuis 24 h", "detail": "", "host": "nas"}]})
+check("nouvelle destination sans détail : titre correct quand même", lignes()["egress:new"]["title"] == "Vérifier un nouveau flux sortant")
+STATE.set("derived", "alerts", {"active": []})
+STATE.set("derived", "architect", {})
+
+
+def retard(cid, host="nas"):
+    return {"component_id": cid, "component": cid.upper(), "host": host, "status": "en retard"}
+
+
+STATE.set("derived", "scores", {"axes": [axe("outdated", title="Rattraper les correctifs mineurs en retard"), axe("vuln:dk")]})
+STATE.set("slow", "maint", {"items": [mt("dk", ["dk"], auto=False, blocked="sudo non configuré"), mt("lot:nas:app:1", ["x", "y"])]})
+STATE.set("slow", "vulns", {"actions": [act("dk", "moyenne", component_ids=["runc"]), act("x", component_ids=["cx"], max_score=0), act("y", component_ids=["cy"], max_score=0)],
+                            "eol": [retard("runc", "homelab"), retard("cx"), retard("cy"), retard("libre"), retard("seul", "homelab"),
+                                    {"component_id": "vieux", "component": "V", "host": "nas", "status": "fin de vie"}]})
+todo._load()["outdated"] = {"status": "done", "t": time.time(), "until": time.time() + 9e4, "title": "x", "host": "nas"}
+n_evts, L = len(EVTS), lignes()
+check("retards : la ligne vague disparaît", "outdated" not in L)
+check("retards : le remplacement n'annonce pas « Corrigé »", len(EVTS) == n_evts)
+check("retards déjà traités par une ligne : pas de doublon", not any("RUNC" in str(v) for v in L.values()))
+lots = [v for k, v in L.items() if k.startswith("maj:")]
+check("retards avec commande : une seule ligne par lot, « Lancer »", len(lots) == 1 and lots[0]["btn"]["kind"] == "run")
+check("retards sans commande : nommés, par machine", L["outdated:nas"]["title"] == "Mettre à jour à la main : LIBRE" and L["outdated:homelab"]["host"] == "homelab")
+check("correction non exécutable : la raison est donnée", L["vuln:dk"]["blocked"] == "sudo non configuré" and L["vuln:dk"]["btn"]["kind"] == "steps")
+STATE.set("slow", "vulns", {"actions": []})
+check("retards sans détail lisible : la ligne d'origine reste", "outdated" in lignes())
 print(f"{NB[0]} tests passés.")

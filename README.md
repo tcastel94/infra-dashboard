@@ -2830,5 +2830,13 @@ Chaque ligne porte maintenant un bouton, choisi par `todo._boutons` :
 La ligne vague « Appliquer les corrections de priorité basse » est remplacée par les vraies actions, regroupées en lots comme dans
 Planning. Celles qui n'ont pas de commande sont nommées dans une ligne « Traiter à la main ».
 
+Autres lignes vagues reprises après le premier essai sur le homelab :
+
+- nouvelles destinations : le titre nomme le flux (source → service), le bouton **Voir** ouvre Flux sortants ;
+- objets connectés sur le réseau des serveurs : le titre est l'action (les isoler), classé « quand tu veux », car c'est un chantier ;
+- « Rattraper les correctifs mineurs en retard » : remplacée par les lots exécutables ; un composant déjà traité par une autre ligne
+  n'est pas répété, le reste est nommé machine par machine, donc mis en pause avec elle un jour rouge ;
+- correction sans bouton « Lancer » : le panneau dit pourquoi (`blocked`, raison donnée par `remedy.py`, par exemple sudo non configuré).
+
 **Aucun nouveau droit.** « Lancer » passe par la route existante `POST /api/maint/approve` : phrase secrète, grammaire de `remedy.py`,
 contrôles juste avant et retour arrière inchangés. `todo.py` n'exécute rien. Tests : `python3 -I tools/test-todo.py`.
