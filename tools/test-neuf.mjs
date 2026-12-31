@@ -1,12 +1,48 @@
 /* Contrôles de la nouvelle interface (static/neuf) qui ne demandent ni serveur, ni navigateur, ni machine.
    Lancer : node tools/test-neuf.mjs      Sortie : une ligne par contrôle, code retour 1 au premier échec. */
+import { readFileSync } from "node:fs";
 let n = 0;
 const controle = (nom, ok) => { n++; console.log((ok ? "ok    " : "ÉCHEC ") + nom); if (!ok) process.exit(1); };
 const depuis = (chemin) => import(new URL("../static/" + chemin, import.meta.url));
+/* jeu d'exemple inventé (static/demo/neuf-*.json), relu à chaque appel : un contrôle peut le modifier sans gêner les autres */
+const exemple = (nom) => JSON.parse(readFileSync(new URL(`../static/demo/neuf-${nom}.json`, import.meta.url), "utf8"));
 
 /* ---------- three.js figé ---------- */
 const T = await depuis("vendor/three-0.188.0.min.js");
 controle("three : version 188", T.REVISION === "188");
 controle("three : modules complémentaires", ["RoundedBoxGeometry", "EffectComposer", "RenderPass", "UnrealBloomPass", "OutputPass", "Reflector"].every((k) => typeof T[k] === "function"));
+
+/* ---------- donnees.js : l'état de l'API devient un modèle ---------- */
+const { modele, boutCable, debit } = await depuis("neuf/js/donnees.js");
+const vide = modele({}, 0), calme = modele(exemple("calme"), 0), rouge = modele(exemple("rouge"), 0), panne = modele(exemple("panne"), 0);
+controle("état vide : inconnu, et aucune valeur à 0", vide.etat.mot === "inconnu" && vide.machines.nas.cpu === null && vide.ports.length === 0 && vide.note.globale === null && vide.reseau.down === null);
+controle("calme : tout tourne", calme.etat.mot === "ok" && calme.machines.nas.etat === "marche" && calme.note.categories.length === 5);
+controle("calme : valeurs traduites", calme.machines.nas.cpu === 8.2 && calme.machines.nas.temp === 44 && calme.machines.homelab.disque === 56 && Math.round(calme.machines.clawhost.disque) === 72
+  && calme.machines.nas.conteneurs.actifs === 3 && calme.machines.nas.conteneurs.total === 4 && calme.reseau.down === 620 && calme.onduleur.minutes === 62);
+controle("disques : ordre, rôle, remplissage", calme.disques.map((d) => d.nom).join() === "Parité 1,Parité 2,Disque 1,Disque 2,Disque 3,Disque 4,Cache" && calme.disques[0].pct === null
+  && Math.round(calme.disques[4].pct) === 88 && calme.disques[5].temp === null && Math.round(calme.disques[0].to) === 8);
+controle("jour rouge : arrêt prévu, pas une panne", rouge.machines.nas.etat === "prevu" && rouge.machines.clawhost.etat === "prevu" && rouge.etat.mot === "ok");
+controle("jour rouge : anciens chiffres effacés", rouge.machines.nas.cpu === null && rouge.machines.nas.conteneurs === null && rouge.disques.every((d) => d.pct === null && d.temp === null) && rouge.onduleur.minutes === null);
+const eMuet = exemple("rouge"); eMuet.derived.tempo.hosts.nas.etat = "a_confirmer"; eMuet.derived.tempo.suspendus = ["clawhost"];
+const muet = modele(eMuet, 0);
+controle("tempo-pi muet : à confirmer", muet.machines.nas.etat === "a_confirmer" && muet.etat.mot === "attention");
+const eImprevu = exemple("rouge"); eImprevu.derived.tempo.hosts = {}; eImprevu.derived.tempo.suspendus = [];
+controle("machine muette sans arrêt prévu : panne", modele(eImprevu, 0).machines.nas.etat === "panne" && modele(eImprevu, 0).etat.mot === "panne" && /NAS/.test(modele(eImprevu, 0).etat.titre));
+controle("panne : titre de l'alerte de service, pas celui de la faille", panne.etat.mot === "panne" && panne.etat.titre === "photos-exemple : unhealthy");
+const eAcq = exemple("panne"); eAcq.derived.alerts.active.forEach((a) => { a.acked = true; });
+controle("alerte acquittée : plus une panne", modele(eAcq, 0).etat.mot === "attention");
+const eFaille = exemple("panne"); eFaille.derived.alerts.active.pop(); eFaille.derived.todo.counts.now = 0;
+controle("faille critique seule : attention, pas panne", modele(eFaille, 0).etat.mot === "attention" && /Faille/.test(modele(eFaille, 0).etat.titre));
+const eSans = exemple("calme"); eSans.slow.switch.ports.forEach((p) => { p.rx_mbps = p.tx_mbps = null; });
+const sansDebit = modele(eSans, 0);
+controle("premier relevé du switch : débit inconnu, pas 0", sansDebit.ports.length === 16 && sansDebit.ports.every((p) => p.mbps === null));
+const eSw = exemple("calme"); eSw.slow.switch.status = "error";
+controle("switch injoignable : aucun port", modele(eSw, 0).ports.length === 0);
+controle("débits en bits", debit(0.25) === "250 kb/s" && debit(5.49) === "5,5 Mb/s" && debit(2500) === "2,5 Gb/s" && debit(null) === "–" && debit(0) === "0 kb/s");
+controle("bout du câble", boutCable({ role: "routeur" }) === "routeur" && boutCable({ role: "répéteur" }) === "repeteur" && boutCable({ role: "machine", label: "Homelab" }) === "homelab"
+  && boutCable({ role: "machine", label: "clawhost" }) === "clawhost" && boutCable({ role: "appareils", label: "Home Assistant" }) === "ha" && boutCable({ role: "appareils", label: "tempo-pi" }) === "tempo"
+  && boutCable({ role: "silencieux" }) === "inconnu" && boutCable({ role: "appareils", label: "Imprimante" }) === "mur" && boutCable({ role: null }) === null);
+const eTordu = { live: { nas: [], homelab: null, nas_containers: {}, latency: 3 }, slow: { nas: { disks: [] }, switch: { status: "ok", ports: null } }, derived: { alerts: { active: "x" }, tempo: null, scores: { categories: null } } };
+controle("état incohérent : ne plante pas", ["inconnu", "attention", "ok", "panne"].includes(modele(eTordu, 0).etat.mot));
 
 console.log(`${n} contrôles passés.`);
