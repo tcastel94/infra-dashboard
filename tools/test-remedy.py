@@ -364,4 +364,26 @@ check("apt : le titre annonce tous les paquets, pas le seul paquet vulnérable",
 check("apt : le texte nomme les paquets en attente", "docker-ce" in txt and "tailscale" in txt)
 check("apt : la commande n'a pas changé", cmds == ["sudo apt-get update && sudo apt-get -y --with-new-pkgs upgrade"])
 check("apt : l'impact annonce la coupure possible du DNS", "DNS" in maint.KINDS["apt-homelab"][2])
+
+# ------------------------------------------------------------------------------------------ Immich figé : pas de mise à jour qui n'apporte rien
+BI = {"wd": "/mnt/user/appdata/immich", "service": "immich-server", "compose": "/mnt/user/appdata/immich/docker-compose.yml"}
+IMM = comp(container="immich_server", host="nas", build=BI, rem="nas-compose", exposure="lan", exposure_detail="")
+NODE = {"id": "nas:node", "name": "Node.js (immich_server)", "version": "24.22.1", "product": "nodejs", "runtime_of": IMM["id"], "container": "immich_server",
+        "host": "nas", "image": REF, "rem": "nas-compose", "exposure": "lan", "exposure_detail": ""}
+LAG = [{"component_id": "nas:node", "component": NODE["name"], "product": "nodejs", "version": "24.22.1", "latest": "24.24.0", "status": "en retard", "cycle": "24"}]
+
+
+def plan_immich(tag, node):
+    ref = "ghcr.io/immich-app/immich-server:" + tag
+    info = {ref: {"version": "v3.4.3", "env": {"NODE_VERSION": node}}} if node else {}
+    return vulns._remediate("k", [dict(IMM, tag=tag, image=ref), dict(NODE, image=ref)], [], LAG, {}, info)
+
+
+t, _, cmds, _ = plan_immich("v3.4.3", "24.22.1")
+check("Immich figé, image publiée identique : rien à lancer", cmds == [] and t.startswith("Attendre une image corrigée"))
+t, txt, cmds, _ = plan_immich("v3.4.3", None)
+check("Immich figé, registre muet : rien à lancer non plus, et la raison est dite", cmds == [] and "figée" in txt)
+t, _, cmds, _ = plan_immich("release", "24.24.0")
+check("Immich en étiquette flottante avec un vrai correctif : tout le projet, comme avant",
+      any("docker compose pull && docker compose up -d" in c for c in cmds) and t.startswith("Mettre à jour"))
 print(f"{N[0]} tests passés.")

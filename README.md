@@ -2835,6 +2835,10 @@ orange des sauvegardes en défaut passe sur « Machines ». Contrôle : `node to
 - mise à jour apt du homelab : le titre annonce **tous** les paquets en attente. Le 31/12, « 1 paquet Debian » avait aussi mis à jour
   Docker, containerd et Tailscale, et installé un noyau. La commande, elle, n'a pas changé.
 
+**Immich figé** : l'étiquette étant maintenant `v3.4.3`, InfraDash proposait encore « Node.js 24.22.1 → 24.24.0 », alors que l'image publiée
+contient la même version. Le serveur Immich passe désormais par le même contrôle du registre que les autres conteneurs
+(« Attendre une image corrigée »), et une étiquette de version exacte ne produit plus de commande.
+
 **FitCoach** : projet abandonné, confirmé le 2026-12-31. Sa sonde (clawhost, port 8300) et ses mentions sont retirées ; ce port sert à une autre application.
 
 ## « À faire » : un bouton par ligne (2026-12-30)
