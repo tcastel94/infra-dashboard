@@ -6,7 +6,7 @@
    Règle d'or : une valeur absente vaut null (affichée « – »), jamais 0. Une machine muette n'a plus de chiffres : les derniers sont périmés.
 
    Modele = {
-     t, etat: { mot: "ok" | "attention" | "panne" | "inconnu", titre, phrase },
+     t, etat: { mot: "ok" | "attention" | "panne" | "inconnu", titre, phrase, machine: "nas" | "homelab" | "clawhost" | null },
      note: { globale, lettre, categories: [{ id, nom, note, lettre }] },          toujours les 5 catégories, dans l'ordre de scores.py
      machines: { nas, homelab, clawhost },                                        voir machine()
      disques: [{ nom, role: "donnees" | "parite" | "cache", to, pct, temp, defaut }],
@@ -111,21 +111,22 @@ export function debit(mbps) {
 /* ---------- état général : ce que dit la sphère ---------- */
 function etatGeneral(m, alertes, tempo, afaire) {
   const toutes = Object.entries(m), avec = (e) => toutes.filter(([, x]) => x.etat === e);
-  if (avec("inconnu").length === toutes.length) return { mot: "inconnu", titre: "Lecture en cours", phrase: "InfraDash n'a pas encore de mesure à montrer." };
+  if (avec("inconnu").length === toutes.length) return { mot: "inconnu", titre: "Lecture en cours", phrase: "InfraDash n'a pas encore de mesure à montrer.", machine: null };
   // une machine muette est déjà jugée avec tempo-pi : ses propres alertes ne comptent pas une seconde fois
   const suspendus = Array.isArray(tempo.suspendus) ? tempo.suspendus : [];
   const vives = liste(alertes.active).filter((a) => a.level === "crit" && !a.acked && !suspendus.includes(a.host) && !["prevu", "a_confirmer"].includes(objet(m[a.host]).etat))
     .sort((a, b) => (nombre(b.first_seen) || 0) - (nombre(a.first_seen) || 0));
+  const chez = (a) => (Object.hasOwn(m, a.host) ? a.host : null);   // machine concernée par une alerte, si c'en est une des trois
   const [morte] = avec("panne"), service = vives.find((a) => SOURCES_PANNE.includes(a.source)), [doute] = avec("a_confirmer");
-  if (morte) return { mot: "panne", titre: `${morte[1].nom} ne répond pas`, phrase: morte[1].texte };
-  if (service) return { mot: "panne", titre: texte(service.title), phrase: texte(service.detail).slice(0, 180) };
-  if (doute) return { mot: "attention", titre: `${doute[1].nom} : à confirmer`, phrase: doute[1].texte };
-  if (vives.length) return { mot: "attention", titre: texte(vives[0].title), phrase: texte(vives[0].detail).slice(0, 180) || "Rien n'est en panne." };
-  if (afaire.now) return { mot: "attention", titre: afaire.now > 1 ? `${afaire.now} choses à faire maintenant` : "Une chose à faire maintenant", phrase: "Rien n'est en panne." };
+  if (morte) return { mot: "panne", titre: `${morte[1].nom} ne répond pas`, phrase: morte[1].texte, machine: morte[0] };
+  if (service) return { mot: "panne", titre: texte(service.title), phrase: texte(service.detail).slice(0, 180), machine: chez(service) };
+  if (doute) return { mot: "attention", titre: `${doute[1].nom} : à confirmer`, phrase: doute[1].texte, machine: doute[0] };
+  if (vives.length) return { mot: "attention", titre: texte(vives[0].title), phrase: texte(vives[0].detail).slice(0, 180) || "Rien n'est en panne.", machine: chez(vives[0]) };
+  if (afaire.now) return { mot: "attention", titre: afaire.now > 1 ? `${afaire.now} choses à faire maintenant` : "Une chose à faire maintenant", phrase: "Rien n'est en panne.", machine: null };
   const off = avec("prevu");
-  if (off.length) return { mot: "ok", titre: "Tout est normal", phrase: `${off.map(([, x]) => x.nom).join(" et ")} : ${off[0][1].texte}` };
+  if (off.length) return { mot: "ok", titre: "Tout est normal", phrase: `${off.map(([, x]) => x.nom).join(" et ")} : ${off[0][1].texte.charAt(0).toLowerCase()}${off[0][1].texte.slice(1)}`, machine: null };
   const actifs = toutes.reduce((s, [, x]) => s + (x.conteneurs ? x.conteneurs.actifs : 0), 0);
-  return { mot: "ok", titre: "Tout tourne", phrase: actifs ? `${actifs} conteneurs actifs, aucune panne.` : "Aucune panne." };
+  return { mot: "ok", titre: "Tout tourne", phrase: actifs ? `${actifs} conteneurs actifs, aucune panne.` : "Aucune panne.", machine: null };
 }
 
 /* ---------- le modèle ---------- */

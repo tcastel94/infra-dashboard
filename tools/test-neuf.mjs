@@ -29,6 +29,7 @@ controle("tempo-pi muet : à confirmer", muet.machines.nas.etat === "a_confirmer
 const eImprevu = exemple("rouge"); eImprevu.derived.tempo.hosts = {}; eImprevu.derived.tempo.suspendus = [];
 controle("machine muette sans arrêt prévu : panne", modele(eImprevu, 0).machines.nas.etat === "panne" && modele(eImprevu, 0).etat.mot === "panne" && /NAS/.test(modele(eImprevu, 0).etat.titre));
 controle("panne : titre de l'alerte de service, pas celui de la faille", panne.etat.mot === "panne" && panne.etat.titre === "photos-exemple : unhealthy");
+controle("panne d'un service : la machine concernée est désignée", panne.etat.machine === "nas" && modele(eImprevu, 0).etat.machine === "nas" && calme.etat.machine === null && vide.etat.machine === null);
 const eAcq = exemple("panne"); eAcq.derived.alerts.active.forEach((a) => { a.acked = true; });
 controle("alerte acquittée : plus une panne", modele(eAcq, 0).etat.mot === "attention");
 const eFaille = exemple("panne"); eFaille.derived.alerts.active.pop(); eFaille.derived.todo.counts.now = 0;
@@ -52,5 +53,22 @@ controle("message partiel : garde les données lentes", fusion({ slow: { a: 1 },
 controle("message partiel : garde les mesures absentes du message", fusion({ live: { x: 1, y: 1 } }, { live: { x: 2 } }, false).live.y === 1 && fusion({ live: { x: 1 } }, { live: { x: 2 } }, false).live.x === 2);
 controle("message complet : remplace tout", fusion({ slow: { a: 1 }, live: { x: 1, y: 1 } }, { live: { x: 2 }, slow: { b: 2 } }, true).slow.a === undefined);
 controle("nouvelle version : recharger", doitRecharger({ build: "a" }, { build: "b" }) && !doitRecharger({}, { build: "b" }) && !doitRecharger({ build: "a" }, {}) && !doitRecharger({ build: "a" }, { build: "a" }));
+
+/* ---------- outils.js et vues.js : textes et fiches ---------- */
+const { esc, nombre, duree } = await depuis("neuf/js/outils.js");
+const { accueil, fiche, dansLaBaie } = await depuis("neuf/js/vues.js");
+controle("esc neutralise le HTML", esc(`<img src=x onerror=a>"'&`) === "&lt;img src=x onerror=a&gt;&quot;&#39;&amp;" && esc(null) === "");
+controle("valeur absente : tiret", nombre(null, 0, " %") === "–" && nombre(0, 0, " %") === "0 %" && nombre(12.44, 1, " %") === "12,4 %");
+controle("durées", duree(null) === "–" && duree(50) === "moins d'une minute" && duree(720) === "12 min" && duree(10800) === "3 h" && duree(864000) === "10 j");
+const eHtml = exemple("panne"); eHtml.derived.alerts.active[1].title = "<img src=x onerror=a>"; eHtml.slow.switch.ports[3].label = "Home Assistant<script>";
+const piege = modele(eHtml, 0);
+controle("titre d'alerte ou nom de port piégé : affiché, pas exécuté", !/<img|<script/.test(accueil(piege) + dansLaBaie(piege) + fiche(piege, "switch") + fiche(piege, "port", "ha")) && accueil(piege).includes("&lt;img"));
+controle("machine éteinte un jour rouge : texte clair, aucun chiffre", /éteint, prévu/.test(fiche(rouge, "machine", "nas")) && !/\d\s?%/.test(fiche(rouge, "machine", "nas")));
+controle("fiche d'une machine : quatre mesures", ["Processeur", "Mémoire", "Disque", "Température"].every((x) => fiche(calme, "machine", "homelab").includes(x)));
+controle("panne d'un service : visible sur sa machine, dans l'accueil, le menu et la fiche", [accueil(panne), dansLaBaie(panne), fiche(panne, "machine", "nas")].every((h) => /class="[^"]*\bcr\b/.test(h))
+  && fiche(panne, "machine", "nas").includes("photos-exemple") && !/\bcr\b/.test(fiche(panne, "machine", "homelab") + accueil(calme) + dansLaBaie(calme)));
+controle("disque presque plein : signalé", /class="[^"]*alerte/.test(fiche(calme, "disque", 4)) && !/class="[^"]*alerte/.test(fiche(calme, "disque", 2)));
+controle("élément disparu : pas de fiche, pas d'erreur", fiche(vide, "disque", 4) === "" && fiche(vide, "port", "ha") === "" && fiche(calme, "machine", "x") === "");
+controle("aucune valeur : l'accueil s'affiche quand même", accueil(vide).includes("Lecture en cours") && !/NaN|undefined|null/.test(accueil(vide) + dansLaBaie(vide) + fiche(vide, "machine", "nas") + fiche(vide, "onduleur") + fiche(vide, "routeur") + fiche(vide, "switch") + fiche(vide, "tempo") + fiche(vide, "note")));
 
 console.log(`${n} contrôles passés.`);
