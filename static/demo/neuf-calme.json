@@ -1,0 +1,447 @@
+{
+ "t": 1700000000,
+ "build": "exemple",
+ "live": {
+  "homelab": {
+   "cpu": 12.4,
+   "mem": 41,
+   "uptime": 864000,
+   "temps": {
+    "cpu": 47,
+    "sensors": {}
+   },
+   "root_fs": {
+    "size": 214748364800,
+    "free": 94489280512
+   }
+  },
+  "homelab_containers": [
+   {
+    "name": "dns-exemple",
+    "state": "running",
+    "cpu": 0.5,
+    "mem": 314572800
+   },
+   {
+    "name": "graphes-exemple",
+    "state": "running",
+    "cpu": 0.5,
+    "mem": 314572800
+   },
+   {
+    "name": "mesures-exemple",
+    "state": "running",
+    "cpu": 0.5,
+    "mem": 314572800
+   }
+  ],
+  "nas": {
+   "cpu": 8.2,
+   "mem": 52.5,
+   "uptime": 432000,
+   "array": {
+    "mdState": "STARTED"
+   }
+  },
+  "nas_containers": [
+   {
+    "name": "photos-exemple",
+    "state": "running",
+    "cpu": 1.2,
+    "mem": 943718400
+   },
+   {
+    "name": "films-exemple",
+    "state": "running",
+    "cpu": 3.4,
+    "mem": 1258291200
+   },
+   {
+    "name": "documents-exemple",
+    "state": "running",
+    "cpu": 0.5,
+    "mem": 314572800
+   },
+   {
+    "name": "ancien-exemple",
+    "state": "exited",
+    "cpu": 0,
+    "mem": 0
+   }
+  ],
+  "clawhost": {
+   "up": true,
+   "ping": 0.4,
+   "t": 1700000000,
+   "metrics": {
+    "cpu": 5.1,
+    "mem": 33,
+    "uptime": 259200
+   }
+  },
+  "latency": {
+   "internet": {
+    "ms": 6.2
+   },
+   "box": {
+    "ms": 0.4
+   }
+  },
+  "dns": {
+   "ok": true,
+   "ms": 14
+  }
+ },
+ "slow": {
+  "nas": {
+   "disks": {
+    "parity": {
+     "name": "parity",
+     "type": "Parity",
+     "device": "",
+     "size": "7812500000",
+     "temp": "37",
+     "status": "DISK_OK"
+    },
+    "parity2": {
+     "name": "parity2",
+     "type": "Parity",
+     "device": "",
+     "size": "7812500000",
+     "temp": "39",
+     "status": "DISK_OK"
+    },
+    "disk1": {
+     "name": "disk1",
+     "type": "Data",
+     "device": "",
+     "size": "7812500000",
+     "temp": "35",
+     "status": "DISK_OK",
+     "fsSize": 7796875000,
+     "fsFree": 3040781250
+    },
+    "disk2": {
+     "name": "disk2",
+     "type": "Data",
+     "device": "",
+     "size": "7812500000",
+     "temp": "36",
+     "status": "DISK_OK",
+     "fsSize": 7796875000,
+     "fsFree": 2144140625
+    },
+    "disk3": {
+     "name": "disk3",
+     "type": "Data",
+     "device": "",
+     "size": "3906250000",
+     "temp": "34",
+     "status": "DISK_OK",
+     "fsSize": 3898437500,
+     "fsFree": 467812500
+    },
+    "disk4": {
+     "name": "disk4",
+     "type": "Data",
+     "device": "",
+     "size": "3906250000",
+     "temp": "*",
+     "status": "DISK_OK",
+     "fsSize": 3898437500,
+     "fsFree": 2339062500
+    },
+    "cache": {
+     "name": "cache",
+     "type": "Cache",
+     "device": "",
+     "size": "976562500",
+     "temp": "42",
+     "status": "DISK_OK",
+     "fsSize": 974609375,
+     "fsFree": 438574218
+    }
+   },
+   "ups": {
+    "STATUS": "ONLINE",
+    "MODEL": "Onduleur d'exemple",
+     "BCHARGE": "100.0 Percent",
+    "TIMELEFT": "62.0 Minutes",
+    "LOADPCT": "6.0 Percent"
+   },
+   "sensors": {
+    "coretemp-isa-0000:Package id 0": 44.0
+   },
+   "uptime": 432000
+  },
+  "claw_ssh": {
+   "installed": true,
+   "ok": true,
+   "df": [
+    {
+     "fs": "/dev/exemple",
+     "size": 128849018880,
+     "used": 92341796864,
+     "free": 36507222016,
+     "mount": "/"
+    }
+   ],
+   "containers": [
+    {
+     "name": "projet-exemple",
+     "state": "running"
+    }
+   ]
+  },
+  "switch": {
+   "status": "ok",
+   "model": "Switch d'exemple, 16 ports",
+   "error": "",
+   "ports": [
+    {
+     "n": 1,
+     "up": true,
+     "speed_mbps": 1000,
+     "rx_mbps": 0,
+     "tx_mbps": 0.02,
+     "errors_total": 0,
+     "errors_hour": 0,
+     "role": "silencieux",
+     "label": "Silencieux"
+    },
+    {
+     "n": 2,
+     "up": true,
+     "speed_mbps": 1000,
+     "rx_mbps": 8.4,
+     "tx_mbps": 3.1,
+     "errors_total": 0,
+     "errors_hour": 0,
+     "role": "routeur",
+     "label": "Routeur"
+    },
+    {
+     "n": 3,
+     "up": false,
+     "speed_mbps": null,
+     "rx_mbps": null,
+     "tx_mbps": null,
+     "errors_total": null,
+     "errors_hour": 0,
+     "role": null,
+     "label": "Éteint"
+    },
+    {
+     "n": 4,
+     "up": true,
+     "speed_mbps": 1000,
+     "rx_mbps": 0.9,
+     "tx_mbps": 0.3,
+     "errors_total": 0,
+     "errors_hour": 0,
+     "role": "appareils",
+     "label": "Home Assistant"
+    },
+    {
+     "n": 5,
+     "up": true,
+     "speed_mbps": 1000,
+     "rx_mbps": 1.2,
+     "tx_mbps": 0.8,
+     "errors_total": 0,
+     "errors_hour": 0,
+     "role": "machine",
+     "label": "clawhost"
+    },
+    {
+     "n": 6,
+     "up": true,
+     "speed_mbps": 1000,
+     "rx_mbps": 2.6,
+     "tx_mbps": 4.2,
+     "errors_total": 0,
+     "errors_hour": 0,
+     "role": "machine",
+     "label": "Homelab"
+    },
+    {
+     "n": 7,
+     "up": false,
+     "speed_mbps": null,
+     "rx_mbps": null,
+     "tx_mbps": null,
+     "errors_total": null,
+     "errors_hour": 0,
+     "role": null,
+     "label": "Éteint"
+    },
+    {
+     "n": 8,
+     "up": true,
+     "speed_mbps": 1000,
+     "rx_mbps": 0.05,
+     "tx_mbps": 0.1,
+     "errors_total": 0,
+     "errors_hour": 0,
+     "role": "appareils",
+     "label": "Salle d'exemple · 2"
+    },
+    {
+     "n": 9,
+     "up": false,
+     "speed_mbps": null,
+     "rx_mbps": null,
+     "tx_mbps": null,
+     "errors_total": null,
+     "errors_hour": 0,
+     "role": null,
+     "label": "Éteint"
+    },
+    {
+     "n": 10,
+     "up": true,
+     "speed_mbps": 1000,
+     "rx_mbps": 0.04,
+     "tx_mbps": 0.02,
+     "errors_total": 0,
+     "errors_hour": 0,
+     "role": "appareils",
+     "label": "tempo-pi"
+    },
+    {
+     "n": 11,
+     "up": false,
+     "speed_mbps": null,
+     "rx_mbps": null,
+     "tx_mbps": null,
+     "errors_total": null,
+     "errors_hour": 0,
+     "role": null,
+     "label": "Éteint"
+    },
+    {
+     "n": 12,
+     "up": true,
+     "speed_mbps": 1000,
+     "rx_mbps": 3.3,
+     "tx_mbps": 1.1,
+     "errors_total": 0,
+     "errors_hour": 0,
+     "role": "répéteur",
+     "label": "Répéteur"
+    },
+    {
+     "n": 13,
+     "up": false,
+     "speed_mbps": null,
+     "rx_mbps": null,
+     "tx_mbps": null,
+     "errors_total": null,
+     "errors_hour": 0,
+     "role": null,
+     "label": "Éteint"
+    },
+    {
+     "n": 14,
+     "up": false,
+     "speed_mbps": null,
+     "rx_mbps": null,
+     "tx_mbps": null,
+     "errors_total": null,
+     "errors_hour": 0,
+     "role": null,
+     "label": "Éteint"
+    },
+    {
+     "n": 15,
+     "up": false,
+     "speed_mbps": null,
+     "rx_mbps": null,
+     "tx_mbps": null,
+     "errors_total": null,
+     "errors_hour": 0,
+     "role": null,
+     "label": "Éteint"
+    },
+    {
+     "n": 16,
+     "up": false,
+     "speed_mbps": null,
+     "rx_mbps": null,
+     "tx_mbps": null,
+     "errors_total": null,
+     "errors_hour": 0,
+     "role": null,
+     "label": "Éteint"
+    }
+   ]
+  },
+  "speedtest": {
+   "download": 620000000.0,
+   "upload": 310000000.0,
+   "ping": 7.5
+  }
+ },
+ "derived": {
+  "scores": {
+   "global": {
+    "score": 84.3,
+    "grade": "B",
+    "label": "Bon"
+   },
+   "categories": [
+    {
+     "id": "sante",
+     "label": "Santé",
+     "score": 92,
+     "grade": "A"
+    },
+    {
+     "id": "securite",
+     "label": "Sécurité",
+     "score": 74,
+     "grade": "C"
+    },
+    {
+     "id": "resilience",
+     "label": "Résilience",
+     "score": 85,
+     "grade": "B"
+    },
+    {
+     "id": "maintenance",
+     "label": "Maintenance",
+     "score": 81,
+     "grade": "B"
+    },
+    {
+     "id": "confidentialite",
+     "label": "Confidentialité",
+     "score": 95,
+     "grade": "A"
+    }
+   ]
+  },
+  "alerts": {
+   "active": []
+  },
+  "tempo": {
+   "hosts": {},
+   "couleur": "bleu",
+   "demain": "blanc",
+   "ok": true,
+   "suspendus": []
+  },
+  "todo": {
+   "counts": {
+    "active": 9,
+    "now": 0,
+    "week": 3,
+    "later": 6,
+    "parked": 1,
+    "suspended": 0
+   },
+   "items": []
+  }
+ }
+}

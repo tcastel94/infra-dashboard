@@ -1,0 +1,307 @@
+/* InfraDash — contrôle visuel de la nouvelle interface (/neuf/), pour une session cloud.
+
+   Ouvre l'interface d'un serveur de test déjà lancé (http://127.0.0.1:7070, INFRADASH_STAGING=1) dans Chromium
+   (Playwright préinstallé), la manipule sur les jeux d'exemple et prend des captures pour les regarder à l'œil.
+   Usage : node tools/visu-neuf.js [dossier des captures]   (par défaut : $TMPDIR/visu-neuf, jamais dans le dépôt)
+           SEUL=panne node tools/visu-neuf.js …             ne lance que les contrôles dont le nom contient « panne »
+           node tools/visu-neuf.js --affiche                refait static/neuf/img/baie.jpg, l'image montrée quand la 3D est impossible
+   Sortie : une ligne « ok » ou « ÉCHEC » par contrôle, puis « N contrôles passés. » ; code retour 1 s'il y a un échec.
+   Toute erreur de page ou de console pendant un contrôle le fait échouer. Aucune valeur affichée n'est jugée.
+   Deux navigateurs : l'un sans WebGL (rapide, contrôle la page et l'image fixe), l'autre avec la 3D calculée par le processeur.
+   La fluidité ne se mesure pas ici : il n'y a pas de carte graphique dans le cloud. */
+"use strict";
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { chromium } = require("playwright");
+
+const BASE = "http://127.0.0.1:7070";
+const REPO = path.resolve(__dirname, "..");
+const AFFICHE = process.argv[2] === "--affiche";
+const OUT = path.resolve((!AFFICHE && process.argv[2]) || path.join(process.env.TMPDIR || os.tmpdir(), "visu-neuf"));
+if (OUT === REPO || OUT.startsWith(REPO + path.sep)) {
+  console.log(`ÉCHEC dossier des captures : ${OUT} est dans le dépôt`);
+  process.exit(1);
+}
+fs.mkdirSync(OUT, { recursive: true });
+const EXEMPLE = (nom) => JSON.parse(fs.readFileSync(path.join(REPO, "static", "demo", `neuf-${nom}.json`), "utf8"));
+
+const nav = {};
+const verifie = (cond, msg) => { if (!cond) throw new Error(msg); };
+const PC = { width: 1440, height: 900 }, TEL = { width: 390, height: 844 };
+const REFUS = /^Failed to load resource/;   // requêtes que le contrôle fait échouer lui-même
+const BRUIT = /GPU stall due to ReadPixels/;
+
+const photo = (page, nom) => page.screenshot({ path: path.join(OUT, nom + ".png"), timeout: 60000 });
+const texte = (page, sel) => page.$eval(sel, (e) => e.innerText);
+/* fiche ouverte dont le texte contient « mot » : on attend l'état, pas un délai (la 3D calculée par le processeur ralentit la page) */
+const ficheOuverte = (page, mot) => page.waitForFunction((m) => document.body.dataset.fiche && document.querySelector("#fiche .corps").innerText.includes(m), mot, { timeout: 8000 })
+  .catch(() => { throw new Error(`pas de fiche « ${mot} »`); });
+const pret = (page) => page.waitForFunction(() => document.body.classList.contains("pret"), null, { timeout: 40000 });
+/* rien ne dépasse en largeur : ni la page, ni un élément visible */
+const deborde = (page) => page.evaluate(() => {
+  if (document.documentElement.scrollWidth > innerWidth) return `page large de ${document.documentElement.scrollWidth}`;
+  for (const e of document.querySelectorAll("main *, .fiche *, .menu nav *")) {
+    if (e.closest("svg") || !e.getClientRects().length || getComputedStyle(e).visibility === "hidden") continue;
+    const r = e.getBoundingClientRect(); if (r.right > innerWidth + 1 || r.left < -1) return `${e.tagName}.${e.className} de ${Math.round(r.left)} à ${Math.round(r.right)}`;
+  }
+  return "";
+});
+
+/* ---------- les contrôles : [nom, avec 3D ou non, fonction] ; « ouvrir » rend une page neuve dont les erreurs sont notées ---------- */
+const CONTROLES = [];
+const controle = (nom, fn) => CONTROLES.push({ nom, fn, avec3d: false });
+const controle3d = (nom, fn) => CONTROLES.push({ nom, fn, avec3d: true });
+
+for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) {
+  controle(`${nomTaille} : les 4 pages s'ouvrent, rien ne dépasse, fiche du NAS fermée par Échap, focus rendu`, async (ouvrir) => {
+    const page = await ouvrir("/neuf/?demo=calme", { taille });
+    for (const [id, titre] of [["aujourdhui", ""], ["machines", "Machines"], ["reseau", "Réseau"], ["historique", "Historique"]]) {
+      await page.click(`nav a[href="#${id}"]`);
+      await page.waitForTimeout(900);
+      verifie(await page.getAttribute("body", "data-page") === id, `page ${id} non affichée`);
+      verifie((await texte(page, "#vue h1")).includes(titre), `titre de la page ${id}`);
+      const d = await deborde(page); verifie(!d, `page ${id} : ${d}`);
+      await photo(page, `${nomTaille}-${id}`);
+    }
+    await page.click('nav a[href="#aujourdhui"]');
+    await page.click('#vue [data-ouvre="machine"][data-id="nas"]');
+    await page.waitForTimeout(900);
+    verifie(await page.isVisible("#fiche"), "la fiche ne s'ouvre pas");
+    verifie((await texte(page, "#fiche h2")) === "NAS", "ce n'est pas la fiche du NAS");
+    const d = await deborde(page); verifie(!d, `fiche : ${d}`);
+    await photo(page, `${nomTaille}-fiche-nas`);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(500);
+    verifie(!(await page.isVisible("#fiche")), "Échap ne ferme pas la fiche");
+    verifie(await page.evaluate(() => document.activeElement.dataset.id) === "nas", "le focus n'est pas rendu à la ligne du NAS");
+  });
+}
+
+controle("fiche fermée par le fond et par la croix", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=calme", { taille: TEL });
+  for (const fermer of [() => page.touchscreen.tap(195, 60), () => page.click(".croix")]) {
+    await page.click('#vue [data-ouvre="machine"][data-id="clawhost"]'); await page.waitForTimeout(700);
+    verifie(await page.isVisible("#fiche"), "la fiche ne s'ouvre pas");
+    await fermer(); await page.waitForTimeout(500);
+    verifie(!(await page.isVisible("#fiche")), "la fiche reste ouverte");
+  }
+});
+
+controle("toutes les fiches du menu s'ouvrent, menu replié ou non", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=calme");
+  const n = await page.$$eval("#mini button", (b) => b.length); verifie(n >= 7, `${n} éléments dans « Dans la baie »`);
+  for (let i = 0; i < n; i++) {
+    await page.click(`#mini button:nth-child(${i + 1})`); await page.waitForTimeout(700);
+    verifie((await texte(page, "#fiche .corps")).length > 20, `fiche ${i + 1} vide`);
+    const d = await deborde(page); verifie(!d, `fiche ${i + 1} : ${d}`);
+    await photo(page, `fiche-${i + 1}`); await page.keyboard.press("Escape");
+  }
+  await page.click("#plier"); await page.waitForTimeout(800);
+  verifie((await page.locator(".menu").boundingBox()).width < 90, "le menu ne se replie pas");
+  await photo(page, "pc-menu-replie");
+});
+
+controle("jour rouge : machines éteintes, aucune couleur de panne", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=rouge"); await page.waitForTimeout(1000);
+  verifie(await page.getAttribute("body", "data-humeur") !== "panne", "l'état est « panne »");
+  verifie(!(await page.$(".cr")), "un voyant de panne est affiché");
+  verifie((await texte(page, "#vue")).includes("éteint, prévu"), "« éteint, prévu » absent");
+});
+
+controle("panne : visible sur l'accueil et dans le menu", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=panne"); await page.waitForTimeout(1000);
+  verifie(await page.getAttribute("body", "data-humeur") === "panne", "l'état n'est pas « panne »");
+  verifie(await page.$("#mini .cr"), "aucun voyant de panne dans le menu");
+});
+
+/* faille critique non acquittée : le serveur la range dans les alertes, rien n'est arrêté */
+const FAILLE = { key: "vuln:exemple", level: "crit", title: "Faille critique dans exemple", detail: "Une version corrigée existe.", source: "vulnérabilités", host: "homelab", acked: false, first_seen: 1 };
+const calmeAvec = (changer) => (p) => p.route("**/demo/neuf-calme.json", (r) => { const e = EXEMPLE("calme"); changer(e); return r.fulfill({ json: e }); });
+controle("à surveiller : titre en ambre, ni calme ni panne", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=calme", { avant: calmeAvec((e) => e.derived.alerts.active.push(FAILLE)) }); await page.waitForTimeout(1000);
+  verifie((await texte(page, "#vue h1")).includes("Faille"), "le titre n'est pas celui de l'alerte");
+  verifie(await page.$eval("#vue h1", (e) => getComputedStyle(e).color) === "rgb(255, 181, 71)", "le titre n'est pas en ambre");
+});
+
+controle("serveur coupé : « Déconnecté », puis reprise seule", async (ouvrir) => {
+  let coupe = true;
+  const page = await ouvrir("/neuf/", { attendues: REFUS, avant: async (p) => {
+    await p.clock.install();
+    await p.route("**/api/state", (r) => r.fulfill({ json: EXEMPLE("calme") }));
+    await p.route("**/api/stream", (r) => (coupe ? r.abort() : r.fulfill({ contentType: "text/event-stream", body: `event: live\ndata: {"t": ${Date.now() / 1000}, "live": {}}\n\n` })));
+  } });
+  await page.clock.runFor(2000);
+  verifie((await texte(page, "#lecture")).includes("En direct"), `au départ : « ${await texte(page, "#lecture")} »`);
+  await page.clock.runFor(25000);
+  verifie((await texte(page, "#lecture")).includes("Déconnecté depuis"), `après 25 s de silence : « ${await texte(page, "#lecture")} »`);
+  verifie((await texte(page, "#vue h1")) === "Déconnecté" && /Dernier état connu à \d\d:\d\d/.test(await texte(page, "#vue .lead p")), `titre après la coupure : « ${await texte(page, "#vue .lead")} »`);
+  await photo(page, "deconnecte");
+  coupe = false; await page.clock.runFor(4000);
+  await page.waitForFunction(() => document.querySelector("#lecture").innerText.includes("En direct"), null, { timeout: 5000 });
+  verifie((await texte(page, "#vue h1")) === "Tout tourne", "le titre ne revient pas après la reprise");
+});
+
+controle("nouvelle version du serveur : rechargement attendu tant qu'une fiche est ouverte", async (ouvrir) => {
+  const etat = EXEMPLE("calme"); let chargements = 0;
+  const page = await ouvrir("/neuf/", { attendues: REFUS, avant: async (p) => {
+    p.on("load", () => chargements++);
+    await p.route("**/api/state", (r) => r.fulfill({ json: { ...etat, build: "a" } }));
+    await p.route("**/api/stream", async (r) => {
+      await new Promise((ok) => setTimeout(ok, 1500));
+      await r.fulfill({ contentType: "text/event-stream", body: `event: live\ndata: ${JSON.stringify({ t: etat.t, live: {}, build: chargements > 1 ? "a" : "b" })}\n\n` }).catch(() => {});
+    });
+  } });
+  await page.click('#vue [data-ouvre="machine"][data-id="nas"]');
+  await page.waitForTimeout(2500);
+  verifie(chargements === 1 && await page.isVisible("#fiche"), "la page s'est rechargée pendant la lecture d'une fiche");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => performance.now() < 2000, null, { timeout: 5000 });
+  await page.waitForTimeout(400); verifie(chargements === 2, `${chargements} chargements au lieu de 2`);
+});
+
+controle("serveur de test : aucune machine joignable, rien ne casse", async (ouvrir) => {
+  const page = await ouvrir("/neuf/"); await page.waitForTimeout(3000);
+  verifie(!/NaN|undefined|null|Infinity/.test(await texte(page, "body")), "valeur brute affichée");
+  await photo(page, "serveur-de-test");
+});
+
+controle("sans WebGL : image fixe, fiches intactes", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=calme"); await pret(page);
+  verifie(await page.evaluate(() => document.body.classList.contains("sans3d")), "l'image fixe n'est pas affichée");
+  await page.click('#mini [data-id="nas"]'); await page.waitForTimeout(700); verifie(await page.isVisible("#fiche"), "la fiche ne s'ouvre pas");
+  await page.keyboard.press("Escape"); await page.waitForTimeout(700); await photo(page, "sans-webgl");
+});
+
+controle("téléphone sans WebGL : toutes les fiches de la baie restent à portée de doigt", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=calme", { taille: TEL }); await pret(page);
+  const n = await page.$$eval(".secours button", (b) => b.length); verifie(n >= 9, `${n} éléments`);
+  for (const genre of ["switch", "routeur", "onduleur", "tempo", "note"]) {
+    await page.click(`.secours [data-ouvre="${genre}"]`); await page.waitForTimeout(500);
+    verifie(await page.isVisible("#fiche"), `la fiche « ${genre} » ne s'ouvre pas`); await page.keyboard.press("Escape"); await page.waitForTimeout(400);
+  }
+  const d = await deborde(page); verifie(!d, d); await page.evaluate(() => document.querySelector(".secours").scrollIntoView()); await photo(page, "tel-sans-webgl");
+});
+
+/* ---------- la baie en 3D ---------- */
+const scene = (page, f, arg) => page.evaluate(([code, a]) => new Function("B", "a", `return (${code})(B, a)`)(window.baieInfraDash.scene, a), [f.toString(), arg]);
+const PETIT = { width: 1000, height: 640 };   // moins de points à calculer
+for (const jeu of ["calme", "rouge", "panne"]) {
+  controle3d(`3D, jeu « ${jeu} » : un câble par port branché`, async (ouvrir) => {
+    const page = await ouvrir(`/neuf/?niveau=1&demo=${jeu}`, { calme: true, taille: PETIT }); await pret(page); await page.waitForTimeout(600);
+    const attendus = EXEMPLE(jeu).slow.switch.ports.filter((p) => p.link === "up" || p.up === true).length, poses = await scene(page, (B) => B.cables);
+    verifie(attendus > 0 && poses === attendus, `${poses} câbles pour ${attendus} ports branchés`); await photo(page, `3d-${jeu}`);
+  });
+}
+
+controle3d("3D : survol et clic sur le NAS, un glissé n'ouvre rien", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&demo=calme", { calme: true, taille: PETIT }); await pret(page); await page.waitForTimeout(600);
+  const [x, y] = await scene(page, (B) => B.centre("nas"));
+  await page.mouse.move(x, y); await page.waitForTimeout(400);
+  verifie(await page.$eval(".nom", (e) => e.classList.contains("on") && e.innerText.startsWith("NAS")), "le nom du NAS ne s'affiche pas au survol");
+  await photo(page, "3d-survol");
+  await page.mouse.down(); await page.mouse.move(x + 60, y, { steps: 3 }); await page.mouse.up(); await page.waitForTimeout(300);
+  verifie(!(await page.isVisible("#fiche")), "un glissé ouvre une fiche");
+  await page.dblclick(".scene canvas", { position: { x: 140, y: 300 } }); await page.waitForTimeout(500);
+  await page.mouse.click(x, y); await ficheOuverte(page, "NAS"); await page.waitForTimeout(900);
+  await photo(page, "3d-fiche-nas");
+});
+
+controle3d("3D : à surveiller, la sphère se marbre d'ambre", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&demo=calme", { calme: true, taille: PETIT, avant: calmeAvec((e) => e.derived.alerts.active.push(FAILLE)) }); await pret(page); await page.waitForTimeout(600);
+  await photo(page, "3d-attention");
+});
+
+/* clarté (0 à 255) du point le plus clair d'un morceau de la page : dit si un écran de la baie est allumé */
+const clarte = async (page, clip) => page.evaluate(async (png) => {
+  const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob()), c = new OffscreenCanvas(image.width, image.height).getContext("2d");
+  c.drawImage(image, 0, 0); const d = c.getImageData(0, 0, image.width, image.height).data; let max = 0; for (let i = 0; i < d.length; i += 4) max = Math.max(max, (d[i] + d[i + 1] + d[i + 2]) / 3); return Math.round(max);
+}, (await page.screenshot({ clip, timeout: 60000 })).toString("base64"));
+const ECRAN_NAS = { x: 325, y: 346, width: 60, height: 16 };   // chiffre du processeur, page d'accueil en taille PETIT
+controle3d("3D : serveur coupé, la baie s'éteint et ne montre plus de chiffre", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&mesure=1", { calme: true, taille: PETIT, attendues: REFUS, avant: async (p) => {
+    await p.route("**/api/state", (r) => r.fulfill({ json: EXEMPLE("calme") })); await p.route("**/api/stream", (r) => r.abort());
+  } });
+  await pret(page); await page.waitForTimeout(600); const avant = await clarte(page, ECRAN_NAS); verifie(avant > 150, `l'écran du NAS n'est pas allumé au départ (${avant})`);
+  await page.waitForFunction(() => document.body.dataset.fraicheur === "coupe", null, { timeout: 40000 }); await page.waitForTimeout(800);
+  verifie((await texte(page, ".note3")).startsWith("–"), "la note reste affichée sur la sphère"); await photo(page, "3d-deconnecte");
+  const apres = await clarte(page, ECRAN_NAS); verifie(apres < 100, `l'écran du NAS affiche encore un chiffre (clarté ${apres})`);
+});
+
+controle3d("3D : switch muet, les câbles restent", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&demo=calme", { calme: true, taille: PETIT, avant: calmeAvec((e) => Object.assign(e.slow.switch, { status: "error", t: e.t - 60 })) }); await pret(page); await page.waitForTimeout(600);
+  verifie(await scene(page, (B) => B.cables) > 0, "les câbles ont disparu"); await page.click('#mini [data-ouvre="switch"]'); await ficheOuverte(page, "ne répond plus");
+});
+
+controle3d("3D : switch non configuré, aucun câble, rien ne casse", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&demo=calme", { calme: true, taille: PETIT, avant: calmeAvec((e) => { e.slow.switch = { status: "off", ports: [] }; }) }); await pret(page); await page.waitForTimeout(600);
+  verifie(await scene(page, (B) => B.cables) === 0, "il reste des câbles");
+  await page.click('#mini [data-ouvre="switch"]'); await ficheOuverte(page, "Pas de mesure");
+});
+
+controle3d("3D : carte graphique perdue en route, image fixe et fiches intactes", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&mesure=1&demo=calme", { calme: true, taille: PETIT }); await pret(page);
+  await page.evaluate(() => document.querySelector(".scene canvas").getContext("webgl2").getExtension("WEBGL_lose_context").loseContext());
+  await page.waitForFunction(() => document.body.classList.contains("sans3d"), null, { timeout: 10000 });
+  await page.click('#mini [data-id="nas"]'); await ficheOuverte(page, "NAS");
+});
+
+controle3d("3D : animations réduites, la scène reste immobile", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&demo=calme", { calme: true, taille: PETIT }); await pret(page); await page.waitForTimeout(1500);
+  const prise = () => page.screenshot({ clip: { x: 110, y: 0, width: 400, height: 600 }, timeout: 60000 }), a = await prise(); await page.waitForTimeout(1200);
+  verifie(a.equals(await prise()), "l'image change toute seule");
+});
+
+controle3d("3D : scène animée, compteur de fluidité affiché", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&mesure=1&demo=calme", { taille: PETIT }); await pret(page); await page.waitForTimeout(3000);
+  const t = await texte(page, ".fluidite"); verifie(/^\d+ images\/s · finesse 1 sur 3 · \d+ × \d+/.test(t), `compteur : « ${t} »`);
+  await page.click('nav a[href="#machines"]'); await page.waitForTimeout(2500); await photo(page, "3d-animee");
+});
+
+/* ---------- exécution : deux contrôles de page et un contrôle 3D à la fois, chacun dans son onglet ---------- */
+async function lancer({ nom, fn, avec3d }) {
+  const erreurs = [], ouvertes = [];
+  const ouvrir = async (adresse, { taille = PC, calme = false, attendues = null, avant = null, densite = 1 } = {}) => {
+    const tel = taille === TEL, ctx = await nav[avec3d ? "avec" : "sans"].newContext({ viewport: taille, deviceScaleFactor: densite, hasTouch: tel, isMobile: tel, reducedMotion: calme ? "reduce" : "no-preference" });
+    ouvertes.push(ctx); const page = await ctx.newPage();
+    page.on("pageerror", (e) => erreurs.push("page : " + e.message));
+    page.on("console", (m) => { if ((m.type() === "error" || (m.type() === "warning" && avec3d)) && !BRUIT.test(m.text()) && !/context lost|CONTEXT_LOST/i.test(m.text()) && !(attendues && attendues.test(m.text())) && !(!avec3d && /WebGL/.test(m.text()))) erreurs.push("console : " + m.text().slice(0, 300)); });
+    if (avant) await avant(page);
+    await page.goto(BASE + adresse, { waitUntil: "load" }); await page.waitForSelector("#mini button", { state: "attached", timeout: 15000 });
+    return page;
+  };
+  try {
+    await fn(ouvrir); verifie(!erreurs.length, "erreur pendant le contrôle : " + erreurs.join(" | ")); console.log(`ok ${nom}`); return true;
+  } catch (e) { console.log(`ÉCHEC ${nom} : ${e.message.split("\n")[0]}`); return false; }
+  finally { await Promise.all(ouvertes.map((c) => c.close())); }
+}
+
+/* l'image fixe ne doit montrer aucun chiffre : ils seraient pris pour de vraies mesures */
+async function refaireAffiche() {
+  const ctx = await nav.avec.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: "reduce" }), page = await ctx.newPage(); await page.goto(BASE + "/neuf/?niveau=3&demo=calme"); await pret(page);
+  await page.addStyleTag({ content: ".menu,main,.voile,.sur-scene,.tiroir{visibility:hidden!important}" }); await page.waitForTimeout(1000);
+  await page.evaluate(async () => {
+    const { modele } = await import("/neuf/js/donnees.js"), m = modele(await (await fetch("/demo/neuf-calme.json")).json(), 0), B = window.baieInfraDash.scene;
+    m.machines.nas.cpu = null; m.facade = { switch: "", onduleur: "" }; m.disques.forEach((d) => { d.pct = d.temp = null; }); m.ports.forEach((p) => { p.mbps = null; }); Object.assign(m.onduleur, { minutes: null, batterie: null }); Object.assign(m.tempo, { jour: "inconnu", demain: "inconnu" });
+    m.note.categories.forEach((c) => { c.note = null; }); m.machines.homelab.disque = m.machines.clawhost.disque = null;
+    B.majour(m); B.sauter(); B.image(0.2, true); B.image(0, true);
+  });
+  const f = path.join(REPO, "static", "neuf", "img", "baie.jpg"); fs.mkdirSync(path.dirname(f), { recursive: true }); await page.screenshot({ path: f, type: "jpeg", quality: 82, timeout: 60000 });
+  console.log(`Écrit : static/neuf/img/baie.jpg (${fs.statSync(f).size} octets)`);
+}
+
+(async () => {
+  nav.sans = await chromium.launch({ args: ["--disable-gpu", "--disable-software-rasterizer", "--disable-webgl", "--disable-webgl2"] });
+  nav.avec = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+  let echecs = 0, passes = 0;
+  if (AFFICHE) await refaireAffiche();
+  else {
+    const choisis = CONTROLES.filter((c) => c.nom.includes(process.env.SEUL || "")), page = choisis.filter((c) => !c.avec3d), baie = choisis.filter((c) => c.avec3d);
+    const suivre = async (file) => { while (file.length) (await lancer(file.shift())) ? passes++ : echecs++; };
+    await Promise.all([suivre(page), suivre(page), suivre(baie)]);
+    console.log(echecs ? `${echecs} ÉCHEC(S), ${passes} contrôles passés.` : `${passes} contrôles passés.`);
+  }
+  await nav.sans.close(); await nav.avec.close();
+  process.exit(echecs ? 1 : 0);
+})();

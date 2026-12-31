@@ -1,0 +1,140 @@
+/* InfraDash, nouvelle interface : la page elle-même (menu, pages, fiches). Lecture seule : aucune action n'est appelée d'ici.
+   Le chemin d'une donnée : connexion.js la reçoit, donnees.js la traduit, vues.js en fait du HTML, ce fichier le pose à l'écran.
+   La scène 3D est un complément chargé à part (baie.js) : si elle manque, tout le reste fonctionne. */
+import { ouvrir } from "./connexion.js";
+import { modele, horsLigne } from "./donnees.js";
+import { ic, LOGO, nombre } from "./outils.js";
+import { page, fiche, dansLaBaie, tempo } from "./vues.js";
+
+const $ = (s) => document.querySelector(s), corps = document.body;
+const CALME = matchMedia("(prefers-reduced-motion: reduce)").matches;   // réglage « réduire les animations » du système
+const petit = () => innerWidth <= 760;
+
+const PAGES = [["aujourdhui", "Aujourd'hui"], ["machines", "Machines"], ["reseau", "Réseau"], ["historique", "Historique"]];
+/* recu : dernier modèle traduit ; m : celui du panneau ; scene : celui de la baie. Les trois sont le même tant que le serveur répond. */
+const S = { recu: modele({}, 0), m: modele({}, 0), scene: modele({}, 0), heure: null, coupe: false, page: null, fiche: null, retour: null, recharger: false };
+let baie = null;   // la scène 3D, quand elle est là : { majour, viser, survol, cable, cadrer }, voir baie.js
+
+/* ---------- mise à jour sans clignotement ----------
+   Un message arrive toutes les 2 s. Réécrire tout le HTML ferait repartir les animations et perdre le focus du clavier.
+   On compare donc l'écran au HTML voulu et on ne change que ce qui diffère, comme rsync ne copie que les différences. */
+function accorder(ici, voulu) {
+  if (ici.nodeType !== voulu.nodeType || ici.nodeName !== voulu.nodeName) { ici.replaceWith(voulu); return; }
+  if (ici.nodeType === Node.TEXT_NODE) { if (ici.data !== voulu.data) ici.data = voulu.data; return; }
+  for (const { name, value } of [...voulu.attributes || []]) if (ici.getAttribute(name) !== value) ici.setAttribute(name, value);
+  for (const { name } of [...ici.attributes || []]) if (!voulu.hasAttribute(name)) ici.removeAttribute(name);
+  const a = [...ici.childNodes], b = [...voulu.childNodes];
+  b.forEach((n, i) => { if (a[i]) accorder(a[i], n); else ici.append(n); });
+  a.slice(b.length).forEach((n) => n.remove());
+}
+function poser(boite, html) {
+  const voulu = boite.cloneNode(false); voulu.innerHTML = html;
+  accorder(boite, voulu);
+}
+
+/* les chiffres défilent de 0 à leur valeur quand une page ou une fiche s'ouvre */
+function compter(boite) {
+  if (CALME) return;
+  const t0 = performance.now(), lots = [...boite.querySelectorAll("[data-n]")];
+  const pas = (t) => {
+    const p = Math.min(1, (t - t0) / 700), e = 1 - (1 - p) ** 3;
+    lots.forEach((el) => { if (el.isConnected) el.textContent = nombre(p < 1 ? Number(el.dataset.n) * e : Number(el.dataset.n), Number(el.dataset.d)); });
+    if (p < 1) requestAnimationFrame(pas);
+  };
+  requestAnimationFrame(pas);
+}
+/* contenu neuf : arrivée en cascade (classe « entre »), puis chiffres qui défilent */
+function remplacer(boite, html) {
+  boite.innerHTML = html; boite.classList.remove("entre"); void boite.offsetWidth; boite.classList.add("entre"); compter(boite);
+}
+
+/* ---------- pages ---------- */
+function allerPage() {
+  const voulue = location.hash.slice(1), nom = PAGES.some(([p]) => p === voulue) ? voulue : "aujourdhui";
+  if (nom === S.page) return;
+  fermerFiche(); S.page = nom; corps.dataset.page = nom;
+  document.querySelectorAll("nav a").forEach((a) => { if (a.hash === `#${nom}`) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  lentille(); remplacer($("#vue"), page(nom, S.m)); viser(); if (petit()) scrollTo(0, 0);
+}
+/* la pastille lumineuse du menu glisse sous la page choisie */
+function lentille() {
+  const a = $('nav [aria-current="page"]'); if (a) $(".lentille").style.transform = `translate(${a.offsetLeft}px,${a.offsetTop}px)`;
+}
+
+/* ---------- fiches ---------- */
+function ouvrirFiche(genre, id, depuis) {
+  const html = fiche(S.m, genre, id); if (!html) return;
+  if (!S.fiche) S.retour = depuis || document.activeElement;
+  S.fiche = [genre, id]; corps.dataset.fiche = genre; $("#tiroir").removeAttribute("inert");
+  remplacer($("#fiche .corps"), html); $("#fiche").scrollTop = 0; $("#fiche").focus({ preventScroll: true }); viser();
+}
+function fermerFiche() {
+  if (!S.fiche) return;
+  S.fiche = null; delete corps.dataset.fiche; $("#tiroir").setAttribute("inert", "");
+  if (S.retour && S.retour.isConnected) S.retour.focus({ preventScroll: true });
+  S.retour = null; viser(); if (S.recharger) location.reload();
+}
+/* la caméra suit ce qui est ouvert */
+const viser = () => baie && baie.viser(S.page, S.fiche);
+
+/* ---------- données ---------- */
+function surEtat(etat) {
+  S.recu = modele(etat, Date.now() / 1000);
+  if (etat.t) S.heure = new Date(etat.t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  rendre();
+}
+function rendre() {
+  if (S.coupe) ({ panneau: S.m, scene: S.scene } = horsLigne(S.recu, S.heure)); else S.m = S.scene = S.recu;
+  corps.dataset.humeur = S.m.etat.mot;
+  poser($("#vue"), page(S.page, S.m)); poser($("#mini"), dansLaBaie(S.m)); poser($("#tempo"), tempo(S.m));
+  poser($(".note3"), `<b>${nombre(S.scene.note.globale, 0)}</b><small>sur 100</small>`);
+  if (S.fiche) { const html = fiche(S.m, ...S.fiche); if (html) poser($("#fiche .corps"), html); else fermerFiche(); }
+  if (baie) baie.majour(S.scene);
+}
+const MOTS = { direct: "En direct", ralenti: "Ralenti", coupe: "Déconnecté", exemple: "Exemple, données inventées" };
+function surFraicheur(mot, ageS) {
+  corps.dataset.fraicheur = mot;
+  const depuis = mot === "coupe" ? ` depuis ${ageS < 60 ? `${Math.round(ageS)} s` : `${Math.floor(ageS / 60)} min`}` : "";
+  poser($("#lecture"), `<i></i>${MOTS[mot]}${depuis}`);
+  if (S.coupe !== (mot === "coupe")) { S.coupe = mot === "coupe"; rendre(); }   // coupure ou reprise : tout l'écran change
+}
+
+/* ---------- montage ---------- */
+$(".marque").innerHTML = `${LOGO}<b>InfraDash</b>`; $(".croix").innerHTML = ic("fermer");
+$("nav").insertAdjacentHTML("beforeend", PAGES.map(([id, nom]) => `<a href="#${id}">${ic(id)}<span>${nom}</span></a>`).join(""));
+const plier = (oui) => {
+  corps.dataset.pli = oui ? "1" : ""; $("#plier").innerHTML = `${ic("replier")}<span>Replier</span>`;
+  $("#plier").setAttribute("aria-label", oui ? "Déplier le menu" : "Replier le menu"); if (baie) baie.cadrer();
+};
+plier((localStorage.getItem("infradash.neuf.pli") ?? (innerWidth < 1240 ? "1" : "")) === "1");
+$("#plier").onclick = () => { const oui = !corps.dataset.pli; localStorage.setItem("infradash.neuf.pli", oui ? "1" : ""); plier(oui); };
+
+addEventListener("click", (e) => {
+  const b = e.target.closest("[data-ouvre]");
+  if (b) ouvrirFiche(b.dataset.ouvre, b.dataset.id, b); else if (e.target.closest("[data-ferme]")) fermerFiche();
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") fermerFiche();
+  if (e.key === "Tab" && S.fiche) {   // le clavier reste dans la fiche tant qu'elle est ouverte
+    const f = [...$("#fiche").querySelectorAll("button, a[href]")], bord = e.shiftKey ? f[0] : f[f.length - 1];
+    if (document.activeElement === bord || (e.shiftKey && document.activeElement === $("#fiche"))) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
+  }
+});
+/* survol d'une ligne : l'objet ou le câble correspondant s'allume dans la baie */
+addEventListener("pointerover", (e) => {
+  if (!baie || e.target.tagName === "CANVAS") return;
+  const cable = e.target.closest("[data-cable]"), b = e.target.closest(".mini [data-ouvre], .vue [data-ouvre]");
+  baie.cable(cable ? Number(cable.dataset.cable) : 0); baie.survol(b ? [b.dataset.ouvre, b.dataset.id] : null);
+});
+addEventListener("pointermove", (e) => {   // reflet qui suit la souris sur le bord des cartes
+  const c = e.target.closest && e.target.closest(".card"); if (!c) return;
+  const r = c.getBoundingClientRect(); c.style.setProperty("--mx", `${e.clientX - r.left}px`); c.style.setProperty("--my", `${e.clientY - r.top}px`);
+}, { passive: true });
+addEventListener("hashchange", allerPage); addEventListener("resize", lentille);
+allerPage(); surEtat({});
+document.fonts.ready.then(lentille);
+ouvrir({ surEtat, surFraicheur, surVersion() { S.recharger = true; if (!S.fiche) location.reload(); } });
+
+/* la 3D en dernier : la page est déjà lisible pendant qu'elle se prépare */
+import("./baie.js").then((b) => b.monter({ modele: S.scene, calme: CALME, petit, ouvrirFiche, fermerFiche }))
+  .then((b) => { baie = b; if (b) { b.majour(S.scene); viser(); } }).catch(() => corps.classList.add("sans3d", "pret"));

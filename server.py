@@ -46,6 +46,19 @@ def _build_id():
 BUILD = _build_id()
 
 
+def page_statique(p, reglages=""):
+    """Adresse demandée -> (fichier sous static/, redirection ou None). reglages : ce qui suit le « ? », gardé par la redirection. Pur : le contrôle « rien hors de static/ » reste dans do_GET."""
+    if p in ("/", "/index.html"):
+        return "/index.html", None
+    if p in ("/kiosk", "/kiosk/"):   # vue iPad de la cuisine
+        return "/kiosk.html", None
+    if p == "/neuf":                 # nouvelle interface : la barre finale est nécessaire à ses liens relatifs
+        return "", "/neuf/" + (f"?{reglages}" if reglages else "")
+    if p == "/neuf/":
+        return "/neuf/index.html", None
+    return p, None
+
+
 def _vulns_body():
     v = STATE.get("slow", "vulns") or {}
     key = (id(v), v.get("generated_at"), v.get("inventory_at"))
@@ -254,10 +267,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(widget.build(), default=str, ensure_ascii=False), extra={"Cache-Control": "no-store"})
             if p == "/api/health":
                 return self._send(200, json.dumps({"ok": True, "uptime": time.time() - STARTED}))
-            if p in ("/", "/index.html"):
-                p = "/index.html"
-            if p in ("/kiosk", "/kiosk/"):   # vue iPad de la cuisine
-                p = "/kiosk.html"
+            p, ailleurs = page_statique(p, u.query)
+            if ailleurs:
+                return self._send(301, "", "text/plain; charset=utf-8", {"Location": ailleurs, "Cache-Control": "no-store"})
             path = os.path.realpath(os.path.join(STATIC_DIR, p.lstrip("/")))
             if not path.startswith(os.path.realpath(STATIC_DIR) + os.sep) or not os.path.isfile(path):
                 return self._send(404, '{"error":"not found"}')
