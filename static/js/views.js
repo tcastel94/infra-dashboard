@@ -1806,7 +1806,7 @@ const Views = {
     const td = (D().todo || {}).counts || {};   // badges du menu : choses à faire « maintenant », chaînes de sauvegarde en défaut
     const b = $('[data-badge="today"]');
     if (b) { b.hidden = !td.now; b.textContent = td.now || 0; b.className = "badge"; }
-    const bb = $('[data-badge="storage"]'); const bc = ((D().backups || {}).chains || []).filter((c) => c.status !== "ok").length;
+    const bb = $('[data-badge="machines"]'); const bc = ((D().backups || {}).chains || []).filter((c) => c.status !== "ok").length;
     if (bb) { bb.hidden = !bc; bb.textContent = bc; bb.className = "badge warn"; }
     const tp = $("#todo-pill");
     if (tp) { tp.hidden = !td.active; tp.querySelector("b").textContent = td.active || 0; tp.classList.toggle("has-crit", !!td.now); tp.classList.toggle("has-warn", !td.now && !!td.week);

@@ -2812,6 +2812,29 @@ install -m 600 /dev/null ~/.config/infradash/tempo.json && vi ~/.config/infradas
 **Limites** : le PC n'est pas concerné (un PC éteint n'a jamais été une panne ici). Les heures 05:30 et 22:00 sont celles du cron de
 tempo-pi : si elles changent là-bas, les changer aussi en tête de `tempo.py`. Tests : `python3 -I tools/test-tempo.py`.
 
+## Menu à 4 pages, derniers doublons de « À faire » (2026-12-31)
+
+**Menu** (`PAGES` dans `static/js/core.js`, remplace le menu à six pages du 07/11) :
+
+| Page | Onglets | Sous « Plus » |
+|---|---|---|
+| Aujourd'hui | Aujourd'hui, Planning & crons, Vulnérabilités | Diagnostics, Architecte |
+| Machines | Machines, Port Docker, Stockage & montages, Sauvegardes | |
+| Réseau | Flux live, Réseau local, Exposition Internet, Flux sortants | Ports |
+| Historique | Journal, Notes & axes, IA & prévisions | |
+
+Aucune vue n'est supprimée et toutes les adresses `#vue` restent valables. La vue affichée n'est jamais cachée sous « Plus ». Le badge
+orange des sauvegardes en défaut passe sur « Machines ». Contrôle : `node tools/test-nav.js`.
+
+**« À faire »** :
+
+- un composant à traiter à la main n'apparaît plus dans deux lignes ;
+- « conteneurs instables » ne nomme que ceux qui n'ont pas déjà leur ligne, et disparaît s'il n'en reste aucun ;
+- deux conteneurs d'un même projet qui feraient le même saut de version majeure tiennent sur une ligne ;
+- « Corriger tempo-pi » devient « Mettre à jour openssh … sur tempo-pi » ;
+- mise à jour apt du homelab : le titre annonce **tous** les paquets en attente. Le 31/12, « 1 paquet Debian » avait aussi mis à jour
+  Docker, containerd et Tailscale, et installé un noyau. La commande, elle, n'a pas changé.
+
 ## « À faire » : un bouton par ligne (2026-12-30)
 
 Constat : la file disait quoi corriger, mais aucune ligne ne permettait de le faire. Les corrections exécutables étaient cachées

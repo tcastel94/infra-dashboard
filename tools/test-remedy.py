@@ -355,4 +355,13 @@ p = PLAN_REEL("immich", 0)
 check("majeure : refusée aussi à l'exécution, même pour un créneau déjà validé", p.get("refused") and "version majeure" in p["error"])
 it = maint.build_items([MAJ], *maint._executable())[0]
 check("majeure : ni bouton « Lancer », ni lot, ni validation à distance", not it["auto"] and it["kind"] != "lot" and not it["remote_ok"] and "version majeure" in it["blocked"])
+
+# ------------------------------------------------------------------------------------------ apt : le titre dit ce que la commande fait
+APTC = {"id": "homelab:deb:x", "name": "x", "host": "homelab", "version": "1", "rem": "apt-homelab", "action_key": "homelab:apt"}
+STATE.set("slow", "homelab_apt", {"pending": 6, "security": 1, "packages": ["docker-ce", "tailscale", "x"]})
+t, txt, cmds, _ = vulns._remediate("homelab:apt", [APTC], [{"component_id": APTC["id"], "component": "x", "version": "1", "fixed": "2", "score": 5, "id": "CVE-1", "cvss": 5}], [], {})
+check("apt : le titre annonce tous les paquets, pas le seul paquet vulnérable", t == "Mettre à jour tous les paquets du homelab (6 en attente, 1 CVE corrigée)")
+check("apt : le texte nomme les paquets en attente", "docker-ce" in txt and "tailscale" in txt)
+check("apt : la commande n'a pas changé", cmds == ["sudo apt-get update && sudo apt-get -y --with-new-pkgs upgrade"])
+check("apt : l'impact annonce la coupure possible du DNS", "DNS" in maint.KINDS["apt-homelab"][2])
 print(f"{N[0]} tests passés.")
