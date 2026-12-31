@@ -11,7 +11,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from infradash import alerts, config, watch  # noqa: E402
+from infradash import alerts, config, journal, nas, night, watch  # noqa: E402
 
 NOW = 1_800_000_000.0
 N = [0]
@@ -103,6 +103,31 @@ mass = [ev(NOW - 600 + i * 20 + k * 100, f"c{i} a redémarré") for i in range(6
 check("Boucle : épisode collectif (auto-update, reboot) ignoré", watch.restart_loops(mass, NOW) == [])
 check("Boucle : conteneur en cours de retrait ignoré", watch.restart_loops([ev(NOW - 60 * k, "nexus-db a redémarré") for k in range(4)], NOW) == [])
 check("Boucle : oubliée 1 h après", watch.restart_loops(E, NOW + 3 * 3600) == [])
+
+
+# ----------------------------------------------------------------------------------------------- conteneur recréé ≠ conteneur qui plante
+def ct(state, started, ident):
+    return {"state": state, "started": started, "id": ident, "status": "Up 3 seconds", "image": "app:1.2"}
+
+
+AVANT = {"app": ("running", "t1", "a" * 64)}
+check("Conteneur relancé (même identifiant) : « a redémarré »", nas.container_events(AVANT, {"app": ct("running", "t2", "a" * 64)}) == [("warn", "app a redémarré", "Up 3 seconds")])
+check("Conteneur recréé (autre identifiant) : dit comme tel", nas.container_events(AVANT, {"app": ct("running", "t2", "b" * 64)}) == [("warn", "Conteneur recréé : app", "app:1.2")])
+check("Conteneur arrêté puis recréé entre deux relevés", nas.container_events({"app": ("exited", "t1", "a" * 64)}, {"app": ct("running", "t2", "b" * 64)}) == [("warn", "Conteneur recréé : app", "app:1.2")])
+check("Conteneur recréé mais arrêté : le changement d'état reste signalé", nas.container_events(AVANT, {"app": ct("exited", "t2", "b" * 64)}) == [("crit", "app : running → exited", "Up 3 seconds")])
+check("Identifiant court (inspect en échec) : pas une recréation", nas.container_events(AVANT, {"app": ct("running", "t1", "a" * 12)}) == [])
+check("Rien de changé : aucun événement", nas.container_events(AVANT, {"app": ct("running", "t1", "a" * 64)}) == [])
+check("Apparition et disparition", nas.container_events(AVANT, {"neuf": ct("running", "t2", "c" * 64)}) == [("info", "Nouveau conteneur : neuf", "app:1.2"), ("warn", "Conteneur supprimé : app", "")])
+maj = [ev(NOW - 900 + 300 * k, "Conteneur recréé : app") for k in range(3)]
+check("Boucle : trois mises à jour de suite n'en font pas une", watch.restart_loops(maj, NOW) == [])
+plante = [ev(NOW - 1200 + 100 * k, "app a redémarré") for k in range(3)]
+check("Boucle : effacée quand le conteneur est recréé", len(watch.restart_loops(plante, NOW)) == 1 and watch.restart_loops(plante + [ev(NOW - 60, "Conteneur recréé : app")], NOW) == [])
+check("Boucle : la recréation d'un autre conteneur n'efface rien", len(watch.restart_loops(plante + [ev(NOW - 60, "Conteneur recréé : autre")], NOW)) == 1)
+encore = [ev(NOW - 2000, "Conteneur recréé : app")] + plante
+check("Boucle : le nouveau conteneur qui plante est signalé", len(watch.restart_loops(encore, NOW)) == 1)
+jr = journal.build(NOW, [ev(NOW - 300 + 10 * k, f"Conteneur recréé : c{k}") for k in range(4)])["lines"]
+check("Journal : mise à jour collective sur une seule ligne", len(jr) == 1 and jr[0]["title"].startswith("4 conteneurs recréés entre"))
+check("Nuit : un conteneur recréé est en marche", next((up for rx, up in night._STATE_RX if rx.match("Conteneur recréé : app")), None) is True)
 
 # ----------------------------------------------------------------------------------------------- Home Assistant
 check("HA : tout va bien", watch.ha_findings(0, "") == [])

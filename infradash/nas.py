@@ -150,6 +150,28 @@ def conntrack():
     STATE.set("live", "nas_conntrack", flows)
 
 
+def container_events(prev, cont):
+    """Ce qui a changé entre deux relevés → [(niveau, titre, détail)]. Fonction pure.
+
+    prev : {nom: (état, démarré le, identifiant)} du relevé précédent ; cont : conteneurs lus à l'instant.
+    Un conteneur recréé (mise à jour, `docker compose up`) garde son nom mais change d'identifiant : ce n'est pas un plantage, et
+    watch.restart_loops ne le compte pas. Identifiants comparés sur 12 caractères : si `docker inspect` échoue, il ne reste que la
+    forme courte donnée par `docker ps`."""
+    out = []
+    for n, c in cont.items():
+        old, st, started, ident = prev.get(n), c["state"], c.get("started"), (c.get("id") or "")[:12]
+        if old is None:
+            out.append(("info", f"Nouveau conteneur : {n}", c["image"]))
+        elif st == "running" and ident and old[2] and ident != old[2][:12]:
+            out.append(("warn", f"Conteneur recréé : {n}", c["image"]))
+        elif old[0] != st:
+            out.append(("ok" if st == "running" else "crit", f"{n} : {old[0]} → {st}", c["status"]))
+        elif started and old[1] and started != old[1] and st == "running":
+            out.append(("warn", f"{n} a redémarré", c["status"]))
+    out.extend(("warn", f"Conteneur supprimé : {n}", "") for n in prev if n not in cont)
+    return out
+
+
 def slow():
     cmd = ("echo @@disks; cat /var/local/emhttp/disks.ini; echo @@shares; cat /var/local/emhttp/shares.ini; "
            "echo @@docker; docker ps -a --size=false --format '{{json .}}'; "
@@ -220,21 +242,10 @@ def slow():
     # garde telle quelle si ce relevé lent échoue. Le pilote exige cette date récente avant de croire un « unhealthy ».
     STATE.set("live", "nas_containers_t", t_releve)
     # Événements conteneurs
-    states = {n: (c["state"], c.get("started")) for n, c in cont.items()}
     if _prev["containers"] is not None:
-        for n, (st, started) in states.items():
-            old = _prev["containers"].get(n)
-            if old is None:
-                STATE.event("info", "nas", f"Nouveau conteneur : {n}", cont[n]["image"], "container")
-            elif old[0] != st:
-                lvl = "ok" if st == "running" else "crit"
-                STATE.event(lvl, "nas", f"{n} : {old[0]} → {st}", cont[n]["status"], "container")
-            elif started and old[1] and started != old[1] and st == "running":
-                STATE.event("warn", "nas", f"{n} a redémarré", cont[n]["status"], "container")
-        for n in _prev["containers"]:
-            if n not in states:
-                STATE.event("warn", "nas", f"Conteneur supprimé : {n}", "", "container")
-    _prev["containers"] = states
+        for lvl, title, detail in container_events(_prev["containers"], cont):
+            STATE.event(lvl, "nas", title, detail, "container")
+    _prev["containers"] = {n: (c["state"], c.get("started"), c.get("id") or "") for n, c in cont.items()}
     # UPS
     ups = {}
     for line in sec.get("ups", []):

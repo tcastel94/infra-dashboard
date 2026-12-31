@@ -26,6 +26,9 @@ const nombre = (v) => {
   return Number.isFinite(lu) ? lu : null;
 };
 const part = (utilise, total) => (utilise === null || !total ? null : (100 * utilise) / total);
+/* remplissage d'un disque, comme la colonne « Use% » de df : utilisé / (utilisé + libre). Le système réserve environ 5 % à root ; rapporté à
+   la taille totale, un disque à 89 % s'afficherait à 85 %. Sans l'espace utilisé, il reste taille moins libre. */
+const remplissage = (utilise, libre, total) => (utilise !== null && libre !== null ? part(utilise, utilise + libre) : utilise !== null ? part(utilise, total) : libre !== null && total ? part(total - libre, total) : null);
 
 const NOMS = { nas: "NAS", homelab: "Homelab", clawhost: "clawhost" };
 const CATEGORIES = [["sante", "Santé"], ["securite", "Sécurité"], ["resilience", "Résilience"], ["maintenance", "Maintenance"], ["confidentialite", "Confidentialité"]];
@@ -70,9 +73,9 @@ function machines(live, slow, tempo) {
     homelab: machine("homelab", { connue: h.down === true || nombre(h.cpu) !== null, muette: h.down === true, jugee: false,
       valeurs: { cpu: nombre(h.cpu), mem: nombre(h.mem), temp: nombre(objet(h.temps).cpu) || null,   // 0 : aucun capteur trouvé (infradash/homelab.py)
        
-        disque: nombre(rf.free) === null ? null : part(nombre(rf.size) - rf.free, nombre(rf.size)), uptime_s: nombre(h.uptime), conteneurs: compte(live.homelab_containers) } }),
+        disque: remplissage(nombre(rf.used), nombre(rf.free), nombre(rf.size)), uptime_s: nombre(h.uptime), conteneurs: compte(live.homelab_containers) } }),
     clawhost: machine("clawhost", { connue: !!c.t || c.up === true, muette: c.up !== true, verdict: hotes.clawhost,
-      valeurs: { cpu: nombre(cm.cpu), mem: nombre(cm.mem), temp: null, disque: part(nombre(racine.used), nombre(racine.size)),
+      valeurs: { cpu: nombre(cm.cpu), mem: nombre(cm.mem), temp: null, disque: remplissage(nombre(racine.used), nombre(racine.free), nombre(racine.size)),
         uptime_s: nombre(cm.uptime) ?? nombre(cs.uptime_s), conteneurs: cs.docker_access === false ? null : compte(cs.containers) } }),
   };
 }
@@ -85,7 +88,7 @@ function disques(nasLent, lisible) {
     .map(([k, d]) => {
       const role = d.type === "Parity" ? "parite" : d.type === "Data" ? "donnees" : "cache", fs = nombre(d.fsSize);
       return { nom: role === "parite" ? `Parité ${num(k)}` : role === "donnees" ? `Disque ${num(k)}` : k.charAt(0).toUpperCase() + k.slice(1), role,
-        to: (nombre(d.size) * 1024) / 1e12, pct: lisible && fs ? part(fs - (nombre(d.fsFree) || 0), fs) : null,
+        to: (nombre(d.size) * 1024) / 1e12, pct: lisible && fs ? remplissage(nombre(d.fsUsed), nombre(d.fsFree), fs) : null,
         temp: lisible ? nombre(d.temp) : null, defaut: lisible && !!d.status && d.status !== "DISK_OK" };
     });
 }
@@ -98,7 +101,7 @@ export function boutCable(port) {
   if (role === "routeur") return "routeur";
   if (role === "répéteur") return "repeteur";
   if (role === "silencieux" || role === "inconnu") return "inconnu";
-  const connu = [["ha", /home.?assistant/i], ["tempo", /tempo/i], ["clawhost", /claw/i], ["homelab", /homelab|netnode/i], ["nas", /\bnas\b|unraid/i]].find(([, re]) => re.test(nom));
+  const connu = [["ha", /home.?assistant|\bhaos\b/i], ["tempo", /tempo/i], ["clawhost", /claw/i], ["homelab", /homelab|netnode/i], ["nas", /\bnas\b|unraid/i]].find(([, re]) => re.test(nom));
   return connu ? connu[0] : "mur";
 }
 
