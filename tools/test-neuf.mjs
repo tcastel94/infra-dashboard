@@ -45,4 +45,12 @@ controle("bout du câble", boutCable({ role: "routeur" }) === "routeur" && boutC
 const eTordu = { live: { nas: [], homelab: null, nas_containers: {}, latency: 3 }, slow: { nas: { disks: [] }, switch: { status: "ok", ports: null } }, derived: { alerts: { active: "x" }, tempo: null, scores: { categories: null } } };
 controle("état incohérent : ne plante pas", ["inconnu", "attention", "ok", "panne"].includes(modele(eTordu, 0).etat.mot));
 
+/* ---------- connexion.js : lecture en direct ---------- */
+const { fusion, fraicheur, doitRecharger } = await depuis("neuf/js/connexion.js");
+controle("fraîcheur : 6 s et 20 s", fraicheur(5) === "direct" && fraicheur(6) === "ralenti" && fraicheur(19) === "ralenti" && fraicheur(20) === "coupe");
+controle("message partiel : garde les données lentes", fusion({ slow: { a: 1 }, live: { x: 1 } }, { live: { x: 2 } }, false).slow.a === 1);
+controle("message partiel : garde les mesures absentes du message", fusion({ live: { x: 1, y: 1 } }, { live: { x: 2 } }, false).live.y === 1 && fusion({ live: { x: 1 } }, { live: { x: 2 } }, false).live.x === 2);
+controle("message complet : remplace tout", fusion({ slow: { a: 1 }, live: { x: 1, y: 1 } }, { live: { x: 2 }, slow: { b: 2 } }, true).slow.a === undefined);
+controle("nouvelle version : recharger", doitRecharger({ build: "a" }, { build: "b" }) && !doitRecharger({}, { build: "b" }) && !doitRecharger({ build: "a" }, {}) && !doitRecharger({ build: "a" }, { build: "a" }));
+
 console.log(`${n} contrôles passés.`);
