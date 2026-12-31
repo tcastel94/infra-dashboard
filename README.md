@@ -2894,3 +2894,78 @@ n'est pas détectée. Tests : `python3 -I tools/test-remedy.py`.
 
 **Aucun nouveau droit.** « Lancer » passe par la route existante `POST /api/maint/approve` : phrase secrète, grammaire de `remedy.py`,
 contrôles juste avant et retour arrière inchangés. `todo.py` n'exécute rien. Tests : `python3 -I tools/test-todo.py`.
+
+## Nouvelle interface sur /neuf/ : le socle (2026-12-31)
+
+Première des six livraisons de la refonte (détail : `docs/superpowers/specs/2026-12-31-nouvelle-interface-design.md`). La nouvelle interface
+vit **à côté** de l'actuelle, comme un déploiement bleu/vert : même serveur, mêmes données, deux façades. `/` ne change pas.
+
+| Adresse | Ce qu'elle montre |
+|---|---|
+| `/neuf/` | la baie en 3D, la sphère d'état avec la note, le menu repliable, la fiche de chaque machine |
+| `/neuf/?demo=calme`, `?demo=rouge`, `?demo=panne` | jeux d'exemple inventés : tout va bien, jour rouge Tempo, service en panne |
+| `/neuf/?mesure=1` | compteur d'images par seconde, affiché sur place, rien n'est envoyé au serveur |
+| `/neuf/?niveau=1` (à 3) | impose la finesse de la 3D, sinon elle baisse toute seule quand l'appareil ne suit pas |
+
+**Lecture seule.** Aucun bouton n'agit dans cette livraison : pour corriger, le bouton « Voir la liste » mène à l'interface actuelle.
+
+### Comment c'est fait
+
+- `static/neuf/js/connexion.js` lit `/api/state`, puis suit `/api/stream`. Sans message depuis 20 s, l'écran affiche « Déconnecté », grise les
+  valeurs et rouvre le flux tout seul.
+- `static/neuf/js/donnees.js` traduit cet état en un `Modele` stable. **L'écran et la 3D ne lisent que ce `Modele`**, jamais l'API : c'est le
+  reverse proxy de l'interface. Si l'API change, un seul fichier est à corriger, et il se teste sans machine.
+- `static/neuf/js/vues.js` fabrique les pages et les fiches ; `scene.js`, `materiel.js`, `cables.js` et `effets.js` dessinent la baie.
+- Pas de compilation : ce sont des modules JavaScript lus tels quels par le navigateur. Un `git pull` suffit.
+- La 3D est un confort, jamais une condition. Sans WebGL (la 3D du navigateur), ou si la carte graphique lâche en route, une image fixe sans
+  aucun chiffre prend sa place et tout le reste fonctionne.
+
+### Ce que disent les couleurs
+
+- **Rouge** : une machine muette sans explication, ou une alerte critique de service, de disque ou de machine.
+- **Orange** : à surveiller (faille, sauvegarde, prévision) ; une alerte critique de ces familles reste orange, rien n'est arrêté.
+- **Éteint, prévu** : tempo-pi annonce l'arrêt. La machine est sombre dans la baie, la sphère reste calme.
+- **–** : valeur non lue. Une machine muette perd ses chiffres, pour ne pas montrer ceux d'hier comme s'ils étaient d'aujourd'hui.
+
+### Vérifier après mise en service
+
+```bash
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7070/neuf/        # attendu : 200
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7070/             # attendu : 200, interface actuelle
+```
+
+Puis comparer `/` et `/neuf/` côte à côte : mêmes CPU, disques et note. Enfin `/neuf/?mesure=1` sur chaque écran : 30 images par seconde ou plus.
+
+### Retour arrière
+
+Rien à défaire dans l'usage courant : `/` n'a pas bougé. Si le serveur lui-même pose problème :
+
+```bash
+cd ~/infra-dashboard && git checkout <commit d'avant>
+kill "$(cat data/infradash.pid)"                        # le watchdog relance le serveur en 2 min au plus
+curl -fsS http://127.0.0.1:7070/api/health
+```
+
+Piège : après ce retour, `git pull` ne marche plus tant que `git checkout main` n'a pas été fait.
+
+### Monter la version de three.js
+
+`static/vendor/three-0.188.0.min.js` est figé dans le dépôt, comme une image Docker au tag figé. `tools/vendor-three.sh` le refabrique depuis le
+registre npm et vérifie les empreintes. À lancer en session cloud, jamais sur le homelab, qui n'a besoin ni de npm ni d'esbuild.
+
+### Pièges
+
+- **Le nom du fichier porte la version**, et il est écrit dans chaque `import` de `static/neuf/js`. `static/vendor` reste 24 h en cache dans le
+  navigateur : sous un nom sans version, l'ancien fichier serait servi après une mise à jour.
+- **`/neuf` sans barre finale redirige vers `/neuf/`** : sans elle, le navigateur chercherait `css/` et `js/` à la racine.
+- **Onglet au repos** : sans geste depuis 20 s, la 3D passe à 30 images par seconde au plus. Bouger la souris avant de lire le compteur.
+- **Contrôle visuel en session cloud** : la 3D y est calculée par le processeur, donc 1 à 5 images par seconde. Ce chiffre ne dit rien des vrais écrans.
+- **Dépôt public** : les noms d'appareils et les modèles écrits sur les façades viennent de l'API à l'exécution. Ne pas les écrire dans le code, ni
+  générer `static/neuf/img/baie.jpg` avec de vraies valeurs (`node tools/visu-neuf.js --affiche` part d'un état sans chiffres).
+
+### Contrôles
+
+```bash
+node tools/test-neuf.mjs && python3 -I tools/test-neuf.py      # traduction des données, trajets des câbles, adresses : sans machine
+node tools/visu-neuf.js <dossier hors dépôt>                   # session cloud, serveur de test lancé ; SEUL="panne" pour n'en rejouer qu'une partie
+```

@@ -29,13 +29,16 @@ Règles en session cloud :
 python3 -m py_compile server.py infradash/*.py tools/exec-setup.py && find . -name __pycache__ -type d -prune -exec rm -rf {} +
 
 # Syntaxe JavaScript de l'interface
-for f in static/js/*.js; do node --check "$f" || echo "ÉCHEC $f"; done
+for f in static/js/*.js static/neuf/js/*.js; do node --check "$f" || echo "ÉCHEC $f"; done
 
 # Syntaxe des scripts shell (+ shellcheck s'il est installé)
-bash -n run.sh install-autostart.sh tools/clawhost-ro-setup.sh
+for f in run.sh install-autostart.sh tools/clawhost-ro-setup.sh tools/vendor-three.sh; do bash -n "$f" || echo "ÉCHEC $f"; done
 
 # Menu : 4 pages, chaque vue rangée une seule fois
 node tools/test-nav.js
+
+# Nouvelle interface (/neuf/) : traduction des données, câbles, adresses
+node tools/test-neuf.mjs && python3 -I tools/test-neuf.py
 
 # Règles de veille, opérateur de nuit et créneaux de maintenance : exemples écrits à la main, ni machine ni IA contactée
 python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-wifi.py && python3 -I tools/test-widget.py && python3 -I tools/test-switch.py && python3 -I tools/test-cablage.py && python3 -I tools/test-tempo.py && python3 -I tools/test-todo.py && python3 -I tools/test-distro.py
@@ -59,6 +62,7 @@ INFRADASH_STAGING=1 INFRADASH_HOST=127.0.0.1 python3 -I server.py
 - Vue « Flux live » avec un jeu d'exemple (chiffres écrits à la main, aucune machine contactée) : `http://127.0.0.1:7070/?demo=calme#flows`, ou `?demo=sature` ; focus sur une pièce : `http://127.0.0.1:7070/?demo=calme#flows/lan4`.
 - Contrôle visuel de « Flux live » (serveur de test lancé, session cloud seulement, jamais sur le homelab) : `node tools/visu-flux.js <dossier hors dépôt>` ; la dernière ligne doit dire « N contrôles passés. », sans aucune ligne « ÉCHEC ».
 - Contrôle visuel de la carte « Switch » (mêmes contraintes) : `node tools/visu-switch.js <dossier hors dépôt>` ; dernière ligne « N contrôles passés. », sans aucune ligne « ÉCHEC ».
+- Contrôle visuel de la nouvelle interface (mêmes contraintes, environ 1 min) : `node tools/visu-neuf.js <dossier hors dépôt>` ; dernière ligne « N contrôles passés. ». `SEUL="<mot>"` n'en rejoue qu'une partie.
 - Arrêter le serveur et ne rien committer de `data/` ni `logs/` (déjà dans `.gitignore`).
 
 ## Validation sur le homelab (à donner à l'utilisateur)
@@ -92,7 +96,9 @@ Puis fournir les `curl` ciblés sur les routes `/api/...` concernées par la mod
 - **Jours rouges Tempo** (`tempo.py`) : un seul GET sur `/api/status` de tempo-pi, jamais une route d'action. Une machine muette n'est « prévue » que si tempo-pi le dit ; s'il ne répond pas, l'état est « à confirmer » et l'alerte reste.
 - **Telegram** (`tgbot.py`) : ne valide que les actions `remote_ok`, pour le seul `chat_id` configuré, et `/stop`, qui arrête le pilote. Aucun message ne doit contenir
   d'adresse IP, de commande ni de détail de faille ; le jeton (`~/.config/infradash/telegram.json`) ne va ni au dépôt ni aux journaux.
-- **Sans dépendance** : Python 3 standard uniquement (pas de pip), ECharts embarqué dans `static/vendor`.
+- **Sans dépendance** : Python 3 standard uniquement (pas de pip), ECharts et three.js embarqués dans `static/vendor` (three.js refabriqué par `tools/vendor-three.sh`, jamais sur le homelab).
+- **Nouvelle interface** (`static/neuf`) : l'écran et la 3D ne lisent que le `Modele` fabriqué par `donnees.js`, jamais l'API ; valeur absente = `null` puis « – », jamais 0 ; tout texte de l'API passe par `esc()` ; sans WebGL, tout reste utilisable.
+- **Dépôt public** : aucun nom de personne, de pièce ou d'appareil, ni adresse IP ou MAC, dans le code ou les jeux d'exemple de la nouvelle interface.
 - Toute route d'écriture (`POST`) exige l'en-tête `X-InfraDash: 1`.
 - **Jamais de faux « corrigé »** : si une machine n'a pas pu être relue, l'état est « à confirmer ».
 - Secrets : rien dans le dépôt (`exec.json`, `netscan.json`, `arr.json`, clés, `.env`) ; les commandes cron affichées sont expurgées.
