@@ -1915,7 +1915,19 @@ def _ct_plan(comps, eols, target, remote=None):
         P = projs.setdefault(wd, {"prepull": [], "backup": [], "sed_df": {}, "sed_img": [], "build": {}, "pull": [],
                                   "rm": [], "up": [], "logs": [], "all": False})
         if c.get("product") == "immich":   # procédure officielle : tous les services du projet ensemble
-            P["all"] = True
+            # Même contrôle que les autres conteneurs : pas de commande si l'image publiée n'apporte pas le correctif annoncé.
+            t = _tag_split(c.get("tag"))
+            useful, note = _pull_check(c["image"], _lag_checks(c, eols, rto, target, e), remote.get(c.get("image")), "un pull")
+            if t and len(t[1].split(".")) >= 3:   # version exacte : changer de version d'Immich se décide à la main, base sauvegardée
+                useful = False
+                notes.append(f"L'étiquette {c['tag']} est figée sur une version exacte : un pull n'en changerait pas. Passer à une version plus "
+                             f"récente se décide à la main, après sauvegarde de la base et lecture des notes de version.")
+            if note:
+                notes.append(note)
+            if useful:
+                P["all"] = True
+            else:
+                waiting.append(ct)
             continue
         if c.get("custom"):
             if not bi.get("build"):
