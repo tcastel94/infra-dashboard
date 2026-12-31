@@ -47,7 +47,7 @@ HOSTS = {
     "clawhost": {
         "label": "clawhost", "hostname": "clawhost", "ip": "192.168.2.5", "ts_ip": "100.124.33.85",
         "old_ips": ["192.168.2.180"],
-        "role": "Agent OpenClaw, Netscan, FitCoach", "os": "Ubuntu 24.04", "icon": "claw",
+        "role": "Agent OpenClaw, Netscan", "os": "Ubuntu 24.04", "icon": "claw",
         "hw": "SSD 112 Go + 2×2,7 To + 1,8 To",
         "ssh": {"user": "openclaw", "host": "192.168.2.5", "port": 2211},
         "probes": [
@@ -55,7 +55,6 @@ HOSTS = {
             {"port": 18789, "name": "OpenClaw Gateway", "kind": "http", "path": "/health"},
             {"port": 3000, "name": "Netscan web", "kind": "http", "path": "/"},
             {"port": 18790, "name": "OpenClaw (aux.)", "kind": "tcp"},
-            {"port": 8300, "name": "FitCoach", "kind": "tcp"},
         ],
     },
 }

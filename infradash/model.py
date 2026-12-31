@@ -492,7 +492,7 @@ def build_insights():
     if cs.get("ok"):
         if cs.get("reboot_required"):
             add("info", "clawhost", "Redémarrage de clawhost en attente", f"Noyau en cours : {cs.get('kernel')}.",
-                "Planifier un reboot de clawhost (OpenClaw, Netscan et FitCoach indisponibles ~2 min).", "système")
+                "Planifier un reboot de clawhost (OpenClaw et Netscan indisponibles ~2 min).", "système")
         if cs.get("n_upgradable"):
             add("info", "clawhost", f"{cs['n_upgradable']} mises à jour en attente sur clawhost", ", ".join(cs.get("upgradable", [])[:8]),
                 "Sur clawhost : sudo apt update && sudo apt upgrade", "système")

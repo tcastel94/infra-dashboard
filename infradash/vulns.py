@@ -1153,7 +1153,7 @@ def _inv_claw(sources, clawinv):
             comps.append(_comp(f"clawhost:ct:{name}", f"Image maison {name}" if _is_custom(image) else repo, None, "clawhost",
                                "appli", "inventaire de sauvegarde (version non exposée)", container=name, image=image,
                                exposure=expo, exposure_detail=det, action_key=f"clawhost:ct:{name}", rem="claw-ct", tag=tag))
-    # Services publiés sur Internet sans conteneur identifié (ex. FitCoach)
+    # Services publiés sur Internet sans conteneur identifié
     for e in npm:
         if e["backend"] in CLAW_IPS and str(e["port"]) not in seen_ports and str(e["port"]) != "18789":
             port = str(e["port"])

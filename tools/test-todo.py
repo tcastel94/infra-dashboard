@@ -163,4 +163,6 @@ L = lignes()
 sauts = [i for i in L.values() if i["title"].startswith("Passage")]
 check("même saut de version, même projet : une seule ligne", len(sauts) == 1 and len(L) == 2)
 check("la ligne regroupée garde les deux conteneurs", "Immich ML" in str(sauts[0]) and sauts[0]["blocked"] == "majeure")
+from infradash.config import HOSTS  # noqa: E402
+check("FitCoach abandonné (2026-12-31) : plus aucune sonde, donc plus de « Relancer FitCoach »", all(p["port"] != 8300 for p in HOSTS["clawhost"]["probes"]))
 print(f"{NB[0]} tests passés.")

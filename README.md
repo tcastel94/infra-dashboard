@@ -18,7 +18,7 @@ Dashboard temps réel du homelab, du NAS Unraid et de clawhost.
 |---|---|---|
 | Homelab | `/proc`, `/sys`, `ss`, cAdvisor (127.0.0.1:8081), timers systemd, `/etc/cron*`, `apt-get -s` | 2 s → 6 h |
 | NAS | SSH root par clé (ControlMaster, une seule connexion) : `/proc`, cgroups, netns des conteneurs, conntrack, `var.ini`/`disks.ini`, Docker, UPS, GPU, capteurs, SMB, crons, User Scripts, NPM | 3 s → 20 min |
-| clawhost | Sondes TCP/HTTP (2211, 18789, 3000, 18790, 8300), ping, Tailscale, sauvegarde nocturne sur le NAS (`/etc`, inventaire) | 10 s → 1 h |
+| clawhost | Sondes TCP/HTTP (2211, 18789, 3000, 18790), ping, Tailscale, sauvegarde nocturne sur le NAS (`/etc`, inventaire) | 10 s → 1 h |
 | Réseau | Tailscale, table ARP, domaines `*.jposyno.eu` (HTTP + TLS), liens Homepage, latences, speedtest (VictoriaMetrics) | 5 s → 30 min |
 | Routeur ASUS | SSH par clé dédiée, commande imposée côté routeur : liste des clients AiMesh (`/tmp/clientlist.json`) et adresse MAC du routeur | 60 s |
 
@@ -2834,6 +2834,8 @@ orange des sauvegardes en défaut passe sur « Machines ». Contrôle : `node to
 - « Corriger tempo-pi » devient « Mettre à jour openssh … sur tempo-pi » ;
 - mise à jour apt du homelab : le titre annonce **tous** les paquets en attente. Le 31/12, « 1 paquet Debian » avait aussi mis à jour
   Docker, containerd et Tailscale, et installé un noyau. La commande, elle, n'a pas changé.
+
+**FitCoach** : projet abandonné, confirmé le 2026-12-31. Sa sonde (clawhost, port 8300) et ses mentions sont retirées ; ce port sert à une autre application.
 
 ## « À faire » : un bouton par ligne (2026-12-30)
 
