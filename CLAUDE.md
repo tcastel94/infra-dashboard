@@ -38,7 +38,7 @@ bash -n run.sh install-autostart.sh tools/clawhost-ro-setup.sh
 node tools/test-nav.js
 
 # Règles de veille, opérateur de nuit et créneaux de maintenance : exemples écrits à la main, ni machine ni IA contactée
-python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-wifi.py && python3 -I tools/test-widget.py && python3 -I tools/test-switch.py && python3 -I tools/test-cablage.py && python3 -I tools/test-tempo.py && python3 -I tools/test-todo.py
+python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-wifi.py && python3 -I tools/test-widget.py && python3 -I tools/test-switch.py && python3 -I tools/test-cablage.py && python3 -I tools/test-tempo.py && python3 -I tools/test-todo.py && python3 -I tools/test-distro.py
 ```
 
 Le banc de l'IA (`tools/night-bench.py`) interroge l'Ollama du NAS : il ne tourne que sur le homelab, jamais dans le cloud.
