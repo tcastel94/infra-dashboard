@@ -251,7 +251,7 @@ Première brique de l'« opérateur de nuit » (IA locale qui résume la nuit et
 | SMART CRC | attribut 199 en hausse (câble ou connecteur SATA) | attention, visible 7 j | `smart:<disque>` |
 | SMART usure NVMe | « Percentage Used » ≥ 90 % | attention | `smart:<disque>` |
 | Hausse de température | disque ≥ 40 °C et +6 °C ou plus en 1 h (25 min d'historique au moins) | attention | `disk-temp-rise:<disque>` |
-| Boucle de redémarrage | même conteneur : 3 arrêts/redémarrages ou plus en 30 min, hors épisode collectif (5 conteneurs en moins de 5 min : reboot, auto-update) | critique, visible 1 h | `container:<nom>:restarting` |
+| Boucle de redémarrage | même conteneur : 3 arrêts/redémarrages ou plus en 30 min, hors épisode collectif (5 conteneurs en moins de 5 min : reboot, auto-update) ; un conteneur recréé (mise à jour) n'est pas compté et remet son compte à zéro | critique, visible 1 h | `container:<nom>:restarting` |
 | Home Assistant | 2 sondes ratées de suite sur `/manifest.json` du boîtier (sans jeton) : « Home Assistant ne répond plus » ; plus de règle « VM arrêtée » depuis le 2026-12-21 | critique | `home-assistant` |
 
 - **Relevé SMART** toutes les 6 h par SSH (`smartctl -n standby -i -H -A`, lecture seule) : un disque en veille n'est **pas réveillé** et garde son dernier relevé. Historique dans `data/smart-hist.json` ; un disque remplacé (numéro de série différent) repart d'une base neuve. NAS injoignable : nouvel essai 15 min plus tard, le dernier relevé reste affiché avec sa date (jamais de faux « corrigé »).
@@ -2975,3 +2975,19 @@ registre npm et vérifie les empreintes. À lancer en session cloud, jamais sur 
 node tools/test-neuf.mjs && python3 -I tools/test-neuf.py      # traduction des données, trajets des câbles, adresses : sans machine
 node tools/visu-neuf.js <dossier hors dépôt>                   # session cloud, serveur de test lancé ; SEUL="panne" pour n'en rejouer qu'une partie
 ```
+
+## Corrections après la mise en service de /neuf/ (2026-12-31)
+
+Trois écarts relevés sur le homelab le soir de la mise en service :
+
+- **Un conteneur mis à jour plusieurs fois n'est plus « en boucle »** (`nas.container_events`, `watch.restart_loops`). Un conteneur recréé garde
+  son nom mais change d'identifiant Docker. InfraDash l'écrit maintenant dans le journal comme « Conteneur recréé : x » au lieu de
+  « x a redémarré », et le compte des redémarrages repart de zéro. Si le nouveau conteneur plante à son tour (3 arrêts ou redémarrages en
+  30 min), l'alerte revient. Un conteneur que Docker relance lui-même garde son identifiant : il est compté comme avant.
+- **Remplissage des disques dans `/neuf/`** : même calcul que la colonne « Use% » de `df`, soit utilisé / (utilisé + libre). Linux réserve environ
+  5 % du disque à root. Compter cette réserve comme de la place libre rassure à tort. L'interface actuelle garde son calcul, d'où quelques
+  points d'écart possibles entre les deux.
+- **Home Assistant** est reconnu aussi quand l'appareil s'appelle « HAOS » (nom de son système) : son câble va au boîtier, plus au mur.
+
+Piège : les événements « a redémarré » écrits avant cette mise à jour restent dans le journal. Une fausse alerte déjà affichée disparaît une heure
+après le dernier d'entre eux, pas au redémarrage d'InfraDash.

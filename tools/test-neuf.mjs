@@ -85,6 +85,14 @@ const eHier = exemple("calme"); eHier.slow.tempo = { ok: false, date: "2023-11-1
 controle("couleur Tempo de la veille : inconnue aujourd'hui", modele(eHier, 0).tempo.jour === "inconnu" && calme.tempo.jour === "bleu");
 eHier.slow.tempo.date = "2023-11-14"; controle("couleur Tempo du jour : gardée", modele(eHier, 0).tempo.jour === "bleu");
 controle("débits en bits", debit(0.25) === "250 kb/s" && debit(5.49) === "5,5 Mb/s" && debit(2500) === "2,5 Gb/s" && debit(null) === "–" && debit(0) === "0 kb/s");
+controle("Home Assistant reconnu sous le nom de son système", boutCable({ role: "appareils", label: "HAOS" }) === "ha" && boutCable({ role: "appareils", label: "haos-exemple" }) === "ha" && boutCable({ role: "appareils", label: "Chaos" }) === "mur");
+/* comme df : utilisé / (utilisé + libre). Le système garde environ 5 % pour root ; compter cette réserve comme de la place libre rassure à tort */
+const eReserve = exemple("calme"); eReserve.slow.claw_ssh.df = [{ mount: "/", size: 1000, used: 850, free: 100 }]; eReserve.live.homelab.root_fs = { size: 1000, free: 400, used: 550 };
+Object.assign(Object.values(eReserve.slow.nas.disks).find((d) => d.type === "Cache"), { fsSize: "1000", fsFree: "450", fsUsed: "540" });
+const reserve = modele(eReserve, 0);
+controle("remplissage des disques : même calcul que df", Math.round(reserve.machines.clawhost.disque) === 89 && Math.round(reserve.machines.homelab.disque) === 58 && reserve.disques.at(-1).pct.toFixed(1) === "54.5");
+eReserve.live.homelab.root_fs = { size: 1000, free: 400 };
+controle("remplissage sans l'espace utilisé : taille moins libre", modele(eReserve, 0).machines.homelab.disque === 60);
 controle("bout du câble", boutCable({ role: "routeur" }) === "routeur" && boutCable({ role: "répéteur" }) === "repeteur" && boutCable({ role: "machine", label: "Homelab" }) === "homelab"
   && boutCable({ role: "machine", label: "clawhost" }) === "clawhost" && boutCable({ role: "appareils", label: "Home Assistant" }) === "ha" && boutCable({ role: "appareils", label: "tempo-pi" }) === "tempo"
   && boutCable({ role: "silencieux" }) === "inconnu" && boutCable({ role: "appareils", label: "Imprimante" }) === "mur" && boutCable({ role: null }) === null);

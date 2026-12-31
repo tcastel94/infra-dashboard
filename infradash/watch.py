@@ -71,6 +71,7 @@ SNAP_DIR = os.path.join(DATA_DIR, "night")
 
 _DEV = re.compile(r"^(sd[a-z]{1,2}|nvme\d+n\d+)$")
 _RESTART_RX = re.compile(r"(→ (exited|dead|restarting)|a redémarré)")
+_RECREATED_RX = re.compile(r"^Conteneur recréé : (.+)$")
 _lock = threading.Lock()
 _S = {"smart": None, "smart_next": 0.0, "temps": deque(maxlen=120), "ha_fails": 0, "ha": {}, "snap_day": None, "smart_loaded": False}
 
@@ -264,7 +265,15 @@ def _ev_name(title):
 
 
 def restart_loops(events, now):
-    """Événements du journal → [(conteneur, nombre, premier, dernier)] pour les boucles récentes. Fonction pure."""
+    """Événements du journal → [(conteneur, nombre, premier, dernier)] pour les boucles récentes. Fonction pure.
+    « Conteneur recréé : x » (mise à jour, nouveau déploiement) n'est pas un plantage et remet le compte de x à zéro : les arrêts
+    d'avant concernaient l'ancien conteneur. Si le nouveau plante à son tour, il est compté normalement."""
+    recreated = {}
+    for e in events:
+        m = _RECREATED_RX.match(e.get("title", "")) if e.get("kind") == "container" else None
+        if m:
+            k = (e.get("host"), m.group(1))
+            recreated[k] = max(recreated.get(k, 0), e.get("t", 0))
     evs = sorted((e for e in events if e.get("kind") == "container" and _RESTART_RX.search(e.get("title", ""))
                   and e.get("t", 0) >= now - LOOP_VISIBLE_S - LOOP_WINDOW_S), key=lambda e: e["t"])
     # on écarte les épisodes collectifs (reboot du NAS, auto-update de 07:00) : beaucoup de conteneurs en quelques minutes
@@ -276,7 +285,8 @@ def restart_loops(events, now):
         cur.append(e)
     if cur:
         groups.append(cur)
-    single = [e for g in groups if len({_ev_name(x["title"]) for x in g}) < MASS_COUNT for e in g]
+    single = [e for g in groups if len({_ev_name(x["title"]) for x in g}) < MASS_COUNT for e in g
+              if e["t"] > recreated.get((e.get("host"), _ev_name(e["title"])), 0)]
     by = {}
     for e in single:
         by.setdefault(_ev_name(e["title"]), []).append(e["t"])

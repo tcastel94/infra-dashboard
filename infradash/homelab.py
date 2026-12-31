@@ -46,7 +46,8 @@ def fast():
     m = HM.update(read_local_sections())
     m["temps"] = temps()
     st = os.statvfs("/")
-    m["root_fs"] = {"size": st.f_blocks * st.f_frsize, "free": st.f_bavail * st.f_frsize}
+    # « used » compte la place réellement occupée (comme df) : size - free y ajouterait la réserve de root, environ 5 %
+    m["root_fs"] = {"size": st.f_blocks * st.f_frsize, "free": st.f_bavail * st.f_frsize, "used": (st.f_blocks - st.f_bfree) * st.f_frsize}
     m["hist"] = {k: r.list()[-150:] for k, r in HM.hist.items()}
     STATE.set("live", "homelab", m)
     # Flux TCP établis (pairs + octets)

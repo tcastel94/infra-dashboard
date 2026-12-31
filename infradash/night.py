@@ -50,6 +50,7 @@ _ALERT_CLASSES = [(re.compile(r"^(\S+) : unhealthy$"), "conteneur unhealthy", la
 
 # Dernier état connu de chaque conteneur / domaine / sonde dans la fenêtre : (motif du titre, True = en marche)
 _STATE_RX = [(re.compile(r"^(.+) : \S+ → running$"), True), (re.compile(r"^(.+) : \S+ → \S+$"), False), (re.compile(r"^(.+) a redémarré$"), True),
+             (re.compile(r"^Conteneur recréé : (.+)$"), True),
              (re.compile(r"^([a-z0-9.-]+\.[a-z]{2,}) en erreur \("), False), (re.compile(r"^([a-z0-9.-]+\.[a-z]{2,}) de nouveau (?:joignable|en ligne)"), True),
              (re.compile(r"^(.+ \(\d+\)) ne répond plus$"), False), (re.compile(r"^(.+ \(\d+\)) répond$"), True)]
 # Rafales « en panne » → mots pour dire le retour ; rafales « retour » (absorbées quand la panne correspondante est citée)

@@ -22,7 +22,7 @@ LEVEL_RANK = {"info": 0, "ok": 0, "warn": 1, "crit": 2}
 NOISE = [(re.compile(r"^Scan du réseau"), "scans du réseau"),
          (re.compile(r"(connecté|déconnecté)$"), "connexions Tailscale"),
          (re.compile(r"^(Nouvelle alerte|Alerte résolue|Alerte aggravée) :"), "alertes ouvertes ou résolues")]
-BURSTS = [(re.compile(r"^(.+) a redémarré$"), "conteneurs relancés"), (re.compile(r"^(.+) : running → exited$"), "conteneurs arrêtés"),
+BURSTS = [(re.compile(r"^(.+) a redémarré$"), "conteneurs relancés"), (re.compile(r"^Conteneur recréé : (.+)$"), "conteneurs recréés"), (re.compile(r"^(.+) : running → exited$"), "conteneurs arrêtés"),
           (re.compile(r"^(.+) : exited → running$"), "conteneurs revenus en ligne"), (re.compile(r"^(.+) : \S+ → \S+$"), "conteneurs qui ont changé d'état"),
           (re.compile(r"^Nouveau conteneur : (.+)$"), "conteneurs vus comme nouveaux"), (re.compile(r"^Conteneur (?:disparu|supprimé) : (.+)$"), "conteneurs supprimés"),
           (re.compile(r"^(.+ \(\d+\)) ne répond plus$"), "services qui ne répondent plus"), (re.compile(r"^(.+ \(\d+\)) répond$"), "services qui répondent de nouveau"),
