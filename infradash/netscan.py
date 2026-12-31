@@ -17,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import retroport
 from .config import HOSTS
 from .state import STATE
 
@@ -250,7 +251,13 @@ def _cve_detail(f):
         return None
 
 
-def _digest(findings, lan, scans, stats, router):
+def _ssh_banners():
+    """{MAC: bannière SSH} relevées par le scan du réseau d'InfraDash (lan.py)."""
+    return {d["mac"].lower(): (d.get("banners") or {}).get("22", {}).get("ssh")
+            for d in (STATE.get("slow", "lan_inventory") or {}).get("devices") or [] if d.get("mac")}
+
+
+def _digest(findings, lan, scans, stats, router, trier=retroport.trier):
     """Synthèse : constats NetScan regroupés par appareil, CVE écartées avec la raison, état de NetScan lui-même."""
     from .config import KNOWN_IPS
     by_ip = {h["ip"]: {"name": _INFRA["homelab"], "ip": h["ip"], "infra": "homelab", "alive": True}   # le homelab lui-même (absent de son ARP)
@@ -258,7 +265,7 @@ def _digest(findings, lan, scans, stats, router):
     for d in lan:
         if d.get("ns_ip"):
             by_ip.setdefault(d["ns_ip"], d)
-    groups, other = {}, []
+    groups, other, scores = {}, [], {}
     for f in findings:
         dev = by_ip.get(f.get("ip")) or {}
         c = f.get("cve")
@@ -268,10 +275,11 @@ def _digest(findings, lan, scans, stats, router):
                                       "infra": dev.get("infra"), "alive": dev.get("alive", False), "product": c.get("product"),
                                       "version": str(c.get("version")), "cves": [], "max_cvss": 0})
             g["cves"].append(c["cveId"])
+            scores[c["cveId"]] = float(c.get("cvssScore") or 0)
             g["max_cvss"] = max(g["max_cvss"], float(c.get("cvssScore") or 0))
         else:
             other.append(dict(f, device=dev.get("name") or f.get("host"), dev_ip=dev.get("ip"), infra=dev.get("infra"), alive=dev.get("alive", False)))
-    active, dropped = [], []
+    active, dropped, banners = [], [], _ssh_banners()
     for g in groups.values():
         g["n"] = len(g["cves"])
         g["cves"] = sorted(set(g["cves"]), reverse=True)
@@ -286,7 +294,9 @@ def _digest(findings, lan, scans, stats, router):
         else:
             g["why"] = None if g["precise"] else (f"version imprécise (« {g['product']} {g['version']} ») : NetScan liste toutes les CVE de la "
                                                    f"branche {g['version']}.x ; vérifier la version réelle sur l'appareil avant d'agir")
-            active.append(g)
+            reste, ecarte = trier(g, scores, banners.get((g["mac"] or "").lower()))   # correctifs rétroportés par la distribution
+            active += [reste] if reste else []
+            dropped += [ecarte] if ecarte else []
     attention = []
     for f in other:
         cat, sev = f.get("category"), f.get("severity")
@@ -319,7 +329,7 @@ def _digest(findings, lan, scans, stats, router):
                        "fix": "Sur clawhost : docker logs netscan-worker 2>&1 | grep -i router | tail -20 pour voir l'erreur (identifiants ou SSH du routeur)."})
     return {"active": sorted(active, key=lambda g: -g["max_cvss"]), "dropped": sorted(dropped, key=lambda g: -g["n"]),
             "attention": attention[:12], "issues": issues, "last_scan_ok": last_done,
-            "n_cve": sum(g["n"] for g in groups.values()), "n_cve_dropped": sum(g["n"] for g in dropped)}
+            "n_cve": sum(g["n"] for g in active + dropped), "n_cve_dropped": sum(g["n"] for g in dropped)}
 
 
 def run():

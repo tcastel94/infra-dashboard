@@ -2812,6 +2812,27 @@ install -m 600 /dev/null ~/.config/infradash/tempo.json && vi ~/.config/infradas
 **Limites** : le PC n'est pas concerné (un PC éteint n'a jamais été une panne ici). Les heures 05:30 et 22:00 sont celles du cron de
 tempo-pi : si elles changent là-bas, les changer aussi en tête de `tempo.py`. Tests : `python3 -I tools/test-tempo.py`.
 
+## CVE du réseau local : correctifs rétroportés (2026-12-31)
+
+Constat : itanx était signalée avec 14 CVE OpenSSH « possibles » (CVSS 8,1). NetScan ne lit que « 9.6 », alors qu'Ubuntu garde ce
+numéro et y ajoute les correctifs : le paquet `9.6p1-3ubuntu13.20` en corrigeait déjà 13, et la dernière ne concerne pas Ubuntu 24.04.
+
+`infradash/retroport.py` lit la révision du paquet dans la bannière SSH relevée par le scan du réseau, puis compare chaque CVE à la
+fiche OSV de la distribution (`api.osv.dev`, un GET par CVE, gardé 24 h dans `data/netscan-osv.json` ; seul l'identifiant de la CVE est envoyé).
+
+| Fiche de la distribution | InfraDash |
+|---|---|
+| correctif présent dans la révision installée | CVE écartée, « corrigée par Ubuntu 24.04 » |
+| fiche existante, mais cette version n'y est pas citée | CVE écartée, « non concernée » |
+| pas de correctif, ou révision trop ancienne | CVE gardée, « non corrigée dans cette révision » |
+| fiche illisible et rien en cache depuis moins de 7 jours | CVE gardée, « à confirmer » |
+
+Les CVE écartées restent visibles avec leur raison dans Vulnérabilités, sous « Écartées ».
+
+**Limites** : OpenSSH seulement, sur Ubuntu 22.04, 24.04, 26.04 et Debian 11 à 13 ; ailleurs, rien ne change. Seules les CVE relevées
+par NetScan sont triées : une CVE trop récente pour lui n'apparaît pas encore. NetScan (clawhost:3000) garde sa propre liste, non triée.
+Tests : `python3 -I tools/test-retroport.py`.
+
 ## Menu à 4 pages, derniers doublons de « À faire » (2026-12-31)
 
 **Menu** (`PAGES` dans `static/js/core.js`, remplace le menu à six pages du 07/11) :
