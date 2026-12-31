@@ -12,7 +12,8 @@
      disques: [{ nom, role: "donnees" | "parite" | "cache", to, pct, temp, defaut }],
      ports: [{ n, actif, mbps, bout, nom }],                                      [] si le switch n'est pas lu
      tempo: { jour, demain, joignable }, reseau: { down, up, ping }, onduleur: { batterie, minutes, secteur },
-     afaire: { now, week, later } } */
+     afaire: { now, week, later },
+     facade: { switch, onduleur } }                                               modèles lus sur les appareils, écrits sur leur façade en 3D */
 
 const objet = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 const liste = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
@@ -144,5 +145,6 @@ export function modele(etat, maintenant) {
     reseau: { down: mb(sp.download), up: mb(sp.upload), ping: nombre(objet(objet(live.latency).internet).ms) },
     onduleur: { batterie: nombre(ups.BCHARGE), minutes: nombre(ups.TIMELEFT), secteur: ups.STATUS ? /ONLINE/.test(ups.STATUS) : null },
     afaire,
+    facade: { switch: texte(objet(slow.switch).model).trim(), onduleur: texte(ups.MODEL).trim() },
   };
 }

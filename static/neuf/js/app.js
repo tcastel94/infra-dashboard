@@ -8,11 +8,11 @@ import { page, fiche, dansLaBaie, tempo } from "./vues.js";
 
 const $ = (s) => document.querySelector(s), corps = document.body;
 const CALME = matchMedia("(prefers-reduced-motion: reduce)").matches;   // réglage « réduire les animations » du système
-export const petit = () => innerWidth <= 760;
+const petit = () => innerWidth <= 760;
 
 const PAGES = [["aujourdhui", "Aujourd'hui"], ["machines", "Machines"], ["reseau", "Réseau"], ["historique", "Historique"]];
 const S = { m: modele({}, 0), page: null, fiche: null, retour: null, recharger: false };
-let baie = null;   // la scène 3D, quand elle est là : { majour, viser, survol, cable, cadrer }
+let baie = null;   // la scène 3D, quand elle est là : { majour, viser, survol, cable, cadrer }, voir baie.js
 
 /* ---------- mise à jour sans clignotement ----------
    Un message arrive toutes les 2 s. Réécrire tout le HTML ferait repartir les animations et perdre le focus du clavier.
@@ -61,13 +61,13 @@ function lentille() {
 }
 
 /* ---------- fiches ---------- */
-export function ouvrirFiche(genre, id, depuis) {
+function ouvrirFiche(genre, id, depuis) {
   const html = fiche(S.m, genre, id); if (!html) return;
   if (!S.fiche) S.retour = depuis || document.activeElement;
   S.fiche = [genre, id]; corps.dataset.fiche = genre; $("#tiroir").removeAttribute("inert");
   remplacer($("#fiche .corps"), html); $("#fiche").scrollTop = 0; $("#fiche").focus({ preventScroll: true }); viser();
 }
-export function fermerFiche() {
+function fermerFiche() {
   if (!S.fiche) return;
   S.fiche = null; delete corps.dataset.fiche; $("#tiroir").setAttribute("inert", "");
   if (S.retour && S.retour.isConnected) S.retour.focus({ preventScroll: true });
@@ -128,3 +128,6 @@ allerPage(); surEtat({});
 document.fonts.ready.then(lentille);
 ouvrir({ surEtat, surFraicheur, surVersion() { S.recharger = true; if (!S.fiche) location.reload(); } });
 
+/* la 3D en dernier : la page est déjà lisible pendant qu'elle se prépare */
+import("./baie.js").then((b) => b.monter({ modele: S.m, calme: CALME, petit, ouvrirFiche, fermerFiche }))
+  .then((b) => { baie = b; if (b) { b.majour(S.m); viser(); } }).catch(() => corps.classList.add("sans3d", "pret"));

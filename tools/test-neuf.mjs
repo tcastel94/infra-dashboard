@@ -71,4 +71,16 @@ controle("disque presque plein : signalé", /class="[^"]*alerte/.test(fiche(calm
 controle("élément disparu : pas de fiche, pas d'erreur", fiche(vide, "disque", 4) === "" && fiche(vide, "port", "ha") === "" && fiche(calme, "machine", "x") === "");
 controle("aucune valeur : l'accueil s'affiche quand même", accueil(vide).includes("Lecture en cours") && !/NaN|undefined|null/.test(accueil(vide) + dansLaBaie(vide) + fiche(vide, "machine", "nas") + fiche(vide, "onduleur") + fiche(vide, "routeur") + fiche(vide, "switch") + fiche(vide, "tempo") + fiche(vide, "note")));
 
+controle("façades : modèle du switch et de l'onduleur lus dans l'API, vides sinon", calme.facade.switch === "Switch d'exemple, 16 ports" && calme.facade.onduleur === "Onduleur d'exemple" && vide.facade.switch === "" && rouge.facade.onduleur === "");
+
+/* ---------- la baie en 3D : ce qui se vérifie sans navigateur ---------- */
+const { niveauSuivant } = await depuis("neuf/js/qualite.js"), { TRAJET, COULEUR, placePort } = await depuis("neuf/js/cables.js");
+controle("qualité : baisse quand ça rame", niveauSuivant({ niveau: 3, moyenneMs: 40, images: 120 }) === 2);
+controle("qualité : ne descend pas sous 1", niveauSuivant({ niveau: 1, moyenneMs: 90, images: 500 }) === 1);
+controle("qualité : attend 90 images avant de juger, ne remonte pas", niveauSuivant({ niveau: 3, moyenneMs: 40, images: 30 }) === 3 && niveauSuivant({ niveau: 2, moyenneMs: 5, images: 900 }) === 2);
+const BOUTS = ["routeur", "repeteur", "homelab", "clawhost", "nas", "ha", "tempo", "mur", "inconnu"];
+controle("un trajet et une couleur pour chaque bout de câble", BOUTS.every((b) => TRAJET[b] && COULEUR[b]) && calme.ports.every((p) => !p.actif || TRAJET[p.bout]));
+controle("trajets : des points en trois dimensions, deux câbles de même bout ne se superposent pas", BOUTS.every((b) => { const a = TRAJET[b](0), c = TRAJET[b](1); return a.length >= 3 && a.concat(c).every((p) => p.length === 3 && p.every(Number.isFinite)) && JSON.stringify(a) !== JSON.stringify(c); }));
+controle("16 ports, 16 places différentes sur la façade", new Set(Array.from({ length: 16 }, (_, i) => placePort(i + 1).join())).size === 16);
+
 console.log(`${n} contrôles passés.`);

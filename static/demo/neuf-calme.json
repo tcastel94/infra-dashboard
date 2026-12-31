@@ -164,7 +164,8 @@
    },
    "ups": {
     "STATUS": "ONLINE",
-    "BCHARGE": "100.0 Percent",
+    "MODEL": "Onduleur d'exemple",
+     "BCHARGE": "100.0 Percent",
     "TIMELEFT": "62.0 Minutes",
     "LOADPCT": "6.0 Percent"
    },
@@ -194,6 +195,7 @@
   },
   "switch": {
    "status": "ok",
+   "model": "Switch d'exemple, 16 ports",
    "error": "",
    "ports": [
     {

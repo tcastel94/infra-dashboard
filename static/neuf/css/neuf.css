@@ -48,8 +48,9 @@ body:is([data-fiche=note], [data-fiche=routeur], :not([data-fiche])) .note3 { op
 .nom b { font-weight: 600; }
 .nom small { color: #4b5666; }
 /* sans 3D (pas de WebGL, ou contexte perdu) : image fixe, sans étiquette posée dessus */
-.sans3d .scene { background: #04060b url(../img/baie.jpg) 50% 50% / cover; }
-.sans3d :is(canvas, .note3, .nom) { display: none; }
+.sans3d .scene { background: #04060b url(../img/baie.jpg) 42% 50% / cover; }
+.sans3d :is(canvas, .note3, .nom), body:not(.sans3d) .fixe { display: none; }
+.fixe { font-size: 13.5px; color: var(--doux); white-space: nowrap; }
 
 /* ---------- menu ---------- */
 .menu, .card { background: var(--verre); -webkit-backdrop-filter: blur(26px) saturate(1.35); backdrop-filter: blur(26px) saturate(1.35);
@@ -75,7 +76,7 @@ nav [aria-current=page] .ic { color: var(--acc); }
 
 .mini { margin-top: 20px; min-height: 0; overflow: auto; scrollbar-width: none; }
 .mini h3 { padding: 0 16px 6px; white-space: nowrap; }
-.mini button { display: flex; align-items: center; gap: 13px; width: 100%; height: 35px; padding: 0 12px 0 19px; border-radius: 12px; white-space: nowrap; transition: background .2s; }
+.mini button { display: flex; align-items: center; gap: 11px; width: 100%; height: 35px; padding: 0 12px 0 19px; border-radius: 12px; white-space: nowrap; transition: background .2s; }
 .mini button:hover { background: var(--plage); }
 .mini button:focus-visible { outline-offset: -2px; }
 .mini small { margin-left: auto; color: var(--doux); font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
@@ -209,6 +210,9 @@ dl div { display: flex; gap: 16px; padding: 12px 0; border-bottom: 1px solid var
 dt { width: 130px; flex: none; color: var(--doux); }
 .note { margin-top: 16px; color: var(--doux); }
 
+/* compteur de fluidité, seulement avec ?mesure=1 */
+.fluidite { position: fixed; left: 50%; top: 14px; z-index: 40; transform: translateX(-50%); padding: 8px 14px; border-radius: 12px; background: #f3f6fb; color: #0a0f18; font-weight: 500; font-size: 13px; white-space: nowrap; pointer-events: none; }
+
 /* ---------- mouvements ---------- */
 .entre > * { animation: monter .6s var(--glisse) both; animation-delay: calc(var(--i, 0) * 45ms); }
 .entre :is(.tank i, .jauge i, .prises u) { animation: pousser 1s var(--glisse) .15s both; transform-origin: left; }
@@ -239,6 +243,7 @@ dt { width: 130px; flex: none; color: var(--doux); }
   .vue, .lead { pointer-events: none; }
   .vue { padding-top: calc(min(56vh, 520px) - 62px); }
   .haut { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 14px; right: 14px; z-index: 3; }
+  .fixe { display: none; }
   .card.defile { overflow: visible; }
   .menu { position: fixed; top: auto; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); width: auto; padding: 7px; border-radius: 24px; z-index: 20; }
   .marque, .mini, .tempo, .plier { display: none; }
