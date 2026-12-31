@@ -17,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import distro
 from .config import HOSTS
 from .state import STATE
 
@@ -266,8 +267,9 @@ def _digest(findings, lan, scans, stats, router):
             k = (dev.get("mac") or f.get("ip"), c.get("product"), str(c.get("version")))
             g = groups.setdefault(k, {"device": dev.get("name") or f.get("host"), "ip": dev.get("ip") or f.get("ip"), "mac": dev.get("mac"),
                                       "infra": dev.get("infra"), "alive": dev.get("alive", False), "product": c.get("product"),
-                                      "version": str(c.get("version")), "cves": [], "max_cvss": 0})
+                                      "version": str(c.get("version")), "cves": [], "scores": {}, "max_cvss": 0})
             g["cves"].append(c["cveId"])
+            g["scores"][c["cveId"]] = float(c.get("cvssScore") or 0)
             g["max_cvss"] = max(g["max_cvss"], float(c.get("cvssScore") or 0))
         else:
             other.append(dict(f, device=dev.get("name") or f.get("host"), dev_ip=dev.get("ip"), infra=dev.get("infra"), alive=dev.get("alive", False)))
@@ -286,7 +288,13 @@ def _digest(findings, lan, scans, stats, router):
         else:
             g["why"] = None if g["precise"] else (f"version imprécise (« {g['product']} {g['version']} ») : NetScan liste toutes les CVE de la "
                                                    f"branche {g['version']}.x ; vérifier la version réelle sur l'appareil avant d'agir")
-            active.append(g)
+            # OpenSSH : retire ce que la distribution a déjà corrigé (révision lue dans la bannière SSH)
+            rest, out = distro.split_group(g)
+            dropped += out
+            if rest:
+                active.append(rest)
+    for g in active + dropped:
+        g.pop("scores", None)
     attention = []
     for f in other:
         cat, sev = f.get("category"), f.get("severity")

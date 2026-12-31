@@ -2812,6 +2812,25 @@ install -m 600 /dev/null ~/.config/infradash/tempo.json && vi ~/.config/infradas
 **Limites** : le PC n'est pas concerné (un PC éteint n'a jamais été une panne ici). Les heures 05:30 et 22:00 sont celles du cron de
 tempo-pi : si elles changent là-bas, les changer aussi en tête de `tempo.py`. Tests : `python3 -I tools/test-tempo.py`.
 
+## CVE OpenSSH : ce que la distribution a déjà corrigé (2026-12-31)
+
+NetScan ne connaît que le numéro amont (« OpenSSH 10.2 »). Ubuntu et Debian corrigent les failles sans changer ce numéro : seule la
+révision du paquet bouge. Une machine à jour gardait donc une dizaine de « CVE possibles » pour toujours.
+
+`infradash/distro.py` lit la bannière SSH de l'appareil (elle contient la révision), puis demande à OSV.dev, CVE par CVE, à partir de
+quelle révision la distribution a corrigé :
+
+| Réponse | InfraDash affiche |
+|---|---|
+| corrigée, et la révision installée est au moins aussi récente | CVE « écartée », avec la raison |
+| contestée par OpenSSH (CVE-2023-51767, « Rowhammer ») | CVE « écartée », avec la raison |
+| touchée, sans correctif installé | alerte conservée, « sans correctif … dans le paquet installé » |
+| bannière sans révision, OSV.dev muet, version non reconnue | alerte conservée |
+
+**Limites** : OpenSSH seulement, sur le port 22 ; Debian (révisions `+debNNuN`) et Ubuntu 22.04, 24.04 et 26.04. Ajouter la prochaine
+LTS dans `_UBUNTU`. Le tri ne fait que retirer des CVE de la liste de NetScan : il n'en ajoute pas. L'interface de NetScan, elle, ne
+change pas. La bannière est relue toutes les heures, OSV.dev toutes les 12 h. Tests : `python3 -I tools/test-distro.py`.
+
 ## Menu à 4 pages, derniers doublons de « À faire » (2026-12-31)
 
 **Menu** (`PAGES` dans `static/js/core.js`, remplace le menu à six pages du 07/11) :
