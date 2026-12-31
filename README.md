@@ -2911,8 +2911,8 @@ vit **à côté** de l'actuelle, comme un déploiement bleu/vert : même serveur
 
 ### Comment c'est fait
 
-- `static/neuf/js/connexion.js` lit `/api/state`, puis suit `/api/stream`. Sans message depuis 20 s, l'écran affiche « Déconnecté », grise les
-  valeurs et rouvre le flux tout seul.
+- `static/neuf/js/connexion.js` lit `/api/state`, puis suit `/api/stream`. Sans message depuis 20 s, l'écran affiche « Déconnecté »
+  et l'heure du dernier état, grise les valeurs, éteint la baie, puis rouvre le flux tout seul.
 - `static/neuf/js/donnees.js` traduit cet état en un `Modele` stable. **L'écran et la 3D ne lisent que ce `Modele`**, jamais l'API : c'est le
   reverse proxy de l'interface. Si l'API change, un seul fichier est à corriger, et il se teste sans machine.
 - `static/neuf/js/vues.js` fabrique les pages et les fiches ; `scene.js`, `materiel.js`, `cables.js` et `effets.js` dessinent la baie.
@@ -2923,8 +2923,11 @@ vit **à côté** de l'actuelle, comme un déploiement bleu/vert : même serveur
 ### Ce que disent les couleurs
 
 - **Rouge** : une machine muette sans explication, ou une alerte critique de service, de disque ou de machine.
-- **Orange** : à surveiller (faille, sauvegarde, prévision) ; une alerte critique de ces familles reste orange, rien n'est arrêté.
+- **Ambre** (titre ambre, sphère marbrée d'ambre) : à surveiller. Faille, sauvegarde ou prévision critique : rien n'est arrêté.
+- **Gris** : rien de lu, ou InfraDash injoignable. « Tout tourne » n'apparaît qu'une fois les trois machines et les alertes lues : après un
+  redémarrage du serveur, « Vérification en cours » reste affiché environ 70 s.
 - **Éteint, prévu** : tempo-pi annonce l'arrêt. La machine est sombre dans la baie, la sphère reste calme.
+- **À confirmer** : une machine vient de se taire. Le verdict de tempo-pi arrive en moins d'une minute, l'écran n'annonce pas de panne avant lui.
 - **–** : valeur non lue. Une machine muette perd ses chiffres, pour ne pas montrer ceux d'hier comme s'ils étaient d'aujourd'hui.
 
 ### Vérifier après mise en service
@@ -2955,6 +2958,9 @@ registre npm et vérifie les empreintes. À lancer en session cloud, jamais sur 
 
 ### Pièges
 
+- **« Test descendant » et « Test montant »** viennent du dernier test de débit, pas du trafic en cours. Le trafic se lit sur les câbles.
+- **`VIA_NAS` existe en deux exemplaires** (`infradash/tempo.py` et `donnees.js`) : la liste des constats à ignorer quand le NAS est éteint.
+  `tools/test-neuf.mjs` échoue si l'une change sans l'autre.
 - **Le nom du fichier porte la version**, et il est écrit dans chaque `import` de `static/neuf/js`. `static/vendor` reste 24 h en cache dans le
   navigateur : sous un nom sans version, l'ancien fichier serait servi après une mise à jour.
 - **`/neuf` sans barre finale redirige vers `/neuf/`** : sans elle, le navigateur chercherait `css/` et `js/` à la racine.

@@ -13,7 +13,7 @@ controle("three : version 188", T.REVISION === "188");
 controle("three : modules complémentaires", ["RoundedBoxGeometry", "EffectComposer", "RenderPass", "UnrealBloomPass", "OutputPass", "Reflector"].every((k) => typeof T[k] === "function"));
 
 /* ---------- donnees.js : l'état de l'API devient un modèle ---------- */
-const { modele, boutCable, debit } = await depuis("neuf/js/donnees.js");
+const { modele, horsLigne, boutCable, debit, VIA_NAS } = await depuis("neuf/js/donnees.js");
 const vide = modele({}, 0), calme = modele(exemple("calme"), 0), rouge = modele(exemple("rouge"), 0), panne = modele(exemple("panne"), 0);
 controle("état vide : inconnu, et aucune valeur à 0", vide.etat.mot === "inconnu" && vide.machines.nas.cpu === null && vide.ports.length === 0 && vide.note.globale === null && vide.reseau.down === null);
 controle("calme : tout tourne", calme.etat.mot === "ok" && calme.machines.nas.etat === "marche" && calme.note.categories.length === 5);
@@ -26,10 +26,38 @@ controle("jour rouge : anciens chiffres effacés", rouge.machines.nas.cpu === nu
 const eMuet = exemple("rouge"); eMuet.derived.tempo.hosts.nas.etat = "a_confirmer"; eMuet.derived.tempo.suspendus = ["clawhost"];
 const muet = modele(eMuet, 0);
 controle("tempo-pi muet : à confirmer", muet.machines.nas.etat === "a_confirmer" && muet.etat.mot === "attention");
-const eImprevu = exemple("rouge"); eImprevu.derived.tempo.hosts = {}; eImprevu.derived.tempo.suspendus = [];
+const eImprevu = exemple("rouge"); eImprevu.derived.tempo.hosts.nas.etat = "imprevu"; eImprevu.derived.tempo.suspendus = [];
 controle("machine muette sans arrêt prévu : panne", modele(eImprevu, 0).machines.nas.etat === "panne" && modele(eImprevu, 0).etat.mot === "panne" && /NAS/.test(modele(eImprevu, 0).etat.titre));
 controle("panne : titre de l'alerte de service, pas celui de la faille", panne.etat.mot === "panne" && panne.etat.titre === "photos-exemple : unhealthy");
 controle("panne d'un service : la machine concernée est désignée", panne.etat.machine === "nas" && modele(eImprevu, 0).etat.machine === "nas" && calme.etat.machine === null && vide.etat.machine === null);
+const eRetard = exemple("rouge"); eRetard.derived.tempo.hosts.nas.etat = "retard";
+controle("machine pas revenue après le rallumage : panne", modele(eRetard, 0).machines.nas.etat === "panne");
+/* le NAS vient de se taire : le serveur ne publie le verdict de tempo-pi que 20 à 50 s plus tard */
+const eTot = exemple("calme"); eTot.live.nas = { down: true };
+const tot = modele(eTot, 0);
+controle("machine muette, verdict pas encore publié : à confirmer, pas une panne", tot.machines.nas.etat === "a_confirmer" && tot.etat.mot === "attention" && tot.machines.nas.texte !== "");
+const eHl = exemple("calme"); eHl.live.homelab = { down: true };
+controle("Homelab muet : tempo-pi ne l'éteint jamais, c'est une panne", modele(eHl, 0).machines.homelab.etat === "panne");
+/* alertes mises en pause : même règle que infradash/alerts.py et infradash/todo.py */
+const alerte = (key, host, title) => ({ key, host, title, level: "crit", acked: false, source: "diagnostic", sources: ["diagnostic"], detail: "", first_seen: 1 });
+const eArray = exemple("calme"); eArray.derived.tempo.suspendus = ["nas"]; eArray.derived.alerts.active = [alerte("nas-array-locked", "nas", "Array du NAS arrêté : passphrase à saisir")];
+controle("array à déverrouiller : annoncé, même quand les constats du NAS sont en pause", modele(eArray, 0).etat.mot === "panne" && /Array du NAS/.test(modele(eArray, 0).etat.titre) && modele(eArray, 0).etat.machine === "nas");
+const eNpm = exemple("rouge"); eNpm.derived.alerts.active = [alerte("npm-502:exemple", "internet", "exemple : 502")];
+controle("jour rouge : un constat relevé à travers le NAS éteint n'est pas une panne", modele(eNpm, 0).etat.mot === "ok");
+controle("constats relevés à travers le NAS : même liste que le serveur", readFileSync(new URL("../infradash/tempo.py", import.meta.url), "utf8").includes(`VIA_NAS = re.compile(r"${VIA_NAS.source}")`));
+/* rien n'est « tout va bien » tant que tout n'a pas été lu */
+const eDebut = exemple("calme"); delete eDebut.derived.alerts;
+controle("alertes pas encore calculées : vérification en cours", modele(eDebut, 0).etat.mot === "inconnu" && /Vérification/.test(modele(eDebut, 0).etat.titre));
+const eDemi = exemple("calme"); delete eDemi.live.nas;
+controle("une machine pas encore lue : vérification en cours, et elle est nommée", modele(eDemi, 0).etat.mot === "inconnu" && /NAS/.test(modele(eDemi, 0).etat.phrase));
+const eDemiPanne = exemple("panne"); delete eDemiPanne.live.clawhost;
+controle("une panne déjà connue passe avant la vérification", modele(eDemiPanne, 0).etat.mot === "panne");
+/* serveur injoignable */
+const perdu = horsLigne(calme, "21:14");
+controle("déconnecté : le titre le dit, avec l'heure du dernier état", /Déconnecté/.test(perdu.panneau.etat.titre) && perdu.panneau.etat.phrase.includes("21:14") && perdu.panneau.etat.mot === "inconnu" && perdu.panneau.machines.nas.cpu === 8.2);
+controle("déconnecté : la baie s'éteint, sans aucun chiffre", perdu.scene.etat.mot === "inconnu" && perdu.scene.machines.nas.cpu === null && perdu.scene.machines.nas.etat !== "marche" && perdu.scene.note.globale === null
+  && perdu.scene.ports.length === 16 && perdu.scene.ports.every((p) => p.mbps === null) && perdu.scene.etatSwitch !== "lu" && perdu.scene.disques.length === 7 && perdu.scene.disques.every((d) => d.pct === null) && perdu.scene.onduleur.minutes === null);
+controle("déconnecté avant le premier message : pas d'heure inventée", !/\d/.test(horsLigne(vide, null).panneau.etat.phrase));
 const eAcq = exemple("panne"); eAcq.derived.alerts.active.forEach((a) => { a.acked = true; });
 controle("alerte acquittée : plus une panne", modele(eAcq, 0).etat.mot === "attention");
 const eFaille = exemple("panne"); eFaille.derived.alerts.active.pop(); eFaille.derived.todo.counts.now = 0;
@@ -37,8 +65,25 @@ controle("faille critique seule : attention, pas panne", modele(eFaille, 0).etat
 const eSans = exemple("calme"); eSans.slow.switch.ports.forEach((p) => { p.rx_mbps = p.tx_mbps = null; });
 const sansDebit = modele(eSans, 0);
 controle("premier relevé du switch : débit inconnu, pas 0", sansDebit.ports.length === 16 && sansDebit.ports.every((p) => p.mbps === null));
-const eSw = exemple("calme"); eSw.slow.switch.status = "error";
-controle("switch injoignable : aucun port", modele(eSw, 0).ports.length === 0);
+/* infradash/switch.py : « error » garde les derniers ports ; les débits passent à null après 45 s */
+const eSw = exemple("calme"); Object.assign(eSw.slow.switch, { status: "error", t: eSw.t - 20 });
+controle("switch : un relevé manqué ne retire aucun câble", modele(eSw, 0).ports.length === 16 && modele(eSw, 0).etatSwitch === "lu" && modele(eSw, 0).ports.some((p) => p.mbps > 0));
+eSw.slow.switch.t = eSw.t - 60;
+controle("switch muet : branchements gardés, débits inconnus", modele(eSw, 0).ports.length === 16 && modele(eSw, 0).etatSwitch === "muet" && modele(eSw, 0).ports.every((p) => p.mbps === null));
+const eSwNon = exemple("calme"); eSwNon.slow.switch = { status: "off", ports: [] };
+controle("switch non configuré : aucun port", modele(eSwNon, 0).ports.length === 0 && modele(eSwNon, 0).etatSwitch === "absent");
+/* valeurs trompeuses que le serveur peut vraiment envoyer */
+const eUps = exemple("calme"); eUps.slow.nas.ups.STATUS = "COMMLOST";
+controle("onduleur : liaison perdue n'est pas une coupure de courant", modele(eUps, 0).onduleur.secteur === null && modele(eUps, 0).onduleur.statut === "COMMLOST");
+eUps.slow.nas.ups.STATUS = "ONBATT";
+controle("onduleur : sur batterie", modele(eUps, 0).onduleur.secteur === false && calme.onduleur.secteur === true);
+const eTemp = exemple("calme"); eTemp.slow.nas.sensors = { "fan:nct-isa-0a20:CPU Fan": 900, "nct-isa-0a20:CPUTIN": 31, "coretemp-isa-0000:Package id 0": 62 };
+controle("température du NAS : celle du processeur, ni un ventilateur ni un capteur voisin", modele(eTemp, 0).machines.nas.temp === 62);
+const eZero = exemple("calme"); eZero.live.homelab.temps.cpu = 0; eZero.slow.claw_ssh.docker_access = false;
+controle("capteur absent ou Docker illisible : inconnu, pas 0", modele(eZero, 0).machines.homelab.temp === null && modele(eZero, 0).machines.clawhost.conteneurs === null);
+const eHier = exemple("calme"); eHier.slow.tempo = { ok: false, date: "2023-11-13" };
+controle("couleur Tempo de la veille : inconnue aujourd'hui", modele(eHier, 0).tempo.jour === "inconnu" && calme.tempo.jour === "bleu");
+eHier.slow.tempo.date = "2023-11-14"; controle("couleur Tempo du jour : gardée", modele(eHier, 0).tempo.jour === "bleu");
 controle("débits en bits", debit(0.25) === "250 kb/s" && debit(5.49) === "5,5 Mb/s" && debit(2500) === "2,5 Gb/s" && debit(null) === "–" && debit(0) === "0 kb/s");
 controle("bout du câble", boutCable({ role: "routeur" }) === "routeur" && boutCable({ role: "répéteur" }) === "repeteur" && boutCable({ role: "machine", label: "Homelab" }) === "homelab"
   && boutCable({ role: "machine", label: "clawhost" }) === "clawhost" && boutCable({ role: "appareils", label: "Home Assistant" }) === "ha" && boutCable({ role: "appareils", label: "tempo-pi" }) === "tempo"
@@ -63,6 +108,11 @@ controle("durées", duree(null) === "–" && duree(50) === "moins d'une minute" 
 const eHtml = exemple("panne"); eHtml.derived.alerts.active[1].title = "<img src=x onerror=a>"; eHtml.slow.switch.ports[3].label = "Home Assistant<script>";
 const piege = modele(eHtml, 0);
 controle("titre d'alerte ou nom de port piégé : affiché, pas exécuté", !/<img|<script/.test(accueil(piege) + dansLaBaie(piege) + fiche(piege, "switch") + fiche(piege, "port", "ha")) && accueil(piege).includes("&lt;img"));
+controle("débits Internet : annoncés comme un test, pas comme le trafic du moment", /Test/.test(accueil(calme)) && !/Reçu|Envoyé/.test(accueil(calme) + fiche(calme, "routeur")) && /dernier test/.test(fiche(calme, "routeur")));
+controle("téléphone sans 3D : l'accueil donne accès à toute la baie", ["tempo", "switch", "routeur", "onduleur", "note"].every((g) => accueil(calme).includes(`data-ouvre="${g}"`)));
+controle("switch muet : la fiche le dit", /ne répond plus/.test(fiche({ ...calme, etatSwitch: "muet" }, "switch")));
+const eUn = exemple("calme"); eUn.live.nas_containers = [{ state: "running" }]; eUn.live.homelab_containers = []; eUn.slow.claw_ssh.containers = [];
+controle("un seul conteneur : au singulier", /1 conteneur actif,/.test(accueil(modele(eUn, 0))));
 controle("machine éteinte un jour rouge : texte clair, aucun chiffre", /éteint, prévu/.test(fiche(rouge, "machine", "nas")) && !/\d\s?%/.test(fiche(rouge, "machine", "nas")));
 controle("fiche d'une machine : quatre mesures", ["Processeur", "Mémoire", "Disque", "Température"].every((x) => fiche(calme, "machine", "homelab").includes(x)));
 controle("panne d'un service : visible sur sa machine, dans l'accueil, le menu et la fiche", [accueil(panne), dansLaBaie(panne), fiche(panne, "machine", "nas")].every((h) => /class="[^"]*\bcr\b/.test(h))
@@ -76,6 +126,7 @@ controle("façades : modèle du switch et de l'onduleur lus dans l'API, vides si
 /* ---------- la baie en 3D : ce qui se vérifie sans navigateur ---------- */
 const { niveauSuivant } = await depuis("neuf/js/qualite.js"), { TRAJET, COULEUR, placePort } = await depuis("neuf/js/cables.js");
 controle("qualité : baisse quand ça rame", niveauSuivant({ niveau: 3, moyenneMs: 40, images: 120 }) === 2);
+controle("qualité : un écran à 30 images par seconde garde sa finesse", niveauSuivant({ niveau: 3, moyenneMs: 33.4, images: 500 }) === 3);
 controle("qualité : ne descend pas sous 1", niveauSuivant({ niveau: 1, moyenneMs: 90, images: 500 }) === 1);
 controle("qualité : attend 90 images avant de juger, ne remonte pas", niveauSuivant({ niveau: 3, moyenneMs: 40, images: 30 }) === 3 && niveauSuivant({ niveau: 2, moyenneMs: 5, images: 900 }) === 2);
 const BOUTS = ["routeur", "repeteur", "homelab", "clawhost", "nas", "ha", "tempo", "mur", "inconnu"];

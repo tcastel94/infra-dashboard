@@ -50,6 +50,7 @@ body:is([data-fiche=note], [data-fiche=routeur], :not([data-fiche])) .note3 { op
 /* sans 3D (pas de WebGL, ou contexte perdu) : image fixe, sans étiquette posée dessus */
 .sans3d .scene { background: #04060b url(../img/baie.jpg) 42% 50% / cover; }
 .sans3d :is(canvas, .note3, .nom), body:not(.sans3d) .fixe { display: none; }
+.sans3d[data-humeur=inconnu] .scene { filter: grayscale(1) brightness(.45); }   /* l'image fixe est prise un jour calme : pas de bleu quand rien n'est lu */
 .fixe { font-size: 13.5px; color: var(--doux); white-space: nowrap; }
 
 /* ---------- menu ---------- */
@@ -118,7 +119,8 @@ main { position: absolute; right: var(--marge); top: var(--marge); bottom: var(-
 [data-fraicheur=exemple] .etat-lecture i { background: var(--acc); }
 [data-fraicheur=coupe] .etat-lecture { background: rgba(255,181,71,.18); color: var(--attention); font-weight: 500; }
 [data-fraicheur=coupe] .etat-lecture i { background: var(--attention); }
-[data-fraicheur=coupe] :is(.vue, .fiche .corps, .mini) { opacity: .5; }
+[data-fraicheur=coupe] :is(.vue > :not(.lead), .fiche .corps, .menu .mini) { opacity: .5; }
+[data-fraicheur=coupe] .point { background: var(--eteint); box-shadow: none; animation: none; }
 
 .vue { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding-top: 24px; transition: opacity .3s; }
 [data-fiche] .vue { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .3s, visibility 0s .3s; }
@@ -126,6 +128,7 @@ main { position: absolute; right: var(--marge); top: var(--marge); bottom: var(-
 .lead h1 { font-size: clamp(32px, 3vw, 46px); font-weight: 600; line-height: 1.04; letter-spacing: -.04em; text-wrap: balance; }
 .lead p { margin-top: 9px; font-size: 16px; color: #b9c4d4; }
 [data-humeur=panne][data-page=aujourdhui] .lead h1 { color: #ff8488; }
+[data-humeur=attention][data-page=aujourdhui] .lead h1, [data-fraicheur=coupe][data-page=aujourdhui] .lead h1 { color: var(--attention); }
 .suite { padding: 4px 0; }
 
 .card { position: relative; flex: none; border-radius: 22px; padding: 17px 20px; }
@@ -135,6 +138,11 @@ main { position: absolute; right: var(--marge); top: var(--marge); bottom: var(-
 .card:hover::before { opacity: 1; }
 .card.defile { flex: 0 1 auto; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.16) transparent; }
 .card footer, .fiche footer { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
+
+/* « Dans la baie » en pleine page : téléphone sans 3D seulement (voir plus bas) */
+.secours { display: none; margin-top: 0; overflow: visible; }
+.secours h3 { padding: 0 0 6px; }
+.secours button { height: 44px; padding: 0 4px; }
 
 /* une ligne par machine */
 .ml { display: grid; grid-template-columns: 136px 1fr 62px; gap: 16px; align-items: center; width: 100%; padding: 11px 0; border-bottom: 1px solid var(--trait); }
@@ -246,7 +254,8 @@ dt { width: 130px; flex: none; color: var(--doux); }
   .fixe { display: none; }
   .card.defile { overflow: visible; }
   .menu { position: fixed; top: auto; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); width: auto; padding: 7px; border-radius: 24px; z-index: 20; }
-  .marque, .mini, .tempo, .plier { display: none; }
+  .marque, .menu .mini, .tempo, .plier { display: none; }
+  .sans3d .secours { display: block; }
   nav { grid-template-columns: repeat(4, 1fr); gap: 0; margin: 0; }
   nav a { flex-direction: column; justify-content: center; gap: 3px; height: 52px; padding: 0; font-size: 12px; }
   .lentille { width: 25%; height: 52px; }

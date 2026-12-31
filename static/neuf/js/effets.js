@@ -13,28 +13,30 @@ float br(vec3 q){vec3 i=floor(q),f=fract(q),u=f*f*(3.-2.*f);
              mix(mix(dot(h3(i+vec3(0,0,1)),f-vec3(0,0,1)),dot(h3(i+vec3(1,0,1)),f-vec3(1,0,1)),u.x),mix(dot(h3(i+vec3(0,1,1)),f-vec3(0,1,1)),dot(h3(i+vec3(1,1,1)),f-vec3(1,1,1)),u.x),u.y),u.z);}`;
 const FACE = "varying vec2 u;void main(){u=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}";
 
-/* ---------- la sphère : l'état général. Cinq arcs, un par domaine de la note ; bleue, rouge seulement en cas de panne ----------
-   U : { t: temps, m: 0 calme … 1 panne, p: position de la souris } ; couleur : la couleur d'ambiance du moment */
+/* ---------- la sphère : l'état général. Cinq arcs, un par domaine de la note.
+   Bleue : tout va bien ; bleue marbrée d'ambre : à surveiller ; rouge : panne ; grise : pas encore lu, ou serveur injoignable ----------
+   U : { t: temps, m: 0 … 1 panne, w: 0 … 1 à surveiller, g: 0 … 1 éteinte, p: position de la souris } ; couleur : la couleur d'ambiance du moment */
 export function sphere({ appareil, objet, accent, lumineux, zone, animations }, U, couleur) {
   const g = appareil("sphere", SPHERE.x, SPHERE.y, SPHERE.z), additif = { transparent: true, depthWrite: false, blending: T.AdditiveBlending };
   objet(new T.SphereGeometry(1.14, 96, 64), new T.ShaderMaterial({ uniforms: U,
     vertexShader: "varying vec3 vO,vN,vE;void main(){vO=normalize(position);vN=normalize(normalMatrix*normal);vec4 e=modelViewMatrix*vec4(position,1.);vE=-normalize(e.xyz);gl_Position=projectionMatrix*e;}",
-    fragmentShader: `uniform float t,m;uniform vec2 p;varying vec3 vO,vN,vE;${BRUIT}
+    fragmentShader: `uniform float t,m,w,g;uniform vec2 p;varying vec3 vO,vN,vE;${BRUIT}
 void main(){
   float T=t*(1.+m*1.6);
   vec3 fond=mix(vec3(.004,.016,.09),vec3(.07,.004,.012),m),mi=mix(vec3(.02,.22,1.05),vec3(.95,.06,.08),m),haut=mix(vec3(.26,.74,1.),vec3(1.,.5,.26),m),violet=mix(vec3(.3,.14,1.),vec3(.7,.02,.22),m);
+  haut=mix(haut,vec3(1.,.66,.2),w);violet=mix(violet,vec3(1.,.36,.02),w);
   // matière : du bruit déformé par du bruit, qui tourne lentement
   float ca=cos(T*.12),sa=sin(T*.12);vec3 q=vec3(vO.x*ca+vO.z*sa,vO.y,-vO.x*sa+vO.z*ca)*.95;
-  vec3 w=vec3(br(q+vec3(0,T*.11,0)),br(q+vec3(5.2,1.3,T*.1)),br(q+vec3(1.7,T*.08,9.2)));vec3 v=q+w*1.9;float s=br(v*1.15+T*.05);
+  vec3 r=vec3(br(q+vec3(0,T*.11,0)),br(q+vec3(5.2,1.3,T*.1)),br(q+vec3(1.7,T*.08,9.2)));vec3 v=q+r*1.9;float s=br(v*1.15+T*.05);
   float fo=.5+.5*sin((v.y*1.7+v.x*.9+s*2.6)*2.1+T*.25),sk=pow(fo,7.);
-  vec3 c=mix(fond,mi,smoothstep(.12,.95,fo)*.95);c=mix(c,violet,smoothstep(-.05,.5,w.x+s*.6)*.6*(1.-sk));c+=haut*sk*.6;
+  vec3 c=mix(fond,mi,smoothstep(.12,.95,fo)*.95);c=mix(c,violet,smoothstep(-.05,.5,r.x+s*.6)*.6*(1.-sk));c+=haut*sk*.6;
   // éclairage : lumière qui suit la souris, bord lumineux, deux reflets, centre assombri pour que la note reste lisible
   vec3 N=normalize(vN),E=normalize(vE),L=normalize(vec3(-.4+p.x*.6,.7+p.y*.6,.7));c*=.38+1.05*max(dot(N,L),0.);
   float fz=max(dot(N,E),0.),fr=pow(1.-fz,2.4);c+=mix(mi,haut,.35)*fr*1.25;
   c+=vec3(1.)*pow(max(dot(reflect(-L,N),E),0.),60.)*1.3;c+=vec3(.7,.85,1.)*pow(max(dot(reflect(-normalize(vec3(.8,-.1,.5)),N),E),0.),24.)*.25;
-  c*=mix(1.,.36,smoothstep(.72,.97,fz));gl_FragColor=vec4(c*1.28,1.);}` }), 0, 0, 0, g, false);
+  c*=mix(1.,.36,smoothstep(.72,.97,fz));c=mix(c,vec3(.30,.34,.40)*dot(c,vec3(.3,.5,.2)),g);gl_FragColor=vec4(c*1.28,1.);}` }), 0, 0, 0, g, false);
   const halo = objet(new T.PlaneGeometry(7.6, 7.6), new T.ShaderMaterial({ ...additif, uniforms: { ...U, a: { value: couleur } }, vertexShader: FACE,
-    fragmentShader: "uniform vec3 a;uniform float t;varying vec2 u;void main(){float d=length(u),g=max(d-.3,0.),k=(.34*exp(-g*9.)+.13*exp(-g*3.2))*smoothstep(1.,.5,d);gl_FragColor=vec4(a*k*(1.+.08*sin(t*1.3)),1.);}" }), 0, 0, 0, g, false);
+    fragmentShader: "uniform vec3 a;uniform float t,w;varying vec2 u;void main(){float d=length(u),g=max(d-.3,0.),k=(.34*exp(-g*9.)+.13*exp(-g*3.2))*smoothstep(1.,.5,d);gl_FragColor=vec4(mix(a,vec3(1.,.5,.1),w)*k*(1.+.08*sin(t*1.3)),1.);}" }), 0, 0, 0, g, false);
   // faisceau entre le routeur et la sphère
   objet(new T.CylinderGeometry(0.75, 0.55, 1.4, 48, 1, true), new T.ShaderMaterial({ ...additif, side: T.DoubleSide, uniforms: { ...U, a: { value: couleur } }, vertexShader: FACE,
     fragmentShader: "uniform vec3 a;uniform float t;varying vec2 u;void main(){float y=u.y*.5+.5,k=.10+.07*sin(y*26.-t*3.);gl_FragColor=vec4(a*k*smoothstep(0.,.25,y)*smoothstep(1.,.3,y),1.);}" }), 0, -1.2, 0, g, false);

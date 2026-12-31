@@ -23,7 +23,8 @@ const chiffre = (nom, v, unite, decimales = 0) => `<div><h3>${nom}</h3><p class=
 const enTete = (voyantClasse, titre, phrase) => `<header><span class="voyant ${voyantClasse}"></span><div><h2>${titre}</h2><p>${phrase}</p></div></header>`;
 const detail = (ancre) => `<footer><a class="b2" href="/${ancre}">Voir le détail${ic("suite")}</a></footer>`;
 
-/* ---------- accueil ---------- */
+/* ---------- accueil ----------
+   La section « secours » ne se voit que sur téléphone sans 3D : là, ni la baie ni le menu de gauche ne donnent accès aux fiches. */
 function ligneMachine(modele, id) {
   const m = modele.machines[id], marche = m.etat === "marche", surDisque = marche && plein(m.disque), v = surDisque ? m.disque : m.cpu;
   const mot = !marche ? ETATS[m.etat][0] : enPanne(modele, id) ? `<span class="cr">un service en panne</span>` : surDisque ? "disque presque plein" : "processeur";
@@ -35,9 +36,10 @@ export function accueil(m) {
   const a = m.afaire, enAttente = (a.now || 0) + (a.week || 0) + (a.later || 0);
   return `<div class="lead" style="--i:0"><h1>${phrase(m.etat.titre)}</h1><p>${phrase(m.etat.phrase)}</p></div>
     <section class="card" style="--i:1"><h3>Tes machines</h3>${["nas", "homelab", "clawhost"].map((id) => ligneMachine(m, id)).join("")}</section>
-    <section class="card trio" style="--i:2">${chiffre("Reçu", m.reseau.down, "Mb/s")}${chiffre("Envoyé", m.reseau.up, "Mb/s")}${chiffre("Latence", m.reseau.ping, "ms", 1)}</section>
+    <section class="card trio" style="--i:2">${chiffre("Test descendant", m.reseau.down, "Mb/s")}${chiffre("Test montant", m.reseau.up, "Mb/s")}${chiffre("Latence", m.reseau.ping, "ms", 1)}</section>
     <section class="card" style="--i:3"><div class="trio">${chiffre("À faire maintenant", a.now, "")}${chiffre("Cette semaine", a.week, "")}${chiffre("Quand tu veux", a.later, "")}</div>
-    <footer><a class="b2" href="/#today">${enAttente ? "Voir la liste" : "Ouvrir l'interface actuelle"}${ic("suite")}</a></footer></section>`;
+    <footer><a class="b2" href="/#today">${enAttente ? "Voir la liste" : "Ouvrir l'interface actuelle"}${ic("suite")}</a></footer></section>
+    <section class="card mini secours" style="--i:4"><h3>Dans la baie</h3>${dansLaBaie(m, [["note", ""]])}<p class="note">Vue fixe : la 3D n'est pas disponible. Recharge la page pour la retrouver.</p></section>`;
 }
 
 /* ---------- pages livrées plus tard ---------- */
@@ -64,6 +66,7 @@ const notes = (m) => `<h3>Ta note, par domaine</h3><ul class="prises notes">${m.
 const portDe = (m, bout) => m.ports.find((p) => p.actif && p.bout === bout);
 
 /* ---------- fiches ---------- */
+const SWITCH = { lu: "ok", muet: "wn", absent: "off" };   // état du switch -> couleur du voyant
 const JOUR = { bleu: "bleu", blanc: "blanc", rouge: "rouge", inconnu: "inconnu" };
 /* objets de la baie sans mesure : décor, avec un nom au survol */
 const DECOR = { brassage: ["Panneau de brassage", "24 prises"], reserve: ["Switch de réserve", "pas branché"] };
@@ -86,7 +89,7 @@ const FICHES = {
   },
   switch(m) {
     const actifs = m.ports.filter((p) => p.actif).length;
-    return enTete(m.ports.length ? "ok" : "off", "Switch", m.ports.length ? `${actifs} ports sur ${m.ports.length} branchés.` : "Pas de mesure : le switch ne répond pas, ou n'est pas configuré.") + prises(m) + detail("#lan");
+    return enTete(SWITCH[m.etatSwitch], "Switch", m.etatSwitch === "lu" ? `${actifs} ports sur ${m.ports.length} branchés.` : m.etatSwitch === "muet" ? "Il ne répond plus : derniers branchements connus, débits inconnus." : "Pas de mesure : le switch ne répond pas, ou n'est pas configuré.") + prises(m) + detail("#lan");
   },
   port(m, bout) {
     const p = portDe(m, bout); if (!p) return "";
@@ -95,12 +98,12 @@ const FICHES = {
   routeur(m) {
     const p = portDe(m, "routeur"), r = m.reseau;
     return enTete(r.ping === null ? "off" : "ok", "Routeur", "Tout Internet passe par lui.")
-      + `<div class="mesures trois"><div class="mesure"><span>Reçu</span><b>${compteur(r.down)}${r.down === null ? "" : " Mb/s"}</b></div><div class="mesure"><span>Envoyé</span><b>${compteur(r.up)}${r.up === null ? "" : " Mb/s"}</b></div><div class="mesure"><span>Latence</span><b>${compteur(r.ping, 1)}${r.ping === null ? "" : " ms"}</b></div></div>`
-      + (p ? `<p class="note">Vers le switch en ce moment : ${debit(p.mbps)}.</p>` : "") + detail("#network");
+      + `<div class="mesures trois"><div class="mesure"><span>Test descendant</span><b>${compteur(r.down)}${r.down === null ? "" : " Mb/s"}</b></div><div class="mesure"><span>Test montant</span><b>${compteur(r.up)}${r.up === null ? "" : " Mb/s"}</b></div><div class="mesure"><span>Latence</span><b>${compteur(r.ping, 1)}${r.ping === null ? "" : " ms"}</b></div></div>`
+      + `<p class="note">Débits mesurés au dernier test, pas le trafic du moment.${p ? ` Vers le switch en ce moment : ${debit(p.mbps)}.` : ""}</p>` + detail("#network");
   },
   onduleur(m) {
     const o = m.onduleur;
-    return enTete(o.secteur === null ? "off" : o.secteur ? "ok" : "cr", "Onduleur", o.secteur === null ? "Pas de mesure : c'est le NAS qui le lit." : o.secteur ? "Sur secteur." : "Sur batterie : le courant est coupé.")
+    return enTete(o.secteur === null ? "off" : o.secteur ? "ok" : "cr", "Onduleur", o.secteur === null ? (o.statut ? `État non confirmé : l'onduleur annonce « ${esc(o.statut)} ».` : "Pas de mesure : c'est le NAS qui le lit.") : o.secteur ? "Sur secteur." : "Sur batterie : le courant est coupé.")
       + `<div class="mesures deux">${mesure("Batterie", o.batterie, " %")}${mesure("Autonomie", o.minutes, " min", { max: 120 })}</div>` + detail("#storage");
   },
   tempo(m) {
@@ -130,11 +133,11 @@ export function etiquette(m, genre, id) {
   return DECOR[id] || ["", ""];
 }
 
-/* liste « Dans la baie » du menu */
-export function dansLaBaie(m) {
-  const x = [["machine", "nas"], ["machine", "homelab"], ["machine", "clawhost"], ...(portDe(m, "ha") ? [["port", "ha"]] : []), ["tempo", ""], ["switch", ""], ["routeur", ""], ["onduleur", ""]];
+/* liste « Dans la baie » du menu ; enPlus : éléments ajoutés à la fin */
+export function dansLaBaie(m, enPlus = []) {
+  const x = [["machine", "nas"], ["machine", "homelab"], ["machine", "clawhost"], ...(portDe(m, "ha") ? [["port", "ha"]] : []), ["tempo", ""], ["switch", ""], ["routeur", ""], ["onduleur", ""], ...enPlus];
   const couleur = (g, id) => (g === "machine" ? voyant(m, id) : g === "tempo" ? (m.tempo.joignable ? "ok" : "wn") : g === "onduleur" ? (m.onduleur.secteur === null ? "off" : m.onduleur.secteur ? "ok" : "cr")
-    : g === "routeur" ? (m.reseau.ping === null ? "off" : "ok") : g === "switch" ? (m.ports.length ? "ok" : "off") : "ok");
+    : g === "routeur" ? (m.reseau.ping === null ? "off" : "ok") : g === "switch" ? SWITCH[m.etatSwitch] : "ok");
   return x.map(([g, id]) => { const [nom, v] = etiquette(m, g, id); return `<button data-ouvre="${g}" data-id="${id}"><i class="point ${couleur(g, id)}"></i><span>${esc(nom)}</span><small>${esc(v)}</small></button>`; }).join("");
 }
 

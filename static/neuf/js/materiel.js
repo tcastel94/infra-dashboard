@@ -119,13 +119,13 @@ export function commutateur(o) {
     police(g2, 24); g2.fillStyle = "#3f4955"; g2.fillText(nom.slice(0, 26), 40, 188, 320);
   });
   return { majour(m) {
-    modele = m; g.allume = m.ports.length ? 1 : 0;
+    modele = m; const lu = m.etatSwitch === "lu"; g.allume = lu ? 1 : 0;
     if (ecrit !== m.facade.switch) dessinerFacade(ecrit = m.facade.switch);
-    debits.fill(undefined); for (const p of m.ports) if (p.actif && p.n >= 1 && p.n <= 16) debits[p.n - 1] = p.mbps;
-    const cle = JSON.stringify(debits); if (cle === dessine) return; dessine = cle;
+    debits.fill(undefined); if (lu) for (const p of m.ports) if (p.actif && p.n >= 1 && p.n <= 16) debits[p.n - 1] = p.mbps;
+    const cle = JSON.stringify([lu, debits]); if (cle === dessine) return; dessine = cle;
     const r = modele.ports.find((p) => p.actif && p.bout === "routeur"), v = r ? r.mbps : null;
     ecran.redessiner((g2) => {
-      if (!modele.ports.length) return;
+      if (!lu) return;
       police(g2, 84, 600); g2.fillStyle = "#eaf3ff"; g2.textBaseline = "middle"; g2.fillText(nombre(v, v !== null && v < 10 ? 1 : 0), 30, 80, 150);
       police(g2, 36); g2.fillStyle = "#8ea6c4"; g2.fillText("Mb/s", 188, 90);
       // une barre par port, échelle logarithmique : 20 kb/s et 900 Mb/s restent lisibles ensemble
@@ -152,7 +152,7 @@ export function homeAssistant({ appareil, toile, matiere, lumineux, bloc, boite,
   objet(bloc(0.16, 0.035, 0.02, 0.01), voyant, 0, 0.075, 0.465, g, false); lueur.position.set(0, 0.05, 0.62); g.add(lueur);
   animations.push(() => { voyant.color.copy(rouge).multiplyScalar(0.1 + 4.9 * g.feu); lueur.intensity = 0.5 * g.feu; });
   zone(g, boite(1.35, 0.5, 1.1), 0, 0.22, 0, ["port", "ha"]);
-  return { majour(m) { g.allume = m.ports.some((p) => p.actif && p.bout === "ha") ? 1 : 0; } };
+  return { majour(m) { g.allume = m.etatSwitch === "lu" && m.ports.some((p) => p.actif && p.bout === "ha") ? 1 : 0; } };
 }
 
 /* jauge de disque en façade : un trait lumineux, ambre quand le disque est presque plein */

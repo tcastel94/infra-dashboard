@@ -2,7 +2,7 @@
    Le chemin d'une donnée : connexion.js la reçoit, donnees.js la traduit, vues.js en fait du HTML, ce fichier le pose à l'écran.
    La scène 3D est un complément chargé à part (baie.js) : si elle manque, tout le reste fonctionne. */
 import { ouvrir } from "./connexion.js";
-import { modele } from "./donnees.js";
+import { modele, horsLigne } from "./donnees.js";
 import { ic, LOGO, nombre } from "./outils.js";
 import { page, fiche, dansLaBaie, tempo } from "./vues.js";
 
@@ -11,7 +11,8 @@ const CALME = matchMedia("(prefers-reduced-motion: reduce)").matches;   // régl
 const petit = () => innerWidth <= 760;
 
 const PAGES = [["aujourdhui", "Aujourd'hui"], ["machines", "Machines"], ["reseau", "Réseau"], ["historique", "Historique"]];
-const S = { m: modele({}, 0), page: null, fiche: null, retour: null, recharger: false };
+/* recu : dernier modèle traduit ; m : celui du panneau ; scene : celui de la baie. Les trois sont le même tant que le serveur répond. */
+const S = { recu: modele({}, 0), m: modele({}, 0), scene: modele({}, 0), heure: null, coupe: false, page: null, fiche: null, retour: null, recharger: false };
 let baie = null;   // la scène 3D, quand elle est là : { majour, viser, survol, cable, cadrer }, voir baie.js
 
 /* ---------- mise à jour sans clignotement ----------
@@ -78,18 +79,24 @@ const viser = () => baie && baie.viser(S.page, S.fiche);
 
 /* ---------- données ---------- */
 function surEtat(etat) {
-  S.m = modele(etat, Date.now() / 1000);
+  S.recu = modele(etat, Date.now() / 1000);
+  if (etat.t) S.heure = new Date(etat.t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  rendre();
+}
+function rendre() {
+  if (S.coupe) ({ panneau: S.m, scene: S.scene } = horsLigne(S.recu, S.heure)); else S.m = S.scene = S.recu;
   corps.dataset.humeur = S.m.etat.mot;
   poser($("#vue"), page(S.page, S.m)); poser($("#mini"), dansLaBaie(S.m)); poser($("#tempo"), tempo(S.m));
-  poser($(".note3"), `<b>${nombre(S.m.note.globale, 0)}</b><small>sur 100</small>`);
+  poser($(".note3"), `<b>${nombre(S.scene.note.globale, 0)}</b><small>sur 100</small>`);
   if (S.fiche) { const html = fiche(S.m, ...S.fiche); if (html) poser($("#fiche .corps"), html); else fermerFiche(); }
-  if (baie) baie.majour(S.m);
+  if (baie) baie.majour(S.scene);
 }
 const MOTS = { direct: "En direct", ralenti: "Ralenti", coupe: "Déconnecté", exemple: "Exemple, données inventées" };
 function surFraicheur(mot, ageS) {
   corps.dataset.fraicheur = mot;
   const depuis = mot === "coupe" ? ` depuis ${ageS < 60 ? `${Math.round(ageS)} s` : `${Math.floor(ageS / 60)} min`}` : "";
   poser($("#lecture"), `<i></i>${MOTS[mot]}${depuis}`);
+  if (S.coupe !== (mot === "coupe")) { S.coupe = mot === "coupe"; rendre(); }   // coupure ou reprise : tout l'écran change
 }
 
 /* ---------- montage ---------- */
@@ -129,5 +136,5 @@ document.fonts.ready.then(lentille);
 ouvrir({ surEtat, surFraicheur, surVersion() { S.recharger = true; if (!S.fiche) location.reload(); } });
 
 /* la 3D en dernier : la page est déjà lisible pendant qu'elle se prépare */
-import("./baie.js").then((b) => b.monter({ modele: S.m, calme: CALME, petit, ouvrirFiche, fermerFiche }))
-  .then((b) => { baie = b; if (b) { b.majour(S.m); viser(); } }).catch(() => corps.classList.add("sans3d", "pret"));
+import("./baie.js").then((b) => b.monter({ modele: S.scene, calme: CALME, petit, ouvrirFiche, fermerFiche }))
+  .then((b) => { baie = b; if (b) { b.majour(S.scene); viser(); } }).catch(() => corps.classList.add("sans3d", "pret"));

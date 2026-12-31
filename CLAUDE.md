@@ -62,7 +62,7 @@ INFRADASH_STAGING=1 INFRADASH_HOST=127.0.0.1 python3 -I server.py
 - Vue « Flux live » avec un jeu d'exemple (chiffres écrits à la main, aucune machine contactée) : `http://127.0.0.1:7070/?demo=calme#flows`, ou `?demo=sature` ; focus sur une pièce : `http://127.0.0.1:7070/?demo=calme#flows/lan4`.
 - Contrôle visuel de « Flux live » (serveur de test lancé, session cloud seulement, jamais sur le homelab) : `node tools/visu-flux.js <dossier hors dépôt>` ; la dernière ligne doit dire « N contrôles passés. », sans aucune ligne « ÉCHEC ».
 - Contrôle visuel de la carte « Switch » (mêmes contraintes) : `node tools/visu-switch.js <dossier hors dépôt>` ; dernière ligne « N contrôles passés. », sans aucune ligne « ÉCHEC ».
-- Contrôle visuel de la nouvelle interface (mêmes contraintes, environ 1 min) : `node tools/visu-neuf.js <dossier hors dépôt>` ; dernière ligne « N contrôles passés. ». `SEUL="<mot>"` n'en rejoue qu'une partie.
+- Contrôle visuel de la nouvelle interface (mêmes contraintes, environ 1 min 30) : `node tools/visu-neuf.js <dossier hors dépôt>` ; dernière ligne « N contrôles passés. ». `SEUL="<mot>"` n'en rejoue qu'une partie.
 - Arrêter le serveur et ne rien committer de `data/` ni `logs/` (déjà dans `.gitignore`).
 
 ## Validation sur le homelab (à donner à l'utilisateur)

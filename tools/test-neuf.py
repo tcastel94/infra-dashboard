@@ -22,9 +22,13 @@ CAS = [   # (adresse demandée, (fichier sous static/, redirection))
     ("/neuf/js/app.js", ("/neuf/js/app.js", None)),
     ("/js/core.js", ("/js/core.js", None)),
 ]
-for demande, attendu in CAS:
-    lu = server.page_statique(demande)
+CAS_REGLAGES = [   # (adresse, réglages après le « ? », résultat) : la redirection ne doit pas perdre ?mesure=1
+    ("/neuf", "mesure=1", ("", "/neuf/?mesure=1")),
+    ("/neuf/", "mesure=1", ("/neuf/index.html", None)),
+]
+for demande, reglages, attendu in [(d, "", a) for d, a in CAS] + CAS_REGLAGES:
+    lu = server.page_statique(demande, reglages)
     print(("ok    " if lu == attendu else "ÉCHEC ") + f"{demande} -> {lu}")
     if lu != attendu:
         sys.exit(1)
-print(f"{len(CAS)} tests passés.")
+print(f"{len(CAS) + len(CAS_REGLAGES)} tests passés.")

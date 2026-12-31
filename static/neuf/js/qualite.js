@@ -2,7 +2,7 @@
    Trois niveaux, comme un débit vidéo qui s'adapte : si la machine n'arrive pas à suivre, on baisse d'un cran. On ne remonte
    jamais tout seul, sinon l'image oscillerait entre deux niveaux. Fonction pure, contrôlée par tools/test-neuf.mjs */
 
-export const SEUIL_MS = 30;      // au-delà de 30 ms par image (moins de 33 images par seconde), ça se voit
+export const SEUIL_MS = 38;      // plus de 38 ms par image (moins de 26 images par seconde), ça se voit. Un écran bridé à 30 images par seconde (33 ms) reste en dessous
 const IMAGES_MIN = 90;           // attendre 90 images : l'ouverture de la page est toujours plus lente
 
 /* finesse : points dessinés par point d'écran ; lissage : adoucissement des bords ; reflet : côté de l'image reflétée au sol, en points */

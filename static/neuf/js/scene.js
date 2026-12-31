@@ -27,7 +27,7 @@ export function creer(toile, modele, { niveau = 3, fixe = false } = {}) {
   const rendu = new T.WebGLRenderer({ canvas: toile, antialias: false, powerPreference: "high-performance" });
   rendu.shadowMap.enabled = true; rendu.shadowMap.type = T.PCFShadowMap; rendu.toneMapping = T.NeutralToneMapping;
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(26, 1, 0.5, 160); scene.background = teinte("#04060b"); scene.fog = new T.Fog("#04060b", 26, 58);
-  const U = { t: { value: 0 }, m: { value: 0 }, p: { value: new T.Vector2() } }, ambiance = BLEU.clone(), o = outils(scene);
+  const U = { t: { value: 0 }, m: { value: 0 }, w: { value: 0 }, g: { value: 1 }, p: { value: new T.Vector2() } }, ambiance = BLEU.clone(), o = outils(scene);
 
   eclairer(rendu, scene);
   const cle = lumieres(scene), { orbe, murs } = lueurs(scene), sol = creerSol(scene, ambiance);
@@ -36,9 +36,9 @@ export function creer(toile, modele, { niveau = 3, fixe = false } = {}) {
   const pieces = [materiel.commutateur(o), materiel.homeAssistant(o), materiel.homelab(o), tour, materiel.clawhost(o), materiel.onduleur(o), materiel.tempo(o), boule];
 
   /* ---------- état de la scène ---------- */
-  const etat = { panne: 0, vue: "aujourdhui", survol: null, tiroir: null, cable: 0, porte: 0, volet: 0 };
-  let largeur = 1, hauteur = 1, cadre = { x: 0, y: 0, w: 1, h: 1 }, porteA = 0, porteV = 0, voletA = 0, ombres = 3;
-  const majour = (m) => { etat.panne = m.etat.mot === "panne" ? 1 : 0; for (const p of pieces) p.majour(m); if (fils.majour(m)) ombres = 3; };
+  const etat = { panne: 0, surveiller: 0, eteinte: 1, vue: "aujourdhui", survol: null, tiroir: null, cable: 0, porte: 0, volet: 0 };
+  let largeur = 1, hauteur = 1, cadre = { x: 0, y: 0, w: 1, h: 1 }, porteA = 0, porteV = 0, voletA = 0, ombres = 3, tEcrans = -1;   // tEcrans : dernier dessin de l'écran du NAS, -1 pour le refaire tout de suite
+  const majour = (m) => { tEcrans = -1; const est = (mot) => (m.etat.mot === mot ? 1 : 0); etat.panne = est("panne"); etat.surveiller = est("attention"); etat.eteinte = est("inconnu"); for (const p of pieces) p.majour(m); if (fils.majour(m)) ombres = 3; };
 
   /* ---------- caméra : elle rejoint en douceur la prise de vue demandée ---------- */
   const but = {}, pos = {}, tour_ = { x: 0, y: 0, vx: 0, vy: 0 }; let sourisX = 0, sourisY = 0;
@@ -49,7 +49,7 @@ export function creer(toile, modele, { niveau = 3, fixe = false } = {}) {
     Object.assign(but, { x: v[0], y: v[1], z: v[2], d: Math.max((f * v[4]) / cadre.h, (f * v[3]) / cadre.w), a: v[5], e: v[6], cx: cadre.x + cadre.w / 2, cy: cadre.y + cadre.h / 2 });
     if (vite || pos.d === undefined) sauter();
   };
-  const sauter = () => { Object.assign(pos, but); voletA = etat.volet; porteA = etat.porte; porteV = 0; U.m.value = etat.panne; for (const g of Object.values(o.appareils)) g.feu = g.allume; ombres = 3; };
+  const sauter = () => { Object.assign(pos, but); voletA = etat.volet; porteA = etat.porte; porteV = 0; U.m.value = etat.panne; U.w.value = etat.surveiller; U.g.value = etat.eteinte; for (const g of Object.values(o.appareils)) g.feu = g.allume; ombres = 3; };
   const placer = (dt) => {
     const k = approche(2.6, dt), s = approche(3, dt), r = approche(7, dt); for (const c in but) pos[c] += (but[c] - pos[c]) * k;
     tour_.x += (tour_.vx - tour_.x) * r; tour_.y += (tour_.vy - tour_.y) * r; sourisX += (U.p.value.x - sourisX) * s; sourisY += (U.p.value.y - sourisY) * s;
@@ -78,10 +78,10 @@ export function creer(toile, modele, { niveau = 3, fixe = false } = {}) {
     const suivant = niveauSuivant({ niveau, moyenneMs, images }); if (suivant !== niveau) { niveau = suivant; images = 0; moyenneMs = 0; monter(); }
   };
 
-  let tEcrans = -1;
   const image = (dt, repos = false) => {
     const t = (U.t.value = (U.t.value + dt) % 3600), lent = approche(3.5, dt), vif = approche(9, dt);   // remis à zéro toutes les heures : au-delà, les calculs de la carte graphique perdent en précision
-    U.m.value += (etat.panne - U.m.value) * lent; ambiance.copy(BLEU).lerp(ROUGE, U.m.value);
+    U.m.value += (etat.panne - U.m.value) * lent; U.w.value += (etat.surveiller - U.w.value) * lent; U.g.value += (etat.eteinte - U.g.value) * lent;
+    ambiance.copy(BLEU).lerp(ROUGE, U.m.value).multiplyScalar(1 - 0.85 * U.g.value);   // rien de lu : bandeaux et murs presque éteints
     placer(dt);
     for (const [nom, g] of Object.entries(o.appareils)) {
       g.feu += (g.allume - g.feu) * lent; if (nom === "sphere" || nom === "routeur") continue;
