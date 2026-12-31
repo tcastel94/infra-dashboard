@@ -133,4 +133,36 @@ check("retards sans commande : nommés, par machine", L["outdated:nas"]["title"]
 check("correction non exécutable : la raison est donnée", L["vuln:dk"]["blocked"] == "sudo non configuré" and L["vuln:dk"]["btn"]["kind"] == "steps")
 STATE.set("slow", "vulns", {"actions": []})
 check("retards sans détail lisible : la ligne d'origine reste", "outdated" in lignes())
+# --- doublons vus sur l'écran réel (2026-12-31) ---
+STATE.set("slow", "maint", {"items": [mt("autre", ["autre"])]})
+STATE.set("slow", "vulns", {"actions": [act("fs", commands=[], component="FlareSolverr", component_ids=["cfs"]), act("autre")],
+                            "eol": [retard("cfs"), retard("seul")]})
+STATE.set("derived", "scores", {"axes": [axe("vuln-basse"), axe("outdated")]})
+L = lignes()
+check("un composant traité à la main n'apparaît que dans une ligne", "FlareSolverr" in L["vuln-basse-main"]["title"] and "CFS" not in str(L["outdated:nas"]))
+INST = {"level": "warn", "host": "nas", "title": "2 conteneur(s) instable(s) ou non sains", "evidence": "nexus-db (unhealthy), romm (unhealthy)", "fix": "f"}
+STATE.set("derived", "scores", {"axes": []})
+STATE.set("derived", "architect", {"facts": [INST]})
+STATE.set("derived", "alerts", {"active": [{"key": "container:nexus-db:unhealthy", "level": "warn", "title": "nexus-db : unhealthy", "host": "nas"}]})
+check("conteneurs instables : seuls ceux sans ligne à eux sont nommés", lignes()["architect:instables"]["title"] == "Stabiliser romm")
+STATE.set("derived", "architect", {"facts": [dict(INST, evidence="nexus-db (unhealthy)")]})
+check("conteneurs instables tous déjà listés : pas de ligne en double", "architect:instables" not in lignes())
+STATE.set("derived", "architect", {"facts": [dict(INST, evidence="")]})
+check("conteneurs instables sans nom lisible : la ligne reste", "architect:instables" in lignes())
+STATE.set("derived", "architect", {})
+STATE.set("derived", "alerts", {"active": []})
+CDI = "cd /mnt/user/appdata/immich && docker compose pull && docker compose up -d"
+SAUT = {"from": "3.4.3", "to": "4.0.1"}
+STATE.set("slow", "vulns", {"actions": [act("srv", commands=[CDI], major=[dict(SAUT, component="Immich")], title="Passage : Immich 3.4.3 → 4.0.1"),
+                                        act("ml", commands=[CDI], major=[dict(SAUT, component="Immich ML")], title="Passage : Immich ML 3.4.3 → 4.0.1"),
+                                        act("autre", commands=[CDI], component="Autre")]})
+STATE.set("slow", "maint", {"items": [mt("srv", ["srv"], auto=False, title="Passage : Immich 3.4.3 → 4.0.1", blocked="majeure"),
+                                      mt("ml", ["ml"], auto=False, title="Passage : Immich ML 3.4.3 → 4.0.1", blocked="majeure"), mt("autre", ["autre"])]})
+STATE.set("derived", "scores", {"axes": [axe("vuln-basse")]})
+L = lignes()
+sauts = [i for i in L.values() if i["title"].startswith("Passage")]
+check("même saut de version, même projet : une seule ligne", len(sauts) == 1 and len(L) == 2)
+check("la ligne regroupée garde les deux conteneurs", "Immich ML" in str(sauts[0]) and sauts[0]["blocked"] == "majeure")
+from infradash.config import HOSTS  # noqa: E402
+check("FitCoach abandonné (2026-12-31) : plus aucune sonde, donc plus de « Relancer FitCoach »", all(p["port"] != 8300 for p in HOSTS["clawhost"]["probes"]))
 print(f"{NB[0]} tests passés.")

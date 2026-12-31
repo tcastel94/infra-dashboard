@@ -66,7 +66,8 @@ DOMAIN_BY_SOURCE = {"vulnérabilités": "Sécurité", "flux sortants": "Confiden
                     "réseau local": "Sécurité", "prévision": "Santé", "diagnostic": "Santé", "architecte": "Sécurité", "plan de correction": "Sécurité"}
 # constats de l'architecte (pas d'identifiant stable) -> entrée existante ou nouvelle clé
 ARCH_MAP = [(r"base.*joignable", "db-exposed-lan"), (r"tag flottant", "pin-versions"), (r"jamais valid|non identifi|services à risque", "netscan:unknown"),
-            (r"^Conflit de port", "architect:port-conflict"), (r"objets connectés partagent", "architect:iot")]
+            (r"^Conflit de port", "architect:port-conflict"), (r"objets connectés partagent", "architect:iot"),
+            (r"conteneur\(s\) instable", "architect:instables")]
 REMPLACEES = ("vuln-basse", "outdated")   # lignes vagues remplacées par leurs vraies actions
 STATUS_LABEL = {"done": "fait · à confirmer à la prochaine relecture", "later": "plus tard", "ignore": "ignoré pendant 30 jours"}
 
@@ -292,6 +293,15 @@ def _titres(entries):
         n = re.match(r"\d+", e["obs"])
         e["titre"] = f"Isoler les {n[0] + ' ' if n else ''}objets connectés sur un réseau séparé"
         e["urgence"] = "later"   # un chantier (réseau, Wi-Fi, Home Assistant), pas une tâche de la semaine
+    e = entries.get("architect:instables")
+    noms = re.findall(r"([A-Za-z0-9][\w.-]*)(?: \([^)]*\))?(?:, | et \d+ autre|$)", e["detail"]) if e else []
+    if noms:
+        a_part = {m[1] for k in entries for m in [re.match(r"^(?:container|ct):(?:[a-z]+:)?([\w.-]+?)(?::\w+)?$", k)] if m}
+        reste = [n for n in noms if n not in a_part]   # un conteneur qui a déjà sa ligne n'est pas répété
+        if reste or re.search(r" et \d+ autre", e["detail"]):
+            e["titre"], e["obs"] = f"Stabiliser {_noms(reste or noms)}", "Redémarrages répétés ou contrôle de santé en échec"
+        else:
+            del entries["architect:instables"]
     e = entries.get("netscan:unknown")
     m = e and re.match(r"(\d+) appareil\(s\) apparu", e["obs"])
     if m:
@@ -334,7 +344,8 @@ def _eclater_retards(entries):
     acts = [a for a in vu.get("actions") or [] if isinstance(a, dict) and a.get("id")]
     lots = {i["id"]: i for i in items}
     listees = {e["vuln"]["id"] for e in entries.values() if e.get("vuln")} | \
-        {a for e in entries.values() if e.get("maint") in lots for a in lots[e["maint"]].get("actions") or []}
+        {a for e in entries.values() if e.get("maint") in lots for a in lots[e["maint"]].get("actions") or []} | \
+        {a for e in entries.values() for a in e.get("couvre") or []}
     par_comp = {}
     for a in acts:
         for cid in a.get("component_ids") or [a.get("component_id")]:
@@ -383,10 +394,35 @@ def _eclater_basse(entries):
         entries[ligne["key"]] = ligne
     if reste:
         noms = list(dict.fromkeys(str(a.get("component") or a["id"]) for a in reste))
-        entries["vuln-basse-main"] = dict(VIDE, key="vuln-basse-main", titre=f"Traiter à la main : {_noms(noms)}",
+        entries["vuln-basse-main"] = dict(VIDE, key="vuln-basse-main", couvre=[a["id"] for a in reste], titre=f"Traiter à la main : {_noms(noms)}",
                                           obs="Pas de commande prête : InfraDash ne peut pas les corriger lui-même.",
                                           host=reste[0].get("host") if len({a.get("host") for a in reste}) == 1 else "",
                                           action=" ; ".join(_cut(a.get("title"), 90) for a in reste[:5]))
+
+
+def _fusion_majeures(entries):
+    """Deux conteneurs d'un même projet compose qui feraient le même saut de version majeure (serveur et module d'IA d'Immich) :
+    une seule décision, donc une seule ligne."""
+    _, par_action, _, _ = _maint()
+    vus = {}
+    for a in (STATE.get("slow", "vulns") or {}).get("actions") or []:
+        if not isinstance(a, dict) or not a.get("major") or a.get("id") not in par_action:
+            continue
+        it = par_action[a["id"]]
+        key = next((k for k, e in entries.items() if e.get("maint") == it["id"]), None)
+        projet = next((m[1] for c in a.get("commands") or [] for m in [re.match(r"cd (\S+)", str(c))] if m), None)
+        if not key or not projet:
+            continue
+        saut = (projet, tuple(sorted({(m["from"], m["to"]) for m in a["major"]})))
+        if saut in vus and vus[saut] != key:
+            garde, e = entries[vus[saut]], entries.pop(key)
+            noms = garde.setdefault("concerne", [])
+            noms += [m["component"] for m in a["major"] if m["component"] not in noms]
+            garde["obs"] = "Concerne " + ", ".join(noms)
+            garde["cmds"] = list(dict.fromkeys((garde.get("cmds") or []) + (e.get("cmds") or [])))
+        else:
+            vus[saut] = key
+            entries[key]["concerne"] = [m["component"] for m in a["major"]]
 
 
 def _boutons(members):
@@ -505,6 +541,7 @@ def build(now=None):
     entries = _entries()
     _eclater_basse(entries)
     _eclater_retards(entries)
+    _fusion_majeures(entries)
     _titres(entries)
     groups, singles = {}, []
     for key, e in entries.items():

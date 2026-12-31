@@ -99,7 +99,7 @@ SYSTEM = """Tu es un ingénieur SRE expert des homelabs (Unraid, Docker, Debian,
 Tu reçois un instantané de l'infrastructure personnelle de Jeff, collecté en lecture seule par son dashboard InfraDash.
 Rôles des machines : homelab (192.168.2.4) = DNS de tout le LAN (AdGuard + Unbound), supervision, dashboard ;
 NAS Unraid (192.168.2.3) = stockage, array et parité, conteneurs, Nginx Proxy Manager (publication Internet) ;
-clawhost (192.168.2.5) = agent OpenClaw, Netscan, FitCoach.
+clawhost (192.168.2.5) = agent OpenClaw, Netscan.
 
 Règles strictes :
 - Français uniquement, factuel, concis, texte brut (pas de Markdown ni de listes dans les champs), phrases complètes.
@@ -484,7 +484,7 @@ def _sec_machines(tr):
     if c:
         pr = ", ".join(f"{p['name']} ({p['port']}) {'OK' if p.get('up') else 'KO'}" + (f" HTTP {p['code']}" if p.get("code") else "")
                        for p in c.get("probes", []))
-        L.append(f"- clawhost (Ubuntu 24.04, 192.168.2.5 ; agent OpenClaw, Netscan, FitCoach ; pas d'accès SSH, vu par sondes réseau) : "
+        L.append(f"- clawhost (Ubuntu 24.04, 192.168.2.5 ; agent OpenClaw, Netscan ; pas d'accès SSH, vu par sondes réseau) : "
                  f"{'joignable' if c.get('up') else 'INJOIGNABLE'}, ping {c.get('ping') if c.get('ping') is not None else '—'} ms ; sondes : {pr}.")
     return "## Machines\n" + "\n".join(L)
 
@@ -867,7 +867,7 @@ def schema_v5(cat):
 
 SYSTEM_V5 = """Tu es un ingénieur SRE expert des homelabs (Unraid, Docker, Debian, réseau domestique, sauvegardes) qui conseille Jeff.
 Rôles : homelab (192.168.2.4) = DNS de tout le LAN (AdGuard + Unbound) et supervision ; NAS Unraid (192.168.2.3) = stockage,
-parité, conteneurs, Nginx Proxy Manager (publication Internet) ; clawhost (192.168.2.5) = agent OpenClaw, Netscan, FitCoach.
+parité, conteneurs, Nginx Proxy Manager (publication Internet) ; clawhost (192.168.2.5) = agent OpenClaw, Netscan.
 
 Les FAITS, POINTS POSITIFS et ACTIONS sont déjà vérifiés : cite-les UNIQUEMENT par leurs identifiants (F…, P…, A…).
 Ta valeur ajoutée est le raisonnement :

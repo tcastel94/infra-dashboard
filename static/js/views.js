@@ -626,7 +626,7 @@ function renderClawhost() {
       ["Accès SSH", c.ssh_access ? "oui, lecture seule (clé InfraDash restreinte)" : "non (sondes externes)"], ["Sauvegarde", "03:30 → NAS"],
       ...(cs.ok ? [["Système", `${esc(cs.os || "")} · noyau ${esc(cs.kernel || "")}`], ["Mises à jour", `${nf0.format(cs.n_upgradable || 0)} en attente${cs.reboot_required ? " · redémarrage requis" : ""}`],
         ["Services en échec", (cs.failed_units || []).length ? esc(cs.failed_units.join(", ")) : "aucun"]] : [])])}
-    <div class="hint mt">Héberge l'agent OpenClaw (gateway :18789), Netscan (:3000, Postgres) et FitCoach (:8300, actuellement arrêté). Monte 4 partages du NAS en CIFS.</div>
+    <div class="hint mt">Héberge l'agent OpenClaw (gateway :18789) et Netscan (:3000, Postgres). Monte 4 partages du NAS en CIFS.</div>
     ${c.ssh_access ? "" : `<div class="hint mt"><b>Activer l'accès lecture seule</b> (métriques, mises à jour, services, conteneurs) : depuis le homelab, lancez la commande ci-dessous et saisissez une fois le mot de passe d'openclaw. Elle autorise une clé dédiée, acceptée uniquement depuis le homelab, sans terminal ni tunnel, et limitée à deux commandes de lecture. Pour la retirer, supprimez la ligne « infradash-ro@homelab » de ~/.ssh/authorized_keys sur clawhost.${cs.installed && cs.error && !/Permission denied/.test(cs.error) ? ` <span style="color:var(--warn)">Dernier essai : ${esc(cs.error)}</span>` : ""}</div>
       <div class="vuln-cmd"><pre>ssh -p 2211 openclaw@192.168.2.5 'bash -s' &lt; ~/infra-dashboard/tools/clawhost-ro-setup.sh</pre>${copyBtn("ssh -p 2211 openclaw@192.168.2.5 'bash -s' < ~/infra-dashboard/tools/clawhost-ro-setup.sh")}</div>`}`);
   setHTML($("#mc-probes"), `<table><tr><th>Service</th><th>Port</th><th>État</th><th class="num">Latence</th><th>Tendance</th></tr>${(c.probes || []).map((p, i) =>
@@ -1806,7 +1806,7 @@ const Views = {
     const td = (D().todo || {}).counts || {};   // badges du menu : choses à faire « maintenant », chaînes de sauvegarde en défaut
     const b = $('[data-badge="today"]');
     if (b) { b.hidden = !td.now; b.textContent = td.now || 0; b.className = "badge"; }
-    const bb = $('[data-badge="storage"]'); const bc = ((D().backups || {}).chains || []).filter((c) => c.status !== "ok").length;
+    const bb = $('[data-badge="machines"]'); const bc = ((D().backups || {}).chains || []).filter((c) => c.status !== "ok").length;
     if (bb) { bb.hidden = !bc; bb.textContent = bc; bb.className = "badge warn"; }
     const tp = $("#todo-pill");
     if (tp) { tp.hidden = !td.active; tp.querySelector("b").textContent = td.active || 0; tp.classList.toggle("has-crit", !!td.now); tp.classList.toggle("has-warn", !td.now && !!td.week);

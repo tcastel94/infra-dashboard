@@ -82,7 +82,7 @@ SIGNALS = {
 KINDS = {
     "nas-compose": (10, 5, "le ou les conteneurs concernés redémarrent (quelques minutes chacun)"),
     "nas-custom": (10, 6, "les images sont reconstruites puis les conteneurs redémarrent"),
-    "apt-homelab": (15, 0, "services du homelab brièvement relancés par apt"),
+    "apt-homelab": (15, 0, "tous les paquets en attente sont mis à jour ; si Docker ou Tailscale en font partie, DNS (AdGuard), supervision et accès distant coupés quelques minutes"),
     "restart": (5, 0, "le service est coupé le temps du redémarrage (moins d'une minute en général)"),
     "apt-docker": (20, 0, "Docker du homelab redémarre : AdGuard (DNS), supervision et ce dashboard coupés quelques minutes"),
     "kernel-homelab": (20, 0, "le homelab redémarre : DNS (AdGuard), supervision et ce dashboard coupés pendant le redémarrage"),

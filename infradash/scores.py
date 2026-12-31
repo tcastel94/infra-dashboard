@@ -654,7 +654,7 @@ def _r_netscan(c):
         c.add("lan", f"{g['device']} : {g['product']} {g['version']} ({g['n']} CVE possibles)", pts,
               f"Appareil {g['ip']} présent sur le réseau ; CVSS max {g['max_cvss']}" + (f" ; {g['why']}" if g.get("why") else "") + ".",
               f"Mettre à jour {g['device']}, ou l'isoler du LAN s'il n'a plus de mises à jour.", "moyen", "réseau local",
-              f"netscan:{g.get('mac') or g.get('ip')}:{g['product']}", f"Corriger {g['device']}", "crit" if g["max_cvss"] >= 9 and g.get("precise") else "warn")
+              f"netscan:{g.get('mac') or g.get('ip')}:{g['product']}", f"Mettre à jour {g['product']} {g['version']} sur {g['device']}", "crit" if g["max_cvss"] >= 9 and g.get("precise") else "warn")
     for a in dg.get("attention") or []:
         c.add("lan", f"{a['title']} — {a['device']}", 0.5, a.get("detail") or "", "Fermer le service s'il n'est pas utilisé.",
               "faible", "réseau local", f"netscan:{a['device']}:{a['category']}", f"Vérifier {a['device']}")

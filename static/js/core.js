@@ -259,16 +259,15 @@ const VIEWS = [
   ["storage", "Stockage & montages", "db"], ["backups", "Sauvegardes", "backup"], ["network", "Exposition Internet", "globe"], ["lan", "Réseau local", "router"],
   ["insights", "Diagnostics", "alert"], ["journal", "Journal", "list"],
 ];
-/* Menu : 6 pages, chacune regroupant des vues affichées en onglets sous le titre. */
+/* Menu : 4 pages. [identifiant, libellé, icône, onglets visibles, onglets rangés sous « Plus »] : une vue peu consultée reste
+   à un clic sans encombrer la barre. Chaque vue est rangée une seule fois (contrôle : node tools/test-nav.js). */
 const PAGES = [
-  ["today", "Aujourd'hui", "overview", ["today"]],
-  ["machines", "Machines & conteneurs", "cpu", ["machines", "containers", "planning"]],
-  ["network", "Réseau", "globe", ["flows", "lan", "ports", "network", "egress"]],
-  ["security", "Sécurité", "shield", ["vulns", "architect", "scores", "ai"]],
-  ["storage", "Stockage & sauvegardes", "db", ["storage", "backups"]],
-  ["journal", "Journal", "list", ["journal", "insights"]],
+  ["today", "Aujourd'hui", "overview", ["today", "planning", "vulns"], ["insights", "architect"]],
+  ["machines", "Machines", "cpu", ["machines", "containers", "storage", "backups"]],
+  ["network", "Réseau", "globe", ["flows", "lan", "network", "egress"], ["ports"]],
+  ["journal", "Historique", "list", ["journal", "scores", "ai"]],
 ];
-const pageOf = (view) => (PAGES.find((p) => p[3].includes(view)) || PAGES[0]);
+const pageOf = (view) => (PAGES.find((p) => p[3].concat(p[4] || []).includes(view)) || PAGES[0]);
 const SUBS = {
   today: "Machines, choses à faire, flux en direct et ce qui a changé depuis hier", flows: "Qui parle à qui, en temps réel", machines: "Ressources, capteurs, historique",
   containers: "Tous les conteneurs Docker des 3 machines", planning: "Crons, timers systemd, User Scripts : quoi, quand, pourquoi",
@@ -293,9 +292,10 @@ function route() {
   const v = VIEWS.find((x) => x[0] === CURRENT);
   const tabs = $("#tabs");
   if (tabs) {   // onglets de la page : ses vues, dans l'ordre du menu
-    const views = page[3].map((vid) => VIEWS.find((x) => x[0] === vid)).filter(Boolean);
-    tabs.hidden = views.length < 2;
-    tabs.innerHTML = views.map((x) => `<a href="#${x[0]}" class="${x[0] === CURRENT ? "on" : ""}">${x[1]}</a>`).join("");
+    const lien = (vid) => { const x = VIEWS.find((y) => y[0] === vid); return x ? `<a href="#${x[0]}" class="${x[0] === CURRENT ? "on" : ""}">${x[1]}</a>` : ""; };
+    const plus = page[4] || [], ouvert = plus.includes(CURRENT);   // la vue affichée n'est jamais cachée
+    tabs.hidden = page[3].length + plus.length < 2;
+    tabs.innerHTML = page[3].map(lien).join("") + (plus.length ? `<button type="button" class="tabs-plus" aria-expanded="${ouvert}">Plus</button><span class="tabs-more"${ouvert ? "" : " hidden"}>${plus.map(lien).join("")}</span>` : "");
   }
   $("#view-title").textContent = v[1];
   $("#view-sub").textContent = SUBS[CURRENT] || "";
@@ -331,6 +331,13 @@ function apply(msg, full) {
 async function boot() {
   buildNav();
   addEventListener("hashchange", route);
+  $("#tabs").addEventListener("click", (e) => {   // « Plus » : montre ou cache les onglets secondaires
+    const b = e.target.closest(".tabs-plus");
+    if (!b) return;
+    const more = b.nextElementSibling;
+    more.hidden = !more.hidden;
+    b.setAttribute("aria-expanded", String(!more.hidden));
+  });
   try { apply(await (await fetch("/api/state")).json(), true); } catch (e) { /* le flux prendra le relais */ }
   route();
   connect();

@@ -1153,7 +1153,7 @@ def _inv_claw(sources, clawinv):
             comps.append(_comp(f"clawhost:ct:{name}", f"Image maison {name}" if _is_custom(image) else repo, None, "clawhost",
                                "appli", "inventaire de sauvegarde (version non exposée)", container=name, image=image,
                                exposure=expo, exposure_detail=det, action_key=f"clawhost:ct:{name}", rem="claw-ct", tag=tag))
-    # Services publiés sur Internet sans conteneur identifié (ex. FitCoach)
+    # Services publiés sur Internet sans conteneur identifié
     for e in npm:
         if e["backend"] in CLAW_IPS and str(e["port"]) not in seen_ports and str(e["port"]) != "18789":
             port = str(e["port"])
@@ -2137,8 +2137,14 @@ def _remediate(key, comps, findings, eols, gh_latest, remote=None):
             if deb_cmp(f["fixed"], d["to"]) > 0:
                 d["to"] = f["fixed"]
         top = sorted(pk.items(), key=lambda kv: -kv[1]["n"])
-        title = (f"Mettre à jour {len(pk)} paquet(s) Debian du homelab ({len(fixable)} CVE corrigée(s))" if pk
-                 else "Paquets Debian du homelab")
+        # La commande met à jour TOUS les paquets en attente (Docker, Tailscale, noyau compris) : le titre et le texte le disent.
+        apt = STATE.get("slow", "homelab_apt") or {}
+        att, n = int(apt.get("pending") or 0), len(fixable)
+        title = ("Mettre à jour tous les paquets du homelab (" + (f"{att} en attente, " if att else "") +
+                 f"{n} CVE corrigée{'s' if n > 1 else ''})") if pk else "Paquets Debian du homelab"
+        if pk and apt.get("packages"):
+            lines.append("La commande met à jour tous les paquets en attente, pas seulement ceux qui ont une faille : "
+                         + ", ".join(str(x) for x in apt["packages"][:20]) + (f" et {att - 20} autres" if att > 20 else "") + ".")
         if pk:
             lines.append("Correctifs disponibles dans les dépôts Debian : " +
                          ", ".join(f"{n} {d['from']} → {d['to']} ({d['n']} CVE)" for n, d in top[:15]) +
