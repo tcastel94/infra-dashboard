@@ -43,7 +43,7 @@ const pret = (page) => page.waitForFunction(() => document.body.classList.contai
 const deborde = (page) => page.evaluate(() => {
   if (document.documentElement.scrollWidth > innerWidth) return `page large de ${document.documentElement.scrollWidth}`;
   for (const e of document.querySelectorAll("main *, .fiche *, .menu nav *")) {
-    if (e.closest("svg") || !e.getClientRects().length || getComputedStyle(e).visibility === "hidden") continue;
+    if (e.closest("svg") || !e.getClientRects().length || getComputedStyle(e).visibility === "hidden" || (e.closest(".pastilles") && e.closest(".pastilles") !== e && getComputedStyle(e.closest(".pastilles")).overflowX === "auto")) continue;   // rangée qui défile du doigt
     const r = e.getBoundingClientRect(); if (r.right > innerWidth + 1 || r.left < -1) return `${e.tagName}.${e.className} de ${Math.round(r.left)} à ${Math.round(r.right)}`;
   }
   return "";
@@ -55,9 +55,9 @@ const controle = (nom, fn) => CONTROLES.push({ nom, fn, avec3d: false });
 const controle3d = (nom, fn) => CONTROLES.push({ nom, fn, avec3d: true });
 
 for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) {
-  controle(`${nomTaille} : les 4 pages s'ouvrent, rien ne dépasse, fiche du NAS fermée par Échap, focus rendu`, async (ouvrir) => {
+  controle(`${nomTaille} : les 5 pages s'ouvrent, rien ne dépasse, fiche du NAS fermée par Échap, focus rendu`, async (ouvrir) => {
     const page = await ouvrir("/neuf/?demo=calme", { taille });
-    for (const [id, titre] of [["aujourdhui", ""], ["machines", "Machines"], ["reseau", "Réseau"], ["historique", "Historique"]]) {
+    for (const [id, titre] of [["aujourdhui", ""], ["machines", "Machines"], ["reseau", "Qui parle à qui"], ["securite", "corrections urgentes"], ["historique", "sur 100"]]) {
       await page.click(`nav a[href="#${id}"]`);
       await page.waitForTimeout(900);
       verifie(await page.getAttribute("body", "data-page") === id, `page ${id} non affichée`);
@@ -65,7 +65,7 @@ for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) {
       const d = await deborde(page); verifie(!d, `page ${id} : ${d}`);
       await photo(page, `${nomTaille}-${id}`);
     }
-    await page.click('nav a[href="#aujourdhui"]');
+    await page.click('nav a[href="#machines"]');
     await page.click('#vue [data-ouvre="machine"][data-id="nas"]');
     await page.waitForTimeout(900);
     verifie(await page.isVisible("#fiche"), "la fiche ne s'ouvre pas");
@@ -80,7 +80,7 @@ for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) {
 }
 
 controle("fiche fermée par le fond et par la croix", async (ouvrir) => {
-  const page = await ouvrir("/neuf/?demo=calme", { taille: TEL });
+  const page = await ouvrir("/neuf/?demo=calme#machines", { taille: TEL });
   for (const fermer of [() => page.touchscreen.tap(195, 60), () => page.click(".croix")]) {
     await page.click('#vue [data-ouvre="machine"][data-id="clawhost"]'); await page.waitForTimeout(700);
     verifie(await page.isVisible("#fiche"), "la fiche ne s'ouvre pas");
@@ -107,7 +107,9 @@ controle("jour rouge : machines éteintes, aucune couleur de panne", async (ouvr
   const page = await ouvrir("/neuf/?demo=rouge"); await page.waitForTimeout(1000);
   verifie(await page.getAttribute("body", "data-humeur") !== "panne", "l'état est « panne »");
   verifie(!(await page.$(".cr")), "un voyant de panne est affiché");
-  verifie((await texte(page, "#vue")).includes("éteint, prévu"), "« éteint, prévu » absent");
+  verifie((await texte(page, "#mini")).includes("éteint, prévu"), "« éteint, prévu » absent du menu");
+  await page.click('nav a[href="#machines"]'); await page.waitForTimeout(500);
+  verifie((await texte(page, "#vue")).includes("éteint, prévu") && !(await page.$(".cr")), "page Machines : « éteint, prévu » absent, ou couleur de panne");
 });
 
 controle("panne : visible sur l'accueil et dans le menu", async (ouvrir) => {
@@ -145,7 +147,7 @@ controle("serveur coupé : « Déconnecté », puis reprise seule", async (ouvri
 
 controle("nouvelle version du serveur : rechargement attendu tant qu'une fiche est ouverte", async (ouvrir) => {
   const etat = EXEMPLE("calme"); let chargements = 0;
-  const page = await ouvrir("/neuf/", { attendues: REFUS, avant: async (p) => {
+  const page = await ouvrir("/neuf/#machines", { attendues: REFUS, avant: async (p) => {
     p.on("load", () => chargements++);
     await p.route("**/api/state", (r) => r.fulfill({ json: { ...etat, build: "a" } }));
     await p.route("**/api/stream", async (r) => {
@@ -182,6 +184,212 @@ controle("téléphone sans WebGL : toutes les fiches de la baie restent à port�
     verifie(await page.isVisible("#fiche"), `la fiche « ${genre} » ne s'ouvre pas`); await page.keyboard.press("Escape"); await page.waitForTimeout(400);
   }
   const d = await deborde(page); verifie(!d, d); await page.evaluate(() => document.querySelector(".secours").scrollIntoView()); await photo(page, "tel-sans-webgl");
+});
+
+/* ---------- les boutons qui agissent : le serveur est joué par le contrôle, aucun ordre ne part ---------- */
+const faux = (ordres, repondre) => async (p) => {
+  const etat = EXEMPLE("calme");
+  await p.route("**/api/state", (r) => r.fulfill({ json: etat }));
+  await p.route("**/api/stream", (r) => r.fulfill({ contentType: "text/event-stream", body: `event: live\ndata: {"t": ${etat.t}, "live": {}}\n\n` }));
+  await p.route("**/api/maint", (r) => r.fulfill({ json: { ...etat.slow.maint, agenda: etat.derived.agenda } }));
+  await p.route("**/api/remedy/status", (r) => r.fulfill({ json: { run: etat.derived.remedy || null } }));
+  await p.route(/\/api\/(maint\/|todo\/|actions\/)/, async (r) => {
+    const q = r.request(), corps = q.postDataJSON(); ordres.push([new URL(q.url()).pathname, corps, q.headers()["x-infradash"]]);
+    await r.fulfill({ json: repondre(corps, etat) });
+  });
+};
+const depose = (corps, etat) => { const e = { ...etat.derived.agenda.entries[0], id: `e${etat.derived.agenda.entries.length}`, item_id: corps.item, title: corps.item, host: "nas", start: corps.start || etat.t, status: corps.now ? "en cours" : "planifié" }; etat.derived.agenda.entries.push(e); return { ok: true, entry: e, warnings: [] }; };
+
+controle("actions : phrase secrète refusée puis acceptée, créneau programmé, annulation", async (ouvrir) => {
+  const ordres = [], page = await ouvrir("/neuf/", { avant: faux(ordres, (c, etat) => (c.entry ? (etat.derived.agenda.entries.pop(), { ok: true }) : c.pin === "bonne" ? depose(c, etat) : { ok: false, pin: true, error: "Phrase secrète incorrecte." })) });
+  await page.click('#vue [data-id="maj:lot1"]'); await page.waitForTimeout(700); await photo(page, "action-fiche");
+  const d = await deborde(page); verifie(!d, d);
+  await page.fill("#phrase-secrete", "fausse"); await page.waitForTimeout(4000);   // un message du flux passe toutes les 3 s
+  verifie(await page.inputValue("#phrase-secrete") === "fausse", "la mise à jour de l'écran efface la saisie");
+  await page.keyboard.press("Enter"); await page.waitForFunction(() => document.querySelector(".lancer .dit").textContent !== "");
+  verifie(/incorrecte/.test(await texte(page, ".lancer .dit")) && await page.inputValue("#phrase-secrete") === "", "refus non affiché, ou phrase gardée");
+  await page.fill("#phrase-secrete", "bonne"); await page.click('.lancer [name="quand"] >> nth=0'); await page.waitForFunction(() => document.querySelector("#toast").classList.contains("on"));
+  await page.waitForTimeout(600); verifie(!(await page.isVisible("#fiche")) && /Programmé/.test(await texte(page, "#toast")), "pas de confirmation"); await photo(page, "action-programmee");
+  verifie(ordres.length === 2 && ordres.every(([r, c, h]) => r === "/api/maint/approve" && h === "1" && Number.isInteger(c.start) && !("now" in c)), JSON.stringify(ordres));
+  await page.click("[data-defaire]"); await page.waitForTimeout(600); verifie(ordres[2] && ordres[2][0] === "/api/maint/cancel", "l'annulation n'est pas partie");
+});
+
+controle("actions : lancer maintenant ouvre le suivi", async (ouvrir) => {
+  const ordres = [], page = await ouvrir("/neuf/", { avant: faux(ordres, depose) });
+  await page.click('#vue [data-id="maj:lot1"]'); await page.fill("#phrase-secrete", "x"); await page.click('.lancer [value="now"]');
+  await ficheOuverte(page, "En cours"); verifie(ordres[0][1].now === true && !("start" in ordres[0][1]), JSON.stringify(ordres)); await photo(page, "action-suivi");
+});
+
+controle("actions : tout programmer, une seule phrase, chaque action à son heure", async (ouvrir) => {
+  const ordres = [], page = await ouvrir("/neuf/", { avant: faux(ordres, depose) });
+  await page.click('#vue [data-ouvre="lot"]'); await page.fill("#phrase-lot", "x"); await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#toast").classList.contains("on"));
+  verifie(ordres.length === 2 && ordres[0][1].start !== ordres[1][1].start && ordres.every((o) => o[1].pin === "x"), JSON.stringify(ordres));
+});
+
+controle("actions : geste qui change un réglage, question d'abord ; tâche faite, puis rouverte", async (ouvrir) => {
+  const ordres = [], page = await ouvrir("/neuf/", { avant: faux(ordres, (c, etat) => (c.status ? { ...etat.derived.todo, items: etat.derived.todo.items.filter((i) => c.status === "open" || i.key !== c.key) } : { ok: true, summary: "Réglage appliqué." })) });
+  await page.click('#vue [data-id="parity-tuning"]'); await page.click("[data-geste]"); await page.waitForTimeout(300); verifie(ordres.length === 0, "parti sans confirmation");
+  await photo(page, "action-question"); await page.click("[data-oui]"); await page.waitForFunction(() => /appliqué/.test(document.querySelector(".sortie").textContent));
+  verifie(ordres[0][0] === "/api/actions/run" && ordres[0][1].id === "parity-pause", JSON.stringify(ordres));
+  await page.click('[data-statut="done"]'); await page.waitForTimeout(700); verifie(!(await page.$('#vue [data-id="parity-tuning"]')), "la tâche reste affichée");
+  await page.click("[data-defaire]"); await page.waitForTimeout(500); verifie(ordres[2][1].status === "open" && await page.$('#vue [data-id="parity-tuning"]'), "la tâche n'est pas rouverte");
+});
+
+controle("actions : en exemple, rien n'est envoyé ; retour d'une fiche à l'autre", async (ouvrir) => {
+  let envois = 0; const page = await ouvrir("/neuf/?demo=calme", { avant: (p) => p.on("request", (q) => { if (q.method() === "POST") envois++; }) });
+  await page.click('#vue [data-ouvre="liste"]'); await page.waitForTimeout(500); await page.click('#fiche [data-id="maj:lot1"]'); await page.waitForTimeout(500);
+  await page.fill("#phrase-secrete", "x"); await page.keyboard.press("Enter"); await page.waitForTimeout(300); verifie(/rien n'est envoyé/.test(await texte(page, ".lancer .dit")) && envois === 0, `${envois} envoi(s)`);
+  await page.click("[data-revenir]"); await ficheOuverte(page, "À faire"); verifie(!(await page.isVisible(".revenir")), "bouton Retour de trop");
+});
+
+/* ---------- Machines et Historique ---------- */
+controle("machines : la recherche filtre et garde le clavier, les boutons choisissent la machine", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=calme#machines"), lignes = () => page.$$eval('#vue [data-ouvre="conteneur"]', (l) => l.map((b) => b.dataset.id));
+  await page.click("[data-cherche]"); await page.keyboard.type("phototh", { delay: 30 });
+  verifie(JSON.stringify(await lignes()) === '["nas/photos-exemple"]' && await page.evaluate(() => document.activeElement.matches("[data-cherche]")), `${await lignes()}`);
+  await page.fill("[data-cherche]", ""); await page.click('[data-regle="ct.h"][data-val="homelab"]');
+  verifie((await lignes()).length === 3 && (await lignes()).every((id) => id.startsWith("homelab/")), `${await lignes()}`);
+  verifie(await page.getAttribute(`[data-regle="ct.h"][data-val="homelab"]`, "aria-pressed") === "true", "le bouton choisi ne reste pas enfoncé"); await page.waitForTimeout(300); await photo(page, "machines-filtre");
+});
+
+controle("tâches planifiées : recherche dans la fiche sans perdre le clavier, détail, retour à la liste filtrée", async (ouvrir) => {
+  const page = await ouvrir("/neuf/#machines", { taille: TEL, avant: faux([], () => ({})) }), lignes = () => page.$$eval('#fiche [data-ouvre="planifiee"]', (l) => l.length);
+  await page.click('#vue [data-ouvre="planning"]'); await page.click('#fiche [data-cherche="pl.q"]'); await page.keyboard.type("sauvegarde", { delay: 30 }); await page.waitForTimeout(3500);
+  verifie(await lignes() === 3 && await page.evaluate(() => document.activeElement.dataset.cherche) === "pl.q", `${await lignes()} lignes, ou clavier perdu`);
+  await page.click('#fiche [data-ouvre="planifiee"]'); await ficheOuverte(page, "Commande"); const d = await deborde(page); verifie(!d, d); await photo(page, "planifiee"); await page.click("[data-revenir]"); await ficheOuverte(page, "Tâches planifiées"); verifie(await lignes() === 3, "la recherche est perdue au retour");
+});
+
+const COURBES = EXEMPLE("courbes");
+controle("courbes : lues par /api/history, trou respecté, valeurs au survol, panne de l'historique dite", async (ouvrir) => {
+  const lues = []; let casse = false;
+  const page = await ouvrir("/neuf/#historique", { attendues: REFUS, avant: async (p) => {
+    await faux([], () => ({}))(p);
+    await p.route("**/api/history?*", (r) => { const q = new URL(r.request().url()).searchParams; lues.push(`${q.get("key")}|${q.get("host")}|${q.get("range")}`); return r.fulfill({ json: casse ? { error: "requête inconnue" } : COURBES[`${q.get("key")}|${q.get("host")}`] }); });
+  } });
+  await page.waitForSelector('[data-courbe="cpu|*|24h"] .trait'); await page.waitForTimeout(4500);   // deux messages du flux passent : rien n'est relu
+  verifie(lues.sort().join() === "cpu|clawhost|24h,cpu|homelab|24h,cpu|nas|24h", lues.join());
+  verifie((await page.$eval('[data-courbe="cpu|*|24h"] .trait', (e) => e.getAttribute("d"))).match(/M/g).length === 2, "le trou du NAS est relié");
+  await page.locator('[data-courbe="cpu|*|24h"] .zone').scrollIntoViewIfNeeded(); const z = await page.locator('[data-courbe="cpu|*|24h"] .zone').boundingBox();
+  await page.mouse.move(z.x + z.width * 0.43, z.y + 30); await page.waitForTimeout(200); const dit = await texte(page, '[data-courbe="cpu|*|24h"]');
+  verifie(/pas de mesure/.test(dit) && /\d\d:\d\d/.test(dit), dit); await photo(page, "courbe-survol");
+  casse = true; await page.click('[data-regle="h.mesure"][data-val="mem"]'); await page.waitForFunction(() => /indisponible/.test(document.querySelector('[data-courbe^="mem"]').innerText));
+});
+
+controle("historique : alerte rangée puis rouverte, réglage d'envoi", async (ouvrir) => {
+  const ordres = [], etat = EXEMPLE("panne"), cle = etat.derived.alerts.active[0].key;
+  const page = await ouvrir("/neuf/#historique", { avant: async (p) => {
+    await p.route("**/api/state", (r) => r.fulfill({ json: etat })); await p.route("**/api/stream", (r) => r.fulfill({ contentType: "text/event-stream", body: `event: live\ndata: {"t": ${etat.t}, "live": {}}\n\n` })); await p.route("**/api/history?*", (r) => r.fulfill({ json: { series: [], step: 300 } }));
+    await p.route(/\/api\/(alerts\/ack|settings)$/, (r) => { const c = r.request().postDataJSON(); ordres.push(c); if (c.key) { const a = etat.derived.alerts.active.find((x) => x.key === c.key); a.acked = !c.undo; } return r.fulfill({ json: c.key ? etat.derived.alerts : { notify_unraid: true } }); });
+  } });
+  await page.click(`[data-acquitte="${cle}"]`); await page.waitForSelector(`[data-acquitte="${cle}"][data-rouvre]`); await page.click("[data-defaire]"); await page.waitForSelector(`[data-acquitte="${cle}"]:not([data-rouvre])`);
+  await page.click('#vue [data-ouvre="reglages"]'); await page.click('[data-envoi="notify_unraid"]'); await page.waitForTimeout(300);
+  verifie(JSON.stringify(ordres) === JSON.stringify([{ key: cle }, { key: cle, undo: true }, { notify_unraid: true }]), JSON.stringify(ordres));
+});
+
+/* ---------- Réseau ---------- */
+for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) controle(`réseau, ${nomTaille} : trois onglets sans 3D, rien ne dépasse, une pièce s'ouvre et se referme`, async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=calme#reseau", { taille }); await pret(page);
+  for (const [o, mot] of [["flux", "Qui parle à qui"], ["appareils", "appareils allumés"], ["cables", "câbles branchés"]]) {
+    await page.click(`.onglets a[href="#reseau/${o}"]`); await page.waitForTimeout(700); verifie((await texte(page, "#vue h1")).includes(mot), `onglet ${o} : « ${await texte(page, "#vue h1")} »`);
+    const d = await deborde(page); verifie(!d, `onglet ${o} : ${d}`); await photo(page, `reseau-${o}-${nomTaille}`);
+  }
+  await page.click('.par-piece [data-piece="Salon"]'); await page.waitForTimeout(700); verifie((await texte(page, "#vue h1")) === "Salon" && await page.getAttribute("body", "data-onglet") === "flux", "la pièce ne s'ouvre pas");
+  verifie(!(await page.isVisible(".plateau-seul")), "bouton de l'animation affiché sans 3D"); await page.keyboard.press("Escape"); await page.waitForTimeout(500); verifie((await texte(page, "#vue h1")) === "Qui parle à qui", "Échap ne ramène pas à toute la maison");
+});
+controle("réseau : chercher, filtrer, renommer un appareil, puis annuler", async (ouvrir) => {
+  const ordres = [], page = await ouvrir("/neuf/#reseau/appareils", { avant: async (p) => { await faux(ordres, () => ({ ok: true }))(p); await p.route("**/api/lan/device", (r) => { const q = r.request(); ordres.push([q.postDataJSON(), q.headers()["x-infradash"]]); return r.fulfill({ json: { ok: true } }); }); await p.route("**/api/lan", (r) => r.fulfill({ json: EXEMPLE("calme").slow.lan_inventory })); } });
+  await page.fill('[data-cherche="lan.q"]', "tele"); await page.waitForTimeout(300); const trouves = await page.$$eval(".parc .appareil", (l) => l.map((b) => b.dataset.id)); verifie(trouves.includes("ex-tele") && trouves.length < 5, trouves.join());
+  await page.click('.parc [data-id="ex-tele"]'); await ficheOuverte(page, "Télé"); await page.fill('.nommer [name="name"]', "Grand écran"); await page.waitForTimeout(3500); verifie(await page.inputValue('.nommer [name="name"]') === "Grand écran", "la saisie est effacée par la mise à jour");
+  await page.click(".nommer .b1"); await page.waitForFunction(() => document.querySelector("#toast").classList.contains("on")); verifie(JSON.stringify(ordres) === JSON.stringify([[{ mac: "ex-tele", name: "Grand écran" }, "1"]]), JSON.stringify(ordres));
+  await page.click("[data-defaire]"); await page.waitForTimeout(500); verifie(ordres.length === 2 && ordres[1][0].name !== "Grand écran", JSON.stringify(ordres));
+});
+
+/* ---------- Sécurité ---------- */
+for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) controle(`sécurité, ${nomTaille} : trois onglets et leurs fiches sans 3D, rien ne dépasse`, async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=calme#securite", { taille }); await pret(page);
+  for (const [o, mot, f] of [["failles", "corrections urgentes", "faille"], ["internet", "pays", "sortie"], ["internet", "pays", "site"], ["ports", "ports sur NAS", "portouvert"]]) {
+    await page.click(`.onglets a[href="#securite/${o}"]`); await page.waitForTimeout(600); verifie((await texte(page, "#vue h1")).includes(mot), `onglet ${o} : « ${await texte(page, "#vue h1")} »`);
+    let d = await deborde(page); verifie(!d, `onglet ${o} : ${d}`); await photo(page, `securite-${o}-${nomTaille}`);
+    await page.click(`#vue button[data-ouvre="${f}"]`); await page.waitForTimeout(700); d = await deborde(page); verifie(await page.isVisible("#fiche") && !d, `fiche ${f} : ${d || "fermée"}`); await photo(page, `securite-${f}-${nomTaille}`); await page.keyboard.press("Escape"); await page.waitForTimeout(400);
+  }
+});
+/* le serveur joué : relecture en deux temps, et les lectures à la demande */
+const fauxSecurite = (lues, suite) => async (p) => {
+  const etat = EXEMPLE("calme"), d = etat.detail; etat.detail = undefined;
+  await p.route("**/api/state", (r) => r.fulfill({ json: etat }));
+  await p.route("**/api/stream", (r) => r.fulfill({ contentType: "text/event-stream", body: `event: live\ndata: {"t": ${etat.t}, "live": {}}\n\n` }));
+  await p.route(/\/api\/(vulns|ports|pilot|chat)(\/|\?|$)/, (r) => {
+    const q = r.request(), u = new URL(q.url()), ordre = q.method() === "POST"; lues.push(`${q.method()} ${u.pathname}${u.search}${ordre ? ` ${q.postData()} ${q.headers()["x-infradash"]}` : ""}`);
+    const reponses = { "/api/vulns/refresh": () => (ordre ? { accepted: true } : suite()), "/api/vulns": () => ({ ...etat.slow.vulns, ...d.vulns }), "/api/ports": () => ({ ...etat.slow.ports, ...d.ports }), "/api/ports/free": () => (u.searchParams.get("from") === "99" ? { error: "plage refusée" } : { ports: [3001, 3002] }) };
+    return r.fulfill({ json: (reponses[u.pathname] || (() => ({})))() });
+  });
+};
+controle("sécurité : revérifier une faille, avancement dit, verdict du serveur et rien d'autre", async (ouvrir) => {
+  const lues = [], id = EXEMPLE("calme").slow.vulns.actions[0].id; let tour = 0;
+  const fini = { status: "ok", finished: 2, focus: id, diff: { before: 10, after: 9, resolved: [{ id }], focus: { id, title: "x", host: "nas", verdict: "incertain", reason: "le NAS n'a pas pu être relu", reread: false } } };
+  const page = await ouvrir("/neuf/#securite/failles", { avant: fauxSecurite(lues, () => (tour++ < 2 ? { status: "en_cours", phase: "analyse", started: 1, expected_s: 60, focus: id } : fini)) });
+  await page.waitForTimeout(2500); verifie(!lues.length, `lu sans être regardé : ${lues}`);
+  await page.click(`.lignes [data-ouvre="faille"][data-id="${id}"]`); await page.waitForFunction(() => /EX-2023/.test(document.querySelector("#fiche .corps").textContent)); verifie(lues.join() === "GET /api/vulns", lues.join());
+  await page.click("#fiche [data-reverifie]"); await page.waitForSelector("#fiche .relit"); await photo(page, "securite-relecture"); verifie(!/À confirmer/.test(await texte(page, "#fiche")), "verdict avant la fin");
+  await ficheOuverte(page, "À confirmer"); verifie(/pas pu être relu/.test(await texte(page, "#fiche")), "raison absente"); await photo(page, "securite-verdict"); verifie(lues[1] === `POST /api/vulns/refresh {"focus":"${id}"} 1`, lues[1]);
+});
+controle("sécurité : ports lus à l'ouverture, recherche, port libre demandé au serveur", async (ouvrir) => {
+  const lues = [], page = await ouvrir("/neuf/#securite/ports", { avant: fauxSecurite(lues, () => ({})) }); await page.waitForSelector(".tuile"); verifie(lues[0] === "GET /api/ports", lues.join());
+  await page.fill('[data-cherche="pt.q"]', "5432"); await page.waitForTimeout(300); verifie((await page.$$(".tuile")).length === 1, "recherche"); await page.click(".tuile"); await ficheOuverte(page, "Base de données"); await page.keyboard.press("Escape"); await page.fill('[data-cherche="pt.q"]', "");
+  await page.fill('.libre [name="de"]', "99"); await page.keyboard.press("Enter"); await page.waitForSelector(".libre .sortie .wn"); await page.fill('.libre [name="de"]', "3000"); await page.keyboard.press("Enter"); await page.waitForSelector('.libre .sortie [data-copier="3001"]');
+  verifie(lues.includes("GET /api/ports/free?host=nas&from=3000&to=3999&n=10"), lues.join()); await page.waitForTimeout(3500); verifie(await page.isVisible('.libre .sortie [data-copier="3001"]'), "la réponse disparaît à la mise à jour"); await photo(page, "securite-port-libre");
+});
+
+/* ---------- assistant, rapports, pilote ---------- */
+for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) controle(`assistant et pilote, ${nomTaille} : chaque fiche s'ouvre en exemple, rien ne dépasse, rien n'est envoyé`, async (ouvrir) => {
+  let envois = 0; const page = await ouvrir("/neuf/?demo=calme", { taille, avant: (p) => p.on("request", (q) => { if (q.method() === "POST") envois++; }) }); await pret(page);
+  for (const f of ["rapport", "pilote"]) {
+    await page.click(`#vue [data-ouvre="${f}"]`); await page.waitForTimeout(700); const d = await deborde(page); verifie(await page.isVisible("#fiche") && !d, `fiche ${f} : ${d || "fermée"}`); await photo(page, `${f}-${nomTaille}`); await page.keyboard.press("Escape"); await page.waitForTimeout(400);
+  }
+  await page.click(".demander"); await page.waitForTimeout(600); await page.click("#fiche [data-demande]"); await page.waitForSelector("#fiche [data-copie-reponse]", { timeout: 15000 });
+  const d = await deborde(page); verifie(!d, `réponse : ${d}`); await photo(page, `assistant-${nomTaille}`); verifie(envois === 0, `${envois} envoi(s)`);
+});
+controle("assistant : la question part une fois, la réponse s'affiche au fil de l'eau, une source mène à la nouvelle page", async (ouvrir) => {
+  const lues = [], page = await ouvrir("/neuf/#machines", { avant: async (p) => {
+    await fauxSecurite(lues, () => ({}))(p);
+    await p.route("**/api/chat/ask", (r) => { const q = r.request(); lues.push([q.postDataJSON(), q.headers()["x-infradash"]]); return r.fulfill({ contentType: "application/x-ndjson", body: [{ type: "start", engine: "local", model: "exemple", notices: [], sources: [{ id: "D1", title: "Failles", text: "Une faille urgente.", view: "vulns" }], logs: [] }, { type: "delta", text: "Une faille <b>urgente</b> [D1]" }, { type: "done", answer: "Une faille <b>urgente</b> [D1]", cited: ["D1"], uncited: false, engine: "local", model: "exemple", can_cloud: false }].map((l) => `${JSON.stringify(l)}\n`).join("") }); });
+  } });
+  await page.keyboard.press("/"); await page.waitForTimeout(500); await page.keyboard.type("Que faire ?"); await page.waitForTimeout(3500); verifie(await page.inputValue("[data-question-ia] textarea") === "Que faire ?", "la mise à jour de l'écran efface la question");
+  await page.keyboard.press("Enter"); await ficheOuverte(page, "urgente"); const q = lues.filter(Array.isArray);
+  verifie(q.length === 1 && q[0][0].question === "Que faire ?" && q[0][0].view === "machines" && q[0][1] === "1", JSON.stringify(q)); verifie(!(await page.$("#fiche .corps b:text-is('urgente')")), "du HTML du modèle est passé tel quel"); await photo(page, "assistant-reponse");
+  await page.click('#fiche summary:has-text("source")').catch(() => {}); await page.click('#fiche a[href="#securite/failles"]'); await page.waitForTimeout(600); verifie(await page.getAttribute("body", "data-page") === "securite" && !(await page.isVisible("#fiche")), "la source ne mène pas à la page Sécurité");
+});
+controle("pilote : signature refusée puis acceptée, et arrêt sans phrase secrète", async (ouvrir) => {
+  const ordres = [], lu = EXEMPLE("calme").detail.pilote, page = await ouvrir("/neuf/", { avant: async (p) => {
+    await fauxSecurite([], () => ({}))(p);
+    await p.route(/\/api\/pilot(\/|$)/, (r) => {
+      const q = r.request(), chemin = new URL(q.url()).pathname; if (q.method() === "GET") return r.fulfill({ json: lu });
+      const c = q.postDataJSON(); ordres.push([chemin, c, q.headers()["x-infradash"]]);
+      if (chemin === "/api/pilot/stop") { lu.stopped = true; return r.fulfill({ json: { ok: true } }); }
+      if (c.pin !== "bonne") return r.fulfill({ json: { ok: false, pin: true, error: "Phrase secrète incorrecte." } });
+      Object.assign(lu.classes.find((x) => x.id === c.classe), { mode: c.mode, effective: c.mode, mandate_expires: lu.classes[0].mandate_expires }); return r.fulfill({ json: { ok: true } });
+    });
+  } });
+  await page.click('#vue [data-ouvre="pilote"]'); await page.click('[data-regle="pi.maj_images"][data-val="préavis"]'); const champ = '[data-signe="maj_images"] input[name="phrase"]';
+  await page.fill(champ, "fausse"); await page.waitForTimeout(3500); verifie(await page.inputValue(champ) === "fausse", "la mise à jour de l'écran efface la saisie"); await page.keyboard.press("Enter"); await ficheOuverte(page, "incorrecte");
+  verifie(await page.inputValue(champ) === "", "phrase gardée après un refus"); await page.fill(champ, "bonne"); await page.keyboard.press("Enter"); await page.waitForSelector('[data-regle="pi.maj_images"][data-val="préavis"].en-place'); await photo(page, "pilote-signe");
+  await page.click('[data-pilote="arreter"]'); await ficheOuverte(page, "Il ne lance plus rien"); await photo(page, "pilote-arrete");
+  verifie(ordres.map((o) => o[0]).join() === "/api/pilot/mandate,/api/pilot/mandate,/api/pilot/stop" && ordres.every((o) => o[2] === "1" && !("via" in o[1])) && ordres[1][1].mode === "préavis", JSON.stringify(ordres));
+});
+
+/* ---------- la page d'accueil ---------- */
+controle("accueil : « / » et les anciennes adresses mènent à la bonne page, aucun lien vers l'ancienne interface, qui marche encore sur /ancien/", async (ouvrir) => {
+  const page = await ouvrir("/?demo=calme");
+  for (const [de, vers] of [["/?demo=calme", "/neuf/?demo=calme"], ["/?demo=calme#insights", "/neuf/?demo=calme#aujourdhui"], ["/?demo=calme#vulns", "/neuf/?demo=calme#securite/failles"], ["/?demo=calme#flows/nas", "/neuf/?demo=calme#reseau/flux"], ["/neuf/?demo=calme#lan", "/neuf/?demo=calme#reseau/appareils"]]) {
+    await page.goto("about:blank"); await page.goto(BASE + de); await page.waitForSelector("#vue h1"); verifie(page.url() === BASE + vers, `${de} arrive sur ${page.url().replace(BASE, "")}`);
+    verifie(await page.getAttribute("body", "data-page") === (vers.split("#")[1] || "aujourdhui").split("/")[0], `${de} : mauvaise page affichée`);
+  }
+  for (const p of ["aujourdhui", "machines", "reseau/appareils", "securite/failles", "historique"]) {
+    await page.evaluate((h) => { location.hash = h; }, p); await page.waitForTimeout(400);
+    const dehors = await page.$$eval("a[href]", (l) => l.map((a) => a.getAttribute("href")).filter((h) => !/^#(aujourdhui|machines|reseau|securite|historique)/.test(h) && !/^https:/.test(h))); verifie(!dehors.length, `page ${p} : ${dehors}`);
+  }
+  await page.goto("about:blank"); await page.goto(`${BASE}/ancien?demo=calme#flows`); await page.waitForFunction(() => typeof S !== "undefined" && S.ready, null, { timeout: 15000 }); verifie(page.url() === `${BASE}/ancien/?demo=calme#flows`, page.url());
 });
 
 /* ---------- la baie en 3D ---------- */
@@ -245,6 +453,40 @@ controle3d("3D : carte graphique perdue en route, image fixe et fiches intactes"
   await page.evaluate(() => document.querySelector(".scene canvas").getContext("webgl2").getExtension("WEBGL_lose_context").loseContext());
   await page.waitForFunction(() => document.body.classList.contains("sans3d"), null, { timeout: 10000 });
   await page.click('#mini [data-id="nas"]'); await ficheOuverte(page, "NAS");
+});
+
+/* plateau des flux : les étiquettes sont du HTML posé sur l'image, on juge leur place et leur état */
+const etiquette = (page, cle) => page.$eval(`.etiquettes [data-cle="${cle}"]`, (e) => { const r = (e.querySelector(".prise") || e.querySelector("i")).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, l: r.width, in: e.classList.contains("in"), nomme: e.classList.contains("nomme"), texte: e.innerText }; });
+controle3d("3D, plateau : chaque machine et chaque pièce à l'écran, survol, pièce, fiche, retour à la baie", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&demo=calme#reseau/flux", { calme: true, taille: PETIT }); await pret(page); await page.waitForSelector('.etiquettes [data-cle="nas"]', { state: "attached" }); await page.waitForTimeout(1200);
+  const dehors = await page.$$eval(".etiquettes :is(.et-machine, .et-piece)", (l) => l.filter((e) => { const r = e.querySelector(".prise").getBoundingClientRect(); return r.left < 90 || r.right > innerWidth + 2 || r.top < 0 || r.bottom > innerHeight; }).map((e) => e.dataset.cle)); verifie(!dehors.length, `hors de l'écran : ${dehors}`);
+  await photo(page, "plateau"); const nas = await etiquette(page, "nas"); await page.mouse.move(nas.x, nas.y); await page.waitForTimeout(900);
+  verifie((await etiquette(page, "nas")).in && !(await etiquette(page, "tempo")).in && /Mb\/s/.test((await etiquette(page, "ex-tele")).texte), "le survol du NAS n'allume pas ses échanges, et eux seuls"); await photo(page, "plateau-survol");
+  const avant = (await etiquette(page, "piece:Salon")).l; const libre = await page.evaluate(() => { const z = document.querySelector('.etiquettes [data-piece="Salon"] .prise'), r = z.getBoundingClientRect(); for (let y = r.top; y < r.bottom; y += 3) for (let x = r.left; x < r.right; x += 3) if (document.elementFromPoint(x, y) === z) return [x, y]; return null; }); verifie(libre, "aucun point de la pièce n'est cliquable"); await page.mouse.click(...libre); await page.waitForTimeout(1200); verifie((await texte(page, "#vue h1")) === "Salon" && (await etiquette(page, "piece:Salon")).l > avant * 1.4, "le clic sur une pièce ne zoome pas"); await photo(page, "plateau-piece");
+  await page.click('.etiquettes [data-cle="ex-tele"] > i'); await ficheOuverte(page, "Télé"); await page.waitForTimeout(900); const tele = await etiquette(page, "ex-tele"), fiche = await page.locator("#fiche").boundingBox(); verifie(tele.x < fiche.x, "l'appareil ouvert est caché derrière sa fiche"); await photo(page, "plateau-fiche");
+  await page.keyboard.press("Escape"); await page.waitForTimeout(300); await page.keyboard.press("Escape"); await page.waitForTimeout(900); verifie((await texte(page, "#vue h1")) === "Qui parle à qui", "Échap ne ramène pas à toute la maison");
+  await page.click('nav a[href="#machines"]'); await page.waitForTimeout(1200); verifie(!(await page.isVisible(".etiquettes")) && await scene(page, (B) => !B.decor), "les étiquettes du plateau restent sur la baie"); const [x, y] = await scene(page, (B) => B.centre("nas")); await page.mouse.move(x, y); await page.waitForTimeout(400); verifie(await page.$eval(".nom", (e) => e.classList.contains("on") && e.innerText.length > 2), "la baie ne répond plus au survol");
+});
+controle3d("3D, plateau : serveur coupé, plus aucun échange dessiné", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1#reseau/flux", { calme: true, taille: PETIT, attendues: REFUS, avant: async (p) => { await p.route("**/api/state", (r) => r.fulfill({ json: EXEMPLE("calme") })); await p.route("**/api/stream", (r) => r.abort()); } }); await pret(page); await page.waitForSelector('.etiquettes [data-cle="nas"]', { state: "attached" });
+  await page.waitForFunction(() => document.body.dataset.fraicheur === "coupe", null, { timeout: 40000 }); await page.waitForTimeout(900); verifie(!/\d/.test((await etiquette(page, "nas")).texte) && !(await page.$(".etiquettes .vif")), "des débits restent affichés"); await photo(page, "plateau-deconnecte");
+});
+controle3d("3D, plateau : carte graphique perdue, la liste reste", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&demo=calme#reseau/flux", { calme: true, taille: PETIT }); await pret(page); await page.waitForSelector('.etiquettes [data-cle="nas"]', { state: "attached" });
+  await page.evaluate(() => document.querySelector(".scene canvas").getContext("webgl2").getExtension("WEBGL_lose_context").loseContext()); await page.waitForFunction(() => document.body.classList.contains("sans3d"), null, { timeout: 10000 });
+  verifie(!(await page.isVisible(".etiquettes")) && await page.isVisible(".meneurs [data-echange]"), "étiquettes sans image, ou liste absente"); await page.click(".meneurs [data-echange]"); await page.waitForTimeout(500); verifie(await page.isVisible("#fiche"), "la fiche ne s'ouvre pas");
+});
+
+controle3d("3D, globe : un pays par étiquette, clic sur un pays, fiche d'un service, retour à la baie", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&demo=calme#securite/internet", { calme: true, taille: PETIT }); await pret(page); await page.waitForSelector(".et-pays.ici", { state: "attached" }); await page.waitForTimeout(1500); await photo(page, "globe");
+  verifie((await page.$$(".et-pays:not(.ici)")).length > 5, "étiquettes de pays absentes");
+  const melange = await page.$$eval(".et-pays:not(.cache):not(.muet) b", (l) => { const r = l.map((e) => e.getBoundingClientRect()); return r.some((a, i) => r.some((c, j) => j > i && a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom)); }); verifie(!melange, "deux noms de pays se chevauchent");
+  const pays = await page.$eval(".et-pays:not(.ici):not(.cache):not(.muet)", (e) => e.dataset.pays); await page.click(`.et-pays[data-pays="${pays}"] > i`); await page.waitForTimeout(1200);
+  const codes = await page.$$eval("#vue [data-ouvre=sortie] .code-pays", (l) => l.map((e) => e.textContent)); verifie(codes.length && codes.every((c) => c === pays), `la liste ne suit pas le pays choisi : ${codes}`); await photo(page, "globe-pays");
+  await page.click("#vue [data-ouvre=sortie]"); await page.waitForTimeout(1200); verifie(await page.isVisible("#fiche"), "fiche fermée"); await photo(page, "globe-fiche");
+  await page.keyboard.press("Escape"); await page.waitForTimeout(300); await page.keyboard.press("Escape"); await page.waitForTimeout(600); verifie((await page.$$("#vue [data-ouvre=sortie]")).length > 3, "Échap ne ramène pas à tous les pays");
+  await page.click('.onglets a[href="#securite/failles"]'); await page.waitForTimeout(900); verifie(!(await page.isVisible(".etiquettes")) && await scene(page, (B) => !B.decor), "le globe reste affiché");
+  await page.click('nav a[href="#reseau"]'); await page.waitForSelector('.etiquettes [data-cle="nas"]', { state: "attached", timeout: 15000 }); verifie(!(await page.$(".et-pays")), "étiquettes du globe sur le plateau");
 });
 
 controle3d("3D : animations réduites, la scène reste immobile", async (ouvrir) => {

@@ -7,11 +7,38 @@
 <title>InfraDash</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='8' r='6' fill='%234A9EFF'/%3E%3Crect x='4' y='17' width='24' height='5' rx='2' fill='%23e6edf7'/%3E%3Crect x='4' y='25' width='24' height='5' rx='2' fill='%23e6edf7'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/neuf.css">
+<link rel="stylesheet" href="css/taches.css">
+<link rel="stylesheet" href="css/pages.css">
+<link rel="stylesheet" href="css/reseau.css">
+<link rel="stylesheet" href="css/securite.css">
+<link rel="stylesheet" href="css/dialogue.css">
 <!-- préchargement : sans lui, le navigateur découvrirait les fichiers un par un, en suivant les import -->
 <link rel="modulepreload" href="js/donnees.js">
 <link rel="modulepreload" href="js/connexion.js">
 <link rel="modulepreload" href="js/outils.js">
 <link rel="modulepreload" href="js/vues.js">
+<link rel="modulepreload" href="js/morceaux.js">
+<link rel="modulepreload" href="js/lire.js">
+<link rel="modulepreload" href="js/travaux.js">
+<link rel="modulepreload" href="js/parc.js">
+<link rel="modulepreload" href="js/historique.js">
+<link rel="modulepreload" href="js/courbes.js">
+<link rel="modulepreload" href="js/vue-machines.js">
+<link rel="modulepreload" href="js/vue-historique.js">
+<link rel="modulepreload" href="js/vue-aujourdhui.js">
+<link rel="modulepreload" href="js/vue-reseau.js">
+<link rel="modulepreload" href="js/vue-securite.js">
+<link rel="modulepreload" href="js/securite.js">
+<link rel="modulepreload" href="js/lectures.js">
+<link rel="modulepreload" href="js/reseau.js">
+<link rel="modulepreload" href="js/icones.js">
+<link rel="modulepreload" href="js/ia.js">
+<link rel="modulepreload" href="js/pilote.js">
+<link rel="modulepreload" href="js/vue-assistant.js">
+<link rel="modulepreload" href="js/vue-pilote.js">
+<link rel="modulepreload" href="js/gestes.js">
+<link rel="modulepreload" href="js/dialogue.js">
+<link rel="modulepreload" href="js/actions.js">
 <script type="module" src="js/app.js"></script>
 </head>
 <!-- États posés sur <body> par app.js et baie.js, lus par la feuille de style :
@@ -21,6 +48,8 @@
 <div class="scene"><canvas aria-label="Ta baie en trois dimensions"></canvas></div>
 <i class="voile"></i>
 <div class="sur-scene" aria-hidden="true"><div class="note3"><b>–</b><small>sur 100</small></div><div class="nom"></div></div>
+
+<div class="etiquettes" hidden></div>
 
 <aside class="menu">
   <a class="marque" href="#aujourdhui" aria-label="InfraDash, accueil"></a>
@@ -34,7 +63,7 @@
   <header class="haut">
     <span class="etat-lecture" id="lecture" role="status"></span>
     <span class="fixe" title="Ce navigateur n'affiche pas la 3D. Tout le reste fonctionne.">Vue fixe, sans 3D</span>
-    <a class="ancienne" href="/">Interface actuelle</a>
+    <button class="demander" data-ouvre="assistant" data-id="" title="Poser une question (touche /)"></button>
   </header>
   <div class="vue" id="vue"></div>
 </main>
@@ -43,9 +72,11 @@
   <div class="fond" data-ferme></div>
   <section class="fiche" id="fiche" role="dialog" aria-modal="true" aria-label="Détail" tabindex="-1">
     <button class="croix" data-ferme aria-label="Fermer"></button>
+    <button class="revenir" data-revenir></button>
     <div class="corps"></div>
   </section>
 </div>
+<div class="toast" id="toast" role="status"></div>
 <noscript>InfraDash a besoin de JavaScript.</noscript>
 </body>
 </html>

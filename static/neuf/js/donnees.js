@@ -5,32 +5,30 @@
 
    Règle d'or : une valeur absente vaut null (affichée « – »), jamais 0. Une machine muette n'a plus de chiffres : les derniers sont périmés.
 
+   Traduits à côté : ce qu'il y a à faire et les créneaux (travaux.js), ce que portent les machines (parc.js),
+   ce qui s'est passé (historique.js).
+
    Modele = {
      t, etat: { mot: "ok" | "attention" | "panne" | "inconnu", titre, phrase, machine: "nas" | "homelab" | "clawhost" | null },
      note: { globale, lettre, categories: [{ id, nom, note, lettre }] },          toujours les 5 catégories, dans l'ordre de scores.py
      machines: { nas, homelab, clawhost },                                        voir machine()
-     disques: [{ nom, role: "donnees" | "parite" | "cache", to, pct, temp, defaut }],
+     disques: [{ cle, nom, role: "donnees" | "parite" | "cache", to, pct, temp, defaut }],
      ports: [{ n, actif, mbps, bout, nom }],                                      [] si le switch n'a jamais été lu
      etatSwitch: "lu" | "muet" | "absent",                                        muet : derniers branchements connus, débits inconnus
      tempo: { jour, demain, joignable }, reseau: { down, up, ping }, onduleur: { batterie, minutes, secteur: true | false | null, statut },
      afaire: { now, week, later },
+     travaux: voir travaux.js, parc: voir parc.js, historique: voir historique.js,
      facade: { switch, onduleur } }                                               modèles lus sur les appareils, écrits sur leur façade en 3D */
 
-const objet = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
-const liste = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
-const texte = (v) => (typeof v === "string" ? v : "");
-/* nombre fini ou null ; accepte « 34 » et « 62.0 Minutes » (Unraid et l'onduleur écrivent leurs chiffres en texte) */
-const nombre = (v) => {
-  if (typeof v === "number") return Number.isFinite(v) ? v : null;
-  const lu = typeof v === "string" ? parseFloat(v) : NaN;
-  return Number.isFinite(lu) ? lu : null;
-};
-const part = (utilise, total) => (utilise === null || !total ? null : (100 * utilise) / total);
-/* remplissage d'un disque, comme la colonne « Use% » de df : utilisé / (utilisé + libre). Le système réserve environ 5 % à root ; rapporté à
-   la taille totale, un disque à 89 % s'afficherait à 85 %. Sans l'espace utilisé, il reste taille moins libre. */
-const remplissage = (utilise, libre, total) => (utilise !== null && libre !== null ? part(utilise, utilise + libre) : utilise !== null ? part(utilise, total) : libre !== null && total ? part(total - libre, total) : null);
+import { pilote } from "./pilote.js";
+import { ia } from "./ia.js";
+import { objet, liste, texte, nombre, part, remplissage } from "./lire.js";
+import { travaux, MACHINES as NOMS } from "./travaux.js";
+import { securite } from "./securite.js";
+import { parc } from "./parc.js";
+import { historique } from "./historique.js";
+import { lan } from "./reseau.js";
 
-const NOMS = { nas: "NAS", homelab: "Homelab", clawhost: "clawhost" };
 const CATEGORIES = [["sante", "Santé"], ["securite", "Sécurité"], ["resilience", "Résilience"], ["maintenance", "Maintenance"], ["confidentialite", "Confidentialité"]];
 const JOURS = ["bleu", "blanc", "rouge"];
 /* seules ces sources du centre d'alertes décrivent un service ou une machine qui ne marche plus ; une faille ou une prévision critique
@@ -87,7 +85,7 @@ function disques(nasLent, lisible) {
     .sort(([a], [b]) => rang(a) - rang(b) || num(a) - num(b) || a.localeCompare(b))
     .map(([k, d]) => {
       const role = d.type === "Parity" ? "parite" : d.type === "Data" ? "donnees" : "cache", fs = nombre(d.fsSize);
-      return { nom: role === "parite" ? `Parité ${num(k)}` : role === "donnees" ? `Disque ${num(k)}` : k.charAt(0).toUpperCase() + k.slice(1), role,
+      return { cle: k, nom: role === "parite" ? `Parité ${num(k)}` : role === "donnees" ? `Disque ${num(k)}` : k.charAt(0).toUpperCase() + k.slice(1), role,
         to: (nombre(d.size) * 1024) / 1e12, pct: lisible && fs ? remplissage(nombre(d.fsUsed), nombre(d.fsFree), fs) : null,
         temp: lisible ? nombre(d.temp) : null, defaut: lisible && !!d.status && d.status !== "DISK_OK" };
     });
@@ -162,16 +160,17 @@ export function modele(etat, maintenant) {
   const notes = new Map(liste(sc.categories).map((c) => [c.id, c])), mb = (v) => (nombre(v) === null ? null : v / 1e6);
   const t = nombre(e.t) ?? maintenant, sw = objet(slow.switch), etatSwitch = lireSwitch(sw, t), statut = texte(ups.STATUS);
   // relevé de la veille (tempo-pi muet depuis hier) : ses couleurs ne sont plus celles d'aujourd'hui
+  const lesPorts = ports(sw, etatSwitch), w = travaux(slow, der, t);
   const dateLue = texte(objet(slow.tempo).date), perime = dateLue !== "" && dateLue !== dateParis(t), jour = (j) => (!perime && JOURS.includes(j) ? j : "inconnu");
   return {
     t, etat: etatGeneral(m, objet(der.alerts), tempo, afaire),
     note: { globale: nombre(sg.score), lettre: texte(sg.grade) || null,
       categories: CATEGORIES.map(([id, nom]) => { const c = objet(notes.get(id)); return { id, nom, note: nombre(c.score), lettre: texte(c.grade) || null }; }) },
-    machines: m, disques: disques(nasLent, lisible), ports: ports(sw, etatSwitch), etatSwitch,
+    machines: m, disques: disques(nasLent, lisible), ports: lesPorts, etatSwitch, lan: lan(slow, der, { ports: lesPorts }),
     tempo: { jour: jour(tempo.couleur), demain: jour(tempo.demain), joignable: tempo.ok === true },
     reseau: { down: mb(sp.download), up: mb(sp.upload), ping: nombre(objet(objet(live.latency).internet).ms) },
     onduleur: { batterie: nombre(ups.BCHARGE), minutes: nombre(ups.TIMELEFT), secteur: /ONLINE/.test(statut) ? true : /ONBATT/.test(statut) ? false : null, statut },
-    afaire,
+    afaire, travaux: w, pilote: pilote(objet(e.detail).pilote), ia: ia({ der, detail: objet(e.detail) }), securite: securite({ slow, live, der, detail: objet(e.detail), machines: m, taches: w.taches }), parc: parc(live, slow, der, m, t), historique: historique(der, e.events),
     facade: { switch: texte(sw.model).trim(), onduleur: texte(ups.MODEL).trim() },
   };
 }
@@ -183,5 +182,6 @@ export function modele(etat, maintenant) {
 export function horsLigne(m, heure) {
   const etat = { mot: "inconnu", titre: "Déconnecté", phrase: heure ? `Dernier état connu à ${heure} : « ${m.etat.titre} ».` : "InfraDash ne répond pas.", machine: null };
   return { panneau: { ...m, etat }, scene: { ...modele({}, m.t), etat, facade: m.facade, etatSwitch: m.etatSwitch === "absent" ? "absent" : "muet",
-    disques: m.disques.map((d) => ({ ...d, pct: null, temp: null, defaut: false })), ports: m.ports.map((p) => ({ ...p, mbps: null })) } };
+    disques: m.disques.map((d) => ({ ...d, pct: null, temp: null, defaut: false })), ports: m.ports.map((p) => ({ ...p, mbps: null })),
+    lan: { ...m.lan, echanges: [], usages: [], noeuds: Object.fromEntries(Object.keys(m.lan.noeuds).map((n) => [n, null])) } } };
 }

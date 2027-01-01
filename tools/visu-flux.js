@@ -42,7 +42,7 @@ async function openPage(opts = {}) {
   return page;
 }
 async function goto(page, url) {
-  await page.goto(BASE + url, { waitUntil: "load" });
+  await page.goto(BASE + "/ancien" + url, { waitUntil: "load" });
   await page.waitForFunction(() => typeof S !== "undefined" && S.ready, null, { timeout: 15000 });
 }
 /* la vue Flux live est affichée et son moteur existe */

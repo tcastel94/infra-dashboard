@@ -109,8 +109,6 @@ nav [aria-current=page] .ic { color: var(--acc); }
 /* ---------- panneau de droite ---------- */
 main { position: absolute; right: var(--marge); top: var(--marge); bottom: var(--marge); width: var(--panneau); z-index: 4; display: flex; flex-direction: column; }
 .haut { display: flex; align-items: center; justify-content: flex-end; gap: 8px; height: 42px; flex: none; }
-.ancienne { white-space: nowrap; display: flex; align-items: center; height: 38px; padding: 0 14px; border-radius: 13px; color: var(--doux); transition: color .2s, background .2s; }
-.ancienne:hover { color: var(--texte); background: var(--plage); }
 /* état de la lecture : discret quand tout va bien, ambre quand les chiffres ne sont plus à jour */
 .etat-lecture { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 13px; border-radius: 99px; font-size: 13.5px; color: var(--doux); white-space: nowrap; }
 .etat-lecture i { width: 7px; height: 7px; border-radius: 50%; background: var(--eteint); }
@@ -256,9 +254,9 @@ dt { width: 130px; flex: none; color: var(--doux); }
   .menu { position: fixed; top: auto; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); width: auto; padding: 7px; border-radius: 24px; z-index: 20; }
   .marque, .menu .mini, .tempo, .plier { display: none; }
   .sans3d .secours { display: block; }
-  nav { grid-template-columns: repeat(4, 1fr); gap: 0; margin: 0; }
+  nav { grid-template-columns: repeat(5, 1fr); gap: 0; margin: 0; }
   nav a { flex-direction: column; justify-content: center; gap: 3px; height: 52px; padding: 0; font-size: 12px; }
-  .lentille { width: 25%; height: 52px; }
+  .lentille { width: 20%; height: 52px; }
   .tiroir { position: fixed; left: 0; width: 100%; z-index: 30; }
   .fond { opacity: 0; background: linear-gradient(180deg, transparent 20%, rgba(3,5,10,.7)); transition: opacity .3s; }
   [data-fiche] .fond { opacity: 1; }

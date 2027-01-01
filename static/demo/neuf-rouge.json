@@ -20,19 +20,37 @@
     "name": "dns-exemple",
     "state": "running",
     "cpu": 0.5,
-    "mem": 314572800
+    "mem": 314572800,
+    "desc": "DNS de la maison",
+    "project": "dns",
+    "image": "exemple/dns:0.107",
+    "rx": 2100,
+    "tx": 2600,
+    "net_measured": true
    },
    {
     "name": "graphes-exemple",
     "state": "running",
     "cpu": 0.5,
-    "mem": 314572800
+    "mem": 314572800,
+    "desc": "Tableaux de bord",
+    "project": "supervision",
+    "image": "exemple/graphes:11.2",
+    "rx": 120,
+    "tx": 800,
+    "net_measured": true
    },
    {
     "name": "mesures-exemple",
     "state": "running",
     "cpu": 0.5,
-    "mem": 314572800
+    "mem": 314572800,
+    "desc": "Base de mesures",
+    "project": "supervision",
+    "image": "exemple/mesures:1.96",
+    "rx": 41000,
+    "tx": 900,
+    "net_measured": false
    }
   ],
   "nas": {
@@ -45,25 +63,61 @@
     "name": "photos-exemple",
     "state": "running",
     "cpu": 1.2,
-    "mem": 943718400
+    "mem": 943718400,
+    "desc": "Photothèque",
+    "project": "photos",
+    "image": "exemple/photos:3.1.2",
+    "rx": 52000,
+    "tx": 310000,
+    "net_measured": true,
+    "status": "Up 5 days",
+    "health": "healthy",
+    "ports": ""
    },
    {
     "name": "films-exemple",
     "state": "running",
     "cpu": 3.4,
-    "mem": 1258291200
+    "mem": 1258291200,
+    "desc": "Médiathèque",
+    "project": "media",
+    "image": "exemple/films:10.9",
+    "rx": 4200,
+    "tx": 7800000,
+    "net_measured": true,
+    "status": "Up 5 days",
+    "health": "healthy",
+    "ports": "0.0.0.0:8096->8096/tcp"
    },
    {
     "name": "documents-exemple",
     "state": "running",
     "cpu": 0.5,
-    "mem": 314572800
+    "mem": 314572800,
+    "desc": "Gestion de documents",
+    "project": "documents",
+    "image": "exemple/documents:2.4",
+    "rx": 300,
+    "tx": 900,
+    "net_measured": true,
+    "status": "Up 5 days (unhealthy)",
+    "health": "unhealthy",
+    "ports": ""
    },
    {
     "name": "ancien-exemple",
     "state": "exited",
     "cpu": 0,
-    "mem": 0
+    "mem": 0,
+    "desc": "",
+    "project": "",
+    "image": "exemple/ancien:1.0",
+    "rx": 0,
+    "tx": 0,
+    "net_measured": true,
+    "status": "Exited (0) 3 weeks ago",
+    "health": "",
+    "ports": ""
    }
   ],
   "clawhost": {
@@ -85,6 +139,17 @@
   "dns": {
    "ok": true,
    "ms": 14
+  },
+  "tailscale": {
+   "self": {
+    "host": "homelab"
+   },
+   "tailnet": "exemple",
+   "peers": [
+    {"dns": "nas", "host": "nas", "ip": "", "os": "linux", "online": false, "direct": true, "relay": "", "last_seen": null, "key_expiry": null, "rx": 1000000000.0, "tx": 2000000000.0},
+    {"dns": "telephone", "host": "telephone", "ip": "", "os": "iOS", "online": true, "direct": false, "relay": "par", "last_seen": null, "key_expiry": 1707776000, "rx": 1000000.0, "tx": 3000000.0},
+    {"dns": "portable", "host": "portable", "ip": "", "os": "windows", "online": false, "direct": false, "relay": "", "last_seen": 1699740800, "key_expiry": 1700950400, "rx": 0, "tx": 0}
+   ]
   }
  },
  "slow": {
@@ -160,7 +225,7 @@
    "ups": {
     "STATUS": "ONLINE",
     "MODEL": "Onduleur d'exemple",
-     "BCHARGE": "100.0 Percent",
+    "BCHARGE": "100.0 Percent",
     "TIMELEFT": "62.0 Minutes",
     "LOADPCT": "6.0 Percent"
    },
@@ -375,6 +440,481 @@
    "download": 620000000.0,
    "upload": 310000000.0,
    "ping": 7.5
+  },
+  "maint": {
+   "t": 1700000000,
+   "items": [
+    {
+     "id": "restart:nas:documents-exemple",
+     "title": "Redémarrer le conteneur documents-exemple (unhealthy)",
+     "host": "nas",
+     "priority": "moyenne",
+     "kind": "restart",
+     "duration_min": 11,
+     "impact": "le service est coupé le temps du redémarrage (moins d'une minute en général)",
+     "auto": true,
+     "actions": [
+      "restart:nas:documents-exemple"
+     ],
+     "titles": [
+      "Redémarrer le conteneur documents-exemple (unhealthy)"
+     ],
+     "exposure": null,
+     "notes": [],
+     "remote_ok": false,
+     "slots": [
+      {
+       "start": 1700010000,
+       "end": 1700010660,
+       "score": 96,
+       "label": "mercredi 15/11, 02:00 à 02:11",
+       "reasons": [
+        "Aucune activité à cette heure sur les 4 dernières semaines",
+        "Après la sauvegarde de la nuit"
+       ]
+      },
+      {
+       "start": 1700055000,
+       "end": 1700055660,
+       "score": 82,
+       "label": "mercredi 15/11, 14:30 à 14:41",
+       "reasons": [
+        "Peu d'activité d'habitude"
+       ]
+      },
+      {
+       "start": 1700096400,
+       "end": 1700097060,
+       "score": 80,
+       "label": "jeudi 16/11, 02:00 à 02:11",
+       "reasons": [
+        "Aucune activité à cette heure sur les 4 dernières semaines",
+        "Après la sauvegarde de la nuit"
+       ]
+      }
+     ],
+     "alt": [],
+     "confidence": "normale"
+    },
+    {
+     "id": "lot:nas:app:1",
+     "title": "Lot de 3 mises à jour d'images (nas)",
+     "host": "nas",
+     "priority": "basse",
+     "kind": "lot",
+     "duration_min": 25,
+     "impact": "les conteneurs concernés redémarrent l'un après l'autre",
+     "auto": true,
+     "actions": [
+      "a1",
+      "a2",
+      "a3"
+     ],
+     "titles": [
+      "Mettre à jour films-exemple",
+      "Mettre à jour musique-exemple",
+      "Mettre à jour recettes-exemple"
+     ],
+     "exposure": null,
+     "notes": [],
+     "remote_ok": false,
+     "slots": [
+      {
+       "start": 1700011800,
+       "end": 1700013300,
+       "score": 94,
+       "label": "mercredi 15/11, 02:30 à 02:55",
+       "reasons": [
+        "Aucune activité à cette heure sur les 4 dernières semaines",
+        "Après la sauvegarde de la nuit"
+       ]
+      },
+      {
+       "start": 1700098200,
+       "end": 1700099700,
+       "score": 90,
+       "label": "jeudi 16/11, 02:30 à 02:55",
+       "reasons": [
+        "Aucune activité à cette heure sur les 4 dernières semaines",
+        "Après la sauvegarde de la nuit"
+       ]
+      }
+     ],
+     "alt": [],
+     "confidence": "normale"
+    },
+    {
+     "id": "apt:homelab",
+     "title": "Mettre à jour 12 paquets du homelab",
+     "host": "homelab",
+     "priority": "basse",
+     "kind": "apt-homelab",
+     "duration_min": 15,
+     "impact": "tous les paquets en attente sont mis à jour ; DNS coupé quelques minutes si Docker en fait partie",
+     "auto": true,
+     "actions": [
+      "apt:homelab"
+     ],
+     "titles": [
+      "Mettre à jour 12 paquets du homelab"
+     ],
+     "exposure": null,
+     "notes": [],
+     "remote_ok": false,
+     "slots": [
+      {
+       "start": 1700019000,
+       "end": 1700019900,
+       "score": 91,
+       "label": "mercredi 15/11, 04:30 à 04:45",
+       "reasons": [
+        "Aucune activité à cette heure sur les 4 dernières semaines",
+        "Après la sauvegarde de la nuit"
+       ]
+      }
+     ],
+     "alt": [],
+     "confidence": "normale"
+    },
+    {
+     "id": "unraid-os",
+     "title": "Mettre à jour Unraid",
+     "host": "nas",
+     "priority": "basse",
+     "kind": "unraid-os",
+     "duration_min": 60,
+     "impact": "le NAS redémarre",
+     "auto": false,
+     "actions": [
+      "unraid-os"
+     ],
+     "titles": [
+      "Mettre à jour Unraid"
+     ],
+     "exposure": null,
+     "notes": [],
+     "remote_ok": false,
+     "slots": [],
+     "alt": [],
+     "confidence": "normale",
+     "blocked": "redémarrage de la machine"
+    }
+   ],
+   "jobs": {},
+   "profiles": {}
+  },
+  "homelab_apt": {
+   "pending": 12
+  },
+  "homelab": {
+   "kernel": "6.12.57+deb13-amd64",
+   "reboot_required": true,
+   "mounts": [
+    {
+     "target": "/",
+     "source": "/dev/exemple",
+     "fstype": "ext4",
+     "size": 236223201280,
+     "used": 126701535232
+    }
+   ]
+  },
+  "lan_inventory": {
+   "t": 1699999991,
+   "devices": [
+    {"mac": "ex-nas", "ip": "", "alive": false, "name": "NAS", "custom_name": true, "hostname": "nas", "vendor": "Marque d'exemple", "infra": "nas", "cat": "Ordinateurs & serveurs", "icon": "nas", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-homelab", "ip": "", "alive": true, "name": "Homelab", "custom_name": true, "hostname": "homelab", "vendor": "Marque d'exemple", "infra": "homelab", "cat": "Ordinateurs & serveurs", "icon": "server", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 6, "role": "direct", "others": 0}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-clawhost", "ip": "", "alive": false, "name": "clawhost", "custom_name": true, "hostname": "clawhost", "vendor": "Marque d'exemple", "infra": "clawhost", "cat": "Ordinateurs & serveurs", "icon": "claw", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 5, "role": "direct", "others": 0}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-ha", "ip": "", "alive": true, "name": "Home Assistant", "custom_name": true, "hostname": "ha", "vendor": "Marque d'exemple", "infra": "ha", "cat": "Ordinateurs & serveurs", "icon": "home", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 4, "role": "direct", "others": 0}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-ha-ancien", "ip": "", "alive": false, "name": "Home Assistant", "custom_name": true, "hostname": "ha-ancien", "vendor": "Marque d'exemple", "infra": null, "cat": "Ordinateurs & serveurs", "icon": "home", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": null, "link": {"type": "unknown", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699222400, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-routeur", "ip": "", "alive": true, "name": "Routeur", "custom_name": true, "hostname": "routeur", "vendor": "Marque d'exemple", "infra": "box", "cat": "Réseau", "icon": "router", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-tempo", "ip": "", "alive": true, "name": "tempo-pi", "custom_name": true, "hostname": "tempo", "vendor": "Marque d'exemple", "infra": null, "cat": "Ordinateurs & serveurs", "icon": "server", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 10, "role": "direct", "others": 0}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-switch", "ip": "", "alive": true, "name": "Switch", "custom_name": true, "hostname": "switch", "vendor": "Marque d'exemple", "infra": null, "cat": "Réseau", "icon": "router", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-repeteur", "ip": "", "alive": true, "name": "Répéteur", "custom_name": true, "hostname": "repeteur", "vendor": "Marque d'exemple", "infra": null, "cat": "Réseau", "icon": "router", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 12, "role": "répéteur", "others": 0}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-tele", "ip": "", "alive": true, "name": "Télé", "custom_name": true, "hostname": "tele", "vendor": "Marque d'exemple", "infra": null, "cat": "Multimédia", "icon": "tv", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 12, "role": "répéteur", "others": 0}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salon", "is_new": false, "flags": []},
+    {"mac": "ex-enceinte", "ip": "", "alive": true, "name": "Enceinte", "custom_name": true, "hostname": "enceinte", "vendor": "Marque d'exemple", "infra": null, "cat": "Multimédia", "icon": "speaker", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -52}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salon", "is_new": false, "flags": []},
+    {"mac": "ex-pont", "ip": "", "alive": true, "name": "Pont domotique", "custom_name": true, "hostname": "pont", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "home", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salon", "is_new": false, "flags": []},
+    {"mac": "ex-lampe", "ip": "", "alive": true, "name": "Lampe d'angle", "custom_name": true, "hostname": "lampe", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "bulb", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Répéteur", "band": "5 GHz", "rssi": -61}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salon", "is_new": false, "flags": []},
+    {"mac": "ex-prise", "ip": "", "alive": true, "name": "Prise du sapin", "custom_name": true, "hostname": "prise", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "plug", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Répéteur", "band": "5 GHz", "rssi": -83}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salon", "is_new": false, "flags": []},
+    {"mac": "ex-console", "ip": "", "alive": false, "name": "Console", "custom_name": true, "hostname": "console", "vendor": "Marque d'exemple", "infra": null, "cat": "Multimédia", "icon": "gamepad", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": null, "link": {"type": "wifi", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699222400, "note": "", "room": "Salon", "is_new": false, "flags": []},
+    {"mac": "ex-salle-ampli", "ip": "", "alive": true, "name": "Ampli", "custom_name": true, "hostname": "salle-ampli", "vendor": "Marque d'exemple", "infra": null, "cat": "Multimédia", "icon": "speaker", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 8, "role": "partagé", "others": 1}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salle d'exemple", "is_new": false, "flags": []},
+    {"mac": "ex-salle-lecteur", "ip": "", "alive": true, "name": "Lecteur vidéo", "custom_name": true, "hostname": "salle-lecteur", "vendor": "Marque d'exemple", "infra": null, "cat": "Multimédia", "icon": "tv", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 8, "role": "partagé", "others": 1}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salle d'exemple", "is_new": false, "flags": []},
+    {"mac": "ex-pc", "ip": "", "alive": true, "name": "PC fixe", "custom_name": true, "hostname": "pc", "vendor": "Marque d'exemple", "infra": null, "cat": "Ordinateurs & serveurs", "icon": "pc", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [{"port": 445, "service": "SMB", "risk": null}, {"port": 3389, "service": "RDP", "risk": "Bureau à distance ouvert"}], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Bureau", "is_new": false, "flags": []},
+    {"mac": "ex-imprimante", "ip": "", "alive": true, "name": "Imprimante", "custom_name": true, "hostname": "imprimante", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "printer", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [{"port": 80, "service": "HTTP", "risk": null}, {"port": 9100, "service": "Impression", "risk": null}], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -58}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Bureau", "is_new": false, "flags": []},
+    {"mac": "ex-portable", "ip": "", "alive": false, "name": "Portable", "custom_name": true, "hostname": "portable", "vendor": "Marque d'exemple", "infra": null, "cat": "Ordinateurs & serveurs", "icon": "laptop", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": null, "link": {"type": "wifi", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699222400, "note": "", "room": "Bureau", "is_new": false, "flags": []},
+    {"mac": "ex-portable-2", "ip": "", "alive": true, "name": "Portable", "custom_name": true, "hostname": "portable-2", "vendor": "Marque d'exemple", "infra": null, "cat": "Ordinateurs & serveurs", "icon": "laptop", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -49}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-camera", "ip": "", "alive": true, "name": "Caméra du jardin", "custom_name": true, "hostname": "camera", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "camera", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Répéteur", "band": "5 GHz", "rssi": -77}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Jardin", "is_new": false, "flags": []},
+    {"mac": "ex-serrure", "ip": "", "alive": true, "name": "Serrure", "custom_name": true, "hostname": "serrure", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "lock", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -66}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Entrée", "is_new": false, "flags": []},
+    {"mac": "ex-tel-1", "ip": "", "alive": true, "name": "Téléphone d'Alex", "custom_name": true, "hostname": "tel-1", "vendor": "Marque d'exemple", "infra": null, "cat": "Mobiles", "icon": "phone", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -57}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-tel-2", "ip": "", "alive": true, "name": "Téléphone de Camille", "custom_name": true, "hostname": "tel-2", "vendor": "Marque d'exemple", "infra": null, "cat": "Mobiles", "icon": "phone", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-tablette", "ip": "", "alive": true, "name": "Tablette", "custom_name": true, "hostname": "tablette", "vendor": "Marque d'exemple", "infra": null, "cat": "Mobiles", "icon": "tablet", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -63}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Cuisine", "is_new": false, "flags": []},
+    {"mac": "ex-montre", "ip": "", "alive": false, "name": "Montre", "custom_name": true, "hostname": "montre", "vendor": "Marque d'exemple", "infra": null, "cat": "Mobiles", "icon": "watch", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": null, "link": {"type": "wifi", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699222400, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-mystere", "ip": "", "alive": true, "name": "Appareil inconnu", "custom_name": false, "hostname": "", "vendor": "", "infra": null, "cat": "Autres", "icon": "unknown", "custom_icon": false, "custom_conn": "", "known": false, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": true, "flags": ["nouveau", "à identifier"]},
+    {"mac": "ex-mystere-2", "ip": "", "alive": true, "name": "esp-exemple", "custom_name": false, "hostname": "mystere-2", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "plug", "custom_icon": false, "custom_conn": "", "known": false, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -70}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": ["à identifier"]}
+   ],
+   "scan_t": 1699998100,
+   "new": 1
+  },
+  "lan_scan": {
+   "status": "idle",
+   "progress": null,
+   "last": {
+    "t": 1699998100,
+    "alive": 23,
+    "new": 1,
+    "duration_s": 41,
+    "deep": true
+   },
+   "error": null,
+   "started": 1699998059,
+   "deep_t": 1699998100
+  },
+  "vulns": {
+   "generated_at": 1699967600,
+   "next_refresh": 1699989200,
+   "inventory_at": 1699967600,
+   "sources": {
+    "OSV": {
+     "ok": true,
+     "n": 120,
+     "error": null
+    },
+    "inventaire:nas": {
+     "ok": false,
+     "n": 20,
+     "error": "injoignable"
+    }
+   },
+   "actions": [
+    {"id": "nas:ct:films-exemple", "component": "Serveur de films", "host": "nas", "container": "films-exemple", "containers": ["films-exemple"], "version": "1.40.2", "target_version": "1.41.0", "priority": "critique", "max_score": 92, "n_findings": 4, "n_critical": 2, "n_nofix": 0, "kev": true, "exposure": "internet", "exposure_detail": "films.exemple.test", "title": "Mettre à jour films-exemple", "remediation": "Télécharger l'image suivante, puis recréer le conteneur. Les données ne bougent pas.", "commands": ["cd /mnt/user/appdata/films-exemple", "docker compose pull", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:ct:films-exemple", "name": "Serveur de films", "version": "1.40.2"}], "kind": "maj", "rank": 1},
+    {"id": "nas:expo:cache-exemple", "component": "Redis", "host": "nas", "container": "cache-exemple", "containers": ["cache-exemple"], "version": "7.2.4", "target_version": "", "priority": "critique", "max_score": 86, "n_findings": 0, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "port 6379, toutes les interfaces", "title": "Redis sans mot de passe publié sur le réseau", "remediation": "Ne publier le port que sur la machine elle-même, ou ajouter un mot de passe.", "commands": ["vi /mnt/user/appdata/cache-exemple/docker-compose.yml", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:expo:cache-exemple", "name": "Redis", "version": "7.2.4"}], "kind": "exposition", "rank": 2},
+    {"id": "homelab:apt", "component": "Paquets Debian", "host": "homelab", "container": null, "containers": [], "version": "13.1", "target_version": "13.2", "priority": "haute", "max_score": 71, "n_findings": 12, "n_critical": 0, "n_nofix": 3, "kev": false, "exposure": "lan", "exposure_detail": "machine du réseau local", "title": "Mettre à jour 12 paquets Debian", "remediation": "Appliquer les correctifs de sécurité de la distribution.", "commands": ["sudo apt-get update", "sudo apt-get -y --with-new-pkgs upgrade"], "ssh": "", "major": false, "eol": [], "components": [{"id": "homelab:apt", "name": "Paquets Debian", "version": "13.1"}], "kind": "maj", "rank": 3},
+    {"id": "homelab:ct:graphes-exemple", "component": "Tableaux de bord", "host": "homelab", "container": "graphes-exemple", "containers": ["graphes-exemple"], "version": "11.2", "target_version": "11.4", "priority": "haute", "max_score": 64, "n_findings": 2, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "internet", "exposure_detail": "graphes.exemple.test", "title": "Mettre à jour graphes-exemple", "remediation": "Passer à l'image 11.4, sans changement de base.", "commands": ["cd ~/supervision", "docker compose pull graphes-exemple", "docker compose up -d graphes-exemple"], "ssh": "", "major": false, "eol": [], "components": [{"id": "homelab:ct:graphes-exemple", "name": "Tableaux de bord", "version": "11.2"}], "kind": "maj", "rank": 4},
+    {"id": "clawhost:apt", "component": "Paquets Ubuntu", "host": "clawhost", "container": null, "containers": [], "version": "24.04.2", "target_version": "24.04.3", "priority": "moyenne", "max_score": 48, "n_findings": 7, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "machine du réseau local", "title": "Mettre à jour 7 paquets Ubuntu", "remediation": "Appliquer les correctifs de sécurité de la distribution.", "commands": ["sudo apt-get update", "sudo apt-get upgrade"], "ssh": "", "major": false, "eol": [], "components": [{"id": "clawhost:apt", "name": "Paquets Ubuntu", "version": "24.04.2"}], "kind": "maj", "rank": 5},
+    {"id": "nas:ct:photos-exemple", "component": "Photothèque", "host": "nas", "container": "photos-exemple", "containers": ["photos-exemple"], "version": "2.8.1", "target_version": "3.0.0", "priority": "moyenne", "max_score": 44, "n_findings": 3, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "port 2283", "title": "Mettre à jour photos-exemple", "remediation": "Nouvelle version majeure : lire les notes de version et sauvegarder la base avant.", "commands": ["cd /mnt/user/appdata/photos-exemple", "docker compose pull", "docker compose up -d"], "ssh": "", "major": true, "eol": [], "components": [{"id": "nas:ct:photos-exemple", "name": "Photothèque", "version": "2.8.1"}], "kind": "maj", "rank": 6},
+    {"id": "nas:samba", "component": "Partage de fichiers", "host": "nas", "container": null, "containers": [], "version": "4.19", "target_version": "", "priority": "moyenne", "max_score": 41, "n_findings": 1, "n_critical": 0, "n_nofix": 1, "kev": false, "exposure": "lan", "exposure_detail": "port 445", "title": "Samba 4.19 : corrigé avec la prochaine version d'Unraid", "remediation": "Attendre la mise à jour du système : aucun correctif à part.", "commands": [], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:samba", "name": "Partage de fichiers", "version": "4.19"}], "kind": "maj", "rank": 7},
+    {"id": "homelab:ct:dns-exemple", "component": "DNS de la maison", "host": "homelab", "container": "dns-exemple", "containers": ["dns-exemple"], "version": "0.107", "target_version": "0.108", "priority": "basse", "max_score": 22, "n_findings": 1, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "port 53", "title": "Mettre à jour dns-exemple", "remediation": "Passer à l'image 0.108.", "commands": ["cd ~/dns", "docker compose pull", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "homelab:ct:dns-exemple", "name": "DNS de la maison", "version": "0.107"}], "kind": "maj", "rank": 8},
+    {"id": "nas:docker", "component": "Docker", "host": "nas", "container": null, "containers": [], "version": "27.5", "target_version": "27.6", "priority": "basse", "max_score": 15, "n_findings": 1, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "local", "exposure_detail": "démon local", "title": "Docker 27.5", "remediation": "Viendra avec la mise à jour d'Unraid.", "commands": [], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:docker", "name": "Docker", "version": "27.5"}], "kind": "maj", "rank": 9},
+    {"id": "clawhost:ct:agent-exemple", "component": "Agent", "host": "clawhost", "container": "agent-exemple", "containers": ["agent-exemple"], "version": "5.1", "target_version": "5.3", "priority": "basse", "max_score": 12, "n_findings": 1, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "local", "exposure_detail": "réseau interne de Docker", "title": "Mettre à jour agent-exemple", "remediation": "Reconstruire l'image.", "commands": ["cd ~/agent", "docker compose build --pull", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "clawhost:ct:agent-exemple", "name": "Agent", "version": "5.1"}], "kind": "maj", "rank": 10}
+   ],
+   "eol": [
+    {"component": "PostgreSQL", "container": "documents-exemple", "host": "nas", "version": "13.14", "cycle": "13", "status": "fin de vie", "days_past": 64, "latest": "13.22", "next_cycle": "14", "best_cycle": "18", "behind": 5, "eol_date": "2023-09-11"},
+    {"component": "Node.js", "container": "agent-exemple", "host": "clawhost", "version": "20.10", "cycle": "20", "status": "en retard", "days_past": null, "latest": "20.19", "next_cycle": "22", "best_cycle": "24", "behind": 2, "eol_date": "2024-04-30"}
+   ],
+   "stats": {
+    "by_priority": {
+     "critique": 2,
+     "haute": 8,
+     "moyenne": 11,
+     "basse": 12
+    },
+    "by_host": {
+     "nas": 10,
+     "homelab": 15,
+     "clawhost": 8
+    },
+    "actions_by_priority": {
+     "critique": 2,
+     "haute": 2,
+     "moyenne": 3,
+     "basse": 3
+    },
+    "total_components": 84,
+    "scanned_components": 79,
+    "unknown_versions": 5,
+    "findings": 33,
+    "kev": 1,
+    "nofix_distro": 4,
+    "eol": 1,
+    "outdated": 1,
+    "partial": false,
+    "incomplete": []
+   },
+   "n_inventory": 84,
+   "n_findings": 33
+  },
+  "egress": {
+   "generated_at": 1699999980,
+   "coverage": {
+    "nas": {
+     "ok": false,
+     "method": "éteint"
+    },
+    "homelab": {
+     "ok": true,
+     "method": "table des connexions du noyau"
+    },
+    "clawhost": {
+     "ok": false,
+     "method": "éteint"
+    },
+    "note": "Connexions ouvertes au moment du relevé, toutes les 30 secondes. Une connexion très brève peut passer entre deux relevés."
+   },
+   "home": {
+    "lat": 48.86,
+    "lon": 2.35,
+    "label": "Domicile (France)"
+   },
+   "categories": {
+    "dns": {
+     "label": "DNS",
+     "color": "#64D2FF"
+    },
+    "pub-tracking": {
+     "label": "Pub / télémétrie",
+     "color": "#FF453A"
+    },
+    "iot-camera": {
+     "label": "Caméras / IoT",
+     "color": "#FF9F0A"
+    },
+    "telechargement": {
+     "label": "Téléchargement (Usenet)",
+     "color": "#FF9F0A"
+    },
+    "maj-logiciels": {
+     "label": "Mises à jour / dépôts",
+     "color": "#30D158"
+    },
+    "ia": {
+     "label": "IA (API)",
+     "color": "#BF5AF2"
+    },
+    "streaming": {
+     "label": "Médias / métadonnées",
+     "color": "#FF375F"
+    },
+    "push": {
+     "label": "Notifications push",
+     "color": "#FFD60A"
+    },
+    "vpn": {
+     "label": "VPN / tunnel",
+     "color": "#30D158"
+    },
+    "stockage": {
+     "label": "Stockage en ligne",
+     "color": "#64D2FF"
+    },
+    "systeme": {
+     "label": "Services système",
+     "color": "#8E8E93"
+    },
+    "inconnu": {
+     "label": "Inconnu",
+     "color": "#98989f"
+    }
+   },
+   "destinations": [
+    {"ip": "dest-05", "ptr": "", "org": "Dépôt Exemple", "asn": 64500, "country": "US", "country_name": "États-Unis", "region": "Californie", "lat": 37.8, "lon": -122.4, "anycast": false, "category": "maj-logiciels", "service": "Registre d'images", "domains": ["registre.exemple.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "docker", "kind": "docker", "host": "homelab", "src_ip": "", "conns": 2}], "conns": 2, "eu": false, "gdpr": false, "risk": "faible", "why": "Mises à jour de tes conteneurs.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-06", "ptr": "", "org": "Résolveur Exemple", "asn": 64500, "country": "DE", "country_name": "Allemagne", "region": "", "lat": 50.1, "lon": 8.7, "anycast": true, "category": "dns", "service": "DNS chiffré", "domains": ["dns.exemple.test"], "ports": [853], "protos": ["tcp"], "sources": [{"name": "dns-exemple", "kind": "docker", "host": "homelab", "src_ip": "", "conns": 9}], "conns": 9, "eu": true, "gdpr": true, "risk": "faible", "why": "Résolution de noms.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-09", "ptr": "", "org": "Messages Exemple", "asn": 64500, "country": "JP", "country_name": "Japon", "region": "", "lat": 35.7, "lon": 139.7, "anycast": false, "category": "push", "service": "Notifications", "domains": ["push.exemple.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "home-exemple", "kind": "docker", "host": "homelab", "src_ip": "", "conns": 1}], "conns": 1, "eu": false, "gdpr": false, "risk": "faible", "why": "Alertes vers ton téléphone.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-10", "ptr": "", "org": "Tunnel Exemple", "asn": 64500, "country": "FR", "country_name": "France", "region": "", "lat": 48.9, "lon": 2.4, "anycast": false, "category": "vpn", "service": "Tunnel privé", "domains": ["relais.tunnel.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "tunnel", "kind": "docker", "host": "homelab", "src_ip": "", "conns": 3}], "conns": 3, "eu": true, "gdpr": true, "risk": "faible", "why": "Accès distant chiffré.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-12", "ptr": "", "org": "Prévisions Exemple", "asn": 64500, "country": "AU", "country_name": "Australie", "region": "", "lat": -33.9, "lon": 151.2, "anycast": false, "category": "systeme", "service": "Météo", "domains": ["meteo.exemple.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "home-exemple", "kind": "docker", "host": "homelab", "src_ip": "", "conns": 1}], "conns": 1, "eu": false, "gdpr": false, "risk": "faible", "why": "Prévisions de la station.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960}
+   ],
+   "countries": [
+    {"code": "DE", "name": "Allemagne", "lat": 50.1, "lon": 8.7, "conns": 9, "n_dest": 1, "eu": true, "risk": "faible", "categories": []},
+    {"code": "FR", "name": "France", "lat": 48.9, "lon": 2.4, "conns": 3, "n_dest": 1, "eu": true, "risk": "faible", "categories": []},
+    {"code": "US", "name": "États-Unis", "lat": 37.8, "lon": -122.4, "conns": 2, "n_dest": 1, "eu": false, "risk": "faible", "categories": []},
+    {"code": "JP", "name": "Japon", "lat": 35.7, "lon": 139.7, "conns": 1, "n_dest": 1, "eu": false, "risk": "faible", "categories": []},
+    {"code": "AU", "name": "Australie", "lat": -33.9, "lon": 151.2, "conns": 1, "n_dest": 1, "eu": false, "risk": "faible", "categories": []}
+   ],
+   "by_source": [
+    {"name": "dns-exemple", "kind": "docker", "host": "homelab", "n_dest": 1, "countries": ["DE"], "conns": 9, "categories": [], "risk": "faible"},
+    {"name": "tunnel", "kind": "docker", "host": "homelab", "n_dest": 1, "countries": ["FR"], "conns": 3, "categories": [], "risk": "faible"},
+    {"name": "docker", "kind": "docker", "host": "homelab", "n_dest": 1, "countries": ["US"], "conns": 2, "categories": [], "risk": "faible"},
+    {"name": "home-exemple", "kind": "docker", "host": "homelab", "n_dest": 2, "countries": ["AU", "JP"], "conns": 2, "categories": [], "risk": "faible"}
+   ],
+   "findings": [],
+   "stats": {
+    "n_dest": 5,
+    "n_countries": 5,
+    "n_outside_eu": 3,
+    "n_conns": 16,
+    "by_risk": {
+     "eleve": 0,
+     "moyen": 0,
+     "faible": 5
+    },
+    "n_new": 0,
+    "score": 78
+   },
+   "errors": [],
+   "error": null,
+   "attribution": "IP Geolocation by DB-IP (CC BY 4.0)"
+  },
+  "ports": {
+   "t": 1699999940,
+   "hosts": {
+    "nas": {
+     "ok": false,
+     "error": "machine éteinte",
+     "source": "ssh",
+     "label": "NAS",
+     "t": 1699978400,
+     "conflicts": [],
+     "n_ports": 0
+    },
+    "homelab": {
+     "ok": true,
+     "source": "local",
+     "label": "Homelab",
+     "t": 1699999940,
+     "conflicts": [],
+     "n_stopped": 0,
+     "n_ports": 6
+    },
+    "clawhost": {
+     "ok": false,
+     "error": "machine éteinte",
+     "source": "ssh",
+     "label": "clawhost",
+     "t": 1699978400,
+     "conflicts": [],
+     "n_ports": 0
+    }
+   }
+  },
+  "public": {
+   "endpoints": [
+    {"domain": "films.exemple.test", "backend": "films-exemple", "port": 8096, "backend_host": "nas", "ok": false, "code": null, "ms": null, "cert_days": 26, "issuer": "Autorité Exemple"},
+    {"domain": "graphes.exemple.test", "backend": "graphes-exemple", "port": 3000, "backend_host": "homelab", "ok": true, "code": 302, "ms": 41, "cert_days": 71, "issuer": "Autorité Exemple"},
+    {"domain": "ancien.exemple.test", "backend": "ancien-exemple", "port": 8200, "backend_host": "nas", "ok": false, "code": null, "ms": null, "cert_days": 8, "issuer": "Autorité Exemple"}
+   ]
+  },
+  "wan": {
+   "ip": "",
+   "domain": "exemple.test",
+   "domain_ip": ""
+  },
+  "netscan": {
+   "digest": {
+    "last_scan": 1699827200,
+    "last_scan_ok": 1699827200,
+    "active": [
+     {
+      "device": "Pont domotique",
+      "ip": "",
+      "product": "Interface d'exemple",
+      "version": "1.2",
+      "n": 2,
+      "max_cvss": 7.5,
+      "why": "Version lue dans la page d'accueil.",
+      "precise": true
+     }
+    ],
+    "dropped": [],
+    "attention": [
+     {
+      "device": "Imprimante",
+      "ip": "",
+      "title": "Page de réglage sans mot de passe",
+      "detail": "Mets un mot de passe dans ses réglages."
+     }
+    ],
+    "issues": 1,
+    "n_cve_dropped": 31
+   }
   }
  },
  "derived": {
@@ -389,31 +929,361 @@
      "id": "sante",
      "label": "Santé",
      "score": 92,
-     "grade": "A"
+     "grade": "A",
+     "items": [
+      {
+       "label": "documents-exemple : contrôle de santé en échec",
+       "penalty": 5,
+       "detail": "Depuis 40 minutes.",
+       "fix": "Redémarrer le conteneur."
+      },
+      {
+       "label": "Disque 3 presque plein",
+       "penalty": 3,
+       "detail": "88 %.",
+       "fix": "Déplacer des fichiers vers le disque 4."
+      }
+     ]
     },
     {
      "id": "securite",
      "label": "Sécurité",
      "score": 74,
-     "grade": "C"
+     "grade": "C",
+     "items": [
+      {
+       "label": "Bases de données publiées sur tout le réseau",
+       "penalty": 16,
+       "detail": "2 bases répondent à toute la maison.",
+       "fix": "Limiter l'adresse d'écoute."
+      },
+      {
+       "label": "3 images en retard",
+       "penalty": 10,
+       "detail": "",
+       "fix": "Lancer la mise à jour."
+      }
+     ]
     },
     {
      "id": "resilience",
      "label": "Résilience",
      "score": 85,
-     "grade": "B"
+     "grade": "B",
+     "items": [
+      {
+       "label": "Aucune copie hors de la maison",
+       "penalty": 15,
+       "detail": "",
+       "fix": "Ajouter une destination distante."
+      }
+     ]
     },
     {
      "id": "maintenance",
      "label": "Maintenance",
      "score": 81,
-     "grade": "B"
+     "grade": "B",
+     "items": [
+      {
+       "label": "12 paquets en attente sur le homelab",
+       "penalty": 12,
+       "detail": "",
+       "fix": ""
+      },
+      {
+       "label": "Contrôle de parité en journée",
+       "penalty": 7,
+       "detail": "",
+       "fix": ""
+      }
+     ]
     },
     {
      "id": "confidentialite",
      "label": "Confidentialité",
      "score": 95,
-     "grade": "A"
+     "grade": "A",
+     "items": [
+      {
+       "label": "Un appareil envoie des statistiques",
+       "penalty": 5,
+       "detail": "",
+       "fix": ""
+      }
+     ]
+    }
+   ],
+   "history": [
+    {
+     "date": "2023-10-16",
+     "global": 71.0,
+     "sante": 84.0,
+     "securite": 52.0,
+     "resilience": 85,
+     "maintenance": 70.0,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-17",
+     "global": 72.6,
+     "sante": 84.3,
+     "securite": 52.8,
+     "resilience": 85,
+     "maintenance": 70.4,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-18",
+     "global": 73.3,
+     "sante": 84.6,
+     "securite": 53.5,
+     "resilience": 85,
+     "maintenance": 70.8,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-19",
+     "global": 73.0,
+     "sante": 84.8,
+     "securite": 54.3,
+     "resilience": 85,
+     "maintenance": 71.1,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-20",
+     "global": 72.2,
+     "sante": 85.1,
+     "securite": 55.0,
+     "resilience": 85,
+     "maintenance": 71.5,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-21",
+     "global": 71.9,
+     "sante": 85.4,
+     "securite": 55.8,
+     "resilience": 85,
+     "maintenance": 71.9,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-22",
+     "global": 72.7,
+     "sante": 85.7,
+     "securite": 56.6,
+     "resilience": 85,
+     "maintenance": 72.3,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-23",
+     "global": 74.2,
+     "sante": 85.9,
+     "securite": 57.3,
+     "resilience": 85,
+     "maintenance": 72.7,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-24",
+     "global": 75.8,
+     "sante": 86.2,
+     "securite": 58.1,
+     "resilience": 85,
+     "maintenance": 73.0,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-25",
+     "global": 76.5,
+     "sante": 86.5,
+     "securite": 58.8,
+     "resilience": 85,
+     "maintenance": 73.4,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-26",
+     "global": 76.2,
+     "sante": 86.8,
+     "securite": 59.6,
+     "resilience": 85,
+     "maintenance": 73.8,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-27",
+     "global": 75.4,
+     "sante": 87.0,
+     "securite": 60.3,
+     "resilience": 85,
+     "maintenance": 74.2,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-28",
+     "global": 75.1,
+     "sante": 87.3,
+     "securite": 61.1,
+     "resilience": 85,
+     "maintenance": 74.6,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-29",
+     "global": 75.9,
+     "sante": 87.6,
+     "securite": 61.9,
+     "resilience": 85,
+     "maintenance": 74.9,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-30",
+     "global": 77.5,
+     "sante": 87.9,
+     "securite": 62.6,
+     "resilience": 85,
+     "maintenance": 75.3,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-31",
+     "global": 79.0,
+     "sante": 88.1,
+     "securite": 63.4,
+     "resilience": 85,
+     "maintenance": 75.7,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-01",
+     "global": 79.7,
+     "sante": 88.4,
+     "securite": 64.1,
+     "resilience": 85,
+     "maintenance": 76.1,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-02",
+     "global": 79.4,
+     "sante": 88.7,
+     "securite": 64.9,
+     "resilience": 85,
+     "maintenance": 76.4,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-03",
+     "global": 78.6,
+     "sante": 89.0,
+     "securite": 65.7,
+     "resilience": 85,
+     "maintenance": 76.8,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-04",
+     "global": 78.3,
+     "sante": 89.2,
+     "securite": 66.4,
+     "resilience": 85,
+     "maintenance": 77.2,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-05",
+     "global": 79.1,
+     "sante": 89.5,
+     "securite": 67.2,
+     "resilience": 85,
+     "maintenance": 77.6,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-06",
+     "global": 80.7,
+     "sante": 89.8,
+     "securite": 67.9,
+     "resilience": 85,
+     "maintenance": 78.0,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-07",
+     "global": 82.2,
+     "sante": 90.1,
+     "securite": 68.7,
+     "resilience": 85,
+     "maintenance": 78.3,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-08",
+     "global": 82.9,
+     "sante": 90.3,
+     "securite": 69.4,
+     "resilience": 85,
+     "maintenance": 78.7,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-09",
+     "global": 82.5,
+     "sante": 90.6,
+     "securite": 70.2,
+     "resilience": 85,
+     "maintenance": 79.1,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-10",
+     "global": 81.8,
+     "sante": 90.9,
+     "securite": 71.0,
+     "resilience": 85,
+     "maintenance": 79.5,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-11",
+     "global": 81.5,
+     "sante": 91.2,
+     "securite": 71.7,
+     "resilience": 85,
+     "maintenance": 79.9,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-12",
+     "global": 82.3,
+     "sante": 91.4,
+     "securite": 72.5,
+     "resilience": 85,
+     "maintenance": 80.2,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-13",
+     "global": 83.9,
+     "sante": 91.7,
+     "securite": 73.2,
+     "resilience": 85,
+     "maintenance": 80.6,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-14",
+     "global": 84.3,
+     "sante": 92,
+     "securite": 74,
+     "resilience": 85,
+     "maintenance": 81,
+     "confidentialite": 95
     }
    ]
   },
@@ -428,6 +1298,17 @@
      "host": "nas",
      "first_seen": 1699990000,
      "acked": false
+    }
+   ],
+   "resolved": [
+    {
+     "key": "x",
+     "level": "crit",
+     "title": "clawhost ne répond plus",
+     "host": "clawhost",
+     "source": "supervision",
+     "first_seen": 1699891280.0,
+     "resolved_t": 1699892000
     }
    ]
   },
@@ -451,15 +1332,873 @@
    ]
   },
   "todo": {
+   "t": 1700000000,
+   "items": [
+    {
+     "key": "maj:apt",
+     "cause": null,
+     "title": "Mettre à jour 12 paquets du homelab",
+     "meta": "",
+     "level": "info",
+     "urgency": "later",
+     "urgency_label": "quand tu veux",
+     "score": 1,
+     "host": "homelab",
+     "domain": "Maintenance",
+     "effort": "faible",
+     "gain": 0,
+     "why": "",
+     "facts": [],
+     "steps": [],
+     "safe": [],
+     "sources": [],
+     "page": "#vulns",
+     "first_seen": null,
+     "members": [
+      "maj:apt",
+      "vuln:homelab:apt"
+     ],
+     "n_members": 1,
+     "btn": {
+      "kind": "scheduled",
+      "label": "Prévu 15/11 04:30"
+     },
+     "runs": [
+      {
+       "id": "apt:homelab",
+       "title": "Mettre à jour 12 paquets du homelab",
+       "titles": [
+        "Mettre à jour 12 paquets du homelab"
+       ],
+       "impact": "tous les paquets en attente sont mis à jour ; DNS coupé quelques minutes si Docker en fait partie",
+       "duration_min": 15,
+       "slot": "mercredi 15/11, 04:30 à 04:45",
+       "entry": {
+        "id": "c0ffee000001",
+        "start": 1700019000,
+        "status": "planifié"
+       }
+      }
+     ],
+     "blocked": "",
+     "acked": false,
+     "status": "",
+     "status_t": null,
+     "until": null,
+     "status_label": ""
+    },
+    {
+     "key": "netscan:unknown",
+     "cause": null,
+     "title": "Valider 2 appareils nouveaux sur le réseau",
+     "meta": "",
+     "level": "info",
+     "urgency": "later",
+     "urgency_label": "quand tu veux",
+     "score": 1,
+     "host": "infra",
+     "domain": "Sécurité",
+     "effort": "faible",
+     "gain": 0,
+     "why": "",
+     "facts": [],
+     "steps": [],
+     "safe": [],
+     "sources": [],
+     "page": "#lan",
+     "first_seen": null,
+     "members": [
+      "netscan:unknown"
+     ],
+     "n_members": 1,
+     "btn": {
+      "kind": "page",
+      "label": "Valider",
+      "page": "#lan"
+     },
+     "runs": [],
+     "blocked": "",
+     "acked": false,
+     "status": "",
+     "status_t": null,
+     "until": null,
+     "status_label": ""
+    }
+   ],
+   "parked": [],
    "counts": {
-    "active": 9,
+    "active": 2,
     "now": 0,
-    "week": 3,
-    "later": 6,
-    "parked": 1,
-    "suspended": 0
+    "week": 0,
+    "later": 2,
+    "parked": 0,
+    "suspended": 6
    },
-   "items": []
+   "suspended_hosts": [
+    "clawhost",
+    "nas"
+   ]
+  },
+  "agenda": {
+   "entries": [
+    {
+     "id": "c0ffee000001",
+     "item_id": "apt:homelab",
+     "title": "Mettre à jour 12 paquets du homelab",
+     "host": "homelab",
+     "auto": true,
+     "start": 1700019000,
+     "end": 1700019900,
+     "duration_min": 15,
+     "origin": "proposé",
+     "status": "planifié",
+     "detail": "Validé : exécution le mercredi 15/11 à 04:30 (1 commande).",
+     "ip": "",
+     "warnings": [],
+     "titles": [
+      "Mettre à jour 12 paquets du homelab"
+     ],
+     "created": 1699997400,
+     "result": null,
+     "mandate": null,
+     "n_units": 1,
+     "n_skipped": 0,
+     "phase": null,
+     "phase_t": null,
+     "checks": [],
+     "unit_status": [
+      {
+       "title": "Mettre à jour 12 paquets du homelab",
+       "status": "attente",
+       "dur": null
+      }
+     ],
+     "history": [],
+     "actions": [
+      "apt:homelab"
+     ]
+    },
+    {
+     "id": "c0ffee000000",
+     "item_id": "restart:nas:films-exemple",
+     "title": "Redémarrer le conteneur films-exemple (unhealthy)",
+     "host": "nas",
+     "auto": true,
+     "start": 1699966920,
+     "end": 1699967580,
+     "duration_min": 11,
+     "origin": "proposé",
+     "status": "fait",
+     "detail": "Relu en marche, sans erreur, à deux relevés d'écart.",
+     "ip": "",
+     "warnings": [],
+     "titles": [
+      "Redémarrer le conteneur films-exemple (unhealthy)"
+     ],
+     "created": 1699945320,
+     "result": {
+      "done": 1,
+      "total": 1,
+      "finished": 1699967160,
+      "undo": null,
+      "launched": true
+     },
+     "mandate": null,
+     "n_units": 1,
+     "n_skipped": 0,
+     "phase": null,
+     "phase_t": null,
+     "checks": [
+      {
+       "ok": true,
+       "text": "Machine joignable"
+      }
+     ],
+     "unit_status": [
+      {
+       "title": "docker restart films-exemple",
+       "status": "ok",
+       "dur": 9
+      }
+     ],
+     "history": [
+      {
+       "t": 1699966920,
+       "status": "en cours",
+       "msg": ""
+      },
+      {
+       "t": 1699967160,
+       "status": "fait",
+       "msg": ""
+      }
+     ],
+     "actions": [
+      "restart:nas:films-exemple"
+     ]
+    }
+   ],
+   "refused": {},
+   "caps": {
+    "enabled": true
+   },
+   "staging": false,
+   "t": 1700000000
+  },
+  "jobs": {
+   "jobs": [
+    {"id": "homelab:1000", "title": "Nettoyage des journaux", "host": "homelab", "cat": "maintenance", "enabled": true, "per_day": 1, "runs24": [1700002800], "human": "tous les jours à 00:00", "schedule": "0 0 * * *", "user": "root", "verified": true, "note": "", "source": "crontab root", "command": "/home/exemple/tache-1.sh", "desc": "", "next": 1700002800, "prev": 1699916400},
+    {"id": "homelab:1001", "title": "Sauvegarde du homelab", "host": "homelab", "cat": "backup", "enabled": true, "per_day": 1, "runs24": [1700013600], "human": "tous les jours à 03:00", "schedule": "0 3 * * *", "user": "root", "verified": true, "note": "", "source": "crontab root", "command": "/home/exemple/tache-2.sh", "desc": "Archive la configuration, puis la copie sur le NAS.", "next": 1700013600, "prev": 1699927200},
+    {"id": "homelab:1002", "title": "Renouvellement des certificats", "host": "homelab", "cat": "maintenance", "enabled": true, "per_day": 1, "runs24": [1700025300], "human": "tous les jours à 06:15", "schedule": "15 6 * * *", "user": "root", "verified": true, "note": "", "source": "crontab root", "command": "/home/exemple/tache-3.sh", "desc": "", "next": 1700025300, "prev": 1699938900},
+    {"id": "homelab:1003", "title": "Relevé très fréquent", "host": "homelab", "cat": "supervision", "enabled": true, "per_day": 288, "runs24": [1700006400], "human": "toutes les 5 min", "schedule": "*/5 * * * *", "user": "root", "verified": true, "note": "", "source": "timer systemd", "command": "/home/exemple/tache-4.sh", "desc": "", "next": 1700006400, "prev": 1699920000}
+   ]
+  },
+  "backups": {
+   "chains": [
+    {
+     "id": "homelab",
+     "label": "Homelab → NAS",
+     "src": "Configuration et conteneurs",
+     "dest": "NAS, 30 archives",
+     "when": "03:30 chaque nuit",
+     "method": "tar.gz",
+     "last_time": 1699929080.0,
+     "age_h": 19.7,
+     "last_size": 222298112,
+     "size_delta": 1.4,
+     "count": 30,
+     "total": 6668943360,
+     "status": "ok",
+     "sizes": []
+    },
+    {
+     "id": "clawhost",
+     "label": "clawhost → NAS",
+     "src": "Configuration, projets, base",
+     "dest": "NAS, un dossier par nuit",
+     "when": "03:30 chaque nuit",
+     "method": "timer systemd",
+     "last_time": 1699929440.0,
+     "age_h": 19.6,
+     "last_size": 1503238553.6,
+     "size_delta": 1.4,
+     "count": 21,
+     "total": 31568009625.6,
+     "status": "ok",
+     "sizes": []
+    },
+    {
+     "id": "appdata",
+     "label": "Applications du NAS",
+     "src": "Données de toutes les applications",
+     "dest": "NAS",
+     "when": "04:00 chaque nuit",
+     "method": "un dossier par nuit",
+     "last_time": 1699845200,
+     "age_h": 43,
+     "last_size": 40802189312,
+     "size_delta": 1.4,
+     "count": 7,
+     "total": 285615325184,
+     "status": "warn",
+     "sizes": [],
+     "problem": "La dernière nuit manque."
+    }
+   ],
+   "offsite": false,
+   "t": 1700000000
+  },
+  "actions": {
+   "modops": {},
+   "results": {},
+   "running": false,
+   "parity": {
+    "state": "en_cours",
+    "pct": 41.0
+   },
+   "actions": {
+    "smart": {
+     "id": "smart",
+     "title": "Lire l'état de santé des disques",
+     "kind": "diagnostic",
+     "host": "nas",
+     "for": [],
+     "confirm": null,
+     "about": "Un disque en veille n'est pas réveillé.",
+     "available": true
+    },
+    "shutdowns": {
+     "id": "shutdowns",
+     "title": "Chercher les arrêts brutaux",
+     "kind": "diagnostic",
+     "host": "nas",
+     "for": [],
+     "confirm": null,
+     "about": "Lecture des journaux.",
+     "available": true
+    },
+    "ups": {
+     "id": "ups",
+     "title": "Lire la configuration d'arrêt",
+     "kind": "diagnostic",
+     "host": "nas",
+     "for": [],
+     "confirm": null,
+     "about": "Lecture seule.",
+     "available": true
+    },
+    "appdata": {
+     "id": "appdata",
+     "title": "Vérifier la configuration de la sauvegarde",
+     "kind": "diagnostic",
+     "host": "nas",
+     "for": [],
+     "confirm": null,
+     "about": "Lecture seule.",
+     "available": true
+    },
+    "parity-pause": {
+     "id": "parity-pause",
+     "title": "Mettre le contrôle de parité en pause",
+     "kind": "change",
+     "host": "nas",
+     "for": [],
+     "confirm": "Mettre en pause le contrôle de parité en cours ? Il reprendra où il s'est arrêté.",
+     "about": "Script officiel d'Unraid.",
+     "available": true
+    },
+    "parity-resume": {
+     "id": "parity-resume",
+     "title": "Reprendre le contrôle de parité",
+     "kind": "change",
+     "host": "nas",
+     "for": [],
+     "confirm": "Reprendre le contrôle de parité ?",
+     "about": "Script officiel d'Unraid.",
+     "available": false
+    }
+   }
+  },
+  "flowmap": {
+   "t": 1699999997,
+   "waiting": false,
+   "nodes": {
+    "internet": {
+     "label": "Internet",
+     "rate": 363000,
+     "up": null
+    },
+    "box": {
+     "label": "Routeur",
+     "rate": 1900000,
+     "ms": 0.4
+    },
+    "switch": {
+     "label": "Switch",
+     "rate": 1440000
+    },
+    "repeater": {
+     "label": "Répéteur",
+     "rate": 550000
+    }
+   },
+   "flows": [
+    {"id": "1", "kind": "app", "host": "homelab", "app": "dns-exemple", "a": "homelab", "b": "box", "via": null, "path": [], "proto": "dns", "ab": 9000, "ba": 6000, "rate": 15000, "est": true},
+    {"id": "2", "kind": "hote", "host": null, "app": null, "a": "homelab", "b": "internet", "via": null, "path": [], "proto": "https", "ab": 2000, "ba": 31000, "rate": 33000, "est": false},
+    {"id": "3", "kind": "hote", "host": null, "app": null, "a": "homelab", "b": "mobile", "via": null, "path": [], "proto": "tailscale", "ab": 7000, "ba": 900, "rate": 7900, "est": false}
+   ],
+   "devices": [
+    {"id": "ex-ha-ancien", "name": "Home Assistant", "icon": "home", "cat": "Ordinateurs & serveurs", "room": "", "present": false, "via": "", "port": null, "links": []},
+    {"id": "ex-tempo", "name": "tempo-pi", "icon": "server", "cat": "Ordinateurs & serveurs", "room": "", "present": true, "via": "switch", "port": 10, "links": []},
+    {"id": "ex-switch", "name": "Switch", "icon": "router", "cat": "Réseau", "room": "", "present": true, "via": "box", "port": null, "links": []},
+    {"id": "ex-repeteur", "name": "Répéteur", "icon": "router", "cat": "Réseau", "room": "", "present": true, "via": "switch", "port": 12, "links": []},
+    {"id": "ex-tele", "name": "Télé", "icon": "tv", "cat": "Multimédia", "room": "Salon", "present": true, "via": "repeater", "port": 12, "links": [{"host": "homelab", "proto": "https", "app": null, "ab": 4000, "ba": 1500, "rate": 5500, "est": false}]},
+    {"id": "ex-enceinte", "name": "Enceinte", "icon": "speaker", "cat": "Multimédia", "room": "Salon", "present": true, "via": "box", "port": null, "links": []},
+    {"id": "ex-pont", "name": "Pont domotique", "icon": "home", "cat": "Maison connectée", "room": "Salon", "present": true, "via": "repeater", "port": null, "links": []},
+    {"id": "ex-lampe", "name": "Lampe d'angle", "icon": "bulb", "cat": "Maison connectée", "room": "Salon", "present": true, "via": "repeater", "port": null, "links": []},
+    {"id": "ex-prise", "name": "Prise du sapin", "icon": "plug", "cat": "Maison connectée", "room": "Salon", "present": true, "via": "repeater", "port": null, "links": []},
+    {"id": "ex-console", "name": "Console", "icon": "gamepad", "cat": "Multimédia", "room": "Salon", "present": false, "via": "repeater", "port": null, "links": []},
+    {"id": "ex-salle-ampli", "name": "Ampli", "icon": "speaker", "cat": "Multimédia", "room": "Salle d'exemple", "present": true, "via": "switch", "port": 8, "links": []},
+    {"id": "ex-salle-lecteur", "name": "Lecteur vidéo", "icon": "tv", "cat": "Multimédia", "room": "Salle d'exemple", "present": true, "via": "switch", "port": 8, "links": []},
+    {"id": "ex-pc", "name": "PC fixe", "icon": "pc", "cat": "Ordinateurs & serveurs", "room": "Bureau", "present": true, "via": "box", "port": null, "links": [{"host": "homelab", "proto": "http", "app": null, "ab": 6000, "ba": 900, "rate": 6900, "est": false}]},
+    {"id": "ex-imprimante", "name": "Imprimante", "icon": "printer", "cat": "Maison connectée", "room": "Bureau", "present": true, "via": "box", "port": null, "links": []},
+    {"id": "ex-portable", "name": "Portable", "icon": "laptop", "cat": "Ordinateurs & serveurs", "room": "Bureau", "present": false, "via": "box", "port": null, "links": []},
+    {"id": "ex-portable-2", "name": "Portable", "icon": "laptop", "cat": "Ordinateurs & serveurs", "room": "", "present": true, "via": "box", "port": null, "links": []},
+    {"id": "ex-camera", "name": "Caméra du jardin", "icon": "camera", "cat": "Maison connectée", "room": "Jardin", "present": true, "via": "repeater", "port": null, "links": []},
+    {"id": "ex-serrure", "name": "Serrure", "icon": "lock", "cat": "Maison connectée", "room": "Entrée", "present": true, "via": "box", "port": null, "links": []},
+    {"id": "ex-tel-1", "name": "Téléphone d'Alex", "icon": "phone", "cat": "Mobiles", "room": "", "present": true, "via": "box", "port": null, "links": [{"host": "homelab", "proto": "https", "app": null, "ab": 5000, "ba": 800, "rate": 5800, "est": false}]},
+    {"id": "ex-tel-2", "name": "Téléphone de Camille", "icon": "phone", "cat": "Mobiles", "room": "", "present": true, "via": "", "port": null, "links": []},
+    {"id": "ex-tablette", "name": "Tablette", "icon": "tablet", "cat": "Mobiles", "room": "Cuisine", "present": true, "via": "box", "port": null, "links": []},
+    {"id": "ex-montre", "name": "Montre", "icon": "watch", "cat": "Mobiles", "room": "", "present": false, "via": "box", "port": null, "links": []},
+    {"id": "ex-mystere", "name": "Appareil inconnu", "icon": "unknown", "cat": "Autres", "room": "", "present": true, "via": "", "port": null, "links": []},
+    {"id": "ex-mystere-2", "name": "esp-exemple", "icon": "plug", "cat": "Maison connectée", "room": "", "present": true, "via": "box", "port": null, "links": []}
+   ],
+   "tracks": [
+    {"id": "box-switch", "a": "box", "b": "switch", "ab": 387500, "ba": 1050000, "rate": 1437500, "strands": []},
+    {"id": "switch-homelab", "a": "switch", "b": "homelab", "ab": 325000, "ba": 525000, "rate": 850000, "strands": [{"proto": "na", "ab": 180000, "ba": 260000, "est": false}]},
+    {"id": "switch-ha", "a": "switch", "b": "ha", "ab": 112500, "ba": 37500, "rate": 150000, "strands": [{"proto": "na", "ab": 110000, "ba": 35000, "est": false}]},
+    {"id": "switch-repeater", "a": "switch", "b": "repeater", "ab": 137500, "ba": 412500, "rate": 550000, "strands": []}
+   ]
+  },
+  "vulns_refresh": {
+   "status": "ok",
+   "phase": null,
+   "started": 1699992740,
+   "finished": 1699992800,
+   "expected_s": 70,
+   "focus": null,
+   "error": null,
+   "diff": {
+    "resolved": [
+     {
+      "id": "x",
+      "title": "Mettre à jour recettes-exemple",
+      "host": "nas",
+      "priority": "moyenne",
+      "n": 2
+     }
+    ],
+    "uncertain": [],
+    "improved": [],
+    "worse": [],
+    "added": [],
+    "before": 11,
+    "after": 10,
+    "partial": false
+   }
+  },
+  "ai": {
+   "status": "ok",
+   "phase": null,
+   "started": 1699981926,
+   "finished": 1699982000,
+   "duration_s": 74,
+   "model": "modele-exemple:12b",
+   "error": null,
+   "next_run": 1700068400,
+   "result": {
+    "etat_global": "a_surveiller",
+    "synthese": "L'ensemble tourne. Deux points à traiter cette semaine : le serveur de films exposé sur Internet, et un disque qui se remplit.",
+    "risques": [
+     {
+      "titre": "Serveur de films exposé",
+      "probabilite": "elevee",
+      "horizon": "7j",
+      "impact": "Un inconnu pourrait lire les fichiers du serveur de films.",
+      "signaux": [
+       "Une faille déjà exploitée existe pour cette version",
+       "Le site répond depuis Internet"
+      ],
+      "action": "Mettre à jour films-exemple cette nuit."
+     },
+     {
+      "titre": "Disque 4 bientôt plein",
+      "probabilite": "moyenne",
+      "horizon": "30j",
+      "impact": "Plus de place pour les nouvelles copies.",
+      "signaux": [
+       "88 % rempli, 19 Go de plus par jour"
+      ],
+      "action": "Déplacer les vieux fichiers vers le disque 5."
+     }
+    ],
+    "actions_prioritaires": [
+     {
+      "action": "Mettre à jour films-exemple",
+      "pourquoi": "Une version corrigée existe.",
+      "effort": "faible"
+     },
+     {
+      "action": "Faire de la place sur le disque 4",
+      "pourquoi": "Il sera plein dans 7 semaines.",
+      "effort": "moyen"
+     }
+    ],
+    "points_positifs": [
+     "Sauvegardes à l'heure",
+     "Aucun conteneur en boucle"
+    ],
+    "questions_ouvertes": [
+     "Le portable absent depuis trois jours sert-il encore ?"
+    ]
+   }
+  },
+  "forecasts": {
+   "t": 1699999400,
+   "items": [
+    "@@138@@",
+    "@@139@@",
+    "@@140@@"
+   ]
+  },
+  "night": {
+   "date": "2023-11-14",
+   "t": 1699946000,
+   "t0": 1699913600,
+   "t1": 1699946000,
+   "etat": "orange",
+   "ia": true,
+   "raison": "",
+   "model": "modele-exemple:12b",
+   "escalade": false,
+   "resume": "Nuit calme, sauf une copie en retard.",
+   "changes_label": "Depuis hier",
+   "changes": [
+    "recettes-exemple est passé en version 2.4",
+    "Un nouvel appareil sur le réseau"
+   ],
+   "todo_now": 1,
+   "incidents": [
+    {
+     "titre": "Copie des documents en retard",
+     "gravite": "attention",
+     "cause_probable": "La copie de la veille durait encore.",
+     "action": "Décaler la copie des photos d'une heure.",
+     "confiance": "moyenne",
+     "source": "ia",
+     "faits": [
+      "F1"
+     ]
+    },
+    {
+     "titre": "musique-exemple redémarré une fois",
+     "gravite": "info",
+     "cause_probable": "Mise à jour de l'image.",
+     "action": "Rien à faire.",
+     "confiance": "elevee",
+     "source": "regle",
+     "faits": [
+      "F2"
+     ]
+    }
+   ],
+   "pilot": [
+    "Mise à jour de musique-exemple : aurait été lancée à 03:00, le pilote observe seulement."
+   ],
+   "facts": [
+    {
+     "id": "F1",
+     "text": "documents-exemple : copie finie à 04:12 au lieu de 03:10"
+    }
+   ],
+   "proposals": [
+    {
+     "title": "Relire le journal de la copie",
+     "host": "nas",
+     "kind": "commande",
+     "why": "Pour savoir ce qui a pris du temps.",
+     "steps": [
+      {
+       "label": "Les 50 dernières lignes",
+       "cmd": "docker logs --tail 50 copie-exemple"
+      }
+     ],
+     "check": "La durée est écrite à la fin.",
+     "risk": "Aucun, lecture seule."
+    }
+   ]
+  },
+  "architect": {
+   "status": "ok",
+   "phase": null,
+   "error": null,
+   "model": "modele-exemple:12b",
+   "result_t": 1699820000,
+   "duration_s": 210,
+   "result": {
+    "niveau": "correct",
+    "synthese": "Base saine. Le point faible reste la copie unique des photos, sur la même machine que les originaux.",
+    "recommandations": [
+     {
+      "titre": "Une copie des photos hors du NAS",
+      "domaine": "sauvegarde",
+      "faits": [
+       "S1"
+      ],
+      "pourquoi": "Une panne du NAS emporterait les originaux et la copie.",
+      "etat_cible": "Une copie par semaine sur une autre machine.",
+      "etapes": [
+       "Choisir la machine qui reçoit la copie",
+       "Programmer la copie le dimanche",
+       "Restaurer un album pour vérifier"
+      ],
+      "verification": "Un album restauré s'ouvre.",
+      "retour_arriere": "Supprimer la tâche programmée.",
+      "gain": "Les photos survivent à une panne.",
+      "effort": "moyen",
+      "risque": "faible",
+      "priorite": "P1",
+      "source": "ia"
+     },
+     {
+      "titre": "Une prise protégée pour le mini PC",
+      "domaine": "reseau",
+      "faits": [
+       "R1"
+      ],
+      "pourquoi": "Il tient le DNS de toute la maison.",
+      "etat_cible": "",
+      "etapes": [],
+      "verification": "",
+      "retour_arriere": "",
+      "gain": "",
+      "effort": "faible",
+      "risque": "faible",
+      "priorite": "P2",
+      "source": "regle"
+     }
+    ],
+    "ne_pas_faire": [
+     "Ajouter une machine : la charge actuelle ne le demande pas."
+    ]
+   },
+   "facts": [
+    {
+     "id": "S1",
+     "domain": "sauvegarde",
+     "level": "crit",
+     "host": "nas",
+     "title": "Photos copiées une seule fois",
+     "evidence": "Aucune copie hors du NAS",
+     "hint": ""
+    },
+    {
+     "id": "R1",
+     "domain": "reseau",
+     "level": "warn",
+     "host": "homelab",
+     "title": "Mini PC sans onduleur",
+     "evidence": "",
+     "hint": ""
+    }
+   ]
+  }
+ },
+ "events": [
+  {
+   "t": 1699733600,
+   "level": "warn",
+   "host": "nas",
+   "title": "Disque 3 au-dessus de 85 %",
+   "detail": "",
+   "kind": "forecast"
+  },
+  {
+   "t": 1699820000,
+   "level": "info",
+   "host": "dashboard",
+   "title": "InfraDash mis à jour",
+   "detail": "",
+   "kind": "info"
+  },
+  {
+   "t": 1699891280.0,
+   "level": "ok",
+   "host": "clawhost",
+   "title": "clawhost répond de nouveau",
+   "detail": "",
+   "kind": "host"
+  },
+  {
+   "t": 1699892000,
+   "level": "crit",
+   "host": "clawhost",
+   "title": "clawhost ne répond plus",
+   "detail": "",
+   "kind": "host"
+  },
+  {
+   "t": 1699906400,
+   "level": "info",
+   "host": "lan",
+   "title": "Nouvel appareil sur le réseau",
+   "detail": "Nom inconnu.",
+   "kind": "lan"
+  },
+  {
+   "t": 1699931600,
+   "level": "ok",
+   "host": "homelab",
+   "title": "Sauvegarde du homelab terminée",
+   "detail": "212 Mo",
+   "kind": "backup"
+  },
+  {
+   "t": 1699967600,
+   "level": "info",
+   "host": "homelab",
+   "title": "12 paquets à mettre à jour",
+   "detail": "",
+   "kind": "maint"
+  },
+  {
+   "t": 1699982000,
+   "level": "warn",
+   "host": "nas",
+   "title": "documents-exemple : contrôle de santé en échec",
+   "detail": "",
+   "kind": "container"
+  },
+  {
+   "t": 1699995680.0,
+   "level": "ok",
+   "host": "nas",
+   "title": "Action terminée : Redémarrer films-exemple",
+   "detail": "Relu en marche.",
+   "kind": "remedy"
+  },
+  {
+   "t": 1699998560.0,
+   "level": "info",
+   "host": "nas",
+   "title": "Conteneur redémarré : films-exemple",
+   "detail": "Par InfraDash, sur ta demande.",
+   "kind": "container"
+  }
+ ],
+ "detail": {
+  "vulns": {
+   "findings": [
+    {"id": "EX-2023-0101", "aliases": [], "title": "Exécution de code à distance sans mot de passe", "summary": "Exécution de code à distance sans mot de passe", "component_id": "nas:ct:films-exemple", "component": "Serveur de films", "version": "1.40.2", "host": "nas", "container": "films-exemple", "exposure": "lan", "cvss": 9.8, "severity": "", "epss": 0.02, "kev": true, "fixed": "1.41.0", "nofix": false, "refs": [], "priority": "critique", "score": 92},
+    {"id": "EX-2023-0102", "aliases": [], "title": "Lecture de fichiers hors du dossier partagé", "summary": "Lecture de fichiers hors du dossier partagé", "component_id": "nas:ct:films-exemple", "component": "Serveur de films", "version": "1.40.2", "host": "nas", "container": "films-exemple", "exposure": "lan", "cvss": 9.1, "severity": "", "epss": 0.02, "kev": false, "fixed": "1.41.0", "nofix": false, "refs": [], "priority": "critique", "score": 88},
+    {"id": "EX-2023-0107", "aliases": [], "title": "Page piégée qui agit à ta place", "summary": "Page piégée qui agit à ta place", "component_id": "nas:ct:films-exemple", "component": "Serveur de films", "version": "1.40.2", "host": "nas", "container": "films-exemple", "exposure": "lan", "cvss": 6.1, "severity": "", "epss": 0.02, "kev": false, "fixed": "1.41.0", "nofix": false, "refs": [], "priority": "moyenne", "score": 45},
+    {"id": "EX-2023-0110", "aliases": [], "title": "Fuite de la version dans une réponse", "summary": "Fuite de la version dans une réponse", "component_id": "nas:ct:films-exemple", "component": "Serveur de films", "version": "1.40.2", "host": "nas", "container": "films-exemple", "exposure": "lan", "cvss": 3.7, "severity": "", "epss": 0.02, "kev": false, "fixed": "", "nofix": true, "refs": [], "priority": "basse", "score": 20}
+   ],
+   "actions": [
+    {"id": "nas:ct:films-exemple", "component": "Serveur de films", "host": "nas", "container": "films-exemple", "containers": ["films-exemple"], "version": "1.40.2", "target_version": "1.41.0", "priority": "critique", "max_score": 92, "n_findings": 4, "n_critical": 2, "n_nofix": 0, "kev": true, "exposure": "internet", "exposure_detail": "films.exemple.test", "title": "Mettre à jour films-exemple", "remediation": "Télécharger l'image suivante, puis recréer le conteneur. Les données ne bougent pas.", "commands": ["cd /mnt/user/appdata/films-exemple", "docker compose pull", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:ct:films-exemple", "name": "Serveur de films", "version": "1.40.2"}], "kind": "maj", "rank": 1, "findings": ["EX-2023-0101", "EX-2023-0102", "EX-2023-0107", "EX-2023-0110"]},
+    {"id": "nas:expo:cache-exemple", "component": "Redis", "host": "nas", "container": "cache-exemple", "containers": ["cache-exemple"], "version": "7.2.4", "target_version": "", "priority": "critique", "max_score": 86, "n_findings": 0, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "port 6379, toutes les interfaces", "title": "Redis sans mot de passe publié sur le réseau", "remediation": "Ne publier le port que sur la machine elle-même, ou ajouter un mot de passe.", "commands": ["vi /mnt/user/appdata/cache-exemple/docker-compose.yml", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:expo:cache-exemple", "name": "Redis", "version": "7.2.4"}], "kind": "exposition", "rank": 2, "findings": []},
+    {"id": "homelab:apt", "component": "Paquets Debian", "host": "homelab", "container": null, "containers": [], "version": "13.1", "target_version": "13.2", "priority": "haute", "max_score": 71, "n_findings": 12, "n_critical": 0, "n_nofix": 3, "kev": false, "exposure": "lan", "exposure_detail": "machine du réseau local", "title": "Mettre à jour 12 paquets Debian", "remediation": "Appliquer les correctifs de sécurité de la distribution.", "commands": ["sudo apt-get update", "sudo apt-get -y --with-new-pkgs upgrade"], "ssh": "", "major": false, "eol": [], "components": [{"id": "homelab:apt", "name": "Paquets Debian", "version": "13.1"}], "kind": "maj", "rank": 3, "findings": []},
+    {"id": "homelab:ct:graphes-exemple", "component": "Tableaux de bord", "host": "homelab", "container": "graphes-exemple", "containers": ["graphes-exemple"], "version": "11.2", "target_version": "11.4", "priority": "haute", "max_score": 64, "n_findings": 2, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "internet", "exposure_detail": "graphes.exemple.test", "title": "Mettre à jour graphes-exemple", "remediation": "Passer à l'image 11.4, sans changement de base.", "commands": ["cd ~/supervision", "docker compose pull graphes-exemple", "docker compose up -d graphes-exemple"], "ssh": "", "major": false, "eol": [], "components": [{"id": "homelab:ct:graphes-exemple", "name": "Tableaux de bord", "version": "11.2"}], "kind": "maj", "rank": 4, "findings": []},
+    {"id": "clawhost:apt", "component": "Paquets Ubuntu", "host": "clawhost", "container": null, "containers": [], "version": "24.04.2", "target_version": "24.04.3", "priority": "moyenne", "max_score": 48, "n_findings": 7, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "machine du réseau local", "title": "Mettre à jour 7 paquets Ubuntu", "remediation": "Appliquer les correctifs de sécurité de la distribution.", "commands": ["sudo apt-get update", "sudo apt-get upgrade"], "ssh": "", "major": false, "eol": [], "components": [{"id": "clawhost:apt", "name": "Paquets Ubuntu", "version": "24.04.2"}], "kind": "maj", "rank": 5, "findings": []},
+    {"id": "nas:ct:photos-exemple", "component": "Photothèque", "host": "nas", "container": "photos-exemple", "containers": ["photos-exemple"], "version": "2.8.1", "target_version": "3.0.0", "priority": "moyenne", "max_score": 44, "n_findings": 3, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "port 2283", "title": "Mettre à jour photos-exemple", "remediation": "Nouvelle version majeure : lire les notes de version et sauvegarder la base avant.", "commands": ["cd /mnt/user/appdata/photos-exemple", "docker compose pull", "docker compose up -d"], "ssh": "", "major": true, "eol": [], "components": [{"id": "nas:ct:photos-exemple", "name": "Photothèque", "version": "2.8.1"}], "kind": "maj", "rank": 6, "findings": []},
+    {"id": "nas:samba", "component": "Partage de fichiers", "host": "nas", "container": null, "containers": [], "version": "4.19", "target_version": "", "priority": "moyenne", "max_score": 41, "n_findings": 1, "n_critical": 0, "n_nofix": 1, "kev": false, "exposure": "lan", "exposure_detail": "port 445", "title": "Samba 4.19 : corrigé avec la prochaine version d'Unraid", "remediation": "Attendre la mise à jour du système : aucun correctif à part.", "commands": [], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:samba", "name": "Partage de fichiers", "version": "4.19"}], "kind": "maj", "rank": 7, "findings": []},
+    {"id": "homelab:ct:dns-exemple", "component": "DNS de la maison", "host": "homelab", "container": "dns-exemple", "containers": ["dns-exemple"], "version": "0.107", "target_version": "0.108", "priority": "basse", "max_score": 22, "n_findings": 1, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "port 53", "title": "Mettre à jour dns-exemple", "remediation": "Passer à l'image 0.108.", "commands": ["cd ~/dns", "docker compose pull", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "homelab:ct:dns-exemple", "name": "DNS de la maison", "version": "0.107"}], "kind": "maj", "rank": 8, "findings": []},
+    {"id": "nas:docker", "component": "Docker", "host": "nas", "container": null, "containers": [], "version": "27.5", "target_version": "27.6", "priority": "basse", "max_score": 15, "n_findings": 1, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "local", "exposure_detail": "démon local", "title": "Docker 27.5", "remediation": "Viendra avec la mise à jour d'Unraid.", "commands": [], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:docker", "name": "Docker", "version": "27.5"}], "kind": "maj", "rank": 9, "findings": []},
+    {"id": "clawhost:ct:agent-exemple", "component": "Agent", "host": "clawhost", "container": "agent-exemple", "containers": ["agent-exemple"], "version": "5.1", "target_version": "5.3", "priority": "basse", "max_score": 12, "n_findings": 1, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "local", "exposure_detail": "réseau interne de Docker", "title": "Mettre à jour agent-exemple", "remediation": "Reconstruire l'image.", "commands": ["cd ~/agent", "docker compose build --pull", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "clawhost:ct:agent-exemple", "name": "Agent", "version": "5.1"}], "kind": "maj", "rank": 10, "findings": []}
+   ]
+  },
+  "ports": {
+   "t": 1699999940,
+   "hosts": {
+    "nas": {
+     "ok": false,
+     "error": "machine éteinte",
+     "source": "ssh",
+     "label": "NAS",
+     "t": 1699978400,
+     "ports": [],
+     "conflicts": [],
+     "free": {}
+    },
+    "homelab": {
+     "ok": true,
+     "source": "local",
+     "label": "Homelab",
+     "t": 1699999940,
+     "ports": [
+      {"port": 22, "proto": "tcp", "bind": "all", "addr": "", "process": "sshd", "owner": null, "kind": "système", "state": "écoute", "service": "SSH", "domains": null, "db": false},
+      {"port": 53, "proto": "udp", "bind": "all", "addr": "", "process": "", "owner": "dns-exemple", "kind": "docker", "state": "écoute", "service": "DNS", "domains": null, "db": false},
+      {"port": 53, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "dns-exemple", "kind": "docker", "state": "écoute", "service": "DNS", "domains": null, "db": false},
+      {"port": 3000, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "graphes-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": ["graphes.exemple.test"], "db": false},
+      {"port": 8428, "proto": "tcp", "bind": "local", "addr": "", "process": "", "owner": "mesures-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": null, "db": false},
+      {"port": 41641, "proto": "udp", "bind": "tailscale", "addr": "", "process": "tunnel", "owner": null, "kind": "système", "state": "écoute", "service": "Tunnel", "domains": null, "db": false}
+     ],
+     "conflicts": [],
+     "free": {
+      "ranges": [
+       [
+        1024,
+        2048
+       ]
+      ],
+      "n_ranges": 12,
+      "n_free": 31700,
+      "ephemeral": [
+       32768,
+       60999
+      ],
+      "bands": [
+       {
+        "label": "3000–3999",
+        "free": 992,
+        "total": 1000,
+        "sample": [
+         3001,
+         3005,
+         3006
+        ]
+       },
+       {
+        "label": "8000–8999",
+        "free": 981,
+        "total": 1000,
+        "sample": [
+         8100,
+         8101,
+         8102,
+         8103
+        ]
+       }
+      ]
+     },
+     "n_stopped": 0
+    },
+    "clawhost": {
+     "ok": false,
+     "error": "machine éteinte",
+     "source": "ssh",
+     "label": "clawhost",
+     "t": 1699978400,
+     "ports": [],
+     "conflicts": [],
+     "free": {}
+    }
+   }
+  },
+  "pilote": {
+   "stopped": false,
+   "staging": false,
+   "classes": [
+    "@@132@@",
+    "@@133@@",
+    "@@134@@"
+   ],
+   "decisions": [
+    "@@135@@",
+    "@@136@@",
+    "@@137@@"
+   ],
+   "enquetes": [],
+   "notices": [],
+   "runs": [
+    {
+     "title": "Redémarrer musique-exemple",
+     "host": "nas",
+     "start": 1699856000,
+     "finished": 1699856050,
+     "status": "fait",
+     "launched": true,
+     "done": 1,
+     "total": 1,
+     "classe": "redemarrage"
+    }
+   ],
+   "holds": [
+    {
+     "action": "maj:nas:recettes-exemple",
+     "titre": "Mettre à jour recettes-exemple",
+     "until": 1700518400
+    }
+   ]
+  },
+  "assistant": {
+   "local_model": "modele-exemple:12b",
+   "cloud": true,
+   "cloud_model": "modele-en-ligne",
+   "cloud_left": 18,
+   "docs": 412,
+   "errors": [],
+   "views": {}
   }
  }
 }

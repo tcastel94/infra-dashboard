@@ -293,13 +293,13 @@ def restart_loops(events, now):
     out = []
     for name, ts in sorted(by.items()):
         best = None
-        for i in range(len(ts)):                      # plus grande rafale tenant dans la fenêtre
+        for i in range(len(ts)):                      # plus grande rafale récente tenant dans la fenêtre ; à égalité, la dernière
             j = i
             while j + 1 < len(ts) and ts[j + 1] - ts[i] <= LOOP_WINDOW_S:
                 j += 1
-            if j - i + 1 >= LOOP_COUNT and (best is None or j - i > best[1] - best[0]):
+            if j - i + 1 >= LOOP_COUNT and now - ts[j] <= LOOP_VISIBLE_S and (best is None or j - i >= best[1] - best[0]):
                 best = (i, j)
-        if best and now - ts[best[1]] <= LOOP_VISIBLE_S and not is_retired(name):
+        if best and not is_retired(name):
             out.append((name, best[1] - best[0] + 1, ts[best[0]], ts[best[1]]))
     return out
 

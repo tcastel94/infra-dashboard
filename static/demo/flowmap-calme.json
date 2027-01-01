@@ -191,9 +191,11 @@
    "links": [],
    "ms": 0.5,
    "name": "Borne Wi-Fi",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Bureau"
+   "room": "Bureau",
+   "via": "box"
   },
   {
    "ap": "",
@@ -206,9 +208,11 @@
    "links": [],
    "ms": 6.0,
    "name": "Imprimante",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Bureau"
+   "room": "Bureau",
+   "via": "box"
   },
   {
    "ap": "",
@@ -240,9 +244,11 @@
    ],
    "ms": 0.4,
    "name": "PC fixe",
+   "port": null,
    "present": true,
    "rate": 1010000,
-   "room": "Bureau"
+   "room": "Bureau",
+   "via": "box"
   },
   {
    "ap": "",
@@ -255,9 +261,11 @@
    "links": [],
    "ms": 3.1,
    "name": "Portable du bureau",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Bureau"
+   "room": "Bureau",
+   "via": "box"
   },
   {
    "ap": "",
@@ -270,9 +278,11 @@
    "links": [],
    "ms": null,
    "name": "Liseuse",
+   "port": null,
    "present": false,
    "rate": 0,
-   "room": "Chambre"
+   "room": "Chambre",
+   "via": "repeater"
   },
   {
    "ap": "",
@@ -285,9 +295,11 @@
    "links": [],
    "ms": null,
    "name": "Réveil connecté",
+   "port": null,
    "present": false,
    "rate": 0,
-   "room": "Chambre"
+   "room": "Chambre",
+   "via": "repeater"
   },
   {
    "ap": "",
@@ -300,9 +312,11 @@
    "links": [],
    "ms": null,
    "name": "Télé de la chambre",
+   "port": null,
    "present": false,
    "rate": 0,
-   "room": "Chambre"
+   "room": "Chambre",
+   "via": "repeater"
   },
   {
    "ap": "",
@@ -315,9 +329,11 @@
    "links": [],
    "ms": 0.6,
    "name": "Ampli",
+   "port": 8,
    "present": true,
    "rate": 0,
-   "room": "Salle de cinéma"
+   "room": "Salle de cinéma",
+   "via": "switch"
   },
   {
    "ap": "Répéteur",
@@ -330,9 +346,11 @@
    "links": [],
    "ms": 5.6,
    "name": "Barre de son",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Salle de cinéma"
+   "room": "Salle de cinéma",
+   "via": "repeater"
   },
   {
    "ap": "",
@@ -345,9 +363,11 @@
    "links": [],
    "ms": 0.7,
    "name": "Console de jeux",
+   "port": 8,
    "present": true,
    "rate": 0,
-   "room": "Salle de cinéma"
+   "room": "Salle de cinéma",
+   "via": "switch"
   },
   {
    "ap": "",
@@ -370,9 +390,11 @@
    ],
    "ms": 0.5,
    "name": "Lecteur multimédia",
+   "port": 8,
    "present": true,
    "rate": 2733334,
-   "room": "Salle de cinéma"
+   "room": "Salle de cinéma",
+   "via": "switch"
   },
   {
    "ap": "",
@@ -385,9 +407,11 @@
    "links": [],
    "ms": 4.4,
    "name": "Vidéoprojecteur",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Salle de cinéma"
+   "room": "Salle de cinéma",
+   "via": "box"
   },
   {
    "ap": "Box",
@@ -400,9 +424,11 @@
    "links": [],
    "ms": 9.0,
    "name": "Ampoule d'angle",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Salon"
+   "room": "Salon",
+   "via": "box"
   },
   {
    "ap": "Box",
@@ -415,9 +441,11 @@
    "links": [],
    "ms": 11.0,
    "name": "Ampoule du plafond",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Salon"
+   "room": "Salon",
+   "via": "box"
   },
   {
    "ap": "",
@@ -430,9 +458,11 @@
    "links": [],
    "ms": null,
    "name": "Console",
+   "port": null,
    "present": false,
    "rate": 0,
-   "room": "Salon"
+   "room": "Salon",
+   "via": "repeater"
   },
   {
    "ap": "Box",
@@ -445,9 +475,11 @@
    "links": [],
    "ms": 5.2,
    "name": "Enceinte",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Salon"
+   "room": "Salon",
+   "via": "box"
   },
   {
    "ap": "",
@@ -488,9 +520,11 @@
    ],
    "ms": 0.6,
    "name": "Grande télé",
+   "port": null,
    "present": true,
    "rate": 4610000,
-   "room": "Salon"
+   "room": "Salon",
+   "via": "repeater"
   },
   {
    "ap": "Répéteur",
@@ -513,9 +547,11 @@
    ],
    "ms": 3.4,
    "name": "Ordinateur portable",
+   "port": null,
    "present": true,
    "rate": 30100000,
-   "room": "Salon"
+   "room": "Salon",
+   "via": "repeater"
   },
   {
    "ap": "Répéteur",
@@ -528,9 +564,11 @@
    "links": [],
    "ms": 8.0,
    "name": "Prise de la lampe",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Salon"
+   "room": "Salon",
+   "via": "repeater"
   },
   {
    "ap": "Répéteur",
@@ -543,9 +581,11 @@
    "links": [],
    "ms": 7.5,
    "name": "Prise de la télé",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Salon"
+   "room": "Salon",
+   "via": "repeater"
   },
   {
    "ap": "Répéteur",
@@ -558,9 +598,11 @@
    "links": [],
    "ms": 12.0,
    "name": "Prise du sapin",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Salon"
+   "room": "Salon",
+   "via": "repeater"
   },
   {
    "ap": "?",
@@ -573,9 +615,11 @@
    "links": [],
    "ms": 4.8,
    "name": "Tablette",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Salon"
+   "room": "Salon",
+   "via": ""
   },
   {
    "ap": "Répéteur",
@@ -588,9 +632,11 @@
    "links": [],
    "ms": 10.0,
    "name": "Thermostat",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Salon"
+   "room": "Salon",
+   "via": "repeater"
   },
   {
    "ap": "",
@@ -603,9 +649,11 @@
    "links": [],
    "ms": 15.0,
    "name": "Caméra du jardin",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": ""
+   "room": "",
+   "via": "repeater"
   },
   {
    "ap": "",
@@ -618,9 +666,11 @@
    "links": [],
    "ms": 0.8,
    "name": "Pont domotique",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": ""
+   "room": "",
+   "via": ""
   },
   {
    "ap": "",
@@ -633,9 +683,11 @@
    "links": [],
    "ms": null,
    "name": "Prise du garage",
+   "port": null,
    "present": false,
    "rate": 0,
-   "room": ""
+   "room": "",
+   "via": "box"
   },
   {
    "ap": "",
@@ -648,9 +700,11 @@
    "links": [],
    "ms": 20.0,
    "name": "Serrure de l'entrée",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": ""
+   "room": "",
+   "via": "box"
   },
   {
    "ap": "",
@@ -663,9 +717,11 @@
    "links": [],
    "ms": 18.0,
    "name": "Montre",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": ""
+   "room": "",
+   "via": ""
   },
   {
    "ap": "",
@@ -688,9 +744,11 @@
    ],
    "ms": 6.5,
    "name": "Téléphone d'Alex",
+   "port": null,
    "present": true,
    "rate": 54000,
-   "room": ""
+   "room": "",
+   "via": ""
   },
   {
    "ap": "",
@@ -703,9 +761,11 @@
    "links": [],
    "ms": 7.0,
    "name": "Téléphone de Camille",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": ""
+   "room": "",
+   "via": ""
   }
  ],
  "flows": [

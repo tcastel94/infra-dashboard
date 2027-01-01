@@ -17,7 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import distro
+from . import distro, genre
 from .config import HOSTS
 from .state import STATE
 
@@ -167,15 +167,6 @@ def _findings(rows):
 # --------------------------------------------------------------------------------------------- intégration intelligente
 # Présence en direct = table ARP du homelab (DNS de tout le réseau, donc quasi tous les appareils) ; identité = NetScan,
 # rattachée par MAC (ses IP datent de son dernier scan) ; noms des machines déjà suivies = InfraDash.
-_CATS = [  # (catégorie, mots-clés dans nom / fabricant / type NetScan)
-    ("Réseau", ("router", "switch", "d-link", "dgs-", "ubiquiti", "tp-link", "netgear")),
-    ("Multimédia", ("yamaha", "apple tv", "shield", "nvidia", "bose", "webos", "lgwebos", "audiocast", "fuchsia", "google-home",
-                    "chromecast", "samsung", "sonos", "roku", "rx-a", "ampli", "tv", "nintendo")),
-    ("Maison connectée", ("philips", "lighting", "lumi", "xiaomi", "dreame", "nuki", "espressif", "tuya", "smart innovation", "indoorcam",
-                          "cam", "rmmini", "hangzhou", "quectel", "brw", "printer", "s380", "shapes", "iot", "sm-l300", "0017886")),
-    ("Mobiles", ("phone", "iphone", "ipad", "pixel", "android", "galaxy")),
-    ("Ordinateurs & serveurs", ("server", "pc", "mac", "win-", "qemu", "vm", "nas", "homelab", "clawhost", "home assistant", "raspberry")),
-]
 _INFRA = {"nas": "NAS Unraid", "homelab": "Homelab", "clawhost": "clawhost", "ha": "Home Assistant", "box": "Routeur / Box", "pc": "PC fixe Jeff"}
 _OWN_MACS = set()
 
@@ -191,14 +182,9 @@ def _own_macs():
     return _OWN_MACS
 
 
-def _cat(*words):
-    """Première source qui parle (nom, puis type NetScan, puis fabricant) : « PC JEFF » d'un fabricant de routeurs reste un PC."""
-    for w in words:
-        t = str(w or "").lower()
-        for c, keys in _CATS:
-            if t and any(k in t for k in keys):
-                return c
-    return "Autres"
+def _cat(nom, typ="", fabricant=""):
+    """Famille d'un appareil : voir genre.py (la même table donne son icône)."""
+    return genre.deviner(nom, typ, fabricant)[1]
 
 
 def _ts(v):

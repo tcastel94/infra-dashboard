@@ -206,6 +206,11 @@ def push():
     if claw:
         g("host_up", 1 if claw.get("up") else 0, host="clawhost")
         g("ping_ms", claw.get("ping"), host="clawhost")
+        # mesures lues en SSH : mêmes séries que le NAS et le homelab, sinon ses courbes restent vides
+        cm = claw.get("metrics") if claw.get("up") and isinstance(claw.get("metrics"), dict) else {}
+        for serie, v in (("cpu_percent", cm.get("cpu")), ("iowait_percent", cm.get("iowait")), ("mem_percent", cm.get("mem")), ("load1", (cm.get("load") or [None])[0]),
+                         ("net_rx_bytes", cm.get("rx")), ("net_tx_bytes", cm.get("tx"))):
+            g(serie, v, host="clawhost")
         for p in claw.get("probes", []):
             g("probe_up", 1 if p["up"] else 0, host="clawhost", port=p["port"], probe=p["name"])
             g("probe_ms", p.get("ms"), host="clawhost", port=p["port"], probe=p["name"])

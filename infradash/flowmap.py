@@ -18,7 +18,8 @@ l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_d
   en a deux, celui qui est présent, puis le plus petit identifiant), donc à son îlot. Une adresse qu'aucun appareil connu
   ne porte n'est dessinée nulle part : elle reste dans le non attribué. Chaque appareil publie ses liens (serveur,
   protocole, application, débits) ; il est présent s'il est en ligne ou vu en train d'échanger. `ap` est le point d'accès
-  Wi-Fi : le nom d'un nœud (« Box », « Répéteur »…), `"?"` (à confirmer) ou `""` ; jamais d'adresse.
+  Wi-Fi : le nom d'un nœud (« Box », « Répéteur »…), `"?"` (à confirmer) ou `""` ; jamais d'adresse. `via` (`switch`, `box`,
+  `repeater` ou `""`) et `port` : son rattachement, pour qu'une interface puisse dessiner une dalle par pièce.
   La part d'un appareil dans le débit d'une application du NAS est estimée dès que le conteneur a plus d'un couple
   (pair, protocole), un pair étant un appareil ou une machine : un seul appareil sur deux protocoles suffit.
 - Chemins : chaque conversation suit le chemin unique de l'arbre (squelette plus câbles des pièces, `cablage.route`) ;
@@ -31,7 +32,7 @@ l'entrée (toute lecture passe par les petites fonctions tolérantes `_num`, `_d
   serveur, est publié dans `peers` ({machine: octets/s}, pour « Parle avec » ; leur somme est le débit de la pièce) : flux
   dessinés par machine d'origine, plus les liens d'appareil des appareils au chemin inconnu, par machine. Les arcs Tailscale
   vers le VPS et les mobiles sont logiques (chemin `[homelab, vps]`), non routés.
-- Ports : l'interface de chaque serveur (arêtes `box → serveur` de la topologie) contre sa capacité ; pour clawhost, son
+- Ports : l'interface de chaque serveur (arêtes `box → serveur` de la topologie) contre sa capacité (vitesse négociée, 1 Gb/s à défaut) ; pour clawhost, son
   port du switch quand il est frais dans les deux sens (mesure réelle, capacité = vitesse du port), sinon l'estimation
   d'aujourd'hui ; la fibre contre le dernier test de débit.
 - Flux : sockets des serveurs (mesurés, octets par port), liens Tailscale repris de la topologie et applications
@@ -548,7 +549,7 @@ def inputs():
             "homelab_peers": live("homelab_peers"), "nas_peers": live("nas_peers"),
             "homelab_containers": live("homelab_containers"), "nas_containers": live("nas_containers"),
             "conntrack": live("nas_conntrack"), "latency": live("latency"),
-            "speedtest": STATE.get("slow", "speedtest"),
+            "speedtest": STATE.get("slow", "speedtest"), "host_links": STATE.get("slow", "host_links"),
             "links": _dict(STATE.get("slow", "homepage_links")).get("links"),
             "topology": STATE.get("derived", "topology"),
             "attach": dict(_ATTACH), "switch": STATE.get("slow", "switch"),
@@ -606,19 +607,21 @@ def build(inp):
     rates = cablage.switch_rates(inp.get("switch"), now)
     swp = _switch_ports(inp.get("devices"), rates)
 
-    # ports des serveurs
+    # ports des serveurs : capacité = vitesse négociée par leur carte réseau (`host_links`), 1 Gb/s si elle n'est pas connue
+    speeds = {h: _numornone(_dict(_dict(inp.get("host_links")).get(h)).get("speed_mbps")) for h in SERVERS}
     ports = {}
     for h in SERVERS:
+        cap = round(speeds[h] * 125_000) if speeds[h] and speeds[h] > 0 else PORT_CAPACITY
         e = next((e for e in edges if e.get("from") == "box" and e.get("to") == h and e.get("kind") == "uplink"), None)
         if e is None or h in off:
-            ports[h] = {"rx": None, "tx": None, "cap": PORT_CAPACITY, "load": None, "state": None, "est": False}
+            ports[h] = {"rx": None, "tx": None, "cap": cap, "load": None, "state": None, "est": False}
             continue
         rx, tx = round(_num(e.get("ab"))), round(_num(e.get("ba")))
         try:
-            load = max(rx, tx) / PORT_CAPACITY
+            load = max(rx, tx) / cap
         except OverflowError:
             load = None
-        ports[h] = {"rx": rx, "tx": tx, "cap": PORT_CAPACITY, "load": load, "state": load_state(load), "est": bool(e.get("estimated"))}
+        ports[h] = {"rx": rx, "tx": tx, "cap": cap, "load": load, "state": load_state(load), "est": bool(e.get("estimated"))}
     # clawhost : son port du switch, s'il est frais dans les deux sens, remplace l'estimation d'aujourd'hui (spec du lot B,
     # § 6) ; injoignable, il reste sans chiffre
     claw_sw = False
@@ -843,7 +846,7 @@ def build(inp):
                 if fab + fba > 0:
                     links.append({"host": host, "proto": proto, "app": app, "ab": fab, "ba": fba, "rate": fab + fba, "est": est})
             links.sort(key=lambda x: (-x["rate"], x["host"], x["proto"], x["app"] or ""))
-            rate = sum(x["rate"] for x in links)
+            rate, mine = sum(x["rate"] for x in links), _dict(attach.get(d["id"]))
             present = d["alive"] or rate > 0
             n["present"] += present
             if via_of[d["id"]] is None and rate > 0:   # au chemin inconnu dans une pièce à câbles connus : compté, non dessiné
@@ -854,6 +857,8 @@ def build(inp):
                     peers[x["host"]] = peers.get(x["host"], 0) + x["rate"]
             devices.append({"id": d["id"], "name": d["name"], "icon": d["icon"], "cat": d["cat"], "room": d["room"],
                             "islet": i["id"], "present": present, "conn": d["conn"], "ap": d["ap"], "ms": d["ms"], "rate": rate,
+                            "via": mine.get("via") if mine.get("via") in cablage.VIAS else "",
+                            "port": mine["port"] if isinstance(mine.get("port"), int) and not isinstance(mine["port"], bool) else None,
                             "est": any(x["est"] for x in links), "links": links})
         n["peers"] = dict(sorted(peers.items()))
         nodes[i["id"]] = n

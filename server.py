@@ -48,12 +48,15 @@ BUILD = _build_id()
 
 def page_statique(p, reglages=""):
     """Adresse demandée -> (fichier sous static/, redirection ou None). reglages : ce qui suit le « ? », gardé par la redirection. Pur : le contrôle « rien hors de static/ » reste dans do_GET."""
-    if p in ("/", "/index.html"):
+    suite = f"?{reglages}" if reglages else ""
+    if p in ("/", "/index.html", "/neuf"):   # l'accueil ; la barre finale est nécessaire aux liens relatifs de la page
+        return "", "/neuf/" + suite
+    if p == "/ancien":               # l'interface d'avant, gardée en secours
+        return "", "/ancien/" + suite
+    if p == "/ancien/":
         return "/index.html", None
     if p in ("/kiosk", "/kiosk/"):   # vue iPad de la cuisine
         return "/kiosk.html", None
-    if p == "/neuf":                 # nouvelle interface : la barre finale est nécessaire à ses liens relatifs
-        return "", "/neuf/" + (f"?{reglages}" if reglages else "")
     if p == "/neuf/":
         return "/neuf/index.html", None
     return p, None
@@ -269,7 +272,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps({"ok": True, "uptime": time.time() - STARTED}))
             p, ailleurs = page_statique(p, u.query)
             if ailleurs:
-                return self._send(301, "", "text/plain; charset=utf-8", {"Location": ailleurs, "Cache-Control": "no-store"})
+                # 302 et non 301 : un 301 reste en mémoire dans le navigateur, et un retour arrière ne se verrait pas
+                return self._send(302, "", "text/plain; charset=utf-8", {"Location": ailleurs, "Cache-Control": "no-store"})
             path = os.path.realpath(os.path.join(STATIC_DIR, p.lstrip("/")))
             if not path.startswith(os.path.realpath(STATIC_DIR) + os.sep) or not os.path.isfile(path):
                 return self._send(404, '{"error":"not found"}')

@@ -178,6 +178,12 @@ check("aucune adresse IP dans la carte", "192.168." not in json.dumps(fm))
 check("port du NAS : débits, charge 0,36, fluide",
       ports["nas"]["rx"] == 5_000_000 and ports["nas"]["tx"] == 45_000_000 and ports["nas"]["load"] == 0.36 and ports["nas"]["state"] == "ok")
 check("port du homelab : charge 0,048", ports["homelab"]["load"] == 0.048)
+vite = flowmap.build(dict(base(), host_links={"nas": {"type": "wired", "speed_mbps": 2500}, "homelab": {"speed_mbps": None}, "clawhost": "abîmé"}))["ports"]
+check("port du NAS : capacité = vitesse négociée de sa carte (2,5 Gb/s), la même charge compte donc moins", vite["nas"]["cap"] == 312_500_000 and vite["nas"]["load"] == 0.144)
+check("vitesse inconnue ou abîmée : 1 Gb/s, comme avant", vite["homelab"]["cap"] == 125_000_000 and vite["homelab"]["load"] == 0.048)
+check("appareils : par où chacun est branché, et sur quel port du switch ; vide si on ne sait pas",
+      {d["name"]: (d["via"], d["port"]) for d in flowmap.build(base())["devices"]} == {"Télé": ("switch", 8), "Portable": ("box", None)}
+      and all((d["via"], d["port"]) == ("", None) for d in flowmap.build(dict(base(), attach={}))["devices"]))
 fib = ports["fibre"]
 check("fibre : ce qui vient d'Internet et ce qui y part", fib["rx"] == 30_000 and fib["tx"] == 2_000)
 check("fibre : capacités tirées du test de débit, fluide, estimée",
@@ -1351,7 +1357,7 @@ check("présents : somme des îlots", fm["present"] == 4 and isinstance(fm["pres
 check("appareils : dans l'ordre des îlots puis de leurs appareils",
       [d["id"] for d in fm["devices"]] == ["ex-pc", "ex-prise", "ex-tv", "ex-tel", "ex-enceinte"])
 check("appareil : clés publiées, sans adresse",
-      all(sorted(d) == sorted(["id", "name", "icon", "cat", "room", "islet", "present", "conn", "ap", "ms", "rate", "est", "links"]) for d in fm["devices"]))
+      all(sorted(d) == sorted(["id", "name", "icon", "cat", "room", "islet", "present", "conn", "ap", "ms", "via", "port", "rate", "est", "links"]) for d in fm["devices"]))
 check("appareil : ap vide par défaut", all(d["ap"] == "" for d in fm["devices"]))
 tv = DV(fm)["ex-tv"]
 check("appareil : fiche recopiée de l'inventaire",

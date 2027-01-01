@@ -1,0 +1,76 @@
+/* InfraDash, nouvelle interface : l'assistant, ses rapports et le pilote (vue-assistant.js, vue-pilote.js, dialogue.js). Couleurs et tailles communes : neuf.css. */
+
+.demander { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 15px 0 12px; border-radius: 99px; background: rgba(74,158,255,.17); color: #cfe3ff; font-weight: 500; white-space: nowrap; transition: background .2s, transform .16s; }
+.demander:hover { background: rgba(74,158,255,.3); }
+.demander:active { transform: scale(.97); }
+.demander .ic { width: 19px; height: 19px; color: var(--acc); }
+[data-fiche=assistant] .demander { visibility: hidden; }
+
+/* ---------- la conversation ---------- */
+.fil-ia { display: grid; gap: 30px; margin-top: 24px; }
+.question { justify-self: end; width: fit-content; max-width: 86%; margin-left: auto; padding: 10px 16px; border-radius: 19px 19px 6px 19px; background: rgba(74,158,255,.2); overflow-wrap: anywhere; }
+.reponse { margin-top: 16px; display: grid; gap: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.reponse :is(ul, ol) { display: grid; gap: 7px; margin: 0; padding-left: 20px; list-style: disc; }
+.reponse ol { list-style: decimal; }
+.reponse li::marker { color: var(--acc); }
+.reponse h4, .bloc h4 { margin: 4px 0 0; font-size: 15.5px; font-weight: 600; color: var(--texte); }
+.reponse code:not(.code code) { padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.34); }
+.reponse .code { margin-top: 0; }
+.reponse.vient > :last-child::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 7px; border-radius: 50%; background: var(--acc); animation: souffler .8s ease-in-out infinite alternate; }
+@keyframes souffler { from { opacity: .25; transform: scale(.7); } }
+.cite { display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 6px; background: rgba(74,158,255,.18); color: #a9cdff; font-size: 11.5px; font-style: normal; font-weight: 600; line-height: 18px; vertical-align: 1px; }
+.tour .note { margin-top: 10px; }
+.tour footer { gap: 4px 10px; margin-top: 8px; } .tour footer .note { margin: 0; }
+.tour footer .lien { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; } .tour footer .ic { width: 17px; height: 17px; }
+.sources { display: grid; gap: 14px; margin-top: 4px; }
+.sources li { display: flex; gap: 12px; opacity: .72; } .sources .citee { opacity: 1; }
+.sources .cite { flex: none; align-self: start; min-width: 30px; margin: 2px 0 0; text-align: center; }
+.sources .tt small { white-space: normal; }
+.fiche a { color: #a9cdff; } .fiche a:hover { color: var(--texte); }
+
+.exemples { display: grid; gap: 8px; justify-items: start; }
+.exemples button { min-height: 42px; padding: 9px 16px; border-radius: 16px; background: var(--plage); text-align: left; line-height: 1.35; transition: background .2s, transform .16s; }
+.exemples button:hover { background: rgba(74,158,255,.2); }
+.exemples button:active { transform: scale(.98); }
+
+/* le champ reste en bas de la fiche, la conversation défile au-dessus */
+.pied-ia { position: sticky; bottom: -28px; z-index: 1; margin: 24px -28px -28px; padding: 14px 28px 22px; background: linear-gradient(180deg, transparent, #0b101b 18px); }
+.demande { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 16px; border-radius: 24px; background: rgba(0,0,0,.4); box-shadow: inset 0 0 0 1px rgba(255,255,255,.17); transition: box-shadow .2s; }
+.demande:focus-within { box-shadow: inset 0 0 0 2px var(--acc); }
+.demande textarea { flex: 1; min-width: 0; height: 36px; padding: 7px 0; border: 0; background: none; color: var(--texte); font: inherit; font-size: 16px; line-height: 22px; resize: none; outline: none; scrollbar-width: none; }
+.demande textarea::placeholder { color: var(--doux); opacity: 1; }
+.demande .rond-seul { width: 36px; height: 36px; background: var(--acc); color: #04101f; box-shadow: none; }
+.demande .rond-seul:hover { background: #7db8ff; }
+.pied-ia .outils { align-items: center; justify-content: space-between; margin-top: 10px; }
+.pied-ia .segments { flex: 0 1 auto; background: none; box-shadow: none; padding: 0; }
+.pied-ia .segments button { min-height: 32px; padding: 0 10px; font-size: 13.5px; }
+.pied-ia .lien { min-height: 32px; font-size: 13.5px; }
+.pied-ia .note { margin-top: 8px; }
+
+/* ---------- rapports ---------- */
+.bloc h4 { display: flex; align-items: baseline; gap: 10px; } .bloc h4 .point { flex: none; transform: translateY(-1px); }
+.bloc h4 + .note, .bloc h4 + p { margin-top: 5px; }
+.bloc > p + p { margin-top: 8px; }
+.bloc > p.agir { margin-top: 12px; } .agir { padding-left: 14px; border-left: 2px solid var(--acc); }
+.ordre { counter-reset: ordre; padding: 0; list-style: none; }
+.ordre li { counter-increment: ordre; align-items: flex-start; }
+.ordre li::before { content: counter(ordre); display: grid; place-items: center; width: 26px; height: 26px; margin-top: 2px; flex: none; border-radius: 50%; background: rgba(74,158,255,.18); color: #a9cdff; font-size: 13px; font-weight: 600; }
+.conseil { padding: 4px 0; border-bottom: 1px solid var(--trait); } .conseil:last-of-type { border: 0; }
+.conseil summary { gap: 12px; color: var(--texte); } .conseil summary b { flex: 1; font-weight: 500; line-height: 1.35; }
+.conseil[open] { padding-bottom: 16px; } .conseil .etapes-texte { margin-top: 16px; } .conseil dl { margin-top: 12px; }
+footer .note .roue { display: inline-block; width: 15px; height: 15px; margin-right: 9px; vertical-align: -2px; }
+.faitslignes em.off { color: var(--doux); } .faitslignes .point.off { background: var(--acc); }
+
+/* ---------- pilote ---------- */
+.ligne.fixe-l .tt small { white-space: normal; }
+.droit > h3 { margin-top: 10px; }
+.droit .segments { margin-top: 10px; } .droit .segments button { flex: 1 1 0; padding: 0 6px; }
+.droit .segments .en-place { color: var(--texte); } .droit .segments .en-place::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--ok); vertical-align: 1px; }
+.droit .note .lien { min-height: 0; padding: 0 2px; color: #a9cdff; }
+
+@media (max-width: 760px) {
+  [data-fiche=assistant] .fiche { max-height: 86%; }
+  .pied-ia { bottom: calc(-24px - env(safe-area-inset-bottom)); margin: 20px -20px calc(-24px - env(safe-area-inset-bottom)); padding: 14px 20px calc(18px + env(safe-area-inset-bottom)); }
+  .pied-ia .segments { flex: 1 1 100%; }
+  .droit .segments { flex-wrap: wrap; } .droit .segments button { flex: 1 1 auto; }
+}

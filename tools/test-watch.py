@@ -103,6 +103,12 @@ mass = [ev(NOW - 600 + i * 20 + k * 100, f"c{i} a redémarré") for i in range(6
 check("Boucle : épisode collectif (auto-update, reboot) ignoré", watch.restart_loops(mass, NOW) == [])
 check("Boucle : conteneur en cours de retrait ignoré", watch.restart_loops([ev(NOW - 60 * k, "nexus-db a redémarré") for k in range(4)], NOW) == [])
 check("Boucle : oubliée 1 h après", watch.restart_loops(E, NOW + 3 * 3600) == [])
+# deux rafales de même taille : c'est la plus récente qui compte. Sinon l'alerte s'éteint dès que la première a plus d'une heure, puis se
+# rallume au plantage suivant (vu le 2026-12-31 : « résolue » trois fois en une demi-heure pour un conteneur qui plantait toujours)
+deux = [ev(NOW - watch.LOOP_VISIBLE_S - 1200 + 60 * k, "x a redémarré") for k in range(3)] + [ev(NOW - 200 + 60 * k, "x a redémarré") for k in range(3)]
+check("Boucle : à égalité, la rafale la plus récente", [r[0] for r in watch.restart_loops(deux, NOW)] == ["x"])
+avant = [ev(NOW - watch.LOOP_VISIBLE_S - 1500 + 60 * k, "x a redémarré") for k in range(5)]
+check("Boucle : une plus grosse rafale déjà oubliée ne cache pas celle en cours", watch.restart_loops(avant + deux[3:], NOW)[0][1] == 3)
 
 
 # ----------------------------------------------------------------------------------------------- conteneur recréé ≠ conteneur qui plante

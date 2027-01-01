@@ -226,9 +226,11 @@
    ],
    "ms": 0.8,
    "name": "<i>x</i>",
+   "port": null,
    "present": true,
    "rate": 6660000,
-   "room": "a<b>&\"c"
+   "room": "a<b>&\"c",
+   "via": "box"
   },
   {
    "ap": "",
@@ -241,9 +243,11 @@
    "links": [],
    "ms": null,
    "name": "Enceinte",
+   "port": null,
    "present": false,
    "rate": 0,
-   "room": "a<b>&\"c"
+   "room": "a<b>&\"c",
+   "via": "box"
   },
   {
    "ap": "",
@@ -256,9 +260,11 @@
    "links": [],
    "ms": 9.0,
    "name": "Ampoule",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": "Salon"
+   "room": "Salon",
+   "via": "box"
   },
   {
    "ap": "",
@@ -281,9 +287,11 @@
    ],
    "ms": 14.0,
    "name": "Ordinateur portable",
+   "port": null,
    "present": true,
    "rate": 90100000,
-   "room": "Salon"
+   "room": "Salon",
+   "via": "repeater"
   },
   {
    "ap": "",
@@ -296,9 +304,11 @@
    "links": [],
    "ms": 0.5,
    "name": "Borne Wi-Fi",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": ""
+   "room": "",
+   "via": ""
   },
   {
    "ap": "",
@@ -311,9 +321,11 @@
    "links": [],
    "ms": 0.7,
    "name": "Console",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": ""
+   "room": "",
+   "via": ""
   },
   {
    "ap": "",
@@ -326,9 +338,11 @@
    "links": [],
    "ms": null,
    "name": "Mini-serveur",
+   "port": null,
    "present": false,
    "rate": 0,
-   "room": ""
+   "room": "",
+   "via": ""
   },
   {
    "ap": "",
@@ -341,9 +355,11 @@
    "links": [],
    "ms": 8.0,
    "name": "Prise",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": ""
+   "room": "",
+   "via": ""
   },
   {
    "ap": "",
@@ -356,9 +372,11 @@
    "links": [],
    "ms": 6.5,
    "name": "Téléphone",
+   "port": null,
    "present": true,
    "rate": 0,
-   "room": ""
+   "room": "",
+   "via": ""
   }
  ],
  "flows": [

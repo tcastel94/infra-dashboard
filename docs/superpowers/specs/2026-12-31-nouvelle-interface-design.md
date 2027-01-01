@@ -17,11 +17,12 @@ L'InfraDash actuel ne bouge pas avant la dernière.
 | 2 | Aujourd'hui | ce qu'InfraDash peut réparer, ce qui revient à l'utilisateur, les tâches de la nuit | lancer, programmer, annuler, remettre à plus tard |
 | 3 | Machines | disques, carte graphique, array, onduleur, conteneurs | les mêmes, quand InfraDash en propose une pour la machine ou le conteneur |
 | 4 | Réseau | flux animés, appareils en cartes, câbles ; corrections du code serveur (icônes, familles, doublons, unités) | nommer un appareil, le ranger dans une pièce, scanner |
-| 5 | Historique | note jour par jour, courbes de 1 heure à 30 jours, journal | aucun, lecture seule |
+| 5 | Historique | note jour par jour, courbes de 24 heures à 30 jours, alertes, journal | ranger une alerte, choisir où partent les notifications |
 | 6 | La bascule | la nouvelle interface devient la page d'accueil | l'ancienne reste à `/ancien/` |
 
-La maquette ne couvre pas tout : vulnérabilités, flux sortants, ports, assistant et mandats du pilote restent dans l'ancienne interface, avec un
-lien pour y aller, même après la bascule.
+La maquette ne couvrait pas tout. Décision du 01/01/2027, après le retour de l'utilisateur (« certaines actions me renvoient vers l'ancienne
+version de l'app ») : vulnérabilités, flux sortants, ports, assistant et mandats du pilote sont repris aussi, avant la bascule. Plus aucun bouton
+de la nouvelle interface ne mène à l'ancienne. Les livraisons 2, 3 et 5 arrivent ensemble, puis le réseau, puis ces dernières vues.
 
 ## Ce qui ne change pas
 

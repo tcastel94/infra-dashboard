@@ -4,6 +4,9 @@ Dashboard temps réel du homelab, du NAS Unraid et de clawhost.
 
 **URL :** http://192.168.2.4:7070 (LAN) · http://100.115.23.106:7070 (Tailscale)
 
+Depuis le 2027-01-01, cette adresse ouvre la **nouvelle interface** (`/neuf/`). L'ancienne reste disponible sur `/ancien/` ; la vue iPad `/kiosk`
+n'a pas changé. Détail : « La nouvelle interface devient la page d'accueil », en fin de document.
+
 ## Principe
 
 - **Lecture seule par défaut.** Les collecteurs n'exécutent que des chaînes fixes (`cat`, `grep`, `ss`, `docker ps/inspect`, `smbstatus`…), aucune entrée du navigateur n'est transmise. Seule exception, **désactivée tant qu'on ne l'active pas** : l'exécution des commandes du plan de correction (voir « Exécution sécurisée » plus bas).
@@ -24,7 +27,7 @@ Dashboard temps réel du homelab, du NAS Unraid et de clawhost.
 
 Les métriques du NAS et de clawhost sont aussi **écrites dans VictoriaMetrics** (préfixe `infradash_*`, écriture additive via `/api/v1/import/prometheus`) : historique 12 mois et utilisables dans Grafana.
 
-## Pages
+## Pages de l'ancienne interface (`/ancien/`)
 
 Six pages, chacune regroupant des vues en onglets (voir « Accueil Aujourd'hui… » plus bas) :
 **Aujourd'hui** (machines, file « À faire », flux live, résumé du journal, nuit, tendances) · **Machines & conteneurs** (Machines, Port Docker, Planning & crons) ·
@@ -2235,7 +2238,7 @@ VictoriaMetrics, aucune dépendance. Une seule commande fixe est envoyée au rou
 - Le collecteur figure dans la page **Diagnostics** (groupe « Journal » du menu), section « Santé des collecteurs », sous « Routeur : point d'accès
   Wi-Fi des appareils (60 s) ». Sa pastille y dit « erreur » (avec la phrase d'erreur dessous) quand le routeur n'a pas pu être relu, et
   « non configuré » tant que `router.json` n'existe pas.
-- Sans routeur, avec un jeu d'exemple : `http://127.0.0.1:7070/?demo=calme#flows/lan4` montre le Salon avec des appareils sur la box, sur le
+- Sans routeur, avec un jeu d'exemple : `http://127.0.0.1:7070/ancien/?demo=calme#flows/lan4` montre le Salon avec des appareils sur la box, sur le
   répéteur et « à confirmer ».
 
 ### Ce que ça montre
@@ -2467,7 +2470,7 @@ gagne un champ `sw`), rien dans VictoriaMetrics, aucune dépendance, aucun outil
   rappelle « vu du switch : reçu = envoyé par l'appareil ».
 - **Diagnostics** (`#insights`, « Santé des collecteurs »), ligne « switch » : « Switch : ports, débits et table MAC (15 s) », avec « non configuré » tant que
   `switch.json` n'existe pas, ou « erreur » et la phrase d'erreur.
-- Sans switch, avec un jeu d'exemple : `http://127.0.0.1:7070/?demo=calme#lan` ou `?demo=sature`.
+- Sans switch, avec un jeu d'exemple : `http://127.0.0.1:7070/ancien/?demo=calme#lan` ou `?demo=sature`.
 
 ### Ce que ça montre
 
@@ -2600,7 +2603,7 @@ des règles de câblage est dans `infradash/cablage.py` (fonctions pures, sans m
 - **Focus** : `#flows/switch` (les conversations qui traversent le switch, « en transit », et la liste des ports), `#flows/repeater`, `#flows/lan3`
   (une pièce : ses câbles arrivent comme points d'arrivée), plus les liens d'avant (`#flows/homelab`, `#flows/nas`, `#flows/clawhost`, `#flows/ha`).
 - Sans machine, avec un jeu d'exemple (chiffres générés par le code, aucune machine contactée) :
-  `http://127.0.0.1:7070/?demo=calme#flows/switch`, `?demo=calme#flows/repeater`, `?demo=calme#flows/lan3` et `?demo=sature#flows`.
+  `http://127.0.0.1:7070/ancien/?demo=calme#flows/switch`, `?demo=calme#flows/repeater`, `?demo=calme#flows/lan3` et `?demo=sature#flows`.
 
 ### Ce que ça montre
 
@@ -2934,10 +2937,10 @@ vit **à côté** de l'actuelle, comme un déploiement bleu/vert : même serveur
 
 ```bash
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7070/neuf/        # attendu : 200
-curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7070/             # attendu : 200, interface actuelle
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7070/ancien/      # attendu : 200, ancienne interface
 ```
 
-Puis comparer `/` et `/neuf/` côte à côte : mêmes CPU, disques et note. Enfin `/neuf/?mesure=1` sur chaque écran : 30 images par seconde ou plus.
+Puis comparer `/ancien/` et `/neuf/` côte à côte : mêmes CPU, disques et note. Enfin `/neuf/?mesure=1` sur chaque écran : 30 images par seconde ou plus.
 
 ### Retour arrière
 
@@ -2991,3 +2994,109 @@ Trois écarts relevés sur le homelab le soir de la mise en service :
 
 Piège : les événements « a redémarré » écrits avant cette mise à jour restent dans le journal. Une fausse alerte déjà affichée disparaît une heure
 après le dernier d'entre eux, pas au redémarrage d'InfraDash.
+
+## /neuf/ : Aujourd'hui, Machines et Historique agissent sur place (2027-01-01)
+
+Livraisons 2, 3 et 5 de la refonte. Ces pages n'envoient plus vers l'ancienne interface : tout se lit et se lance depuis `/neuf/`.
+
+| Page | Ce qu'on y fait |
+|---|---|
+| Aujourd'hui | les tâches à faire, chacune avec sa fiche : lancer maintenant, choisir un créneau, tout programmer, annuler, ranger, remettre à plus tard |
+| Machines | les trois machines, les baies de disques, la recherche dans les conteneurs, les sauvegardes, les courbes dans chaque fiche |
+| Historique | la note jour par jour et ce qui la fait baisser, les courbes sur 24 h, 7 j ou 30 j, les alertes à ranger, le journal |
+
+### Ce que les boutons appellent
+
+**Aucun nouveau droit** : ce sont les routes de l'interface actuelle (`/api/maint/approve`, `/api/maint/cancel`, `/api/actions/run`,
+`/api/todo/set`, `/api/alerts/ack`, `/api/settings`), avec l'en-tête `X-InfraDash: 1`, la phrase secrète et tous les contrôles du serveur.
+La liste est fermée dans `static/neuf/js/actions.js`, et `tools/test-neuf.mjs` échoue si une autre route y entre. C'est une seconde télécommande
+pour le même moteur.
+
+- La phrase secrète n'est jamais gardée : le champ est vidé après chaque envoi, réussi ou non.
+- « Lancer maintenant » ouvre le suivi. Le résultat affiché est celui du serveur : « à confirmer » si la machine n'a pas pu être relue.
+- Immich ne propose que ce que le serveur propose. Pas de bouton « Redémarrer » ajouté sur chaque conteneur.
+- Avec `?demo=…`, les boutons répondent mais rien n'est envoyé.
+
+### Qui fait quoi dans le code
+
+- `travaux.js`, `parc.js`, `historique.js` : trois traducteurs (tâches et créneaux, machines, passé) appelés par `donnees.js`. Une valeur absente
+  y devient `null`, puis « – » à l'écran.
+- `vue-aujourdhui.js`, `vue-machines.js`, `vue-historique.js` : le texte des pages et des fiches, sans aucun appel réseau.
+- `gestes.js` : le seul fichier qui relie un bouton à une route ; `courbes.js` : le seul qui lit `/api/history`, gardé 60 s en mémoire.
+
+### Corrigé au passage
+
+- **Courbes de clawhost** : InfraDash n'enregistrait pas son processeur, sa mémoire ni son réseau dans VictoriaMetrics (`vm.push`). L'historique
+  commence donc à la mise en service de cette version, rien ne peut être reconstitué avant.
+- **Alerte « redémarre en boucle » qui clignotait** (`watch.restart_loops`) : avec deux rafales de même taille, la règle gardait la plus ancienne.
+  L'alerte passait « résolue » dès que celle-ci avait plus d'une heure, puis revenait au plantage suivant. Seules les rafales encore visibles
+  comptent maintenant, et la plus récente l'emporte.
+
+### Vérifier après mise en service
+
+```bash
+curl -fsS 'http://127.0.0.1:7070/api/history?key=cpu&host=clawhost&range=1h' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d["series"]), "série(s)")'   # attendu : 1, quelques minutes après le redémarrage
+```
+
+Puis dans `/neuf/` : ouvrir une tâche, lire la fiche et la fermer sans rien lancer. Retour arrière : celui de la section « le socle », rien n'est
+changé dans les données ni dans les réglages.
+
+## La nouvelle interface devient la page d'accueil (2027-01-01)
+
+Livraisons 4 et 6 de la refonte. Plus aucun bouton ni lien de la nouvelle interface ne renvoie vers l'ancienne.
+
+| Adresse | Ce qui s'affiche |
+|---|---|
+| `/` | renvoie vers `/neuf/` |
+| `/neuf/` | la nouvelle interface : Aujourd'hui, Machines, Réseau, Sécurité, Historique |
+| `/ancien/` | l'interface d'avant, entière, gardée en secours |
+| `/kiosk` | la vue iPad, inchangée |
+
+- Le renvoi est **temporaire (302)**, pas définitif (301) : un navigateur garde un 301 en mémoire, et un retour arrière ne se verrait pas.
+- **Les anciens favoris marchent** : `/#vulns`, `/#lan`, `/#flows/nas`, et `/#insights` mis dans les notifications Unraid, arrivent sur la page
+  qui les remplace. La table est dans `static/neuf/js/morceaux.js` (`adresse`), et sert aussi aux liens que le serveur met dans ses tâches.
+
+### Ce qui a été ajouté
+
+| Où | Ce qu'on y fait |
+|---|---|
+| Réseau | les flux en direct sur un plateau 3D, les appareils (chercher, renommer, ranger par pièce, scanner), les câbles et les ports du switch |
+| Sécurité | les failles à corriger et la relecture d'une correction, les sorties vers Internet sur un globe, les ports ouverts et la recherche d'un port libre |
+| Bouton « Demander » | poser une question à l'assistant (touche `/` ou Ctrl+K) sur n'importe quelle page, relire ou relancer l'analyse des risques et les conseils d'architecture |
+| Aujourd'hui | le rapport du matin et le pilote : signer, renouveler ou retirer un droit, tout arrêter |
+| Historique | ce qui est à prévoir (disques, mémoire) |
+| Machines | toutes les tâches planifiées : horaires, prochaine exécution, commande |
+
+**Aucun nouveau droit** : mêmes routes, même phrase secrète, mêmes contrôles côté serveur. La liste fermée est dans `static/neuf/js/actions.js`.
+
+Ce qui reste seulement sur `/ancien/` : la frise des tâches sur 24 h, la carte de charge de la semaine, et la page de recherche dans les journaux
+(l'assistant les lit déjà quand une question porte dessus).
+
+### Corrigé côté serveur, page Réseau
+
+- **Icônes et familles fausses** : deux tables différentes décidaient de l'icône et de la famille, d'où une enceinte avec l'icône d'une télé. Une
+  seule table maintenant, `infradash/genre.py` : le nom d'abord, puis le type donné par NetScan, puis le fabricant. Un réglage fait à la main passe
+  toujours avant.
+- **Câble ou Wi-Fi** : un appareil vu sur un port du switch est câblé, même si le reste laissait penser au Wi-Fi.
+- **Charge d'un serveur** : calculée sur la vitesse réelle de sa carte réseau (2,5 Gb/s par exemple), plus sur 1 Gb/s pour tous.
+
+### Qui fait quoi dans le code
+
+- `lectures.js` : ce qui est lourd (failles, ports, pilote, assistant) est lu seulement quand l'écran le montre, comme un montage à la demande.
+- `pilote.js`, `ia.js`, `securite.js`, `reseau.js` : les traducteurs ; `vue-*.js` : le texte ; `dialogue.js` : l'assistant et le pilote ;
+  `plateau.js`, `globe.js` : la 3D, qu'on peut perdre sans rien perdre d'autre.
+
+### Vérifier après mise en service
+
+```bash
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://127.0.0.1:7070/          # attendu : 302, puis l'adresse de /neuf/
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7070/ancien/                 # attendu : 200
+curl -fsS http://127.0.0.1:7070/api/lan/inventory | python3 -c 'import json,sys,collections; print(collections.Counter(x.get("cat") for x in json.load(sys.stdin).get("devices") or []))'
+```
+
+Pièges :
+
+- Un écran ou un raccourci réglé sur `/` change d'interface tout seul. Pour garder l'ancienne dessus, lui donner `/ancien/`.
+- Un onglet déjà ouvert se recharge tout seul après la mise en service, et passe donc lui aussi à la nouvelle interface.
+
+Retour arrière : `git checkout <version d'avant>` puis redémarrage du serveur. Aucune donnée ni aucun réglage ne change de format.
