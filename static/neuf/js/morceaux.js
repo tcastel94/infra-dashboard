@@ -27,6 +27,12 @@ export const tetePage = (titre, mots, page, onglets, onglet) => `<div class="tet
 
 export const SWITCH = { lu: "ok", muet: "wn", absent: "off" };   // état du switch -> couleur du voyant
 export const JOUR = { bleu: "bleu", blanc: "blanc", rouge: "rouge", inconnu: "inconnu" };
+/* Une « vue » de l'ancienne interface -> sa page dans la nouvelle. Le serveur les nomme encore dans ses tâches (« #vulns ») et l'assistant dans
+   ses sources (« vulns ») : sans cette table, un clic renverrait vers l'ancienne interface. */
+const PAGES_DES_VUES = { vulns: ["securite/failles", "Sécurité"], egress: ["securite/internet", "Sécurité"], network: ["securite/internet", "Sécurité"], ports: ["securite/ports", "Sécurité"], lan: ["reseau/appareils", "Réseau"], flows: ["reseau/flux", "Réseau"],
+  machines: ["machines", "Machines"], containers: ["machines", "Machines"], storage: ["machines", "Machines"], backups: ["machines", "Machines"], journal: ["historique", "Historique"], scores: ["historique", "Historique"],
+  ...Object.fromEntries(["today", "overview", "insights", "planning", "ai", "architect"].map((v) => [v, ["aujourdhui", "Aujourd'hui"]])) };
+export const adresse = (vue) => { const v = String(vue ?? "").replace(/^#/, ""); return Object.hasOwn(PAGES_DES_VUES, v) ? { lien: `#${PAGES_DES_VUES[v][0]}`, nom: PAGES_DES_VUES[v][1] } : null; };
 /* objets de la baie sans mesure : décor, avec un nom au survol */
 export const DECOR = { brassage: ["Panneau de brassage", "24 prises"], reserve: ["Switch de réserve", "pas branché"] };
 

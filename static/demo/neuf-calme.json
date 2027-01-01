@@ -2349,38 +2349,207 @@
   "ai": {
    "status": "ok",
    "phase": null,
+   "started": 1699981926,
    "finished": 1699982000,
    "duration_s": 74,
    "model": "modele-exemple:12b",
    "error": null,
    "next_run": 1700068400,
    "result": {
-    "etat_global": "surveiller",
+    "etat_global": "a_surveiller",
     "synthese": "L'ensemble tourne. Deux points à traiter cette semaine : le serveur de films exposé sur Internet, et un disque qui se remplit.",
     "risques": [
      {
       "titre": "Serveur de films exposé",
-      "gravite": "elevee",
-      "detail": "Une faille exploitée existe pour cette version."
+      "probabilite": "elevee",
+      "horizon": "7j",
+      "impact": "Un inconnu pourrait lire les fichiers du serveur de films.",
+      "signaux": [
+       "Une faille déjà exploitée existe pour cette version",
+       "Le site répond depuis Internet"
+      ],
+      "action": "Mettre à jour films-exemple cette nuit."
+     },
+     {
+      "titre": "Disque 4 bientôt plein",
+      "probabilite": "moyenne",
+      "horizon": "30j",
+      "impact": "Plus de place pour les nouvelles copies.",
+      "signaux": [
+       "88 % rempli, 19 Go de plus par jour"
+      ],
+      "action": "Déplacer les vieux fichiers vers le disque 5."
      }
     ],
     "actions_prioritaires": [
      {
-      "titre": "Mettre à jour films-exemple",
-      "detail": "Une version corrigée existe."
+      "action": "Mettre à jour films-exemple",
+      "pourquoi": "Une version corrigée existe.",
+      "effort": "faible"
+     },
+     {
+      "action": "Faire de la place sur le disque 4",
+      "pourquoi": "Il sera plein dans 7 semaines.",
+      "effort": "moyen"
      }
     ],
     "points_positifs": [
      "Sauvegardes à l'heure",
      "Aucun conteneur en boucle"
+    ],
+    "questions_ouvertes": [
+     "Le portable absent depuis trois jours sert-il encore ?"
     ]
    }
   },
   "forecasts": {
    "t": 1699999400,
    "items": [
-    {"id": "disque-4", "title": "Disque 4 plein", "horizon": "dans 7 semaines", "eta_days": 49, "detail": "Il se remplit de 19 Go par jour.", "current": 88, "unit": "%", "trend_per_day": 0.24, "severity": "warn", "series": []},
-    {"id": "cert", "title": "Certificat de films.exemple.test", "horizon": "dans 26 jours", "eta_days": 26, "detail": "Renouvellement automatique attendu avant.", "current": 26, "unit": "jours", "trend_per_day": -1, "severity": "info", "series": []}
+    {"id": "disque-4", "title": "Disque 4 presque plein", "horizon": "90j", "eta_days": 49, "detail": "Il se remplit de 19 Go par jour.", "current": 88, "unit": "%", "trend_per_day": 0.24, "severity": "warn", "host": "nas", "confidence": "moyenne", "series": []},
+    {"id": "cert", "title": "Certificat TLS films.exemple.test", "horizon": "30j", "eta_days": 26, "detail": "Renouvellement automatique attendu avant.", "current": 26, "unit": "j", "trend_per_day": -1, "severity": "info", "host": "internet", "confidence": "élevée", "series": []},
+    {"id": "cache", "title": "Cache presque plein", "horizon": ">90j", "eta_days": null, "detail": "Stable depuis un mois.", "current": 41, "unit": "%", "trend_per_day": 0, "severity": "info", "host": "nas", "confidence": "élevée", "series": []}
+   ]
+  },
+  "night": {
+   "date": "2023-11-14",
+   "t": 1699946000,
+   "t0": 1699913600,
+   "t1": 1699946000,
+   "etat": "orange",
+   "ia": true,
+   "raison": "",
+   "model": "modele-exemple:12b",
+   "escalade": false,
+   "resume": "Nuit calme, sauf une copie en retard.",
+   "changes_label": "Depuis hier",
+   "changes": [
+    "recettes-exemple est passé en version 2.4",
+    "Un nouvel appareil sur le réseau"
+   ],
+   "todo_now": 1,
+   "incidents": [
+    {
+     "titre": "Copie des documents en retard",
+     "gravite": "attention",
+     "cause_probable": "La copie de la veille durait encore.",
+     "action": "Décaler la copie des photos d'une heure.",
+     "confiance": "moyenne",
+     "source": "ia",
+     "faits": [
+      "F1"
+     ]
+    },
+    {
+     "titre": "musique-exemple redémarré une fois",
+     "gravite": "info",
+     "cause_probable": "Mise à jour de l'image.",
+     "action": "Rien à faire.",
+     "confiance": "elevee",
+     "source": "regle",
+     "faits": [
+      "F2"
+     ]
+    }
+   ],
+   "pilot": [
+    "Mise à jour de musique-exemple : aurait été lancée à 03:00, le pilote observe seulement."
+   ],
+   "facts": [
+    {
+     "id": "F1",
+     "text": "documents-exemple : copie finie à 04:12 au lieu de 03:10"
+    }
+   ],
+   "proposals": [
+    {
+     "title": "Relire le journal de la copie",
+     "host": "nas",
+     "kind": "commande",
+     "why": "Pour savoir ce qui a pris du temps.",
+     "steps": [
+      {
+       "label": "Les 50 dernières lignes",
+       "cmd": "docker logs --tail 50 copie-exemple"
+      }
+     ],
+     "check": "La durée est écrite à la fin.",
+     "risk": "Aucun, lecture seule."
+    }
+   ]
+  },
+  "architect": {
+   "status": "ok",
+   "phase": null,
+   "error": null,
+   "model": "modele-exemple:12b",
+   "result_t": 1699820000,
+   "duration_s": 210,
+   "result": {
+    "niveau": "correct",
+    "synthese": "Base saine. Le point faible reste la copie unique des photos, sur la même machine que les originaux.",
+    "recommandations": [
+     {
+      "titre": "Une copie des photos hors du NAS",
+      "domaine": "sauvegarde",
+      "faits": [
+       "S1"
+      ],
+      "pourquoi": "Une panne du NAS emporterait les originaux et la copie.",
+      "etat_cible": "Une copie par semaine sur une autre machine.",
+      "etapes": [
+       "Choisir la machine qui reçoit la copie",
+       "Programmer la copie le dimanche",
+       "Restaurer un album pour vérifier"
+      ],
+      "verification": "Un album restauré s'ouvre.",
+      "retour_arriere": "Supprimer la tâche programmée.",
+      "gain": "Les photos survivent à une panne.",
+      "effort": "moyen",
+      "risque": "faible",
+      "priorite": "P1",
+      "source": "ia"
+     },
+     {
+      "titre": "Une prise protégée pour le mini PC",
+      "domaine": "reseau",
+      "faits": [
+       "R1"
+      ],
+      "pourquoi": "Il tient le DNS de toute la maison.",
+      "etat_cible": "",
+      "etapes": [],
+      "verification": "",
+      "retour_arriere": "",
+      "gain": "",
+      "effort": "faible",
+      "risque": "faible",
+      "priorite": "P2",
+      "source": "regle"
+     }
+    ],
+    "ne_pas_faire": [
+     "Ajouter une machine : la charge actuelle ne le demande pas."
+    ]
+   },
+   "facts": [
+    {
+     "id": "S1",
+     "domain": "sauvegarde",
+     "level": "crit",
+     "host": "nas",
+     "title": "Photos copiées une seule fois",
+     "evidence": "Aucune copie hors du NAS",
+     "hint": ""
+    },
+    {
+     "id": "R1",
+     "domain": "reseau",
+     "level": "warn",
+     "host": "homelab",
+     "title": "Mini PC sans onduleur",
+     "evidence": "",
+     "hint": ""
+    }
    ]
   }
  },
@@ -2664,12 +2833,12 @@
    "stopped": false,
    "staging": false,
    "classes": [
-    {"id": "redemarrage", "label": "Redémarrer un conteneur malade", "mode": "préavis", "effective": "préavis", "mandate_expires": 1701728000, "tripped_at": null, "shadow_since": 1698963200, "mode_since": 1698963200, "can": {"préavis": [true, []], "autonome": [true, []]}, "manual_ok": 4, "budget": {"nas": 0, "homelab": 0}},
-    {"id": "maj_images", "label": "Mettre à jour une image sans base de données", "mode": "ombre", "effective": "ombre", "mandate_expires": null, "tripped_at": null, "shadow_since": 1698963200, "mode_since": 1698963200, "can": {"préavis": [true, []], "autonome": [false, ["Il faut 3 lancements manuels réussis, il y en a 1."]]}, "manual_ok": 1, "budget": {"nas": 0, "homelab": 0}, "tonight": {"title": "Mettre à jour musique-exemple", "slot": 1700018000, "deposited": false}},
-    {"id": "maj_maison", "label": "Reconstruire une image maison", "mode": "ombre", "effective": "ombre", "mandate_expires": null, "tripped_at": null, "shadow_since": 1698963200, "mode_since": 1698963200, "can": {"préavis": [false, ["Encore 2 jours d'observation."]], "autonome": [false, ["Encore 2 jours d'observation."]]}, "manual_ok": 1, "budget": {"nas": 0, "homelab": 0}, "tonight": null}
+    {"id": "redemarrage", "label": "Redémarrage d'un conteneur hors service", "mode": "préavis", "effective": "préavis", "mandate_expires": 1701728000, "tripped_at": null, "shadow_since": 1698963200, "mode_since": 1698963200, "can": {"préavis": [true, []], "autonome": [true, []]}, "manual_ok": 4, "budget": {"nas": 0, "homelab": 0}},
+    {"id": "maj_images", "label": "Mise à jour d'images hors base de données", "mode": "ombre", "effective": "ombre", "mandate_expires": null, "tripped_at": null, "shadow_since": 1698963200, "mode_since": 1698963200, "can": {"préavis": [true, []], "autonome": [false, ["Il faut 3 lancements manuels réussis, il y en a 1."]]}, "manual_ok": 1, "budget": {"nas": 0, "homelab": 0}, "tonight": {"title": "Mettre à jour musique-exemple", "slot": 1700018000, "deposited": false}},
+    {"id": "maj_maison", "label": "Reconstruction d'images maison", "mode": "ombre", "effective": "ombre", "mandate_expires": null, "tripped_at": null, "shadow_since": 1698963200, "mode_since": 1698963200, "can": {"préavis": [false, ["Encore 2 jours d'observation."]], "autonome": [false, ["Encore 2 jours d'observation."]]}, "manual_ok": 1, "budget": {"nas": 0, "homelab": 0}, "tonight": null}
    ],
    "decisions": [
-    {"id": "dec-1", "t": 1699967600, "title": "Redémarrer documents-exemple", "classe": "redemarrage", "mode": "préavis", "verdict": "attendre", "raison": "Le contrôle de santé vient juste d'échouer : je regarde encore 10 minutes.", "faits": ["12 échecs de suite"], "enquete": null},
+    {"id": "dec-1", "t": 1699967600, "title": "Redémarrer documents-exemple", "classe": "redemarrage", "mode": "préavis", "verdict": "attendre", "raison": "Le contrôle de santé vient juste d'échouer : je regarde encore 10 minutes.", "faits": ["12 échecs de suite"], "enquete": {"state": "running", "health": "unhealthy", "restarts": 0, "image": "documents-exemple:2.1", "host": "nas", "name": "documents-exemple", "t": 1699967600, "contexte": ["Une copie tournait au même moment"], "logs": ["Délai dépassé en attendant la base"]}},
     {"id": "dec-2", "t": 1699928000, "title": "Mettre à jour musique-exemple", "classe": "maj_images", "mode": "ombre", "verdict": "lancer", "raison": "Petite version, aucune base de données, retour arrière connu.", "faits": [], "enquete": null},
     {"id": "dec-3", "t": 1699892000, "title": "Mettre à jour photos-exemple", "classe": "maj_images", "mode": "ombre", "verdict": "écarté", "raison": "Version majeure.", "faits": [], "enquete": null}
    ],

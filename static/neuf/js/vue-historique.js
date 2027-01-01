@@ -5,6 +5,7 @@ import { MACHINES } from "./travaux.js";
 import { courbe, DUREES } from "./courbes.js";
 import { phrase, compteur, enTete } from "./morceaux.js";
 import { segments } from "./vue-machines.js";
+import { carteAPrevoir } from "./vue-assistant.js";
 import { ligneTache } from "./vue-aujourdhui.js";
 
 const MESURES = [["cpu", "Processeur"], ["mem", "Mémoire"], ["reseau", "Réseau"]], COURT = 12;   // événements montrés avant « Voir plus »
@@ -39,7 +40,7 @@ export function pageHistorique(m, ui = {}) {
   return `<div class="lead" style="--i:0"><h1>${g === null ? "Historique" : `${compteur(g)} sur 100`}</h1><p>${g === null ? "Ta note n'est pas encore calculée." : tendance(m.historique.notes) || "Ta note du jour."}</p></div>`
     + carteNote(m, 1)
     + `<section class="card" style="--i:2"><div class="outils">${segments("h.mesure", mesure, MESURES, "Mesure")}${segments("h.duree", plage, DUREES, "Durée")}</div>${courbe(`${mesure}|*|${plage}`, "")}</section>`
-    + carteAlertes(m) + carteJournal(m, ui);
+    + carteAPrevoir(m, 3) + carteAlertes(m) + carteJournal(m, ui);
 }
 
 /* ---------- fiches ---------- */

@@ -15,7 +15,7 @@ async function copier(texte) {
   const z = document.createElement("textarea"); z.value = texte; z.style.cssText = "position:fixed;opacity:0"; document.body.append(z); z.select(); document.execCommand("copy"); z.remove();
 }
 
-/* monter({ exemple, completer, modele, ouvrirFiche, fermerFiche }) -> { occupe() }
+/* monter({ exemple, completer, modele, ouvrirFiche, fermerFiche }) -> { occupe(), dire(texte), copier(texte) }
    completer(f) : remplace l'état brut par f(état), voir connexion.js ; modele() : le modèle affiché.
    occupe() : vrai pendant une série d'envois ; app.js laisse alors la fiche ouverte telle quelle. */
 export function monter({ exemple, completer, modele, ouvrirFiche, fermerFiche }) {
@@ -172,7 +172,7 @@ export function monter({ exemple, completer, modele, ouvrirFiche, fermerFiche })
   addEventListener("submit", (e) => {
     const n = e.target.closest("form.nommer"); if (n) { e.preventDefault(); if (n.getAttribute("aria-busy") !== "true") nommer(n); return; }
     const p = e.target.closest("form.libre"); if (p) { e.preventDefault(); chercherPorts(p); return; }
-    const f = e.target.closest("form.lancer"); if (!f) return;
+    const f = e.target.closest("form.lancer"); if (!f || !("lance" in f.dataset || "lots" in f.dataset)) return;   // les autres : dialogue.js
     e.preventDefault(); if (f.getAttribute("aria-busy") === "true") return;
     if ("lots" in f.dataset) lancerLots(f); else lancer(f, e.submitter ? e.submitter.value : "");
   });
@@ -188,5 +188,5 @@ export function monter({ exemple, completer, modele, ouvrirFiche, fermerFiche })
     else if ("copie" in d) { await copier(b.parentElement.querySelector("code").textContent); b.innerHTML = ic("ok"); setTimeout(() => { b.innerHTML = ic("copier"); }, 1500); }
     else if ("defaire" in d) { const f = defaire; toast.classList.remove("on"); defaire = null; if (f) f(); }
   });
-  return { occupe: () => serie };
+  return { occupe: () => serie, dire, copier };
 }

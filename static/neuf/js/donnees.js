@@ -20,6 +20,8 @@
      travaux: voir travaux.js, parc: voir parc.js, historique: voir historique.js,
      facade: { switch, onduleur } }                                               modèles lus sur les appareils, écrits sur leur façade en 3D */
 
+import { pilote } from "./pilote.js";
+import { ia } from "./ia.js";
 import { objet, liste, texte, nombre, part, remplissage } from "./lire.js";
 import { travaux, MACHINES as NOMS } from "./travaux.js";
 import { securite } from "./securite.js";
@@ -168,7 +170,7 @@ export function modele(etat, maintenant) {
     tempo: { jour: jour(tempo.couleur), demain: jour(tempo.demain), joignable: tempo.ok === true },
     reseau: { down: mb(sp.download), up: mb(sp.upload), ping: nombre(objet(objet(live.latency).internet).ms) },
     onduleur: { batterie: nombre(ups.BCHARGE), minutes: nombre(ups.TIMELEFT), secteur: /ONLINE/.test(statut) ? true : /ONBATT/.test(statut) ? false : null, statut },
-    afaire, travaux: w, securite: securite({ slow, live, der, detail: objet(e.detail), machines: m, taches: w.taches }), parc: parc(live, slow, der, m, t), historique: historique(der, e.events),
+    afaire, travaux: w, pilote: pilote(objet(e.detail).pilote), ia: ia({ der, detail: objet(e.detail) }), securite: securite({ slow, live, der, detail: objet(e.detail), machines: m, taches: w.taches }), parc: parc(live, slow, der, m, t), historique: historique(der, e.events),
     facade: { switch: texte(sw.model).trim(), onduleur: texte(ups.MODEL).trim() },
   };
 }

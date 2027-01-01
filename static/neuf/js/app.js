@@ -11,6 +11,7 @@ import { ongletSecurite, destinations } from "./vue-securite.js";
 import { monter as monterLectures } from "./lectures.js";
 import { monter as monterGestes } from "./gestes.js";
 import { monter as monterCourbes } from "./courbes.js";
+import { monter as monterDialogue } from "./dialogue.js";
 
 const $ = (s) => document.querySelector(s), corps = document.body;
 const CALME = matchMedia("(prefers-reduced-motion: reduce)").matches;   // réglage « réduire les animations » du système
@@ -23,6 +24,7 @@ const ONGLETS = { reseau: ongletReseau, securite: ongletSecurite };   // pages �
    ui : ce qui est réglé sur les pages (recherche, filtres, durée des courbes) ; perdu au rechargement, c'est voulu. */
 const S = { recu: modele({}, 0), m: modele({}, 0), scene: modele({}, 0), heure: null, coupe: false, page: null, fiche: null, pile: [], retour: null, recharger: false, ui: {} };
 let gestes = null;    // les boutons qui agissent, voir gestes.js
+let dialogue = null;  // l'assistant et le pilote, voir dialogue.js
 let courbes = null;   // l'historique, voir courbes.js
 let lectures = null;  // ce qui ne se lit que quand on le regarde, voir lectures.js
 let baie = null;   // la scène 3D, quand elle est là : { majour, viser, survol, cable, cadrer, decor }, voir baie.js
@@ -66,7 +68,7 @@ function remplacer(boite, html) {
 function allerPage() {
   const [voulue, onglet = ""] = location.hash.slice(1).split("/"), nom = PAGES.some(([p]) => p === voulue) ? voulue : "aujourdhui";   // « #reseau/appareils » : page, puis onglet
   if (nom === S.page && (S.ui[`${nom}.onglet`] || "") === onglet) return;
-  fermerFiche(); S.page = nom; corps.dataset.page = nom; S.ui[`${nom}.onglet`] = onglet; corps.dataset.onglet = ONGLETS[nom] ? ONGLETS[nom](S.ui) : ""; if (corps.dataset.onglet !== "flux") S.ui["flux.piece"] = null;
+  fermerFiche(); S.page = S.ui.page = nom; corps.dataset.page = nom; S.ui[`${nom}.onglet`] = onglet; corps.dataset.onglet = ONGLETS[nom] ? ONGLETS[nom](S.ui) : ""; if (corps.dataset.onglet !== "flux") S.ui["flux.piece"] = null;
   document.querySelectorAll("nav a").forEach((a) => { if (a.hash === `#${nom}`) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   lentille(); remplacer($("#vue"), page(nom, S.m, S.ui)); $("#vue").scrollTop = 0; viser(); demander(); if (petit()) scrollTo(0, 0);
 }
@@ -79,7 +81,7 @@ function lentille() {
 
 /* ---------- fiches ---------- */
 function ouvrirFiche(genre, id, depuis) {
-  const html = fiche(S.m, genre, id); if (!html) return;
+  const html = fiche(S.m, genre, id, S.ui); if (!html) return;
   if (!S.fiche) S.retour = depuis || document.activeElement;
   else if (depuis && $("#fiche").contains(depuis)) S.pile.push(S.fiche); else S.pile = [];
   montrerFiche([genre, id], html);
@@ -87,9 +89,10 @@ function ouvrirFiche(genre, id, depuis) {
 function montrerFiche(f, html) {
   S.fiche = f; corps.dataset.fiche = f[0]; $("#tiroir").removeAttribute("inert"); $("#fiche").classList.toggle("empilee", S.pile.length > 0);
   remplacer($("#fiche .corps"), html); $("#fiche").scrollTop = 0; $("#fiche").focus({ preventScroll: true }); viser(); demander();
+  if (f[0] === "assistant" && dialogue) dialogue.ouvert();
 }
 function revenir() {
-  const f = S.pile.pop(), html = f && fiche(S.m, ...f); if (html) montrerFiche(f, html); else fermerFiche();
+  const f = S.pile.pop(), html = f && fiche(S.m, ...f, S.ui); if (html) montrerFiche(f, html); else fermerFiche();
 }
 function fermerFiche() {
   if (!S.fiche) return;
@@ -116,7 +119,7 @@ function rendre() {
   corps.dataset.humeur = S.m.etat.mot;
   poser($("#vue"), page(S.page, S.m, S.ui)); poser($("#mini"), dansLaBaie(S.m)); poser($("#tempo"), tempo(S.m));
   poser($(".note3"), `<b>${nombre(S.scene.note.globale, 0)}</b><small>sur 100</small>`);
-  if (S.fiche && !(gestes && gestes.occupe())) { const html = fiche(S.m, ...S.fiche); if (html) poser($("#fiche .corps"), html); else fermerFiche(); }
+  if (S.fiche && !(gestes && gestes.occupe())) { const html = fiche(S.m, ...S.fiche, S.ui); if (html) poser($("#fiche .corps"), html); else fermerFiche(); }
   if (courbes) courbes.remplir();
   if (baie) baie.majour(S.scene);
 }
@@ -129,7 +132,7 @@ function surFraicheur(mot, ageS) {
 }
 
 /* ---------- montage ---------- */
-$(".marque").innerHTML = `${LOGO}<b>InfraDash</b>`; $(".croix").innerHTML = ic("fermer"); $(".revenir").innerHTML = `${ic("retour")}Retour`;
+$(".marque").innerHTML = `${LOGO}<b>InfraDash</b>`; $(".croix").innerHTML = ic("fermer"); $(".demander").innerHTML = `${ic("assistant")}<span>Demander</span>`; $(".revenir").innerHTML = `${ic("retour")}Retour`;
 $("nav").insertAdjacentHTML("beforeend", PAGES.map(([id, nom]) => `<a href="#${id}">${ic(id)}<span>${nom}</span></a>`).join(""));
 const plier = (oui) => {
   corps.dataset.pli = oui ? "1" : ""; $("#plier").innerHTML = `${ic("replier")}<span>Replier</span>`;
@@ -142,6 +145,7 @@ addEventListener("click", (e) => {
   const b = e.target.closest("[data-ouvre]"), r = e.target.closest("[data-regle]");
   const p = e.target.closest("[data-piece]");
   if (r) regler(r.dataset.regle, "sans" in r.dataset ? null : r.dataset.val); else if (p) ouvrirPiece(p.dataset.piece); else if (b) ouvrirFiche(b.dataset.ouvre, b.dataset.id, b); else if (e.target.closest("[data-ferme]")) fermerFiche(); else if (e.target.closest("[data-revenir]")) revenir();
+  else { const a = e.target.closest("#fiche a[href^='#']"); if (a && a.hash === location.hash) fermerFiche(); }   // lien vers la page déjà affichée dessous
 });
 /* un réglage de page change : on redessine, la mise à jour ne touche que ce qui diffère (la recherche garde donc le clavier) */
 function regler(cle, valeur) { S.ui[cle] = valeur; rendre(); if (cle.startsWith("net.") || cle === "pt.h") viser(); if (cle.startsWith("flux.")) { if (cle === "flux.piece") remplacer($("#vue"), page(S.page, S.m, S.ui)); viser(); } }
@@ -154,8 +158,12 @@ const quitterPiece = () => { if (S.ui["net.pays"]) regler("net.pays", ""); if (S
 addEventListener("input", (e) => { const c = e.target.closest("[data-cherche]"); if (c) regler(c.dataset.cherche, c.value); });
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") { if (S.pile.length) revenir(); else if (S.fiche) fermerFiche(); else quitterPiece(); }
+  const ecrit = e.target.closest && e.target.closest("input, textarea, select");
+  if ((e.key === "/" && !ecrit && !e.ctrlKey && !e.metaKey && !e.altKey) || (e.key.toLowerCase() === "k" && (e.ctrlKey || e.metaKey))) {   // « / » ou Ctrl+K : poser une question
+    e.preventDefault(); if (S.fiche && S.fiche[0] === "assistant") fermerFiche(); else ouvrirFiche("assistant", "", $(".demander"));
+  }
   if (e.key === "Tab" && S.fiche) {   // le clavier reste dans la fiche tant qu'elle est ouverte
-    const f = [...$("#fiche").querySelectorAll("button, a[href], input, summary")].filter((x) => x.offsetParent && !x.disabled), bord = e.shiftKey ? f[0] : f[f.length - 1];
+    const f = [...$("#fiche").querySelectorAll("button, a[href], input, textarea, select, summary")].filter((x) => x.offsetParent && !x.disabled), bord = e.shiftKey ? f[0] : f[f.length - 1];
     if (document.activeElement === bord || (e.shiftKey && document.activeElement === $("#fiche"))) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
   }
 });
@@ -176,6 +184,7 @@ const { completer, exemple } = ouvrir({ surEtat, surFraicheur, surVersion() { S.
 lectures = monterLectures({ exemple, completer, ou: () => ({ page: S.page, onglet: corps.dataset.onglet, fiche: S.fiche && S.fiche[0] }) }); demander();
 courbes = monterCourbes({ exemple, modele: () => S.m }); courbes.remplir();
 gestes = monterGestes({ exemple, completer, modele: () => S.m, ouvrirFiche, fermerFiche });
+dialogue = monterDialogue({ exemple, ui: () => S.ui, regler, relire: (nom) => lectures.relire(nom), dire: gestes.dire, copier: gestes.copier });
 
 /* la 3D en dernier : la page est déjà lisible pendant qu'elle se prépare */
 import("./baie.js").then((b) => b.monter({ modele: S.scene, calme: CALME, petit, ouvrirFiche, fermerFiche, quitterPiece, regler }))

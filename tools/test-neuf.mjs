@@ -226,7 +226,7 @@ controle("heures : à Paris, dites par rapport à maintenant", quand(T0 + 4.5 * 
 controle("durées en minutes", minutes(25) === "25 min" && minutes(80) === "1 h 20" && minutes(120) === "2 h" && minutes(null) === "–");
 
 const { ROUTES, appeler } = await depuis("neuf/js/actions.js");
-controle("actions : seulement des routes connues", Object.values(ROUTES).every((r) => /^\/api\/(maint\/(approve|cancel)|todo\/set|actions\/run|alerts\/ack|settings|lan\/(scan|device)|vulns\/refresh)$/.test(r)));
+controle("actions : seulement des routes connues", Object.values(ROUTES).every((r) => /^\/api\/(maint\/(approve|cancel)|todo\/set|actions\/run|alerts\/ack|settings|lan\/(scan|device)|vulns\/refresh|pilot\/(mandate|revoke|stop|resume|release|disagree)|ai\/run|architect\/run|chat\/ask)$/.test(r)));
 controle("actions : en exemple, rien n'est envoyé", (await appeler("valider", { item: "x" }, { exemple: true, envoyer: () => { throw new Error("envoyé !"); } })).ok === false);
 let vu = null; const rep = await appeler("annuler", { entry: "a" }, { envoyer: async (u, o) => { vu = [u, o]; return { ok: true, status: 200, json: async () => ({ ok: true }) }; } });
 controle("actions : en-tête exigé par le serveur", rep.ok === true && vu[0] === "/api/maint/cancel" && vu[1].headers["X-InfraDash"] === "1" && vu[1].method === "POST" && JSON.parse(vu[1].body).entry === "a");
@@ -405,6 +405,105 @@ const { MACHINES, implanter, chemin, choisir, voies, eclairage } = await depuis(
   controle("fiches de sécurité : toutes s'ouvrent, aucune valeur absente à l'écran", [calme, rouge, panne].every((m) => toutes(m).every((h) => h && !MAUVAIS.test(h))) && ["faille", "sortie", "site", "portouvert"].every((g) => fiche(calme, g, "zzz") === ""));
   const ePiege = exemple("calme"); ePiege.slow.egress.destinations[0].service = "<img src=x>"; ePiege.slow.vulns.actions[0].title = "<img src=x>"; ePiege.slow.public.endpoints[0].domain = "<img src=x>"; ePiege.detail.ports.hosts.nas.ports[0].owner = "<img src=x>"; ePiege.detail.ports.hosts.nas.ports[0].service = "<img src=x>";
   const mp = modele(ePiege, 0); controle("sécurité : texte piégé neutralisé partout", !/<img/.test(tous(mp) + toutes(mp).join("")));
+}
+
+/* ---------- pilote.js et vue-pilote.js : ce que le pilote a le droit de faire, ce qu'il a décidé, ce qu'il a vraiment lancé ---------- */
+{
+  const { pilote } = await depuis("neuf/js/pilote.js"), P = (f = () => {}) => { const d = exemple("calme").detail.pilote; f(d); return pilote(d); }, avec = (f, ui) => { const e = exemple("calme"); f(e.detail.pilote); const m = modele(e, 0); return fiche(m, "pilote", "", ui); };
+  const p = P(), classe = (x, id) => x.classes.find((c) => c.id === id), MAUVAIS = /NaN|undefined|null|\[object/;
+  controle("pilote : rien de lu, rien d'inventé", !pilote(undefined).lu && pilote(undefined).classes.length === 0 && pilote({ classes: "x", runs: 3 }).lances === null && !vide.pilote.lu);
+  controle("pilote : mode en vigueur, droits et raisons du refus", p.lu && classe(p, "redemarrage").mode === "préavis" && classe(p, "redemarrage").droits.autonome.ok && !classe(p, "maj_images").droits.autonome.ok && /lancements manuels/.test(classe(p, "maj_images").droits.autonome.raisons[0]));
+  controle("pilote : c'est le mode en vigueur qui compte, pas le mode signé", classe(P((d) => { d.classes[0].effective = "ombre"; }), "redemarrage").mode === "ombre");
+  const saute = (d) => { Object.assign(d.classes[0], { mode: "ombre", effective: "ombre", mandate_expires: null, tripped_at: 1699990000, mode_since: 1699990000 }); };
+  controle("pilote : disjoncté seulement si l'arrêt date du mode en cours", classe(P(saute), "redemarrage").saute === 1699990000 && classe(P((d) => { Object.assign(d.classes[0], { tripped_at: 5, mode_since: 9 }); }), "redemarrage").saute === null);
+  const lance = (r) => P((d) => { d.runs = [{ title: "x", host: "nas", start: 1, finished: 2, launched: true, done: 1, total: 1, classe: "maj_images", ...r }]; }).lances[0];
+  controle("lancé : fait, en partie, défait", lance({ status: "fait" }).ton === "ok" && /1 sur 3/.test(lance({ status: "fait", total: 3 }).mot) && lance({ status: "fait", total: 3 }).ton === "wn" && /comme avant/.test(lance({ status: "échec", undo: "fait", done: 0 }).mot) && /partiel/.test(lance({ status: "échec", undo: "fait", done: 1 }).mot));
+  controle("lancé : « à confirmer » dès que la fin n'est pas prouvée", lance({ status: "échec" }).ton === "cr" && /confirmer/.test(lance({ status: "échec" }).mot) && /confirmer/.test(lance({ status: "périmé" }).mot) && /confirmer/.test(lance({ status: "zzz" }).mot) && /confirmer/.test(lance({ status: "annulé" }).mot));
+  controle("lancé : « pas lancé » seulement si rien n'est parti", ["échec", "reporté", "périmé", "annulé", "simulé"].every((status) => lance({ status, launched: false }).mot === "Pas lancé"));
+  const dec = (d) => P((x) => { x.decisions = [{ id: "a", t: 1, title: "x", classe: "maj_images", mode: "ombre", verdict: "lancer", raison: "", faits: null, ...d }]; }).decisions[0];
+  controle("décision : en observation, il « aurait lancé »", dec({}).mot === "Aurait lancé" && dec({}).contestable && !dec({ mode: "préavis" }).contestable && !/^lancé/i.test(dec({ mode: "préavis" }).mot) && dec({ verdict: "écarté" }).mot === "Écarté");
+  const faits = Object.fromEntries(dec({ faits: { slot: null, backup_age_h: 7.4, parity: null, targets_ok: true, host_busy_night: false, night_taken: null, db_project: false, docker_free: 32212254720, worst_end_ok: false } }).faits);
+  controle("décision : faits relevés en clair, « inconnu » quand il manque une valeur", faits["Créneau"] === "aucun" && faits["Dernière sauvegarde"] === "il y a 7 h" && faits["Nuit déjà prise"] === "inconnu" && faits["Base de données"] === "non" && /30/.test(faits["Place libre pour Docker"]) && faits["Fini avant 8 h au pire"] === "non");
+
+  const f = fiche(calme, "pilote", ""), ui = (o) => fiche(calme, "pilote", "", o);
+  controle("fiche du pilote : aucune valeur absente à l'écran", [vide, calme, rouge, panne].every((m) => !MAUVAIS.test(fiche(m, "pilote", ""))) && /Lecture/.test(fiche(vide, "pilote", "")) && f.length > 500);
+  controle("fiche du pilote : arrêt sans phrase secrète, reprise avec", f.includes('data-pilote="arreter"') && !f.includes("data-reprise") && (() => { const h = avec((d) => { d.stopped = true; }); return h.includes("data-reprise") && h.includes('name="phrase"') && !h.includes('data-pilote="arreter"') && /Arrêté/.test(h); })());
+  controle("fiche du pilote : rien à signer tant qu'on ne choisit pas un autre mode", !f.includes("data-signe") && ui({ "pi.redemarrage": "autonome" }).includes('data-signe="redemarrage" data-mode="autonome"') && !ui({ "pi.redemarrage": "préavis" }).includes("data-signe"));
+  controle("fiche du pilote : mode pas encore permis, les raisons et aucun formulaire", (() => { const h = ui({ "pi.maj_images": "autonome" }); return !h.includes("data-signe") && /lancements manuels/.test(h); })());
+  controle("fiche du pilote : retirer un droit ne demande pas la phrase secrète", (() => { const h = ui({ "pi.redemarrage": "ombre" }); return h.includes('data-pilote="retirer" data-classe="redemarrage"') && !h.includes("data-signe"); })());
+  controle("fiche du pilote : renouveler un mandat", (() => { const h = ui({ "pi.renouvelle": "redemarrage" }); return f.includes('data-regle="pi.renouvelle"') && h.includes('data-signe="redemarrage" data-mode="préavis"'); })());
+  controle("fiche du pilote : après un échec, on ne repart qu'en préavis", (() => { const h = avec(saute, { "pi.redemarrage": "autonome" }); return /échec/.test(h) && !h.includes('data-mode="autonome"'); })());
+  controle("fiche du pilote : ce soir, en observation, rien ne sera lancé", /rien ne sera lancé/i.test(f) && !/rien ne sera lancé/i.test(avec((d) => { Object.assign(d.classes[1], { mode: "préavis", effective: "préavis", mandate_expires: 1701728000 }); })));
+  controle("fiche du pilote : le retour arrière ne rend pas les données, c'est écrit", (f.match(/pas les données/g) || []).length === 2);
+  controle("fiche du pilote : retenue à lever, avec ce que ça ne fait pas", f.includes('data-pilote="lever" data-action="maj:nas:recettes-exemple"') && /ne lance rien/.test(f));
+  controle("fiche du pilote : agenda illisible, à confirmer", /à confirmer/i.test(avec((d) => { d.runs = null; })) && !/à confirmer/i.test(f));
+  controle("fiche du pilote : sur une instance de test, pas de signature", (() => { const h = avec((d) => { d.staging = true; }, { "pi.redemarrage": "autonome" }); return !h.includes("data-signe") && /test/.test(h); })());
+  const d1 = fiche(calme, "decision", "dec-1"), d2 = fiche(calme, "decision", "dec-2");
+  controle("décision : la raison, l'enquête, et « Pas d'accord » en observation seulement", d1.includes("12 échecs de suite") && d1.includes("Délai dépassé") && !d1.includes("data-desaccord") && d2.includes('data-desaccord="dec-2"') && fiche(calme, "decision", "dec-2", { "pi.non": ["dec-2"] }).includes("data-retire") && fiche(calme, "decision", "zzz") === "");
+  const ligne = (f2) => { const e = exemple("calme"); f2(e.detail.pilote); return page("aujourdhui", modele(e, 0)); };
+  controle("aujourd'hui : une ligne pour le pilote, en rouge s'il est arrêté", page("aujourdhui", calme).includes('data-ouvre="pilote"') && /Arrêté/.test(ligne((d) => { d.stopped = true; })) && !page("aujourdhui", vide).includes('data-ouvre="pilote"'));
+  const ePiege = exemple("calme"), X = "<img src=x>"; Object.assign(ePiege.detail.pilote.classes[0], { label: X, can: { "préavis": [false, [X]], autonome: [false, [X]] } }); ePiege.detail.pilote.decisions[0] = { ...ePiege.detail.pilote.decisions[0], title: X, raison: X, faits: [X], enquete: { name: X, state: X, health: X, image: X, contexte: [X], logs: [X] } }; ePiege.detail.pilote.holds[0].titre = X; ePiege.detail.pilote.runs[0].title = X; ePiege.detail.pilote.classes[1].tonight.title = X;
+  const mp = modele(ePiege, 0); controle("pilote : texte piégé neutralisé", !/<img/.test(fiche(mp, "pilote", "", { "pi.redemarrage": "autonome" }) + fiche(mp, "decision", "dec-1") + page("aujourdhui", mp)));
+}
+
+/* ---------- ia.js et vue-assistant.js : questions, rapport du matin, analyse, conseils ---------- */
+{
+  const { ia, suivre, nouveauTour, memoire, couper } = await depuis("neuf/js/ia.js"), { rediger } = await depuis("neuf/js/vue-assistant.js"), { questionner } = await depuis("neuf/js/actions.js");
+  const MAUVAIS = /NaN|undefined|null|\[object/, A = (ui = {}, m = calme) => fiche(m, "assistant", "", ui);
+  controle("ia : rien de lu, rien d'inventé", !vide.ia.assistant.lu && vide.ia.analyse.niveau === null && !vide.ia.rapport.lu && vide.ia.conseils.niveau === null && vide.ia.previsions.length === 0);
+  controle("ia : analyse, rapport et conseils traduits", calme.ia.analyse.mot === "À surveiller" && calme.ia.analyse.ton === "wn" && calme.ia.analyse.risques.length === 2 && calme.ia.rapport.ton === "wn" && calme.ia.rapport.incidents[0].grave === "wn" && calme.ia.conseils.recos[0].priorite === "P1" && calme.ia.conseils.recos[0].constats[0] === "Photos copiées une seule fois");
+  controle("ia : une valeur inconnue du serveur ne casse rien", ia({ der: { ai: { status: "ok", result: { etat_global: "zzz", risques: "x" } }, night: [], architect: { result: 3 } }, detail: {} }).analyse.niveau === null);
+  controle("à prévoir : le plus proche d'abord, rien sans date", calme.ia.previsions.map((x) => x.titre).join() === "Certificat TLS films.exemple.test,Disque 4 presque plein");
+
+  /* une question et sa réponse : le serveur envoie des événements, un par ligne */
+  const fil = [{ type: "start", engine: "local", model: "m", notices: [], sources: [{ id: "D1", title: "Disques", text: "88 %", view: "storage" }, { id: "D2", title: "Notes", text: "x", view: "scores" }], logs: [{ id: "L1", text: "ligne" }], redacted: false }, { type: "delta", text: "Le disque " }, { type: "delta", text: "4 [D1]" }, { type: "done", answer: "Le disque 4 [D1]", cited: ["D1"], uncited: false, dropped_citations: 0, duration_s: 4.2, engine: "local", model: "m", can_cloud: true }];
+  const debut = nouveauTour("Quel disque ?", "auto"), milieu = fil.slice(0, 3).reduce(suivre, debut), fini = fil.reduce(suivre, debut);
+  controle("conversation : elle avance sans modifier l'étape d'avant", debut.texte === "" && milieu.texte === "Le disque 4 [D1]" && milieu.etat === "cours" && fini.etat === "fini" && fini.sources.length === 3 && fini.cites.join() === "D1" && fini.refaire);
+  controle("conversation : erreur du serveur gardée, la question reste", suivre(debut, { type: "error", error: "IA occupée", can_cloud: true }).etat === "echec" && suivre(debut, { type: "zzz" }).etat === "cours");
+  controle("conversation : trois derniers échanges finis, rien d'autre, partent comme contexte", memoire([fini, { ...fini, question: "b" }, { ...debut }, { ...fini, question: "c" }, { ...fini, question: "d" }]).map((x) => x.q).join() === "b,c,d");
+  controle("flux coupé au milieu d'une ligne : la suite est attendue", (() => { const [l1, r1] = couper("", '{"a":1}\n{"b"'), [l2, r2] = couper(r1, ":2}\n"); return l1.length === 1 && l2[0].b === 2 && r2 === "" && couper("", "pas du json\n")[0].length === 0; })());
+
+  const morceaux = (txt) => ({ ok: true, body: new ReadableStream({ start(c) { const o = new TextEncoder().encode(txt); for (let i = 0; i < o.length; i += 7) c.enqueue(o.slice(i, i + 7)); c.close(); } }) });
+  let parti = null; const recus = [];
+  await questionner({ question: "é ?" }, { surEvenement: (e) => recus.push(e), envoyer: async (u, o) => { parti = [u, o]; return morceaux(fil.map((e) => JSON.stringify({ ...e, accent: "é" })).join("\n")); } });
+  controle("envoi d'une question : en-tête exigé, événements lus même coupés en deux, dernière ligne sans retour", parti[0] === "/api/chat/ask" && parti[1].headers["X-InfraDash"] === "1" && recus.length === 4 && recus.at(-1).type === "done" && recus[0].accent === "é");
+  const echecs = []; await questionner({}, { surEvenement: (e) => echecs.push(e), envoyer: async () => { throw new TypeError("x"); } }); await questionner({}, { surEvenement: (e) => echecs.push(e), envoyer: async () => ({ ok: false, status: 503 }) });
+  controle("envoi d'une question : une panne devient une réponse à afficher", echecs.length === 2 && echecs.every((e) => e.type === "error" && e.error));
+  const faux = []; let envoye = false; await questionner({ question: "x" }, { exemple: true, surEvenement: (e) => faux.push(e), envoyer: async () => { envoye = true; }, attendre: async () => {} });
+  controle("exemple : réponse inventée, rien n'est envoyé", !envoye && faux.at(-1).type === "done" && /exemple/i.test(faux.at(-1).answer));
+
+  controle("réponse : gras, code, listes, citations", (() => { const h = rediger("Le **disque 4** :\n- plein `df -h`\n- chaud [D1][L2]\n\n1. un\n2. deux"); return h.includes("<b>disque 4</b>") && h.includes("<code>df -h</code>") && (h.match(/<ul/g) || []).length === 1 && (h.match(/<ol/g) || []).length === 1 && (h.match(/class="cite"/g) || []).length === 2; })());
+  controle("réponse : bloc de commandes à copier, même s'il n'est pas encore fermé", rediger("Lance :\n```bash\ndocker ps\nuptime\n```\nfin").includes("data-copie") && /docker ps\nuptime/.test(rediger("```\ndocker ps\nuptime")) && !/```/.test(rediger("```\ndocker ps")));
+  controle("réponse : rien de ce qu'écrit le modèle ne devient du code de page", !/<img|<script|href="javascript/i.test(rediger("<img src=x> **<script>** `<img>`\n```\n<img>\n```\n[x](javascript:alert(1))")));
+
+  const h0 = A();
+  controle("assistant : ses rapports et des questions prêtes tant que rien n'est demandé", ["rapport", "analyse", "conseils"].every((g) => h0.includes(`data-ouvre="${g}"`)) && (h0.match(/data-demande=/g) || []).length >= 3 && h0.includes("data-question-ia") && h0.includes('data-garde="ia"'));
+  const h1 = A({ "ia.tours": [fini] });
+  controle("assistant : la réponse, ce qu'elle cite en premier, et où le voir dans la nouvelle interface", /Quel disque\s\?/.test(h1) && h1.indexOf("Disques") < h1.indexOf("Notes") && h1.includes('href="#machines"') && !/href="(\/|#storage)/.test(h1) && h1.includes("data-refaire") && !h1.includes("data-demande="));
+  controle("assistant : sans source citée, il le dit", /aucune source/i.test(A({ "ia.tours": [{ ...fini, cites: [], sansSource: true }] })) && !/aucune source/i.test(h1));
+  controle("assistant : en cours, on peut l'arrêter", A({ "ia.tours": [milieu] }).includes("data-arrete-ia") && !h1.includes("data-arrete-ia"));
+  controle("assistant : moteur en ligne proposé seulement s'il existe", h0.includes('data-val="cloud"') && (() => { const e = exemple("calme"); e.detail.assistant.cloud = false; const h = fiche(modele(e, 0), "assistant", "", { "ia.tours": [{ ...fini, refaire: true }] }); return !h.includes('data-val="cloud"') && !h.includes("data-refaire"); })());
+  controle("assistant : NAS éteint, l'IA locale l'est aussi, c'est dit", /NAS est éteint/.test(A({}, rouge)) && !/NAS est éteint/.test(h0));
+  controle("assistant : envoi en ligne, ce qui est masqué est dit", /masqu/i.test(A({ "ia.tours": [{ ...fini, masque: true }] })) && /masqu/i.test(A({ "ia.moteur": "cloud" })));
+  const rap = fiche(calme, "rapport", ""), ana = fiche(calme, "analyse", ""), con = fiche(calme, "conseils", "");
+  controle("rapport du matin : incidents, commandes à copier, ce qui a changé", rap.includes("Copie des documents en retard") && rap.includes("docker logs --tail 50 copie-exemple") && rap.includes("data-copie") && rap.includes("recettes-exemple est passé") && rap.includes("data-dossier"));
+  controle("rapport du matin : sans IA, il le dit et donne la raison", (() => { const e = exemple("calme"); Object.assign(e.derived.night, { ia: false, raison: "NAS éteint" }); return /NAS éteint/.test(fiche(modele(e, 0), "rapport", "")); })());
+  controle("analyse : risques par probabilité, actions, et de quoi la relancer", ana.indexOf("Serveur de films exposé") < ana.indexOf("Disque 4 bientôt plein") && ana.includes('data-relance="analyse"') && ana.includes("Déplacer les vieux fichiers"));
+  const enCours = exemple("calme"); enCours.derived.ai.status = "en_cours"; enCours.derived.architect.status = "erreur"; enCours.derived.architect.error = "GPU occupé";
+  controle("analyse en cours : pas de second départ ; conseils en erreur : la raison, et les derniers conseils restent", !fiche(modele(enCours, 0), "analyse", "").includes('data-relance="analyse"') && /GPU occupé/.test(fiche(modele(enCours, 0), "conseils", "")) && fiche(modele(enCours, 0), "conseils", "").includes("Une copie des photos hors du NAS"));
+  controle("conseils : priorité, étapes, vérification et retour arrière", con.includes("P1") && con.includes("Programmer la copie le dimanche") && /Un album restauré/.test(con) && /Supprimer la tâche programmée/.test(con) && /Ajouter une machine/.test(con));
+  const IA = ["assistant", "rapport", "analyse", "conseils"];
+  controle("fiches de l'assistant : aucune valeur absente à l'écran, sur tous les jeux", [vide, calme, rouge, panne].every((m) => IA.every((g) => { const h = fiche(m, g, ""); return h && !MAUVAIS.test(h); })));
+  controle("historique : une carte « À prévoir »", /À prévoir/.test(page("historique", calme)) && /26 jours/.test(page("historique", calme).replace(/\u00a0/g, " ")) && !/À prévoir/.test(page("historique", vide)));
+  const X = "<img src=x>", eP = exemple("calme"), D = eP.derived; D.ai.result.synthese = D.ai.result.risques[0].titre = D.ai.result.actions_prioritaires[0].action = X; D.night.resume = D.night.incidents[0].titre = D.night.proposals[0].steps[0].cmd = D.night.changes[0] = X; D.architect.result.synthese = D.architect.result.recommandations[0].titre = D.architect.result.recommandations[0].etapes[0] = X; D.forecasts.items[0].title = X; eP.detail.assistant.errors = [X];
+  const mp = modele(eP, 0); controle("assistant : texte piégé neutralisé partout", !/<img/.test(IA.map((g) => fiche(mp, g, "", { "ia.tours": [{ ...fini, question: X, texte: X, avis: [X], sources: [{ id: "D1", titre: X, texte: X, vue: X }], modele: X }] })).join("") + fiche(mp, "assistant", "", { "ia.tours": [{ ...debut, etat: "echec", erreur: X }] }) + page("historique", mp) + page("aujourdhui", mp)));
+}
+
+/* ---------- plus aucun renvoi vers l'ancienne interface ---------- */
+{
+  const { adresse } = await depuis("neuf/js/morceaux.js"), ANCIENNES = ["today", "overview", "scores", "machines", "containers", "ports", "vulns", "egress", "ai", "planning", "storage", "backups", "network", "lan", "flows", "insights", "journal", "architect"];
+  controle("anciennes vues : chacune a sa place dans la nouvelle interface", ANCIENNES.every((v) => adresse(v) && /^#(aujourdhui|machines|reseau\/|securite\/|historique)/.test(adresse(v).lien)) && adresse("zzz") === null && adresse("") === null);
+  const t = calme.travaux.taches.find((x) => x.role === "toi" && x.page === "#ports"); controle("tâche à faire soi-même : mène à la bonne page, dans la nouvelle interface", t && fiche(calme, "tache", t.cle).includes('href="#securite/ports"'));
 }
 
 /* ---------- chaque nom importé existe dans le fichier visé : sans outil de construction, l'erreur ne se verrait qu'à l'écran, et seulement

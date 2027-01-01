@@ -5,7 +5,7 @@
      data-lance (formulaire : une action), data-lots (formulaire : plusieurs), data-geste, data-statut, data-annule, data-copie.
    data-garde : bloc laissé tel quel par la mise à jour toutes les 2 s, sinon une phrase secrète en cours de frappe serait effacée. */
 import { esc, nombre, minutes, heure, quand, ic, borne } from "./outils.js";
-import { phrase, enTete, dansLaBaie } from "./morceaux.js";
+import { phrase, enTete, dansLaBaie, adresse } from "./morceaux.js";
 
 const LIGNES = 4;   // tâches montrées sur la page ; le reste est dans la liste
 const majuscule = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -47,7 +47,8 @@ function arc(m) {
 }
 
 /* ---------- la page ---------- */
-export function accueil(m) {
+/* enPlus : lignes venues d'ailleurs (rapport du matin, pilote), sous l'arc de la nuit */
+export function accueil(m, enPlus = []) {
   const w = m.travaux, f = faisables(m), main = aLaMain(m).length, lots = programmables(m), suivis = [...w.creneaux, ...w.finis].slice(0, 4);
   const pause = w.pause.n ? `<p class="note">${w.pause.n} conseil${w.pause.n > 1 ? "s" : ""} en pause : ${esc(ET.format(w.pause.machines))} ${w.pause.machines.length > 1 ? "sont éteints" : "est éteint"}.</p>` : "";
   const boutons = [f.length > LIGNES ? `<button class="b2" data-ouvre="liste" data-id="">Voir les ${f.length}</button>` : "",
@@ -57,7 +58,7 @@ export function accueil(m) {
   return `<div class="lead" style="--i:0"><h1>${phrase(m.etat.titre)}</h1><p>${phrase(m.etat.phrase)}</p></div>`
     + (lu ? `<section class="card" style="--i:1"><h3>${f.length ? "InfraDash peut s'en charger" : "Rien à lancer en ce moment"}</h3>${f.length ? `<div class="lignes">${f.slice(0, LIGNES).map(ligneTache).join("")}</div>` : ""}${pause}${boutons ? `<footer>${boutons}</footer>` : ""}</section>` : "")
     + (suivis.length ? `<section class="card" style="--i:2"><h3>${w.creneaux.length ? "Programmé" : "Terminé depuis 24 h"}</h3><div class="lignes">${suivis.map((c) => ligneCreneau(c, m.t)).join("")}</div></section>` : "")
-    + (w.nuit.lignes.length ? `<section class="card" style="--i:3"><button class="nuit" data-ouvre="nuit" data-id=""><h3>${m.t >= w.nuit.debut ? "Cette nuit" : "La nuit prochaine"}, ${w.nuit.taches} tâche${w.nuit.taches > 1 ? "s" : ""} prévue${w.nuit.taches > 1 ? "s" : ""}</h3>${arc(m)}</button></section>` : "")
+    + (w.nuit.lignes.length || enPlus.length ? `<section class="card" style="--i:3">${w.nuit.lignes.length ? `<button class="nuit" data-ouvre="nuit" data-id=""><h3>${m.t >= w.nuit.debut ? "Cette nuit" : "La nuit prochaine"}, ${w.nuit.taches} tâche${w.nuit.taches > 1 ? "s" : ""} prévue${w.nuit.taches > 1 ? "s" : ""}</h3>${arc(m)}</button>` : ""}${enPlus.length ? `<div class="lignes">${enPlus.join("")}</div>` : ""}</section>` : "")
     + `<section class="card mini secours" style="--i:4"><h3>Dans la baie</h3>${dansLaBaie(m, [["note", ""]])}<p class="note">Vue fixe : la 3D n'est pas disponible. Recharge la page pour la retrouver.</p></section>`;
 }
 
@@ -106,6 +107,7 @@ function ficheTache(m, cle) {
     + x.interventions.map((i) => blocIntervention(m, x, i, x.interventions.length === 1)).join("")
     + x.gestes.map(geste).join("")
     + (main ? (etapes ? `<h3>Les étapes</h3>${etapes}` : "") : commandes.length ? `<details class="bloc"><summary>Commandes exactes</summary>${etapes}</details>` : "")
+    + (x.role === "toi" && adresse(x.page) && x.page !== "#insights" ? `<p class="note"><a href="${adresse(x.page).lien}">Voir la page ${adresse(x.page).nom}</a></p>` : "")
     + rangement(x);
 }
 
