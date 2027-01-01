@@ -179,5 +179,6 @@ export function modele(etat, maintenant) {
 export function horsLigne(m, heure) {
   const etat = { mot: "inconnu", titre: "Déconnecté", phrase: heure ? `Dernier état connu à ${heure} : « ${m.etat.titre} ».` : "InfraDash ne répond pas.", machine: null };
   return { panneau: { ...m, etat }, scene: { ...modele({}, m.t), etat, facade: m.facade, etatSwitch: m.etatSwitch === "absent" ? "absent" : "muet",
-    disques: m.disques.map((d) => ({ ...d, pct: null, temp: null, defaut: false })), ports: m.ports.map((p) => ({ ...p, mbps: null })) } };
+    disques: m.disques.map((d) => ({ ...d, pct: null, temp: null, defaut: false })), ports: m.ports.map((p) => ({ ...p, mbps: null })),
+    lan: { ...m.lan, echanges: [], usages: [], noeuds: Object.fromEntries(Object.keys(m.lan.noeuds).map((n) => [n, null])) } } };
 }

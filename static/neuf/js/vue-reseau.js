@@ -14,7 +14,7 @@ import { courbe } from "./courbes.js";
 const ONGLETS = [["flux", "Les flux", "flux"], ["appareils", "Les appareils", "maison"], ["cables", "Les câbles", "prise"]];
 export const ongletReseau = (ui) => (ONGLETS.some(([id]) => id === ui["reseau.onglet"]) ? ui["reseau.onglet"] : "flux");
 const MENEURS = 5;   // échanges montrés à gauche du plateau
-const SANS_PIECE = "Sans pièce";
+export const SANS_PIECE = "Sans pièce";
 const sansAccent = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(), s1 = (n) => (n > 1 ? "s" : "");
 const majuscule = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 

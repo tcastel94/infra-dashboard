@@ -7,6 +7,7 @@ import { T, V, PI, teinte, outils, BLEU, ROUGE } from "./outils3d.js";
 import * as materiel from "./materiel.js";
 import { sphere, cables, sol as creerSol, poussiere } from "./effets.js";
 import { niveauSuivant, REGLAGES } from "./qualite.js";
+import { creerPlateau } from "./plateau.js";
 import { borne } from "./outils.js";
 
 /* Une prise de vue par page et par appareil : point visé (x, y, z), largeur et hauteur à montrer, puis angles en degrés (de côté, de haut).
@@ -60,16 +61,20 @@ export function creer(toile, modele, { niveau = 3, fixe = false } = {}) {
   };
 
   /* ---------- image finale : la scène, un halo autour de ce qui brille, puis la mise en couleur ---------- */
-  let chaine = null, moyenneMs = 0, images = 0;
+  let chaine = null, passe = null, moyenneMs = 0, images = 0;
+  /* une seule carte graphique, deux scènes : la baie, ou le plateau des flux (plateau.js), fabriqué à sa première ouverture */
+  let plateau = null, surPlateau = false, fige = false;
+  const brancher = () => { passe.scene = surPlateau ? plateau.scene : scene; passe.camera = surPlateau ? plateau.camera : camera; };
   const monter = () => {
     const r = REGLAGES[niveau], finesse = Math.min(devicePixelRatio || 1, r.finesse); if (chaine) chaine.dispose();
     rendu.setPixelRatio(finesse); chaine = new T.EffectComposer(rendu, new T.WebGLRenderTarget(4, 4, { type: T.HalfFloatType, samples: r.lissage })); chaine.setPixelRatio(finesse);
-    chaine.addPass(new T.RenderPass(scene, camera)); chaine.addPass(new T.UnrealBloomPass(new T.Vector2(256, 256), 0.3, 0.5, 1.12)); chaine.addPass(new T.OutputPass());
+    passe = new T.RenderPass(scene, camera); brancher(); chaine.addPass(passe); chaine.addPass(new T.UnrealBloomPass(new T.Vector2(256, 256), 0.3, 0.5, 1.12)); chaine.addPass(new T.OutputPass());
     sol.getRenderTarget().setSize(r.reflet, r.reflet); rendu.setSize(largeur, hauteur, false); chaine.setSize(largeur, hauteur); poudre.material.uniforms.h.value = hauteur * finesse; ombres = 3;
   };
   const taille = (w, h, zoneLibre) => {
     largeur = w; hauteur = h; cadre = zoneLibre; camera.aspect = w / h; camera.updateProjectionMatrix();
     if (chaine) { rendu.setSize(w, h, false); chaine.setSize(w, h); poudre.material.uniforms.h.value = h * rendu.getPixelRatio(); } else monter();
+    if (surPlateau) { plateau.taille(w, h, zoneLibre); return; }
     const { vx, vy } = tour_; viser(etat.vue); tour_.vx = vx; tour_.vy = vy;
   };
   const juger = (dt) => {
@@ -79,22 +84,24 @@ export function creer(toile, modele, { niveau = 3, fixe = false } = {}) {
   };
 
   const image = (dt, repos = false) => {
-    const t = (U.t.value = (U.t.value + dt) % 3600), lent = approche(3.5, dt), vif = approche(9, dt);   // remis à zéro toutes les heures : au-delà, les calculs de la carte graphique perdent en précision
+    const anime = surPlateau && fige ? 0 : dt, t = (U.t.value = (U.t.value + anime) % 3600), lent = approche(3.5, dt), vif = approche(9, dt);   // remis à zéro toutes les heures : au-delà, les calculs de la carte graphique perdent en précision
     U.m.value += (etat.panne - U.m.value) * lent; U.w.value += (etat.surveiller - U.w.value) * lent; U.g.value += (etat.eteinte - U.g.value) * lent;
     ambiance.copy(BLEU).lerp(ROUGE, U.m.value).multiplyScalar(1 - 0.85 * U.g.value);   // rien de lu : bandeaux et murs presque éteints
-    placer(dt);
+    if (!surPlateau) placer(dt);
     for (const [nom, g] of Object.entries(o.appareils)) {
       g.feu += (g.allume - g.feu) * lent; if (nom === "sphere" || nom === "routeur") continue;
       const v = etat.survol === nom && !etat.tiroir ? 0.14 : 0; g.avance += (v - g.avance) * vif; g.position.z = g.z0 + g.avance;
     }
     for (const { m, force, appareil, emission } of o.accents) { const f = appareil ? 0.04 + 0.96 * appareil.feu : 1; if (emission) { m.emissive.copy(ambiance); m.emissiveIntensity = 0.1 * f; } else m.color.copy(ambiance).multiplyScalar(force * f); }
+    for (const r of tour.ventilateurs) r.rotation.z += r.sens * anime * 5.2 * o.appareils.nas.feu;
+    for (const f of o.animations) f(t);
+    if (Math.abs(t - tEcrans) > 0.1) { tEcrans = t; tour.ecrire(t); }   // l'écran du NAS : dix fois par seconde suffit
+    if (surPlateau) { plateau.image(dt, anime); chaine.render(dt); if (!repos) juger(dt); return; }   // tout ce qui suit ne se voit que dans la baie
     orbe.color.copy(ambiance); for (const l of murs) { l.color.copy(ambiance); l.intensity = 64 * (etat.panne ? 0.75 + 0.25 * Math.sin(t * 3.2) : 1); }
     const p = Math.min(dt, 0.05); porteV += ((etat.porte - porteA) * 9 - porteV * 5.4) * p; porteA += porteV * p; porte.rotation.y = porteA * 1.8;
     voletA += (etat.volet - voletA) * approche(2.8, dt); tour.volet.rotation.y = -voletA * 2.1;
-    for (const r of tour.ventilateurs) r.rotation.z += r.sens * dt * 5.2 * o.appareils.nas.feu;
     for (const x of tour.tiroirs) { x.avance += ((etat.tiroir === x ? 0.16 : 0) - x.avance) * vif; x.position.z = x.avance; }
-    fils.animer(dt, etat.cable); boule.animer(t, dt, camera); for (const f of o.animations) f(t);
-    if (Math.abs(t - tEcrans) > 0.1) { tEcrans = t; tour.ecrire(t); }   // l'écran du NAS : dix fois par seconde suffit
+    fils.animer(dt, etat.cable); boule.animer(t, dt, camera);
     // les ombres ne sont recalculées que si quelque chose a bougé
     if (Math.abs(porteV) > 0.002 || Math.abs(etat.volet - voletA) > 0.002 || etat.survol || ombres > 0) { cle.shadow.needsUpdate = true; ombres--; }
     chaine.render(dt); if (!repos) juger(dt);
@@ -109,13 +116,16 @@ export function creer(toile, modele, { niveau = 3, fixe = false } = {}) {
     return (touches[0].devantLesDisques && touches.find((z) => z.tiroir)) || touches[0];
   };
 
-  const detruire = () => { if (chaine) chaine.dispose(); scene.traverse((x) => { if (x.geometry) x.geometry.dispose(); }); sol.dispose(); rendu.dispose(); };
+  const detruire = () => { if (chaine) chaine.dispose(); if (plateau) plateau.detruire(); scene.traverse((x) => { if (x.geometry) x.geometry.dispose(); }); sol.dispose(); rendu.dispose(); };
   majour(modele);
   return {
     majour, viser, taille, sous, sauter, image, detruire,
     /* cible : [genre, id] d'une fiche, une zone rendue par sous(), ou null */
     survol(cible) { const [g, id] = cible ? cible.cible || cible : []; etat.survol = g ? appareilDe(g, id) : null; etat.tiroir = g === "disque" ? (cible.cible ? cible.tiroir : tour.tiroirs[id]) || null : null; ombres = 12; },
     cable(n) { etat.cable = n; },
+    /* passe au plateau des flux, ou revient à la baie ; rend le plateau */
+    flux(oui) { if (oui && !plateau) plateau = creerPlateau({ o, scene, U, ambiance, tour }); surPlateau = oui; if (passe) brancher(); if (!oui) ombres = 3; return plateau; },
+    get surPlateau() { return surPlateau; }, figer(oui) { fige = oui; },
     ouvrirPorte() { etat.porte = 1; },
     souris(x, y) { U.p.value.set(x, y); },
     tourner(dx, dy) { tour_.vx = borne(dx, -62, 62); tour_.vy = borne(dy, -4, 34); },

@@ -62,6 +62,14 @@ function regrouper(tous) {
 /* un appareil par sa clé, y compris ceux repliés dans la fiche d'un autre ; objet vide s'il n'existe pas */
 export const trouver = (r, cle) => r.appareils.find((a) => a.cle === cle) || r.appareils.flatMap((a) => a.autres).find((a) => a.cle === cle) || {};
 
+/* une fiche ouverte -> sa place sur le plateau des flux : une machine du dessin, la clé d'un appareil, ou null */
+export function noeudDe(m, genre, id) {
+  if (genre === "appareil") { const a = m.lan.appareils.find((x) => x.cle === id || x.autres.some((y) => y.cle === id)); return a ? a.machine || a.cle : null; }
+  if (genre === "disque") return "nas";
+  const trouvees = Object.entries(MACHINES_RESEAU).filter(([n, [, g, i]]) => n !== "internet" && g === genre && i === String(id ?? ""));
+  return trouvees.length ? trouvees[0][0] : null;
+}
+
 /* ---------- échanges ---------- */
 /* à quoi sert un échange : l'application d'abord (un film sort en « https »), le protocole ensuite */
 const PAR_APPLI = [["video", /film|jellyfin|plex|emby|frigate|kodi|camera|eufy/i], ["fichiers", /photo|immich|nextcloud|deluge|torrent|telechargement|download|sabnzbd|duplicati|syncthing|paperless|document|sauvegarde|backup/i]];
@@ -117,7 +125,8 @@ export function lan(slow, der, { ports = [] } = {}) {
   return {
     lu, t: nombre(fm.t) ?? nombre(inv.t), appareils, echanges: e, noeuds: noeuds(fm, ports),
     usages: [...total].map(([id, mbps]) => ({ id, mbps })).sort((a, b) => b.mbps - a.mbps),
-    pieces: [...par].map(([nom, l]) => ({ nom, appareils: l.map((a) => a.cle), presents: l.filter((a) => a.present).length, via: [...new Set(l.map((a) => a.via || "routeur"))] }))
+    pieces: [...par].map(([nom, l]) => ({ nom, appareils: l.map((a) => a.cle), presents: l.filter((a) => a.present).length, via: [...new Set(l.map((a) => a.via || "routeur"))],
+      ondes: [...new Set(l.map((a) => a.via || "routeur"))].filter((v) => l.every((a) => (a.via || "routeur") !== v || a.lien === "wifi")) }))
       .sort((a, b) => !a.nom - !b.nom || b.appareils.length - a.appareils.length || a.nom.localeCompare(b.nom, "fr")),
     comptes: { total: lu ? appareils.length : null, presents: lu ? vifs.length : null, absents: lu ? appareils.length - vifs.length : null, cable: combien(vifs, (a) => a.lien === "cable"), wifi: combien(vifs, (a) => a.lien === "wifi"),
       faible: combien(vifs, (a) => a.signal !== null && a.signal <= SIGNAL_FAIBLE), sansPiece: combien(appareils, (a) => !a.machine && !a.piece), inconnus: combien(appareils, (a) => a.inconnu) },

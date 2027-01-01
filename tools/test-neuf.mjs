@@ -316,6 +316,40 @@ controle("un trajet et une couleur pour chaque bout de câble", BOUTS.every((b) 
 controle("trajets : des points en trois dimensions, deux câbles de même bout ne se superposent pas", BOUTS.every((b) => { const a = TRAJET[b](0), c = TRAJET[b](1); return a.length >= 3 && a.concat(c).every((p) => p.length === 3 && p.every(Number.isFinite)) && JSON.stringify(a) !== JSON.stringify(c); }));
 controle("16 ports, 16 places différentes sur la façade", new Set(Array.from({ length: 16 }, (_, i) => placePort(i + 1).join())).size === 16);
 
+controle("réseau : serveur coupé, le plateau garde les pièces mais plus aucun échange ni débit", ((x) => x.scene.lan.pieces.length === calme.lan.pieces.length && x.scene.lan.echanges.length === 0 && Object.values(x.scene.lan.noeuds).every((v) => v === null) && x.scene.lan.appareils.length > 0)(horsLigne(calme, "22:10")));
+/* ---------- le plateau des flux : qui se pose où, par quel chemin, et quels échanges on dessine ---------- */
+const { MACHINES, implanter, chemin, choisir, voies, eclairage } = await depuis("neuf/js/implantation.js"), { PARENT, noeudDe } = await depuis("neuf/js/reseau.js");
+{
+  /* dalles tournées d'un huitième de tour : on compare dans leur repère (u, v), où elles sont droites */
+  const R = Math.SQRT1_2, uv = (p) => [(p.x - p.z) * R, (p.x + p.z) * R], croise = (a, b, marge = 0) => { const [ua, va] = uv(a), [ub, vb] = uv(b); return Math.abs(ua - ub) < (a.p + b.p) / 2 + marge && Math.abs(va - vb) < (a.l + b.l) / 2 + marge; };
+  const maison = (tailles) => tailles.map((n, i) => ({ nom: `Pièce ${i}`, appareils: Array.from({ length: n }, (_, k) => `${i}-${k}`), via: [["routeur", "repeteur", "switch"][i % 3]] }));
+  const machines = Object.entries(MACHINES).map(([id, m]) => ({ id, ...m })), propre = (l) => l.every((a, i) => l.every((b, j) => j <= i || !croise(a, b)) && machines.every((k) => !croise(a, k)));
+  const grande = maison([14, 9, 8, 6, 5, 4, 3, 3, 2, 2, 1, 1]), posee = implanter(grande), exemplePose = implanter(calme.lan.pieces);
+  controle("plateau : une dalle par pièce, aucune ne touche une autre dalle ni une machine", posee.length === 12 && propre(posee) && exemplePose.length === calme.lan.pieces.length && propre(exemplePose));
+  controle("plateau : tout tient dans le cadre", [...posee, ...exemplePose, ...machines].every((d) => Math.abs(d.x) + (d.l + d.p) * R / 2 <= 12.9 && Math.abs(d.z) + (d.l + d.p) * R / 2 <= 11.6));
+  controle("plateau : chaque appareil a sa place, sur sa dalle, sans chevaucher son voisin", posee.every((d) => d.places.length === d.appareils.length && d.places.every((a, i) => { const [u, v] = uv({ x: a.x - d.x, z: a.z - d.z }); return Math.abs(u) < d.p / 2 && Math.abs(v) < d.l / 2 && d.places.every((b, j) => j === i || Math.hypot(a.x - b.x, a.z - b.z) > 0.55); })));
+  controle("plateau : le même plan quel que soit l'ordre reçu, rien ne bouge quand un appareil s'éteint", JSON.stringify(implanter([...grande].reverse())) === JSON.stringify(posee) && JSON.stringify(implanter(grande.map((g) => ({ ...g, presents: 0 })))) === JSON.stringify(posee));
+  controle("plateau : au-delà de 24 appareils, une dalle garde les premiers et dit combien manquent", (([d]) => d.places.length === 24 && d.reste === 6)(implanter(maison([30]))) && implanter([]).length === 0);
+  const pire = implanter(maison([30, 24, 20, 18, 16, 14, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2])); controle("plateau : une maison bien trop grande reste dessinée, dalles réduites, sans erreur", pire.length === 16 && propre(pire) && pire.every((d) => [d.x, d.z, d.l, d.p].every(Number.isFinite)));
+  const par = (n) => PARENT[n] || { tele: "repeteur", ampli: "switch" }[n] || null;
+  controle("chemin : un échange suit les vrais câbles", chemin("nas", "tele", par).join() === "nas,routeur,switch,repeteur,tele" && chemin("homelab", "ampli", par).join() === "homelab,switch,ampli" && chemin("nas", "routeur", par).join() === "nas,routeur" && chemin("nas", "ailleurs", par).length === 0);
+  const e = (cle, mbps, usage = "web") => ({ cle, mbps, usage, a: "nas", b: "homelab" }), foule = Array.from({ length: 50 }, (_, i) => e(`e${i}`, 50 - i)), gris = e("gris", 0.01, "na");
+  controle("plateau : les plus gros échanges seulement, et la part non identifiée toujours", choisir([...foule, gris], new Set()).map((x) => x.cle).join() === [...foule.slice(0, 28).map((x) => x.cle), "gris"].join());
+  controle("plateau : un échange déjà dessiné ne clignote pas quand il passe de la 28e à la 32e place", choisir(foule, new Set(["e31", "e45"])).some((x) => x.cle === "e31") && !choisir(foule, new Set(["e31", "e45"])).some((x) => x.cle === "e45"));
+  const rub = [{ cle: "film", a: "nas", b: "tele", usage: "video", chemin: ["nas", "routeur", "switch", "repeteur", "tele"] }, { cle: "web", a: "homelab", b: "pc", usage: "web", chemin: ["homelab", "switch", "routeur", "pc"] }, { cle: "gris", a: "routeur", b: "nas", usage: "na", chemin: ["routeur", "nas"] }];
+  const ou = (n) => ({ tele: "Salon", pc: "Bureau", lampe: "Salon" })[n] ?? null, vu = (quoi) => { const x = eclairage(rub, ou, quoi); return x && [[...x.vifs].sort().join(), [...x.lies].sort().join()]; };
+  controle("lumière : rien de choisi, tout reste allumé", eclairage(rub, ou, {}) === null && eclairage(rub, ou, { noeud: null, piece: null, usage: "" }) === null);
+  controle("lumière : une machine allume ce qui la traverse, mais pas la part non identifiée d'une autre", vu({ noeud: "switch" })[0] === "film,web" && vu({ noeud: "nas" })[0] === "film,gris");
+  controle("lumière : un échange allume ses deux bouts, son chemin et la pièce au bout", vu({ echange: "film" }).join(" / ") === "film / nas,piece:Salon,repeteur,routeur,switch,tele");
+  controle("lumière : une pièce allume ses appareils, même muets ; un usage, tous ses rubans", vu({ piece: "Salon", appareils: ["tele", "lampe"], via: ["repeteur"] }).join(" / ") === "film / lampe,nas,piece:Salon,repeteur,routeur,switch,tele" && vu({ usage: "web" })[0] === "web");
+  controle("lumière : le survol passe avant la fiche ouverte, l'échange avant la machine", vu({ echange: "web", noeud: "nas", usage: "video" })[0] === "web" && vu({ noeud: "lampe" }).join(" / ") === " / lampe,piece:Salon");
+  controle("plateau : chaque fiche ouverte retrouve sa place", noeudDe(calme, "machine", "nas") === "nas" && noeudDe(calme, "switch", "") === "switch" && noeudDe(calme, "routeur", "") === "routeur" && noeudDe(calme, "port", "ha") === "ha" && noeudDe(calme, "tempo", "") === "tempo" && noeudDe(calme, "disque", "0") === "nas"
+    && noeudDe(calme, "appareil", "ex-salle-ampli") === "ex-salle-ampli" && noeudDe(calme, "tache", "x") === null && noeudDe(calme, "appareil", "ailleurs") === null);
+  controle("pièces : reliées par les ondes seules, ou par un câble", calme.lan.pieces.every((p) => p.ondes.every((x) => p.via.includes(x))) && calme.lan.pieces.find((p) => p.nom === "Salle d'exemple").ondes.length === 0 && calme.lan.pieces.find((p) => p.nom === "Jardin").ondes.join() === "repeteur");
+  const v = voies([{ cle: "b", chemin: ["nas", "routeur", "switch"] }, { cle: "a", chemin: ["switch", "routeur"] }, { cle: "c", chemin: ["homelab", "switch"] }]);
+  controle("plateau : deux rubans du même câble se rangent côte à côte, dans un ordre stable", v.get("a").join() === "-0.5" && v.get("b").join() === "0,0.5" && v.get("c").join() === "0");
+}
+
 /* ---------- chaque nom importé existe dans le fichier visé : sans outil de construction, l'erreur ne se verrait qu'à l'écran, et seulement
    sur un appareil avec WebGL pour les fichiers de la baie (elle y retombe sur l'image fixe sans rien casser d'autre) ---------- */
 {

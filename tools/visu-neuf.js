@@ -43,7 +43,7 @@ const pret = (page) => page.waitForFunction(() => document.body.classList.contai
 const deborde = (page) => page.evaluate(() => {
   if (document.documentElement.scrollWidth > innerWidth) return `page large de ${document.documentElement.scrollWidth}`;
   for (const e of document.querySelectorAll("main *, .fiche *, .menu nav *")) {
-    if (e.closest("svg") || !e.getClientRects().length || getComputedStyle(e).visibility === "hidden") continue;
+    if (e.closest("svg") || !e.getClientRects().length || getComputedStyle(e).visibility === "hidden" || (e.closest(".pastilles") && e.closest(".pastilles") !== e && getComputedStyle(e.closest(".pastilles")).overflowX === "auto")) continue;   // rangée qui défile du doigt
     const r = e.getBoundingClientRect(); if (r.right > innerWidth + 1 || r.left < -1) return `${e.tagName}.${e.className} de ${Math.round(r.left)} à ${Math.round(r.right)}`;
   }
   return "";
@@ -57,7 +57,7 @@ const controle3d = (nom, fn) => CONTROLES.push({ nom, fn, avec3d: true });
 for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) {
   controle(`${nomTaille} : les 4 pages s'ouvrent, rien ne dépasse, fiche du NAS fermée par Échap, focus rendu`, async (ouvrir) => {
     const page = await ouvrir("/neuf/?demo=calme", { taille });
-    for (const [id, titre] of [["aujourdhui", ""], ["machines", "Machines"], ["reseau", "Réseau"], ["historique", "sur 100"]]) {
+    for (const [id, titre] of [["aujourdhui", ""], ["machines", "Machines"], ["reseau", "Qui parle à qui"], ["historique", "sur 100"]]) {
       await page.click(`nav a[href="#${id}"]`);
       await page.waitForTimeout(900);
       verifie(await page.getAttribute("body", "data-page") === id, `page ${id} non affichée`);
@@ -280,6 +280,24 @@ controle("historique : alerte rangée puis rouverte, réglage d'envoi", async (o
   verifie(JSON.stringify(ordres) === JSON.stringify([{ key: cle }, { key: cle, undo: true }, { notify_unraid: true }]), JSON.stringify(ordres));
 });
 
+/* ---------- Réseau ---------- */
+for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) controle(`réseau, ${nomTaille} : trois onglets sans 3D, rien ne dépasse, une pièce s'ouvre et se referme`, async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=calme#reseau", { taille }); await pret(page);
+  for (const [o, mot] of [["flux", "Qui parle à qui"], ["appareils", "appareils allumés"], ["cables", "câbles branchés"]]) {
+    await page.click(`.onglets a[href="#reseau/${o}"]`); await page.waitForTimeout(700); verifie((await texte(page, "#vue h1")).includes(mot), `onglet ${o} : « ${await texte(page, "#vue h1")} »`);
+    const d = await deborde(page); verifie(!d, `onglet ${o} : ${d}`); await photo(page, `reseau-${o}-${nomTaille}`);
+  }
+  await page.click('.par-piece [data-piece="Salon"]'); await page.waitForTimeout(700); verifie((await texte(page, "#vue h1")) === "Salon" && await page.getAttribute("body", "data-onglet") === "flux", "la pièce ne s'ouvre pas");
+  verifie(!(await page.isVisible(".plateau-seul")), "bouton de l'animation affiché sans 3D"); await page.keyboard.press("Escape"); await page.waitForTimeout(500); verifie((await texte(page, "#vue h1")) === "Qui parle à qui", "Échap ne ramène pas à toute la maison");
+});
+controle("réseau : chercher, filtrer, renommer un appareil, puis annuler", async (ouvrir) => {
+  const ordres = [], page = await ouvrir("/neuf/#reseau/appareils", { avant: async (p) => { await faux(ordres, () => ({ ok: true }))(p); await p.route("**/api/lan/device", (r) => { const q = r.request(); ordres.push([q.postDataJSON(), q.headers()["x-infradash"]]); return r.fulfill({ json: { ok: true } }); }); await p.route("**/api/lan", (r) => r.fulfill({ json: EXEMPLE("calme").slow.lan_inventory })); } });
+  await page.fill('[data-cherche="lan.q"]', "tele"); await page.waitForTimeout(300); const trouves = await page.$$eval(".parc .appareil", (l) => l.map((b) => b.dataset.id)); verifie(trouves.includes("ex-tele") && trouves.length < 5, trouves.join());
+  await page.click('.parc [data-id="ex-tele"]'); await ficheOuverte(page, "Télé"); await page.fill('.nommer [name="name"]', "Grand écran"); await page.waitForTimeout(3500); verifie(await page.inputValue('.nommer [name="name"]') === "Grand écran", "la saisie est effacée par la mise à jour");
+  await page.click(".nommer .b1"); await page.waitForFunction(() => document.querySelector("#toast").classList.contains("on")); verifie(JSON.stringify(ordres) === JSON.stringify([[{ mac: "ex-tele", name: "Grand écran" }, "1"]]), JSON.stringify(ordres));
+  await page.click("[data-defaire]"); await page.waitForTimeout(500); verifie(ordres.length === 2 && ordres[1][0].name !== "Grand écran", JSON.stringify(ordres));
+});
+
 /* ---------- la baie en 3D ---------- */
 const scene = (page, f, arg) => page.evaluate(([code, a]) => new Function("B", "a", `return (${code})(B, a)`)(window.baieInfraDash.scene, a), [f.toString(), arg]);
 const PETIT = { width: 1000, height: 640 };   // moins de points à calculer
@@ -341,6 +359,28 @@ controle3d("3D : carte graphique perdue en route, image fixe et fiches intactes"
   await page.evaluate(() => document.querySelector(".scene canvas").getContext("webgl2").getExtension("WEBGL_lose_context").loseContext());
   await page.waitForFunction(() => document.body.classList.contains("sans3d"), null, { timeout: 10000 });
   await page.click('#mini [data-id="nas"]'); await ficheOuverte(page, "NAS");
+});
+
+/* plateau des flux : les étiquettes sont du HTML posé sur l'image, on juge leur place et leur état */
+const etiquette = (page, cle) => page.$eval(`.etiquettes [data-cle="${cle}"]`, (e) => { const r = (e.querySelector(".prise") || e.querySelector("i")).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, l: r.width, in: e.classList.contains("in"), nomme: e.classList.contains("nomme"), texte: e.innerText }; });
+controle3d("3D, plateau : chaque machine et chaque pièce à l'écran, survol, pièce, fiche, retour à la baie", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&demo=calme#reseau/flux", { calme: true, taille: PETIT }); await pret(page); await page.waitForSelector('.etiquettes [data-cle="nas"]', { state: "attached" }); await page.waitForTimeout(1200);
+  const dehors = await page.$$eval(".etiquettes :is(.et-machine, .et-piece)", (l) => l.filter((e) => { const r = e.querySelector(".prise").getBoundingClientRect(); return r.left < 90 || r.right > innerWidth + 2 || r.top < 0 || r.bottom > innerHeight; }).map((e) => e.dataset.cle)); verifie(!dehors.length, `hors de l'écran : ${dehors}`);
+  await photo(page, "plateau"); const nas = await etiquette(page, "nas"); await page.mouse.move(nas.x, nas.y); await page.waitForTimeout(900);
+  verifie((await etiquette(page, "nas")).in && !(await etiquette(page, "tempo")).in && /Mb\/s/.test((await etiquette(page, "ex-tele")).texte), "le survol du NAS n'allume pas ses échanges, et eux seuls"); await photo(page, "plateau-survol");
+  const avant = (await etiquette(page, "piece:Salon")).l; const libre = await page.evaluate(() => { const z = document.querySelector('.etiquettes [data-piece="Salon"] .prise'), r = z.getBoundingClientRect(); for (let y = r.top; y < r.bottom; y += 3) for (let x = r.left; x < r.right; x += 3) if (document.elementFromPoint(x, y) === z) return [x, y]; return null; }); verifie(libre, "aucun point de la pièce n'est cliquable"); await page.mouse.click(...libre); await page.waitForTimeout(1200); verifie((await texte(page, "#vue h1")) === "Salon" && (await etiquette(page, "piece:Salon")).l > avant * 1.4, "le clic sur une pièce ne zoome pas"); await photo(page, "plateau-piece");
+  await page.click('.etiquettes [data-cle="ex-tele"] > i'); await ficheOuverte(page, "Télé"); await page.waitForTimeout(900); const tele = await etiquette(page, "ex-tele"), fiche = await page.locator("#fiche").boundingBox(); verifie(tele.x < fiche.x, "l'appareil ouvert est caché derrière sa fiche"); await photo(page, "plateau-fiche");
+  await page.keyboard.press("Escape"); await page.waitForTimeout(300); await page.keyboard.press("Escape"); await page.waitForTimeout(900); verifie((await texte(page, "#vue h1")) === "Qui parle à qui", "Échap ne ramène pas à toute la maison");
+  await page.click('nav a[href="#machines"]'); await page.waitForTimeout(1200); verifie(!(await page.isVisible(".etiquettes")) && await scene(page, (B) => !B.surPlateau), "les étiquettes du plateau restent sur la baie"); const [x, y] = await scene(page, (B) => B.centre("nas")); await page.mouse.move(x, y); await page.waitForTimeout(400); verifie(await page.$eval(".nom", (e) => e.classList.contains("on") && e.innerText.length > 2), "la baie ne répond plus au survol");
+});
+controle3d("3D, plateau : serveur coupé, plus aucun échange dessiné", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1#reseau/flux", { calme: true, taille: PETIT, attendues: REFUS, avant: async (p) => { await p.route("**/api/state", (r) => r.fulfill({ json: EXEMPLE("calme") })); await p.route("**/api/stream", (r) => r.abort()); } }); await pret(page); await page.waitForSelector('.etiquettes [data-cle="nas"]', { state: "attached" });
+  await page.waitForFunction(() => document.body.dataset.fraicheur === "coupe", null, { timeout: 40000 }); await page.waitForTimeout(900); verifie(!/\d/.test((await etiquette(page, "nas")).texte) && !(await page.$(".etiquettes .vif")), "des débits restent affichés"); await photo(page, "plateau-deconnecte");
+});
+controle3d("3D, plateau : carte graphique perdue, la liste reste", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&demo=calme#reseau/flux", { calme: true, taille: PETIT }); await pret(page); await page.waitForSelector('.etiquettes [data-cle="nas"]', { state: "attached" });
+  await page.evaluate(() => document.querySelector(".scene canvas").getContext("webgl2").getExtension("WEBGL_lose_context").loseContext()); await page.waitForFunction(() => document.body.classList.contains("sans3d"), null, { timeout: 10000 });
+  verifie(!(await page.isVisible(".etiquettes")) && await page.isVisible(".meneurs [data-echange]"), "étiquettes sans image, ou liste absente"); await page.click(".meneurs [data-echange]"); await page.waitForTimeout(500); verifie(await page.isVisible("#fiche"), "la fiche ne s'ouvre pas");
 });
 
 controle3d("3D : animations réduites, la scène reste immobile", async (ouvrir) => {

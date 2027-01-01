@@ -5,13 +5,14 @@
    Réglages par l'adresse :  ?mesure=1  affiche le compteur de fluidité ;  ?niveau=1 à 3  impose la finesse (sinon 3, 2 sur téléphone). */
 import { etiquette } from "./vues.js";
 import { esc, borne } from "./outils.js";
+import { monter as monterFlux } from "./flux.js";
 
 const $ = (s) => document.querySelector(s), corps = document.body, options = new URLSearchParams(location.search);
 const REPOS_MS = 20000;   // sans geste depuis 20 s : 30 images par seconde suffisent, le ventilateur du PC dit merci
 
-/* monter({ modele, calme, petit, ouvrirFiche, fermerFiche }) -> { majour, viser, survol, cable, cadrer }, ou null si la 3D n'est pas possible.
+/* monter({ modele, calme, petit, ouvrirFiche, fermerFiche, quitterPiece }) -> { majour, viser, survol, cable, cadrer, flux }, ou null si la 3D n'est pas possible.
    Asynchrone : la page s'affiche d'abord, la scène (700 Ko) arrive ensuite. */
-export async function monter({ modele, calme, petit, ouvrirFiche, fermerFiche }) {
+export async function monter({ modele, calme, petit, ouvrirFiche, fermerFiche, quitterPiece }) {
   const toile = $(".scene canvas"), scene = $(".scene"), nom = $(".nom"), note = $(".note3");
   const enImageFixe = (raison) => { corps.classList.add("sans3d", "pret"); console.info(`InfraDash : baie en image fixe (${raison}).`); return null; };
   let B = null, m = modele, creer, appareilDe;
@@ -25,12 +26,29 @@ export async function monter({ modele, calme, petit, ouvrirFiche, fermerFiche })
   /* ---------- cadrage : la zone libre entre le menu et le panneau ---------- */
   const cadrer = () => {
     const l = scene.clientWidth, h = scene.clientHeight; if (!B || !l) return;
-    if (petit()) B.taille(l, h, { x: 12, y: 66, w: l - 24, h: Math.min(h * 0.56, 520) - 60 });
+    if (B.surPlateau) {   // le plateau occupe tout l'écran, moins le menu et la fiche ouverte
+      const a = petit() ? 8 : (corps.dataset.pli ? 76 : 250) + 32, fin = !petit() && reglages && reglages.fiche ? $("#fiche").offsetWidth + 16 : 0;
+      B.taille(l, h, petit() ? { x: a, y: 66, w: l - 2 * a, h: Math.min(h * 0.56, 520) - 60 } : { x: a, y: 14, w: Math.max(200, l - a - 16 - fin), h: h - 28 });
+    } else if (petit()) B.taille(l, h, { x: 12, y: 66, w: l - 24, h: Math.min(h * 0.56, 520) - 60 });
     else { const a = (corps.dataset.pli ? 76 : 250) + 32, b = $("main").getBoundingClientRect().left; B.taille(l, h, { x: a, y: 14, w: Math.max(200, b - a - 14), h: h - 28 }); }
     redessiner = true;
   };
   let redessiner = true, vuA = performance.now(), avant = 0, vivant = true, demande = 0;
-  const viser = (page, fiche) => { if (!B) return; B.viser(fiche ? appareilDe(...fiche) : page, calme); redessiner = true; };
+  /* ---------- le plateau des flux : même toile, autre scène ---------- */
+  const etiquettes = monterFlux({ couche: $(".etiquettes") }); let reglages = null, bascule = 0;   // reglages : ce que la page Réseau a choisi, ou null hors de l'onglet « Les flux »
+  const basculer = () => {
+    if (!B) return; const oui = !!reglages; if (oui === B.surPlateau) return;
+    B.survol(null); const P = B.flux(oui); etiquettes.sortir(); cadrer(); if (oui) { etiquettes.entrer(P, true); etiquettes.regler(reglages, true); } else viser(...vue); if (calme) { B.sauter(); if (P) P.sauter(); } redessiner = true;
+  };
+  const flux = (r) => {
+    const avantFiche = reglages && reglages.fiche; reglages = r; if (!B) return; B.figer(!!(r && r.fige)); redessiner = true;
+    if (!!r !== B.surPlateau) {   // fondu : l'image s'efface, on change de scène, elle revient
+      clearTimeout(bascule); if (calme) { basculer(); return; } corps.classList.add("fondu"); bascule = setTimeout(() => { basculer(); requestAnimationFrame(() => requestAnimationFrame(() => corps.classList.remove("fondu"))); }, 200); return;
+    }
+    corps.classList.remove("fondu"); clearTimeout(bascule); if (!r) return; if (JSON.stringify(avantFiche) !== JSON.stringify(r.fiche)) cadrer(); etiquettes.regler(r, calme);
+  };
+  let vue = ["aujourdhui", null];
+  const viser = (page, fiche) => { vue = [page, fiche]; if (!B || B.surPlateau) return; B.viser(fiche ? appareilDe(...fiche) : page, calme); redessiner = true; };
 
   /* ---------- souris et doigts : survoler, cliquer, glisser pour tourner autour ---------- */
   let geste = null, dessus = null;
@@ -41,20 +59,22 @@ export async function monter({ modele, calme, petit, ouvrirFiche, fermerFiche })
   };
   const lieu = (e) => { const r = toile.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const bouger = (e) => {
-    vuA = performance.now(); if (!B) return; if (!calme) B.souris((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
+    vuA = performance.now(); if (!B) return; if (!calme || geste) redessiner = true; if (!calme) B.souris((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
     if (geste) {
       const dx = e.clientX - geste.x, dy = e.clientY - geste.y; if (Math.abs(dx) + Math.abs(dy) > 5) geste.glisse = true;
+      if (geste.glisse && B.surPlateau) { B.flux(true).glisser(dx - geste.fait[0], dy - geste.fait[1]); geste.fait = [dx, dy]; toile.style.cursor = "grabbing"; redessiner = true; return; }
       if (geste.glisse) { B.tourner(geste.a - dx * 0.22, geste.b + dy * 0.12); montrer(null); toile.style.cursor = "grabbing"; redessiner = true; } return;
     }
-    if (e.target === toile && e.pointerType === "mouse") montrer(B.sous(...lieu(e)), ...lieu(e)); else if (dessus) montrer(null);
+    if (B.surPlateau) return; if (e.target === toile && e.pointerType === "mouse") montrer(B.sous(...lieu(e)), ...lieu(e)); else if (dessus) montrer(null);
   };
-  const appuyer = (e) => { if (!B) return; const [a, b] = B.rotation; geste = { x: e.clientX, y: e.clientY, a, b, glisse: false }; if (e.pointerType === "mouse") toile.setPointerCapture(e.pointerId); };
+  const appuyer = (e) => { if (!B) return; const [a, b] = B.rotation; geste = { x: e.clientX, y: e.clientY, a, b, glisse: false, fait: [0, 0] }; if (e.pointerType === "mouse") toile.setPointerCapture(e.pointerId); };
   const lacher = (e) => {
     if (!geste || !B) return; const { glisse } = geste; geste = null; toile.style.cursor = "grab"; if (glisse) return;
+    if (B.surPlateau) { if (reglages && reglages.fiche) fermerFiche(); else quitterPiece(); return; }
     const z = B.sous(...lieu(e)); montrer(null); if (z) ouvrirFiche(...z.cible); else fermerFiche();
   };
   addEventListener("pointermove", bouger, { passive: true }); toile.addEventListener("pointerdown", appuyer); toile.addEventListener("pointerup", lacher); toile.addEventListener("pointercancel", () => { geste = null; });
-  toile.addEventListener("dblclick", () => { if (B) { B.tourner(0, 0); redessiner = true; } });
+  toile.addEventListener("dblclick", () => { if (B && !B.surPlateau) { B.tourner(0, 0); redessiner = true; } });
   for (const t of ["keydown", "scroll", "pointerdown"]) addEventListener(t, () => { vuA = performance.now(); }, { passive: true });
   /* téléphone : la baie s'efface quand le contenu défile par-dessus */
   addEventListener("scroll", () => { if (petit()) corps.style.setProperty("--defile", borne(scrollY / 260, 0, 1).toFixed(3)); }, { passive: true });
@@ -76,7 +96,8 @@ export async function monter({ modele, calme, petit, ouvrirFiche, fermerFiche })
     if (document.hidden || (repos && dt < 0.031) || (calme && !redessiner)) return;
     // téléphone : baie entièrement passée derrière le contenu, inutile de la dessiner
     avant = t; redessiner = false; if (compteur) mesures.push(t);
-    if (calme) { B.sauter(); B.image(0, true); } else B.image(Math.min(dt, 0.12), repos);
+    if (calme) { B.sauter(); if (B.surPlateau) B.flux(true).sauter(); B.image(0, true); } else B.image(Math.min(dt, 0.12), repos);
+    if (B.surPlateau) { etiquettes.image(); return; }
     const s = B.sphere(); note.style.transform = `translate(${s.x.toFixed(1)}px,${s.y.toFixed(1)}px) translate(-50%,-50%)`; note.style.fontSize = `${(s.r * 0.62).toFixed(1)}px`;
   };
 
@@ -84,15 +105,15 @@ export async function monter({ modele, calme, petit, ouvrirFiche, fermerFiche })
   toile.addEventListener("webglcontextlost", (e) => {
     e.preventDefault(); if (!vivant) return; vivant = false; cancelAnimationFrame(demande); montrerRien(); const b = B; B = null; try { b.detruire(); } catch { /* déjà perdue */ } enImageFixe("carte graphique perdue");
   });
-  const montrerRien = () => { nom.classList.remove("on"); dessus = null; geste = null; };
+  const montrerRien = () => { etiquettes.sortir(); nom.classList.remove("on"); dessus = null; geste = null; };
 
   cadrer(); new ResizeObserver(cadrer).observe(scene);
   if (calme) { B.ouvrirPorte(); B.sauter(); } else { B.arriver(); setTimeout(() => B && B.ouvrirPorte(), 350); }
   demande = requestAnimationFrame((t) => { avant = t; image(t); corps.classList.add("pret"); });
   if (options.has("mesure") || options.has("niveau")) window.baieInfraDash = { get scene() { return B; } };   // pour tools/visu-neuf.js et la console
   return {
-    majour(modele2) { m = modele2; if (B) { B.majour(m); redessiner = true; } },
-    viser, cadrer,
+    majour(modele2) { m = modele2; if (B) { B.majour(m); etiquettes.majour(m); redessiner = true; } },
+    viser, cadrer, flux,
     survol(cible) { if (B) { B.survol(cible); redessiner = true; } },
     cable(n) { if (B) { B.cable(n); redessiner = true; } },
   };
