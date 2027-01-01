@@ -158,6 +158,17 @@
   "dns": {
    "ok": true,
    "ms": 14
+  },
+  "tailscale": {
+   "self": {
+    "host": "homelab"
+   },
+   "tailnet": "exemple",
+   "peers": [
+    {"dns": "nas", "host": "nas", "ip": "", "os": "linux", "online": true, "direct": true, "relay": "", "last_seen": null, "key_expiry": null, "rx": 1000000000.0, "tx": 2000000000.0},
+    {"dns": "telephone", "host": "telephone", "ip": "", "os": "iOS", "online": true, "direct": false, "relay": "par", "last_seen": null, "key_expiry": 1707776000, "rx": 1000000.0, "tx": 3000000.0},
+    {"dns": "portable", "host": "portable", "ip": "", "os": "windows", "online": false, "direct": false, "relay": "", "last_seen": 1699740800, "key_expiry": 1700950400, "rx": 0, "tx": 0}
+   ]
   }
  },
  "slow": {
@@ -619,6 +630,283 @@
    "error": null,
    "started": 1699998059,
    "deep_t": 1699998100
+  },
+  "vulns": {
+   "generated_at": 1699992800,
+   "next_refresh": 1700014400,
+   "inventory_at": 1699992800,
+   "sources": {
+    "OSV": {
+     "ok": true,
+     "n": 120,
+     "error": null
+    },
+    "inventaire:nas": {
+     "ok": true,
+     "n": 20,
+     "error": null
+    }
+   },
+   "actions": [
+    {"id": "nas:ct:films-exemple", "component": "Serveur de films", "host": "nas", "container": "films-exemple", "containers": ["films-exemple"], "version": "1.40.2", "target_version": "1.41.0", "priority": "critique", "max_score": 92, "n_findings": 4, "n_critical": 2, "n_nofix": 0, "kev": true, "exposure": "internet", "exposure_detail": "films.exemple.test", "title": "Mettre à jour films-exemple", "remediation": "Télécharger l'image suivante, puis recréer le conteneur. Les données ne bougent pas.", "commands": ["cd /mnt/user/appdata/films-exemple", "docker compose pull", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:ct:films-exemple", "name": "Serveur de films", "version": "1.40.2"}], "kind": "maj", "rank": 1},
+    {"id": "nas:expo:cache-exemple", "component": "Redis", "host": "nas", "container": "cache-exemple", "containers": ["cache-exemple"], "version": "7.2.4", "target_version": "", "priority": "critique", "max_score": 86, "n_findings": 0, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "port 6379, toutes les interfaces", "title": "Redis sans mot de passe publié sur le réseau", "remediation": "Ne publier le port que sur la machine elle-même, ou ajouter un mot de passe.", "commands": ["vi /mnt/user/appdata/cache-exemple/docker-compose.yml", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:expo:cache-exemple", "name": "Redis", "version": "7.2.4"}], "kind": "exposition", "rank": 2},
+    {"id": "homelab:apt", "component": "Paquets Debian", "host": "homelab", "container": null, "containers": [], "version": "13.1", "target_version": "13.2", "priority": "haute", "max_score": 71, "n_findings": 12, "n_critical": 0, "n_nofix": 3, "kev": false, "exposure": "lan", "exposure_detail": "machine du réseau local", "title": "Mettre à jour 12 paquets Debian", "remediation": "Appliquer les correctifs de sécurité de la distribution.", "commands": ["sudo apt-get update", "sudo apt-get -y --with-new-pkgs upgrade"], "ssh": "", "major": false, "eol": [], "components": [{"id": "homelab:apt", "name": "Paquets Debian", "version": "13.1"}], "kind": "maj", "rank": 3},
+    {"id": "homelab:ct:graphes-exemple", "component": "Tableaux de bord", "host": "homelab", "container": "graphes-exemple", "containers": ["graphes-exemple"], "version": "11.2", "target_version": "11.4", "priority": "haute", "max_score": 64, "n_findings": 2, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "internet", "exposure_detail": "graphes.exemple.test", "title": "Mettre à jour graphes-exemple", "remediation": "Passer à l'image 11.4, sans changement de base.", "commands": ["cd ~/supervision", "docker compose pull graphes-exemple", "docker compose up -d graphes-exemple"], "ssh": "", "major": false, "eol": [], "components": [{"id": "homelab:ct:graphes-exemple", "name": "Tableaux de bord", "version": "11.2"}], "kind": "maj", "rank": 4},
+    {"id": "clawhost:apt", "component": "Paquets Ubuntu", "host": "clawhost", "container": null, "containers": [], "version": "24.04.2", "target_version": "24.04.3", "priority": "moyenne", "max_score": 48, "n_findings": 7, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "machine du réseau local", "title": "Mettre à jour 7 paquets Ubuntu", "remediation": "Appliquer les correctifs de sécurité de la distribution.", "commands": ["sudo apt-get update", "sudo apt-get upgrade"], "ssh": "", "major": false, "eol": [], "components": [{"id": "clawhost:apt", "name": "Paquets Ubuntu", "version": "24.04.2"}], "kind": "maj", "rank": 5},
+    {"id": "nas:ct:photos-exemple", "component": "Photothèque", "host": "nas", "container": "photos-exemple", "containers": ["photos-exemple"], "version": "2.8.1", "target_version": "3.0.0", "priority": "moyenne", "max_score": 44, "n_findings": 3, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "port 2283", "title": "Mettre à jour photos-exemple", "remediation": "Nouvelle version majeure : lire les notes de version et sauvegarder la base avant.", "commands": ["cd /mnt/user/appdata/photos-exemple", "docker compose pull", "docker compose up -d"], "ssh": "", "major": true, "eol": [], "components": [{"id": "nas:ct:photos-exemple", "name": "Photothèque", "version": "2.8.1"}], "kind": "maj", "rank": 6},
+    {"id": "nas:samba", "component": "Partage de fichiers", "host": "nas", "container": null, "containers": [], "version": "4.19", "target_version": "", "priority": "moyenne", "max_score": 41, "n_findings": 1, "n_critical": 0, "n_nofix": 1, "kev": false, "exposure": "lan", "exposure_detail": "port 445", "title": "Samba 4.19 : corrigé avec la prochaine version d'Unraid", "remediation": "Attendre la mise à jour du système : aucun correctif à part.", "commands": [], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:samba", "name": "Partage de fichiers", "version": "4.19"}], "kind": "maj", "rank": 7},
+    {"id": "homelab:ct:dns-exemple", "component": "DNS de la maison", "host": "homelab", "container": "dns-exemple", "containers": ["dns-exemple"], "version": "0.107", "target_version": "0.108", "priority": "basse", "max_score": 22, "n_findings": 1, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "port 53", "title": "Mettre à jour dns-exemple", "remediation": "Passer à l'image 0.108.", "commands": ["cd ~/dns", "docker compose pull", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "homelab:ct:dns-exemple", "name": "DNS de la maison", "version": "0.107"}], "kind": "maj", "rank": 8},
+    {"id": "nas:docker", "component": "Docker", "host": "nas", "container": null, "containers": [], "version": "27.5", "target_version": "27.6", "priority": "basse", "max_score": 15, "n_findings": 1, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "local", "exposure_detail": "démon local", "title": "Docker 27.5", "remediation": "Viendra avec la mise à jour d'Unraid.", "commands": [], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:docker", "name": "Docker", "version": "27.5"}], "kind": "maj", "rank": 9},
+    {"id": "clawhost:ct:agent-exemple", "component": "Agent", "host": "clawhost", "container": "agent-exemple", "containers": ["agent-exemple"], "version": "5.1", "target_version": "5.3", "priority": "basse", "max_score": 12, "n_findings": 1, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "local", "exposure_detail": "réseau interne de Docker", "title": "Mettre à jour agent-exemple", "remediation": "Reconstruire l'image.", "commands": ["cd ~/agent", "docker compose build --pull", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "clawhost:ct:agent-exemple", "name": "Agent", "version": "5.1"}], "kind": "maj", "rank": 10}
+   ],
+   "eol": [
+    {"component": "PostgreSQL", "container": "documents-exemple", "host": "nas", "version": "13.14", "cycle": "13", "status": "fin de vie", "days_past": 64, "latest": "13.22", "next_cycle": "14", "best_cycle": "18", "behind": 5, "eol_date": "2023-09-11"},
+    {"component": "Node.js", "container": "agent-exemple", "host": "clawhost", "version": "20.10", "cycle": "20", "status": "en retard", "days_past": null, "latest": "20.19", "next_cycle": "22", "best_cycle": "24", "behind": 2, "eol_date": "2024-04-30"}
+   ],
+   "stats": {
+    "by_priority": {
+     "critique": 2,
+     "haute": 8,
+     "moyenne": 11,
+     "basse": 12
+    },
+    "by_host": {
+     "nas": 10,
+     "homelab": 15,
+     "clawhost": 8
+    },
+    "actions_by_priority": {
+     "critique": 2,
+     "haute": 2,
+     "moyenne": 3,
+     "basse": 3
+    },
+    "total_components": 84,
+    "scanned_components": 79,
+    "unknown_versions": 5,
+    "findings": 33,
+    "kev": 1,
+    "nofix_distro": 4,
+    "eol": 1,
+    "outdated": 1,
+    "partial": false,
+    "incomplete": []
+   },
+   "n_inventory": 84,
+   "n_findings": 33
+  },
+  "egress": {
+   "generated_at": 1699999980,
+   "coverage": {
+    "nas": {
+     "ok": true,
+     "method": "table des connexions du noyau"
+    },
+    "homelab": {
+     "ok": true,
+     "method": "table des connexions du noyau"
+    },
+    "clawhost": {
+     "ok": true,
+     "method": "table des connexions du noyau"
+    },
+    "note": "Connexions ouvertes au moment du relevé, toutes les 30 secondes. Une connexion très brève peut passer entre deux relevés."
+   },
+   "home": {
+    "lat": 48.86,
+    "lon": 2.35,
+    "label": "Domicile (France)"
+   },
+   "categories": {
+    "dns": {
+     "label": "DNS",
+     "color": "#64D2FF"
+    },
+    "pub-tracking": {
+     "label": "Pub / télémétrie",
+     "color": "#FF453A"
+    },
+    "iot-camera": {
+     "label": "Caméras / IoT",
+     "color": "#FF9F0A"
+    },
+    "telechargement": {
+     "label": "Téléchargement (Usenet)",
+     "color": "#FF9F0A"
+    },
+    "maj-logiciels": {
+     "label": "Mises à jour / dépôts",
+     "color": "#30D158"
+    },
+    "ia": {
+     "label": "IA (API)",
+     "color": "#BF5AF2"
+    },
+    "streaming": {
+     "label": "Médias / métadonnées",
+     "color": "#FF375F"
+    },
+    "push": {
+     "label": "Notifications push",
+     "color": "#FFD60A"
+    },
+    "vpn": {
+     "label": "VPN / tunnel",
+     "color": "#30D158"
+    },
+    "stockage": {
+     "label": "Stockage en ligne",
+     "color": "#64D2FF"
+    },
+    "systeme": {
+     "label": "Services système",
+     "color": "#8E8E93"
+    },
+    "inconnu": {
+     "label": "Inconnu",
+     "color": "#98989f"
+    }
+   },
+   "destinations": [
+    {"ip": "dest-01", "ptr": "", "org": "Pisteur Exemple", "asn": 64500, "country": "US", "country_name": "États-Unis", "region": "Virginie", "lat": 39.0, "lon": -77.5, "anycast": false, "category": "pub-tracking", "service": "Télémétrie d'exemple", "domains": ["stats.pisteur.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "films-exemple", "kind": "docker", "host": "nas", "src_ip": "", "conns": 3}], "conns": 3, "eu": false, "gdpr": false, "risk": "eleve", "why": "Mesure d'usage envoyée par une application, sans utilité pour toi.", "block": [{"method": "DNS de la maison", "how": "Ajouter la règle dans les filtres personnalisés du DNS.", "rule": "||stats.pisteur.test^", "impact": "Rien à l'écran : l'application n'envoie plus ses statistiques."}], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-02", "ptr": "", "org": "Réseau Exemple", "asn": 64500, "country": "SG", "country_name": "Singapour", "region": "", "lat": 1.35, "lon": 103.8, "anycast": false, "category": "inconnu", "service": "Service inconnu", "domains": [], "ports": [8443], "protos": ["tcp"], "sources": [{"name": "agent-exemple", "kind": "docker", "host": "clawhost", "src_ip": "", "conns": 1}], "conns": 1, "eu": false, "gdpr": false, "risk": "eleve", "why": "Destination jamais identifiée, sur un port inhabituel.", "block": [{"method": "Pare-feu du routeur", "how": "Bloquer l'adresse en sortie.", "rule": "sortie, tcp 8443, refuser", "impact": "L'agent perd ce service, s'il en dépend."}], "is_new": true, "first_seen": 1699992800, "last_seen": 1699999960},
+    {"ip": "dest-03", "ptr": "", "org": "Caméras Exemple", "asn": 64500, "country": "US", "country_name": "États-Unis", "region": "Oregon", "lat": 45.6, "lon": -122.6, "anycast": false, "category": "iot-camera", "service": "Relais de caméra", "domains": ["relais.camera.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "camera-exemple", "kind": "docker", "host": "nas", "src_ip": "", "conns": 2}], "conns": 2, "eu": false, "gdpr": false, "risk": "moyen", "why": "Le flux passe par le fabricant.", "block": [{"method": "DNS de la maison", "how": "Ajouter la règle dans les filtres personnalisés du DNS.", "rule": "||relais.camera.test^", "impact": "Plus d'accès à la caméra hors de la maison."}], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-04", "ptr": "", "org": "Hébergeur Exemple", "asn": 64500, "country": "NL", "country_name": "Pays-Bas", "region": "", "lat": 52.4, "lon": 4.9, "anycast": false, "category": "telechargement", "service": "Téléchargement", "domains": ["news.exemple.test"], "ports": [563], "protos": ["tcp"], "sources": [{"name": "telechargement-exemple", "kind": "docker", "host": "nas", "src_ip": "", "conns": 14}], "conns": 14, "eu": true, "gdpr": true, "risk": "moyen", "why": "Gros volume, attendu pour ce service.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-05", "ptr": "", "org": "Dépôt Exemple", "asn": 64500, "country": "US", "country_name": "États-Unis", "region": "Californie", "lat": 37.8, "lon": -122.4, "anycast": false, "category": "maj-logiciels", "service": "Registre d'images", "domains": ["registre.exemple.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "docker", "kind": "docker", "host": "homelab", "src_ip": "", "conns": 2}], "conns": 2, "eu": false, "gdpr": false, "risk": "faible", "why": "Mises à jour de tes conteneurs.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-06", "ptr": "", "org": "Résolveur Exemple", "asn": 64500, "country": "DE", "country_name": "Allemagne", "region": "", "lat": 50.1, "lon": 8.7, "anycast": true, "category": "dns", "service": "DNS chiffré", "domains": ["dns.exemple.test"], "ports": [853], "protos": ["tcp"], "sources": [{"name": "dns-exemple", "kind": "docker", "host": "homelab", "src_ip": "", "conns": 9}], "conns": 9, "eu": true, "gdpr": true, "risk": "faible", "why": "Résolution de noms.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-07", "ptr": "", "org": "Modèles Exemple", "asn": 64500, "country": "US", "country_name": "États-Unis", "region": "Californie", "lat": 37.4, "lon": -122.1, "anycast": false, "category": "ia", "service": "API d'assistant", "domains": ["api.modeles.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "agent-exemple", "kind": "docker", "host": "clawhost", "src_ip": "", "conns": 4}], "conns": 4, "eu": false, "gdpr": false, "risk": "faible", "why": "Appels faits par ton agent.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-08", "ptr": "", "org": "Médias Exemple", "asn": 64500, "country": "IE", "country_name": "Irlande", "region": "", "lat": 53.3, "lon": -6.3, "anycast": false, "category": "streaming", "service": "Affiches de films", "domains": ["affiches.exemple.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "films-exemple", "kind": "docker", "host": "nas", "src_ip": "", "conns": 5}], "conns": 5, "eu": true, "gdpr": true, "risk": "faible", "why": "Affiches et résumés.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-09", "ptr": "", "org": "Messages Exemple", "asn": 64500, "country": "JP", "country_name": "Japon", "region": "", "lat": 35.7, "lon": 139.7, "anycast": false, "category": "push", "service": "Notifications", "domains": ["push.exemple.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "home-exemple", "kind": "docker", "host": "homelab", "src_ip": "", "conns": 1}], "conns": 1, "eu": false, "gdpr": false, "risk": "faible", "why": "Alertes vers ton téléphone.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-10", "ptr": "", "org": "Tunnel Exemple", "asn": 64500, "country": "FR", "country_name": "France", "region": "", "lat": 48.9, "lon": 2.4, "anycast": false, "category": "vpn", "service": "Tunnel privé", "domains": ["relais.tunnel.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "tunnel", "kind": "docker", "host": "homelab", "src_ip": "", "conns": 3}], "conns": 3, "eu": true, "gdpr": true, "risk": "faible", "why": "Accès distant chiffré.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-11", "ptr": "", "org": "Stockage Exemple", "asn": 64500, "country": "CA", "country_name": "Canada", "region": "", "lat": 45.5, "lon": -73.6, "anycast": false, "category": "stockage", "service": "Sauvegarde distante", "domains": ["coffre.exemple.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "sauvegarde-exemple", "kind": "docker", "host": "nas", "src_ip": "", "conns": 2}], "conns": 2, "eu": false, "gdpr": false, "risk": "faible", "why": "Copie chiffrée de tes sauvegardes.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960},
+    {"ip": "dest-12", "ptr": "", "org": "Prévisions Exemple", "asn": 64500, "country": "AU", "country_name": "Australie", "region": "", "lat": -33.9, "lon": 151.2, "anycast": false, "category": "systeme", "service": "Météo", "domains": ["meteo.exemple.test"], "ports": [443], "protos": ["tcp"], "sources": [{"name": "home-exemple", "kind": "docker", "host": "homelab", "src_ip": "", "conns": 1}], "conns": 1, "eu": false, "gdpr": false, "risk": "faible", "why": "Prévisions de la station.", "block": [], "is_new": false, "first_seen": 1696544000, "last_seen": 1699999960}
+   ],
+   "countries": [
+    {"code": "NL", "name": "Pays-Bas", "lat": 52.4, "lon": 4.9, "conns": 14, "n_dest": 1, "eu": true, "risk": "moyen", "categories": []},
+    {"code": "US", "name": "États-Unis", "lat": 39.0, "lon": -77.5, "conns": 11, "n_dest": 4, "eu": false, "risk": "eleve", "categories": []},
+    {"code": "DE", "name": "Allemagne", "lat": 50.1, "lon": 8.7, "conns": 9, "n_dest": 1, "eu": true, "risk": "faible", "categories": []},
+    {"code": "IE", "name": "Irlande", "lat": 53.3, "lon": -6.3, "conns": 5, "n_dest": 1, "eu": true, "risk": "faible", "categories": []},
+    {"code": "FR", "name": "France", "lat": 48.9, "lon": 2.4, "conns": 3, "n_dest": 1, "eu": true, "risk": "faible", "categories": []},
+    {"code": "CA", "name": "Canada", "lat": 45.5, "lon": -73.6, "conns": 2, "n_dest": 1, "eu": false, "risk": "faible", "categories": []},
+    {"code": "SG", "name": "Singapour", "lat": 1.35, "lon": 103.8, "conns": 1, "n_dest": 1, "eu": false, "risk": "eleve", "categories": []},
+    {"code": "JP", "name": "Japon", "lat": 35.7, "lon": 139.7, "conns": 1, "n_dest": 1, "eu": false, "risk": "faible", "categories": []},
+    {"code": "AU", "name": "Australie", "lat": -33.9, "lon": 151.2, "conns": 1, "n_dest": 1, "eu": false, "risk": "faible", "categories": []}
+   ],
+   "by_source": [
+    {"name": "telechargement-exemple", "kind": "docker", "host": "nas", "n_dest": 1, "countries": ["NL"], "conns": 14, "categories": [], "risk": "moyen"},
+    {"name": "dns-exemple", "kind": "docker", "host": "homelab", "n_dest": 1, "countries": ["DE"], "conns": 9, "categories": [], "risk": "faible"},
+    {"name": "films-exemple", "kind": "docker", "host": "nas", "n_dest": 2, "countries": ["IE", "US"], "conns": 8, "categories": [], "risk": "eleve"},
+    {"name": "agent-exemple", "kind": "docker", "host": "clawhost", "n_dest": 2, "countries": ["SG", "US"], "conns": 5, "categories": [], "risk": "eleve"},
+    {"name": "tunnel", "kind": "docker", "host": "homelab", "n_dest": 1, "countries": ["FR"], "conns": 3, "categories": [], "risk": "faible"},
+    {"name": "camera-exemple", "kind": "docker", "host": "nas", "n_dest": 1, "countries": ["US"], "conns": 2, "categories": [], "risk": "moyen"},
+    {"name": "docker", "kind": "docker", "host": "homelab", "n_dest": 1, "countries": ["US"], "conns": 2, "categories": [], "risk": "faible"},
+    {"name": "home-exemple", "kind": "docker", "host": "homelab", "n_dest": 2, "countries": ["AU", "JP"], "conns": 2, "categories": [], "risk": "faible"},
+    {"name": "sauvegarde-exemple", "kind": "docker", "host": "nas", "n_dest": 1, "countries": ["CA"], "conns": 2, "categories": [], "risk": "faible"}
+   ],
+   "findings": [
+    {
+     "level": "warn",
+     "title": "Une destination inconnue",
+     "detail": "agent-exemple parle à une adresse que personne n'a identifiée.",
+     "action": "Vérifier l'agent, ou bloquer l'adresse."
+    }
+   ],
+   "stats": {
+    "n_dest": 12,
+    "n_countries": 9,
+    "n_outside_eu": 8,
+    "n_conns": 47,
+    "by_risk": {
+     "eleve": 2,
+     "moyen": 2,
+     "faible": 8
+    },
+    "n_new": 1,
+    "score": 78
+   },
+   "errors": [],
+   "error": null,
+   "attribution": "IP Geolocation by DB-IP (CC BY 4.0)"
+  },
+  "ports": {
+   "t": 1699999940,
+   "hosts": {
+    "nas": {
+     "ok": true,
+     "source": "ssh",
+     "label": "NAS",
+     "t": 1699999940,
+     "conflicts": [
+      {
+       "level": "crit",
+       "port": 8200,
+       "proto": "tcp",
+       "text": "Le conteneur « ancien-exemple » (arrêté) réserve le port 8200/tcp, déjà pris par site-exemple : il ne pourra pas redémarrer tant que ce port est occupé."
+      }
+     ],
+     "n_stopped": 1,
+     "n_ports": 12
+    },
+    "homelab": {
+     "ok": true,
+     "source": "local",
+     "label": "Homelab",
+     "t": 1699999940,
+     "conflicts": [],
+     "n_stopped": 0,
+     "n_ports": 6
+    },
+    "clawhost": {
+     "ok": true,
+     "source": "sonde",
+     "label": "clawhost",
+     "t": 1699999940,
+     "conflicts": [],
+     "n_stopped": 0,
+     "n_ports": 2
+    }
+   }
+  },
+  "public": {
+   "endpoints": [
+    {"domain": "films.exemple.test", "backend": "films-exemple", "port": 8096, "backend_host": "nas", "ok": true, "code": 200, "ms": 84, "cert_days": 26, "issuer": "Autorité Exemple"},
+    {"domain": "graphes.exemple.test", "backend": "graphes-exemple", "port": 3000, "backend_host": "homelab", "ok": true, "code": 302, "ms": 41, "cert_days": 71, "issuer": "Autorité Exemple"},
+    {"domain": "ancien.exemple.test", "backend": "ancien-exemple", "port": 8200, "backend_host": "nas", "ok": false, "code": 502, "ms": 12, "cert_days": 8, "issuer": "Autorité Exemple"}
+   ]
+  },
+  "wan": {
+   "ip": "",
+   "domain": "exemple.test",
+   "domain_ip": ""
+  },
+  "netscan": {
+   "digest": {
+    "last_scan": 1699827200,
+    "last_scan_ok": 1699827200,
+    "active": [
+     {
+      "device": "Pont domotique",
+      "ip": "",
+      "product": "Interface d'exemple",
+      "version": "1.2",
+      "n": 2,
+      "max_cvss": 7.5,
+      "why": "Version lue dans la page d'accueil.",
+      "precise": true
+     }
+    ],
+    "dropped": [],
+    "attention": [
+     {
+      "device": "Imprimante",
+      "ip": "",
+      "title": "Page de réglage sans mot de passe",
+      "detail": "Mets un mot de passe dans ses réglages."
+     }
+    ],
+    "issues": 1,
+    "n_cve_dropped": 31
+   }
   }
  },
  "derived": {
@@ -1430,6 +1718,70 @@
     {"id": "box-nas", "a": "box", "b": "nas", "ab": 420000, "ba": 1180000, "rate": 1600000, "strands": [{"proto": "na", "ab": 70000, "ba": 210000, "est": false}]},
     {"id": "switch-clawhost", "a": "switch", "b": "clawhost", "ab": 150000, "ba": 100000, "rate": 250000, "strands": [{"proto": "na", "ab": 101000, "ba": 96000, "est": false}]}
    ]
+  },
+  "vulns_refresh": {
+   "status": "ok",
+   "phase": null,
+   "started": 1699992740,
+   "finished": 1699992800,
+   "expected_s": 70,
+   "focus": null,
+   "error": null,
+   "diff": {
+    "resolved": [
+     {
+      "id": "x",
+      "title": "Mettre à jour recettes-exemple",
+      "host": "nas",
+      "priority": "moyenne",
+      "n": 2
+     }
+    ],
+    "uncertain": [],
+    "improved": [],
+    "worse": [],
+    "added": [],
+    "before": 11,
+    "after": 10,
+    "partial": false
+   }
+  },
+  "ai": {
+   "status": "ok",
+   "phase": null,
+   "finished": 1699982000,
+   "duration_s": 74,
+   "model": "modele-exemple:12b",
+   "error": null,
+   "next_run": 1700068400,
+   "result": {
+    "etat_global": "surveiller",
+    "synthese": "L'ensemble tourne. Deux points à traiter cette semaine : le serveur de films exposé sur Internet, et un disque qui se remplit.",
+    "risques": [
+     {
+      "titre": "Serveur de films exposé",
+      "gravite": "elevee",
+      "detail": "Une faille exploitée existe pour cette version."
+     }
+    ],
+    "actions_prioritaires": [
+     {
+      "titre": "Mettre à jour films-exemple",
+      "detail": "Une version corrigée existe."
+     }
+    ],
+    "points_positifs": [
+     "Sauvegardes à l'heure",
+     "Aucun conteneur en boucle"
+    ]
+   }
+  },
+  "forecasts": {
+   "t": 1699999400,
+   "items": [
+    {"port": 8096, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "films-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": ["films.exemple.test"], "db": false},
+    {"port": 2283, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "photos-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": null, "db": false}
+   ]
   }
  },
  "events": [
@@ -1513,5 +1865,245 @@
    "detail": "Par InfraDash, sur ta demande.",
    "kind": "container"
   }
- ]
+ ],
+ "detail": {
+  "vulns": {
+   "findings": [
+    {"id": "EX-2023-0101", "aliases": [], "title": "Exécution de code à distance sans mot de passe", "summary": "Exécution de code à distance sans mot de passe", "component_id": "nas:ct:films-exemple", "component": "Serveur de films", "version": "1.40.2", "host": "nas", "container": "films-exemple", "exposure": "lan", "cvss": 9.8, "severity": "", "epss": 0.02, "kev": true, "fixed": "1.41.0", "nofix": false, "refs": [], "priority": "critique", "score": 92},
+    {"id": "EX-2023-0102", "aliases": [], "title": "Lecture de fichiers hors du dossier partagé", "summary": "Lecture de fichiers hors du dossier partagé", "component_id": "nas:ct:films-exemple", "component": "Serveur de films", "version": "1.40.2", "host": "nas", "container": "films-exemple", "exposure": "lan", "cvss": 9.1, "severity": "", "epss": 0.02, "kev": false, "fixed": "1.41.0", "nofix": false, "refs": [], "priority": "critique", "score": 88},
+    {"id": "EX-2023-0107", "aliases": [], "title": "Page piégée qui agit à ta place", "summary": "Page piégée qui agit à ta place", "component_id": "nas:ct:films-exemple", "component": "Serveur de films", "version": "1.40.2", "host": "nas", "container": "films-exemple", "exposure": "lan", "cvss": 6.1, "severity": "", "epss": 0.02, "kev": false, "fixed": "1.41.0", "nofix": false, "refs": [], "priority": "moyenne", "score": 45},
+    {"id": "EX-2023-0110", "aliases": [], "title": "Fuite de la version dans une réponse", "summary": "Fuite de la version dans une réponse", "component_id": "nas:ct:films-exemple", "component": "Serveur de films", "version": "1.40.2", "host": "nas", "container": "films-exemple", "exposure": "lan", "cvss": 3.7, "severity": "", "epss": 0.02, "kev": false, "fixed": "", "nofix": true, "refs": [], "priority": "basse", "score": 20}
+   ],
+   "actions": [
+    {"id": "nas:ct:films-exemple", "component": "Serveur de films", "host": "nas", "container": "films-exemple", "containers": ["films-exemple"], "version": "1.40.2", "target_version": "1.41.0", "priority": "critique", "max_score": 92, "n_findings": 4, "n_critical": 2, "n_nofix": 0, "kev": true, "exposure": "internet", "exposure_detail": "films.exemple.test", "title": "Mettre à jour films-exemple", "remediation": "Télécharger l'image suivante, puis recréer le conteneur. Les données ne bougent pas.", "commands": ["cd /mnt/user/appdata/films-exemple", "docker compose pull", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:ct:films-exemple", "name": "Serveur de films", "version": "1.40.2"}], "kind": "maj", "rank": 1, "findings": ["EX-2023-0101", "EX-2023-0102", "EX-2023-0107", "EX-2023-0110"]},
+    {"id": "nas:expo:cache-exemple", "component": "Redis", "host": "nas", "container": "cache-exemple", "containers": ["cache-exemple"], "version": "7.2.4", "target_version": "", "priority": "critique", "max_score": 86, "n_findings": 0, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "port 6379, toutes les interfaces", "title": "Redis sans mot de passe publié sur le réseau", "remediation": "Ne publier le port que sur la machine elle-même, ou ajouter un mot de passe.", "commands": ["vi /mnt/user/appdata/cache-exemple/docker-compose.yml", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:expo:cache-exemple", "name": "Redis", "version": "7.2.4"}], "kind": "exposition", "rank": 2, "findings": []},
+    {"id": "homelab:apt", "component": "Paquets Debian", "host": "homelab", "container": null, "containers": [], "version": "13.1", "target_version": "13.2", "priority": "haute", "max_score": 71, "n_findings": 12, "n_critical": 0, "n_nofix": 3, "kev": false, "exposure": "lan", "exposure_detail": "machine du réseau local", "title": "Mettre à jour 12 paquets Debian", "remediation": "Appliquer les correctifs de sécurité de la distribution.", "commands": ["sudo apt-get update", "sudo apt-get -y --with-new-pkgs upgrade"], "ssh": "", "major": false, "eol": [], "components": [{"id": "homelab:apt", "name": "Paquets Debian", "version": "13.1"}], "kind": "maj", "rank": 3, "findings": []},
+    {"id": "homelab:ct:graphes-exemple", "component": "Tableaux de bord", "host": "homelab", "container": "graphes-exemple", "containers": ["graphes-exemple"], "version": "11.2", "target_version": "11.4", "priority": "haute", "max_score": 64, "n_findings": 2, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "internet", "exposure_detail": "graphes.exemple.test", "title": "Mettre à jour graphes-exemple", "remediation": "Passer à l'image 11.4, sans changement de base.", "commands": ["cd ~/supervision", "docker compose pull graphes-exemple", "docker compose up -d graphes-exemple"], "ssh": "", "major": false, "eol": [], "components": [{"id": "homelab:ct:graphes-exemple", "name": "Tableaux de bord", "version": "11.2"}], "kind": "maj", "rank": 4, "findings": []},
+    {"id": "clawhost:apt", "component": "Paquets Ubuntu", "host": "clawhost", "container": null, "containers": [], "version": "24.04.2", "target_version": "24.04.3", "priority": "moyenne", "max_score": 48, "n_findings": 7, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "machine du réseau local", "title": "Mettre à jour 7 paquets Ubuntu", "remediation": "Appliquer les correctifs de sécurité de la distribution.", "commands": ["sudo apt-get update", "sudo apt-get upgrade"], "ssh": "", "major": false, "eol": [], "components": [{"id": "clawhost:apt", "name": "Paquets Ubuntu", "version": "24.04.2"}], "kind": "maj", "rank": 5, "findings": []},
+    {"id": "nas:ct:photos-exemple", "component": "Photothèque", "host": "nas", "container": "photos-exemple", "containers": ["photos-exemple"], "version": "2.8.1", "target_version": "3.0.0", "priority": "moyenne", "max_score": 44, "n_findings": 3, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "port 2283", "title": "Mettre à jour photos-exemple", "remediation": "Nouvelle version majeure : lire les notes de version et sauvegarder la base avant.", "commands": ["cd /mnt/user/appdata/photos-exemple", "docker compose pull", "docker compose up -d"], "ssh": "", "major": true, "eol": [], "components": [{"id": "nas:ct:photos-exemple", "name": "Photothèque", "version": "2.8.1"}], "kind": "maj", "rank": 6, "findings": []},
+    {"id": "nas:samba", "component": "Partage de fichiers", "host": "nas", "container": null, "containers": [], "version": "4.19", "target_version": "", "priority": "moyenne", "max_score": 41, "n_findings": 1, "n_critical": 0, "n_nofix": 1, "kev": false, "exposure": "lan", "exposure_detail": "port 445", "title": "Samba 4.19 : corrigé avec la prochaine version d'Unraid", "remediation": "Attendre la mise à jour du système : aucun correctif à part.", "commands": [], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:samba", "name": "Partage de fichiers", "version": "4.19"}], "kind": "maj", "rank": 7, "findings": []},
+    {"id": "homelab:ct:dns-exemple", "component": "DNS de la maison", "host": "homelab", "container": "dns-exemple", "containers": ["dns-exemple"], "version": "0.107", "target_version": "0.108", "priority": "basse", "max_score": 22, "n_findings": 1, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "lan", "exposure_detail": "port 53", "title": "Mettre à jour dns-exemple", "remediation": "Passer à l'image 0.108.", "commands": ["cd ~/dns", "docker compose pull", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "homelab:ct:dns-exemple", "name": "DNS de la maison", "version": "0.107"}], "kind": "maj", "rank": 8, "findings": []},
+    {"id": "nas:docker", "component": "Docker", "host": "nas", "container": null, "containers": [], "version": "27.5", "target_version": "27.6", "priority": "basse", "max_score": 15, "n_findings": 1, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "local", "exposure_detail": "démon local", "title": "Docker 27.5", "remediation": "Viendra avec la mise à jour d'Unraid.", "commands": [], "ssh": "", "major": false, "eol": [], "components": [{"id": "nas:docker", "name": "Docker", "version": "27.5"}], "kind": "maj", "rank": 9, "findings": []},
+    {"id": "clawhost:ct:agent-exemple", "component": "Agent", "host": "clawhost", "container": "agent-exemple", "containers": ["agent-exemple"], "version": "5.1", "target_version": "5.3", "priority": "basse", "max_score": 12, "n_findings": 1, "n_critical": 0, "n_nofix": 0, "kev": false, "exposure": "local", "exposure_detail": "réseau interne de Docker", "title": "Mettre à jour agent-exemple", "remediation": "Reconstruire l'image.", "commands": ["cd ~/agent", "docker compose build --pull", "docker compose up -d"], "ssh": "", "major": false, "eol": [], "components": [{"id": "clawhost:ct:agent-exemple", "name": "Agent", "version": "5.1"}], "kind": "maj", "rank": 10, "findings": []}
+   ]
+  },
+  "ports": {
+   "t": 1699999940,
+   "hosts": {
+    "nas": {
+     "ok": true,
+     "source": "ssh",
+     "label": "NAS",
+     "t": 1699999940,
+     "ports": [
+      {"port": 22, "proto": "tcp", "bind": "all", "addr": "", "process": "sshd", "owner": null, "kind": "système", "state": "écoute", "service": "SSH", "domains": null, "db": false},
+      {"port": 445, "proto": "tcp", "bind": "all", "addr": "", "process": "smbd", "owner": null, "kind": "système", "state": "écoute", "service": "SMB", "domains": null, "db": false},
+      {"port": 80, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "portail-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": ["films.exemple.test", "graphes.exemple.test"], "db": false},
+      {"port": 443, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "portail-exemple", "kind": "docker", "state": "écoute", "service": "HTTPS", "domains": ["films.exemple.test"], "db": false},
+      {"port": 5432, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "documents-exemple", "kind": "docker", "state": "écoute", "service": "PostgreSQL", "domains": null, "db": true},
+      {"port": 6379, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "cache-exemple", "kind": "docker", "state": "écoute", "service": "Redis", "domains": null, "db": true},
+      {"port": 8096, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "films-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": ["films.exemple.test"], "db": false},
+      {"port": 2283, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "photos-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": null, "db": false},
+      {"port": 8200, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "ancien-exemple", "kind": "docker", "state": "réservé", "service": "HTTP", "domains": null, "db": false, "stopped": "Exited (0) 3 weeks ago"},
+      {"port": 8200, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "site-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": null, "db": false},
+      {"port": 9000, "proto": "tcp", "bind": "docker", "addr": "", "process": "", "owner": "interne-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": null, "db": false},
+      {"port": 631, "proto": "tcp", "bind": "local", "addr": "", "process": "cupsd", "owner": null, "kind": "système", "state": "écoute", "service": "IPP", "domains": null, "db": false}
+     ],
+     "conflicts": [
+      {
+       "level": "crit",
+       "port": 8200,
+       "proto": "tcp",
+       "text": "Le conteneur « ancien-exemple » (arrêté) réserve le port 8200/tcp, déjà pris par site-exemple : il ne pourra pas redémarrer tant que ce port est occupé."
+      }
+     ],
+     "free": {
+      "ranges": [
+       [
+        1024,
+        2048
+       ]
+      ],
+      "n_ranges": 12,
+      "n_free": 30400,
+      "ephemeral": [
+       32768,
+       60999
+      ],
+      "bands": [
+       {
+        "label": "3000–3999",
+        "free": 992,
+        "total": 1000,
+        "sample": [
+         3001,
+         3002,
+         3003,
+         3004
+        ]
+       },
+       {
+        "label": "8000–8999",
+        "free": 981,
+        "total": 1000,
+        "sample": [
+         8100,
+         8101,
+         8102,
+         8103
+        ]
+       }
+      ]
+     },
+     "n_stopped": 1
+    },
+    "homelab": {
+     "ok": true,
+     "source": "local",
+     "label": "Homelab",
+     "t": 1699999940,
+     "ports": [
+      {"port": 22, "proto": "tcp", "bind": "all", "addr": "", "process": "sshd", "owner": null, "kind": "système", "state": "écoute", "service": "SSH", "domains": null, "db": false},
+      {"port": 53, "proto": "udp", "bind": "all", "addr": "", "process": "", "owner": "dns-exemple", "kind": "docker", "state": "écoute", "service": "DNS", "domains": null, "db": false},
+      {"port": 53, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "dns-exemple", "kind": "docker", "state": "écoute", "service": "DNS", "domains": null, "db": false},
+      {"port": 3000, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "graphes-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": ["graphes.exemple.test"], "db": false},
+      {"port": 8428, "proto": "tcp", "bind": "local", "addr": "", "process": "", "owner": "mesures-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": null, "db": false},
+      {"port": 41641, "proto": "udp", "bind": "tailscale", "addr": "", "process": "tunnel", "owner": null, "kind": "système", "state": "écoute", "service": "Tunnel", "domains": null, "db": false}
+     ],
+     "conflicts": [],
+     "free": {
+      "ranges": [
+       [
+        1024,
+        2048
+       ]
+      ],
+      "n_ranges": 12,
+      "n_free": 31700,
+      "ephemeral": [
+       32768,
+       60999
+      ],
+      "bands": [
+       {
+        "label": "3000–3999",
+        "free": 992,
+        "total": 1000,
+        "sample": [
+         3001,
+         3005,
+         3006
+        ]
+       },
+       {
+        "label": "8000–8999",
+        "free": 981,
+        "total": 1000,
+        "sample": [
+         8100,
+         8101,
+         8102,
+         8103
+        ]
+       }
+      ]
+     },
+     "n_stopped": 0
+    },
+    "clawhost": {
+     "ok": true,
+     "source": "sonde",
+     "label": "clawhost",
+     "t": 1699999940,
+     "ports": [
+      {"port": 2211, "proto": "tcp", "bind": "all", "addr": "", "process": "sshd", "owner": null, "kind": "système", "state": "écoute", "service": "SSH", "domains": null, "db": false},
+      {"port": 3000, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "agent-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": null, "db": false}
+     ],
+     "conflicts": [],
+     "free": {
+      "ranges": [
+       [
+        1024,
+        2048
+       ]
+      ],
+      "n_ranges": 12,
+      "n_free": 31740,
+      "ephemeral": [
+       32768,
+       60999
+      ],
+      "bands": [
+       {
+        "label": "3000–3999",
+        "free": 992,
+        "total": 1000,
+        "sample": [
+         3001,
+         3002
+        ]
+       },
+       {
+        "label": "8000–8999",
+        "free": 981,
+        "total": 1000,
+        "sample": [
+         8100,
+         8101,
+         8102,
+         8103
+        ]
+       }
+      ]
+     },
+     "n_stopped": 0
+    }
+   }
+  },
+  "pilote": {
+   "stopped": false,
+   "staging": false,
+   "classes": [
+    {"port": 22, "proto": "tcp", "bind": "all", "addr": "", "process": "sshd", "owner": null, "kind": "système", "state": "écoute", "service": "SSH", "domains": null, "db": false},
+    {"port": 445, "proto": "tcp", "bind": "all", "addr": "", "process": "smbd", "owner": null, "kind": "système", "state": "écoute", "service": "SMB", "domains": null, "db": false},
+    {"port": 80, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "portail-exemple", "kind": "docker", "state": "écoute", "service": "HTTP", "domains": ["films.exemple.test", "graphes.exemple.test"], "db": false}
+   ],
+   "decisions": [
+    {"port": 443, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "portail-exemple", "kind": "docker", "state": "écoute", "service": "HTTPS", "domains": ["films.exemple.test"], "db": false},
+    {"port": 5432, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "documents-exemple", "kind": "docker", "state": "écoute", "service": "PostgreSQL", "domains": null, "db": true},
+    {"port": 6379, "proto": "tcp", "bind": "all", "addr": "", "process": "", "owner": "cache-exemple", "kind": "docker", "state": "écoute", "service": "Redis", "domains": null, "db": true}
+   ],
+   "enquetes": [],
+   "notices": [],
+   "runs": [
+    {
+     "title": "Redémarrer musique-exemple",
+     "host": "nas",
+     "start": 1699856000,
+     "finished": 1699856050,
+     "status": "fait",
+     "launched": true,
+     "done": 1,
+     "total": 1,
+     "classe": "redemarrage"
+    }
+   ],
+   "holds": [
+    {
+     "action": "maj:nas:recettes-exemple",
+     "titre": "Mettre à jour recettes-exemple",
+     "until": 1700518400
+    }
+   ]
+  },
+  "assistant": {
+   "local_model": "modele-exemple:12b",
+   "cloud": true,
+   "cloud_model": "modele-en-ligne",
+   "cloud_left": 18,
+   "docs": 412,
+   "errors": [],
+   "views": {}
+  }
+ }
 }

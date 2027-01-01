@@ -137,9 +137,41 @@ export function monter({ exemple, completer, modele, ouvrirFiche, fermerFiche })
     if (r.ok || /déjà en cours/.test(r.error)) suivreScan(); else dire(r.error);
   }
 
+  /* relit les machines et refait l'analyse des failles (une à deux minutes) ; focus : la correction dont on veut le verdict, ou "" pour tout */
+  let relecture = false;
+  async function suivreRelecture(focus) {
+    if (relecture) return; relecture = true; const lire = (u) => fetch(u, { cache: "no-store" }).then((r) => r.json());
+    try {
+      for (let i = 0; i < 400; i++) {
+        const vulns_refresh = await lire("/api/vulns/refresh"); completer((e) => ({ ...e, derived: { ...e.derived, vulns_refresh } }));
+        if (vulns_refresh.status !== "en_cours") {
+          const v = await lire("/api/vulns"); completer((e) => ({ ...e, slow: { ...e.slow, vulns: v }, detail: { ...e.detail, vulns: v } }));
+          const c = modele().securite.failles.verif.cible; if (vulns_refresh.error) dire(`Relecture en échec : ${vulns_refresh.error}`); else if (!focus || !c || c.id !== focus) dire("Relecture terminée"); break;
+        }
+        await new Promise((ok) => { setTimeout(ok, 2000); });
+      }
+    } catch { dire("Relecture lancée, mais le serveur ne répond plus."); }
+    relecture = false;
+  }
+  async function reverifier(b) {
+    const focus = b.dataset.reverifie, mot = b.closest(".corps, .card").querySelector(":scope > .dit"); b.disabled = true; mot.textContent = "";
+    const r = await ordre("reverifier", focus ? { focus } : {});
+    if (r.ok && r.accepted !== false) { suivreRelecture(focus); return; }
+    b.disabled = false; mot.textContent = r.error || r.message || "Refusé par le serveur.";
+  }
+  /* ports libres à partir d'un numéro : une lecture, rien n'est réservé */
+  async function chercherPorts(f) {
+    const sortie = f.querySelector(".sortie"), de = Number(f.elements.de.value); if (!(de >= 1 && de <= 65535)) { sortie.innerHTML = '<p class="note wn">Donne un numéro entre 1 et 65535.</p>'; return; }
+    if (exemple) { sortie.innerHTML = '<p class="note">Exemple : rien n\'est demandé au serveur.</p>'; return; }
+    let r; try { r = await (await fetch(`/api/ports/free?host=${encodeURIComponent(f.dataset.machine)}&from=${de}&to=${Math.min(65535, de + 999)}&n=10`, { cache: "no-store" })).json(); } catch { r = { error: "Pas de réponse du serveur." }; }
+    const l = Array.isArray(r.ports) ? r.ports.filter(Number.isFinite) : [];
+    sortie.innerHTML = r.error ? `<p class="note wn">${esc(r.error)}</p>` : l.length ? `<div class="libres">${l.map((p) => `<button type="button" class="puce" data-copier="${p}">${p}</button>`).join("")}</div>` : '<p class="note">Aucun port libre dans les mille suivants.</p>';
+  }
+
   addEventListener("change", (e) => { if (e.target.dataset && e.target.dataset.envoi) reglerEnvoi(e.target); });
   addEventListener("submit", (e) => {
     const n = e.target.closest("form.nommer"); if (n) { e.preventDefault(); if (n.getAttribute("aria-busy") !== "true") nommer(n); return; }
+    const p = e.target.closest("form.libre"); if (p) { e.preventDefault(); chercherPorts(p); return; }
     const f = e.target.closest("form.lancer"); if (!f) return;
     e.preventDefault(); if (f.getAttribute("aria-busy") === "true") return;
     if ("lots" in f.dataset) lancerLots(f); else lancer(f, e.submitter ? e.submitter.value : "");
@@ -148,6 +180,8 @@ export function monter({ exemple, completer, modele, ouvrirFiche, fermerFiche })
     const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
     if ("geste" in d) geste(b);
     else if ("scan" in d) scanner(b);
+    else if ("reverifie" in d) reverifier(b);
+    else if (d.copier) { await copier(d.copier); dire(`${d.copier} copié`); }
     else if (d.statut) ranger(d.id, d.statut);
     else if (d.acquitte) acquitter(d.acquitte, "rouvre" in d);
     else if (d.annule) { const pied = b.closest("footer"); bloquer(pied, true); const r = await ordre("annuler", { entry: d.annule }); bloquer(pied, false); if (r.ok) { await relire(); fermerFiche(); dire("Créneau annulé"); } else pied.querySelector(".dit").textContent = r.error; }

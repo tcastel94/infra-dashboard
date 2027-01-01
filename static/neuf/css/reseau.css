@@ -72,7 +72,7 @@
 /* ---------- les flux : le plateau occupe tout l'écran, les commandes flottent autour ---------- */
 .scene { transition: opacity 1.4s ease; }
 .pret.fondu .scene, .fondu .etiquettes { opacity: 0; transition: opacity .18s ease; }
-[data-onglet=flux] :is(.note3, .nom), body[data-onglet=flux]:not([data-fiche]) .note3 { display: none; }
+body:is([data-onglet=flux], [data-onglet=internet]) :is(.note3, .nom) { display: none; }
 .meneurs button { display: grid; grid-template-columns: 9px minmax(0,1fr) auto; gap: 13px; align-items: center; width: 100%; min-height: 46px; padding: 4px 11px; border-radius: 13px; transition: background .2s, opacity .2s; }
 .meneurs button:is(:hover, .on) { background: rgba(255,255,255,.08); }
 .meneurs b { font-weight: 600; } .meneurs small { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--doux); }

@@ -58,7 +58,7 @@ function tache(it, plans, actifs) {
     urgence: ["now", "week", "later"].includes(it.urgency) ? it.urgency : "later", niveau: ["crit", "warn"].includes(it.level) ? it.level : "info",
     gain: nombre(it.gain) || 0, effort: texte(it.effort).replace("eleve", "élevé"), pourquoi: texte(it.why), constats: textes(it.facts),
     etapes: liste(it.steps).map((s) => ({ texte: texte(s.text), commande: texte(s.cmd) })), interventions: lancables, gestes, role,
-    bloque: interdites.length ? RAISON_SANS_MAJ : texte(it.blocked), page: texte(it.page), statut: texte(it.status), statutTexte: texte(it.status_label), depuis: nombre(it.first_seen) };
+    bloque: interdites.length ? RAISON_SANS_MAJ : texte(it.blocked), page: texte(it.page), membres: textes(it.members), statut: texte(it.status), statutTexte: texte(it.status_label), depuis: nombre(it.first_seen) };
 }
 
 function creneau(e, moteur) {

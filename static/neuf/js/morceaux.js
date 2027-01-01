@@ -21,6 +21,10 @@ export const mesure = (nom, v, unite, { decimales = 0, alerte = false, max = 100
 export const chiffre = (nom, v, unite, decimales = 0) => `<div><h3>${nom}</h3><p class="fig">${compteur(v, decimales)}<small>${unite}</small></p></div>`;
 export const enTete = (voyantClasse, titre, phrase) => `<header><span class="voyant ${voyantClasse}"></span><div><h2>${titre}</h2><p>${phrase}</p></div></header>`;
 
+/* titre d'une page à onglets ; onglets : [[id, nom, icône]] ; l'onglet vient de l'adresse, « #reseau/appareils » */
+export const tetePage = (titre, mots, page, onglets, onglet) => `<div class="tete-page" style="--i:0"><div class="lead"><h1>${titre}</h1><p>${mots}</p></div>
+  <nav class="segments onglets" aria-label="Vues de la page">${onglets.map(([id, nom, i]) => `<a href="#${page}/${id}"${id === onglet ? ' aria-current="true"' : ""}>${ic(i)}<span>${nom}</span></a>`).join("")}</nav></div>`;
+
 export const SWITCH = { lu: "ok", muet: "wn", absent: "off" };   // état du switch -> couleur du voyant
 export const JOUR = { bleu: "bleu", blanc: "blanc", rouge: "rouge", inconnu: "inconnu" };
 /* objets de la baie sans mesure : décor, avec un nom au survol */

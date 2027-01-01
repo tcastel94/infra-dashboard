@@ -55,6 +55,7 @@ button:disabled { opacity: .5; cursor: default; }
 .bloc dl { margin-top: 14px; }
 .sortie .b1 { margin-top: 14px; }
 .bloc + .bloc { padding-top: 4px; }
+details.bloc { margin-top: 12px; } details.bloc + details.bloc { margin-top: 0; padding: 0; } details.bloc > summary { margin: 0; }
 .puces { margin-top: 16px; display: grid; gap: 7px; }
 .puces li { position: relative; padding-left: 18px; color: #cdd6e3; overflow-wrap: anywhere; }
 .puces li::before { content: ""; position: absolute; left: 3px; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--acc); }

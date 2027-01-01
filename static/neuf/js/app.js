@@ -7,6 +7,8 @@ import { modele, horsLigne } from "./donnees.js";
 import { ic, LOGO, nombre } from "./outils.js";
 import { page, fiche, cible, dansLaBaie, tempo } from "./vues.js";
 import { ongletReseau } from "./vue-reseau.js";
+import { ongletSecurite, destinations } from "./vue-securite.js";
+import { monter as monterLectures } from "./lectures.js";
 import { monter as monterGestes } from "./gestes.js";
 import { monter as monterCourbes } from "./courbes.js";
 
@@ -14,14 +16,16 @@ const $ = (s) => document.querySelector(s), corps = document.body;
 const CALME = matchMedia("(prefers-reduced-motion: reduce)").matches;   // réglage « réduire les animations » du système
 const petit = () => innerWidth <= 760;
 
-const PAGES = [["aujourdhui", "Aujourd'hui"], ["machines", "Machines"], ["reseau", "Réseau"], ["historique", "Historique"]];
+const PAGES = [["aujourdhui", "Aujourd'hui"], ["machines", "Machines"], ["reseau", "Réseau"], ["securite", "Sécurité"], ["historique", "Historique"]];
+const ONGLETS = { reseau: ongletReseau, securite: ongletSecurite };   // pages à onglets
 /* recu : dernier modèle traduit ; m : celui du panneau ; scene : celui de la baie. Les trois sont le même tant que le serveur répond.
    fiche : [genre, id] affichée ; pile : celles d'où l'on vient (bouton Retour) ; retour : ce qui reprend le clavier à la fermeture.
    ui : ce qui est réglé sur les pages (recherche, filtres, durée des courbes) ; perdu au rechargement, c'est voulu. */
 const S = { recu: modele({}, 0), m: modele({}, 0), scene: modele({}, 0), heure: null, coupe: false, page: null, fiche: null, pile: [], retour: null, recharger: false, ui: {} };
 let gestes = null;    // les boutons qui agissent, voir gestes.js
 let courbes = null;   // l'historique, voir courbes.js
-let baie = null;   // la scène 3D, quand elle est là : { majour, viser, survol, cable, cadrer, flux }, voir baie.js
+let lectures = null;  // ce qui ne se lit que quand on le regarde, voir lectures.js
+let baie = null;   // la scène 3D, quand elle est là : { majour, viser, survol, cable, cadrer, decor }, voir baie.js
 
 /* ---------- mise à jour sans clignotement ----------
    Un message arrive toutes les 2 s. Réécrire tout le HTML ferait repartir les animations et perdre le focus du clavier.
@@ -62,10 +66,12 @@ function remplacer(boite, html) {
 function allerPage() {
   const [voulue, onglet = ""] = location.hash.slice(1).split("/"), nom = PAGES.some(([p]) => p === voulue) ? voulue : "aujourdhui";   // « #reseau/appareils » : page, puis onglet
   if (nom === S.page && (S.ui[`${nom}.onglet`] || "") === onglet) return;
-  fermerFiche(); S.page = nom; corps.dataset.page = nom; S.ui[`${nom}.onglet`] = onglet; corps.dataset.onglet = nom === "reseau" ? ongletReseau(S.ui) : ""; if (corps.dataset.onglet !== "flux") S.ui["flux.piece"] = null;
+  fermerFiche(); S.page = nom; corps.dataset.page = nom; S.ui[`${nom}.onglet`] = onglet; corps.dataset.onglet = ONGLETS[nom] ? ONGLETS[nom](S.ui) : ""; if (corps.dataset.onglet !== "flux") S.ui["flux.piece"] = null;
   document.querySelectorAll("nav a").forEach((a) => { if (a.hash === `#${nom}`) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
-  lentille(); remplacer($("#vue"), page(nom, S.m, S.ui)); $("#vue").scrollTop = 0; viser(); if (petit()) scrollTo(0, 0);
+  lentille(); remplacer($("#vue"), page(nom, S.m, S.ui)); $("#vue").scrollTop = 0; viser(); demander(); if (petit()) scrollTo(0, 0);
 }
+/* lit tout de suite ce que la page ou la fiche ouverte réclame en plus */
+function demander() { if (lectures) lectures.passer(); }
 /* la pastille lumineuse du menu glisse sous la page choisie */
 function lentille() {
   const a = $('nav [aria-current="page"]'); if (a) $(".lentille").style.transform = `translate(${a.offsetLeft}px,${a.offsetTop}px)`;
@@ -80,7 +86,7 @@ function ouvrirFiche(genre, id, depuis) {
 }
 function montrerFiche(f, html) {
   S.fiche = f; corps.dataset.fiche = f[0]; $("#tiroir").removeAttribute("inert"); $("#fiche").classList.toggle("empilee", S.pile.length > 0);
-  remplacer($("#fiche .corps"), html); $("#fiche").scrollTop = 0; $("#fiche").focus({ preventScroll: true }); viser();
+  remplacer($("#fiche .corps"), html); $("#fiche").scrollTop = 0; $("#fiche").focus({ preventScroll: true }); viser(); demander();
 }
 function revenir() {
   const f = S.pile.pop(), html = f && fiche(S.m, ...f); if (html) montrerFiche(f, html); else fermerFiche();
@@ -94,7 +100,9 @@ function fermerFiche() {
 /* la caméra suit ce qui est ouvert */
 function viser() {
   if (!baie) return; const o = S.fiche && cible(S.m, S.fiche), onglet = corps.dataset.onglet;
-  if (onglet === "flux") baie.flux({ piece: S.ui["flux.piece"] ?? null, usage: S.ui["flux.usage"] || null, fige: !!S.ui["flux.fige"], fiche: o || S.fiche }); else { baie.flux(null); baie.cadrer(); baie.viser(onglet === "appareils" ? "aujourdhui" : S.page, o); }
+  if (onglet === "flux") baie.decor("plateau", { piece: S.ui["flux.piece"] ?? null, usage: S.ui["flux.usage"] || null, fige: !!S.ui["flux.fige"], fiche: o || S.fiche });
+  else if (onglet === "internet") baie.decor("globe", { dest: destinations(S.m, S.ui).map((d) => d.id), pays: S.ui["net.pays"] || "", fiche: S.fiche });
+  else { baie.decor(null); baie.cadrer(); baie.viser(onglet === "appareils" ? "aujourdhui" : S.page, o || (onglet === "ports" ? ["machine", S.ui["pt.h"] || "nas"] : null)); }
 }
 
 /* ---------- données ---------- */
@@ -136,13 +144,13 @@ addEventListener("click", (e) => {
   if (r) regler(r.dataset.regle, "sans" in r.dataset ? null : r.dataset.val); else if (p) ouvrirPiece(p.dataset.piece); else if (b) ouvrirFiche(b.dataset.ouvre, b.dataset.id, b); else if (e.target.closest("[data-ferme]")) fermerFiche(); else if (e.target.closest("[data-revenir]")) revenir();
 });
 /* un réglage de page change : on redessine, la mise à jour ne touche que ce qui diffère (la recherche garde donc le clavier) */
-function regler(cle, valeur) { S.ui[cle] = valeur; rendre(); if (cle.startsWith("flux.")) { if (cle === "flux.piece") remplacer($("#vue"), page(S.page, S.m, S.ui)); viser(); } }
+function regler(cle, valeur) { S.ui[cle] = valeur; rendre(); if (cle.startsWith("net.") || cle === "pt.h") viser(); if (cle.startsWith("flux.")) { if (cle === "flux.piece") remplacer($("#vue"), page(S.page, S.m, S.ui)); viser(); } }
 /* une pièce du plateau : on zoome dessus, un second clic ramène à toute la maison */
 function ouvrirPiece(nom) {
   fermerFiche(); const ouverte = corps.dataset.onglet === "flux" && S.ui["flux.piece"] === nom;
   if (corps.dataset.onglet === "flux") regler("flux.piece", ouverte ? null : nom); else { S.ui["flux.piece"] = nom; location.hash = "#reseau/flux"; }
 }
-const quitterPiece = () => { if (S.ui["flux.piece"] !== undefined && S.ui["flux.piece"] !== null) regler("flux.piece", null); };
+const quitterPiece = () => { if (S.ui["net.pays"]) regler("net.pays", ""); if (S.ui["flux.piece"] !== undefined && S.ui["flux.piece"] !== null) regler("flux.piece", null); };
 addEventListener("input", (e) => { const c = e.target.closest("[data-cherche]"); if (c) regler(c.dataset.cherche, c.value); });
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") { if (S.pile.length) revenir(); else if (S.fiche) fermerFiche(); else quitterPiece(); }
@@ -165,9 +173,10 @@ addEventListener("hashchange", allerPage); addEventListener("resize", lentille);
 allerPage(); surEtat({});
 document.fonts.ready.then(lentille);
 const { completer, exemple } = ouvrir({ surEtat, surFraicheur, surVersion() { S.recharger = true; if (!S.fiche) location.reload(); } });
+lectures = monterLectures({ exemple, completer, ou: () => ({ page: S.page, onglet: corps.dataset.onglet, fiche: S.fiche && S.fiche[0] }) }); demander();
 courbes = monterCourbes({ exemple, modele: () => S.m }); courbes.remplir();
 gestes = monterGestes({ exemple, completer, modele: () => S.m, ouvrirFiche, fermerFiche });
 
 /* la 3D en dernier : la page est déjà lisible pendant qu'elle se prépare */
-import("./baie.js").then((b) => b.monter({ modele: S.scene, calme: CALME, petit, ouvrirFiche, fermerFiche, quitterPiece }))
+import("./baie.js").then((b) => b.monter({ modele: S.scene, calme: CALME, petit, ouvrirFiche, fermerFiche, quitterPiece, regler }))
   .then((b) => { baie = b; if (b) { b.majour(S.scene); viser(); } }).catch(() => corps.classList.add("sans3d", "pret"));

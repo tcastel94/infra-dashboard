@@ -1,0 +1,78 @@
+/* InfraDash, nouvelle interface : la page Sécurité (vue-securite.js) et le globe (globe.js, monde.js). Couleurs et tailles communes : neuf.css. */
+
+.puce { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; flex: none; border-radius: 99px; background: rgba(74,158,255,.16); color: #a9cdff; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.puce.cr { background: rgba(255,90,95,.17); color: #ff9a9d; }
+button.puce { min-height: 34px; padding: 0 13px; font-variant-numeric: tabular-nums; transition: background .2s, transform .16s; }
+button.puce:hover { background: rgba(74,158,255,.3); }
+button.puce:active { transform: scale(.95); }
+.faitslignes { margin-top: 6px; }
+.faitslignes li { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 6px 0; border-bottom: 1px solid var(--trait); }
+.faitslignes li:last-child { border: 0; }
+.faitslignes em { color: var(--doux); font-size: 14px; white-space: nowrap; }
+.faitslignes em.wn, dd .wn { color: var(--attention); }
+.faitslignes em.cr, dd .cr { color: #ff8488; }
+.faitslignes .tt small { white-space: normal; }
+dd small { color: var(--doux); }
+.fiche .mesure .court { font-size: 17px; line-height: 30px; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; }
+.credit { margin-top: 10px; font-size: 12px; color: var(--doux); }
+.code-pays { font-size: 13px; font-weight: 600; letter-spacing: .02em; }
+.fixe-l:hover { background: none; }
+
+/* un fait qui demande de l'attention, posé au-dessus du reste */
+.alarme { display: flex; align-items: center; gap: 14px; }
+.alarme .tt b { font-weight: 600; } .alarme .tt small { white-space: normal; }
+.alarme.dans { margin-top: 14px; padding: 12px 14px; border-radius: 17px; background: rgba(255,90,95,.08); }
+.alarme.dans.ok { background: rgba(61,220,151,.09); } .alarme.dans.wn { background: rgba(255,181,71,.09); }
+
+/* ---------- le radar des failles ---------- */
+.radar { display: block; width: calc(100% + 16px); margin: -6px -8px 4px; overflow: visible; }
+.radar .dehors { fill: rgba(74,158,255,.045); stroke: rgba(74,158,255,.5); }
+.radar .milieu { fill: rgba(74,158,255,.06); stroke: rgba(74,158,255,.26); }
+.radar .dedans { fill: rgba(74,158,255,.08); stroke: rgba(74,158,255,.2); }
+.radar .rayon { stroke: rgba(74,158,255,.16); }
+.radar .balai { fill: url(#balai); transform-origin: 200px 178px; animation: balayer 7s linear infinite; }
+@keyframes balayer { from { transform: rotate(-45deg); } to { transform: rotate(180deg); } }
+.radar .coeur { fill: var(--acc); filter: drop-shadow(0 0 7px var(--acc)); }
+.radar text { fill: #c6d0de; font-size: 12.5px; font-weight: 500; }
+.radar .zone { fill: var(--doux); font-size: 11.5px; font-weight: 400; }
+.cible { --c: var(--acc); cursor: pointer; }
+.cible.cr { --c: var(--panne); } .cible.wn { --c: var(--attention); } .cible.gris { --c: #8b98ad; } .cible.vieux { opacity: .5; }
+.cible circle { fill: var(--c); transform-box: fill-box; transform-origin: center; transition: transform .25s var(--rebond); }
+.cible circle:nth-child(2) { stroke: #0b111d; stroke-width: 2; }
+.cible .onde { opacity: .2; }
+.cible.cr .onde { animation: sonar 1.8s ease-out infinite; }
+.cible:hover circle { transform: scale(1.3); }
+.entre .cible { animation: paraitre .5s ease-out calc(.25s + var(--i) * 45ms) both; }
+@keyframes sonar { from { transform: scale(.6); opacity: .5; } to { transform: scale(1.9); opacity: 0; } }
+@keyframes paraitre { from { opacity: 0; } }
+.relit { margin-top: 14px; } .relit .note { margin: 0; }
+.b2 .roue { width: 16px; height: 16px; }
+
+/* ---------- les ports ---------- */
+.card h4 { display: flex; gap: 8px; margin: 18px 0 8px; } .card h4 em { opacity: .75; }
+.tuiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 7px; }
+.tuile { --c: var(--doux); position: relative; min-width: 0; padding: 9px 11px 10px; border-radius: 13px; background: color-mix(in srgb, var(--c) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 24%, transparent); transition: background .2s, transform .2s; }
+.tuile.cr { --c: var(--panne); } .tuile.bleu { --c: var(--acc); } .tuile.vert { --c: var(--ok); }
+.tuile:hover { background: color-mix(in srgb, var(--c) 20%, transparent); transform: translateY(-1px); }
+.tuile b { display: flex; align-items: center; gap: 6px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; }
+.tuile small { display: block; overflow: hidden; color: var(--doux); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.tuile i { display: grid; color: var(--attention); } .tuile .ic { width: 16px; height: 16px; }
+.tuile.reserve { background: none; box-shadow: none; outline: 1px dashed color-mix(in srgb, var(--c) 50%, transparent); outline-offset: -1px; }
+.entre .tuiles { animation: monter .6s var(--glisse) both; }
+.libres { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 12px; }
+.libres span { min-width: 92px; color: var(--doux); font-size: 14px; }
+.libre { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.libre .b2 { min-height: 42px; } .libre .sortie { flex: 1 1 100%; } .libre .sortie:empty { display: none; } .libre .sortie > * { margin-top: 2px; }
+
+/* ---------- le globe : il prend la place de la baie, à gauche du panneau ---------- */
+.et-pays span { left: 11px; top: 0; transform: translateY(-50%); text-align: left; }
+.et-pays > i { position: absolute; width: 30px; height: 30px; margin: -15px; pointer-events: auto; cursor: pointer; }
+.et-pays > i::after { content: ""; position: absolute; inset: 10px; border-radius: 50%; background: var(--c); box-shadow: 0 0 14px var(--c); }
+.et-pays small { display: none; } .et-pays:is(:hover, .on) small { display: block; }
+.et-pays.cache { opacity: 0; } .et-pays.cache > i { pointer-events: none; }
+.et-pays.muet span { opacity: 0; } .et-pays.muet:is(:hover, .on) { z-index: 3; } .et-pays.muet:is(:hover, .on) span { opacity: 1; }
+.et-pays.ici b { color: #fff; } .et-pays.ici > i { pointer-events: none; }
+
+@media (max-width: 760px) { .tuiles { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); } .radar .zone { display: none; } }
+/* la scène passe sous la colonne de droite quand la caméra s'approche : on assombrit, pour que les titres restent lisibles */
+@media (min-width: 761px) { body:is([data-onglet=internet], [data-onglet=ports]):not(.sans3d) .voile { background: linear-gradient(90deg, rgba(4,6,11,.55), transparent 20%, transparent 52%, rgba(4,6,11,.86) 70%), radial-gradient(120% 90% at 42% 46%, transparent 55%, rgba(2,3,7,.7)); } }

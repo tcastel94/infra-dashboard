@@ -6,7 +6,7 @@
 import { esc, nombre, heure, quand, ic } from "./outils.js";
 import { debit } from "./donnees.js";
 import { USAGES, MACHINES_RESEAU, trouver } from "./reseau.js";
-import { SWITCH, compteur, enTete, prises, portDe, ouvreBout } from "./morceaux.js";
+import { SWITCH, compteur, enTete, prises, portDe, ouvreBout, tetePage } from "./morceaux.js";
 import { segments } from "./vue-machines.js";
 import { faits } from "./vue-aujourdhui.js";
 import { courbe } from "./courbes.js";
@@ -19,8 +19,7 @@ const sansAccent = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toL
 const majuscule = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /* ---------- petits morceaux ---------- */
-const tete = (titre, phrase, onglet) => `<div class="tete-page" style="--i:0"><div class="lead"><h1>${titre}</h1><p>${phrase}</p></div>
-  <nav class="segments onglets" aria-label="Vues du réseau">${ONGLETS.map(([id, nom, i]) => `<a href="#reseau/${id}"${id === onglet ? ' aria-current="true"' : ""}>${ic(i)}<span>${nom}</span></a>`).join("")}</nav></div>`;
+const tete = (titre, phrase, onglet) => tetePage(titre, phrase, "reseau", ONGLETS, onglet);
 /* un bout d'échange : machine du dessin, Internet, ou appareil de la maison -> nom, et fiche à ouvrir */
 export const nomDe = (m, n) => (MACHINES_RESEAU[n] ? MACHINES_RESEAU[n][0] : trouver(m.lan, n).nom || "Appareil inconnu");
 export const ouvreDe = (n) => (MACHINES_RESEAU[n] ? MACHINES_RESEAU[n].slice(1) : ["appareil", n]);

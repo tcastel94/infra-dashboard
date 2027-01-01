@@ -85,7 +85,7 @@ export function monter({ couche }) {
   addEventListener("pointermove", lire, { passive: true }); couche.addEventListener("focusin", lire); couche.addEventListener("focusout", () => lire(null));
 
   return {
-    entrer(plateau, vite) { P = plateau; actif = true; couche.hidden = false; sur = {}; if (m) this.majour(m); cadrer(vite); allumer(); },
+    entrer(plateau, vite) { P = plateau; actif = true; couche.hidden = false; signature = ""; sur = {}; if (m) this.majour(m); cadrer(vite); allumer(); },
     sortir() { actif = false; couche.hidden = true; sur = {}; },
     majour(modele) { m = modele; if (!actif) return; vus = P.poser(m.lan); P.panne(m.etat.mot === "panne" ? m.etat.machine : null); ecrire(); allumer(); },
     /* { piece, usage, fiche } : ce que la page a choisi */

@@ -226,7 +226,7 @@ controle("heures : à Paris, dites par rapport à maintenant", quand(T0 + 4.5 * 
 controle("durées en minutes", minutes(25) === "25 min" && minutes(80) === "1 h 20" && minutes(120) === "2 h" && minutes(null) === "–");
 
 const { ROUTES, appeler } = await depuis("neuf/js/actions.js");
-controle("actions : seulement des routes connues", Object.values(ROUTES).every((r) => /^\/api\/(maint\/(approve|cancel)|todo\/set|actions\/run|alerts\/ack|settings|lan\/(scan|device))$/.test(r)));
+controle("actions : seulement des routes connues", Object.values(ROUTES).every((r) => /^\/api\/(maint\/(approve|cancel)|todo\/set|actions\/run|alerts\/ack|settings|lan\/(scan|device)|vulns\/refresh)$/.test(r)));
 controle("actions : en exemple, rien n'est envoyé", (await appeler("valider", { item: "x" }, { exemple: true, envoyer: () => { throw new Error("envoyé !"); } })).ok === false);
 let vu = null; const rep = await appeler("annuler", { entry: "a" }, { envoyer: async (u, o) => { vu = [u, o]; return { ok: true, status: 200, json: async () => ({ ok: true }) }; } });
 controle("actions : en-tête exigé par le serveur", rep.ok === true && vu[0] === "/api/maint/cancel" && vu[1].headers["X-InfraDash"] === "1" && vu[1].method === "POST" && JSON.parse(vu[1].body).entry === "a");
@@ -348,6 +348,63 @@ const { MACHINES, implanter, chemin, choisir, voies, eclairage } = await depuis(
   controle("pièces : reliées par les ondes seules, ou par un câble", calme.lan.pieces.every((p) => p.ondes.every((x) => p.via.includes(x))) && calme.lan.pieces.find((p) => p.nom === "Salle d'exemple").ondes.length === 0 && calme.lan.pieces.find((p) => p.nom === "Jardin").ondes.join() === "repeteur");
   const v = voies([{ cle: "b", chemin: ["nas", "routeur", "switch"] }, { cle: "a", chemin: ["switch", "routeur"] }, { cle: "c", chemin: ["homelab", "switch"] }]);
   controle("plateau : deux rubans du même câble se rangent côte à côte, dans un ordre stable", v.get("a").join() === "-0.5" && v.get("b").join() === "0,0.5" && v.get("c").join() === "0");
+}
+
+/* ---------- securite.js : failles, sorties vers Internet, ports, ce qui est ouvert vers la maison ---------- */
+{
+  const s = calme.securite, f = s.failles, films = f.actions.find((a) => a.id === "nas:ct:films-exemple");
+  controle("sécurité, état vide : rien d'inventé", !vide.securite.failles.lu && !vide.securite.sorties.lu && vide.securite.failles.actions.length === 0 && vide.securite.failles.comptes.critique === null && vide.securite.sorties.comptes.pays === null && vide.securite.ports.nas.libres === null && vide.securite.ouvert.domaines.length === 0);
+  controle("failles : dans l'ordre du serveur, avec machine, exposition et gravité", f.lu && f.actions.length === 10 && f.actions[0] === films && films.lieu === "NAS" && films.exposition === "internet" && films.priorite === "critique" && films.cible === "1.41.0" && films.exploitee && films.n === 4 && f.comptes.critique === 2 && f.comptes.basse === 3);
+  controle("failles : celle qu'un bouton peut corriger mène à sa tâche, les autres non", films.tache === "maj:lot1" && f.actions.find((a) => a.id === "homelab:apt").tache === "maj:apt" && f.actions.find((a) => a.id === "nas:samba").tache === null);
+  controle("failles : le détail arrive à part, et se range sous chaque correction", films.detail.length === 4 && films.detail[0].exploitee && films.detail[3].sansCorrectif && f.actions.find((a) => a.id === "nas:samba").detail.length === 0);
+  const sans = exemple("calme"); delete sans.detail; controle("failles : détail pas encore demandé, c'est dit (null), pas « aucune »", modele(sans, 0).securite.failles.actions[0].detail === null && modele(sans, 0).securite.ports.nas.liste === null);
+  controle("failles : versions en fin de vie et appareils de la maison", f.fins.length === 2 && f.fins[0].finie && !f.fins[1].finie && f.maison.failles.length === 1 && f.maison.attention.length === 1);
+  controle("jour rouge : les failles du NAS éteint restent, marquées d'avant l'arrêt", rouge.securite.failles.actions[0].lisible === false && rouge.securite.failles.actions.find((a) => a.machine === "homelab").lisible === true);
+  const bilan = (v) => { const e = exemple("calme"); e.derived.vulns_refresh = v; return modele(e, 0).securite.failles.verif; };
+  controle("relecture : en cours, avec le temps attendu", bilan({ status: "en_cours", phase: "analyse", started: 1699999970, expected_s: 70, focus: null }).enCours && bilan({ status: "en_cours", phase: "attente", started: 1, expected_s: 70 }).phase === "attente");
+  const verdict = (v) => bilan({ status: "ok", finished: 1, focus: "nas:x", diff: { resolved: [], uncertain: [], improved: [], worse: [], added: [], focus: { id: "nas:x", ...v } } }).cible;
+  controle("relecture : « corrigé » seulement si la machine a été relue", verdict({ verdict: "corrige" }).mot === "corrige" && verdict({ verdict: "incertain", why: "l'inventaire du NAS n'a pas pu être relu" }).mot === "incertain" && verdict({ verdict: "toujours", reread: false }).relue === false && verdict({ verdict: "inventé" }).mot === "incertain");
+  const o = s.sorties;
+  controle("sorties : chaque destination a un nom, un pays, un risque et ses sources", o.lu && o.dest.length === 12 && o.dest.every((d) => d.nom && d.pays && ["eleve", "moyen", "faible"].includes(d.risque) && d.sources.length) && o.dest[0].risque === "eleve" && o.dest.at(-1).risque === "faible");
+  controle("sorties : d'où partent les arcs, et les comptes", o.maison.lat === 48.86 && o.comptes.dest === 12 && o.comptes.nouvelles === 1 && o.comptes.risque === 2 && o.pays.length === 9 && o.credit.includes("DB-IP"));
+  controle("sorties : ce qui n'a pas été relu est dit", o.muettes.length === 0 && rouge.securite.sorties.muettes.join() === "NAS,clawhost");
+  const sansNom = exemple("calme"); Object.assign(sansNom.slow.egress.destinations[1], { service: "", org: "", ptr: "", domains: [] }); controle("sorties : destination sans nom : l'adresse, jamais « undefined »", modele(sansNom, 0).securite.sorties.dest.find((d) => d.id === "dest-02").nom === "dest-02");
+  const p = s.ports;
+  controle("ports : par machine, avec qui écoute et pour qui", p.nas.etat === "lu" && p.nas.liste.length === 12 && p.nas.conflits.length === 1 && p.nas.conflits[0].port === 8200 && p.nas.liste.find((x) => x.port === 5432).base && p.nas.liste.find((x) => x.port === 631).portee === "local");
+  controle("ports : Internet l'emporte sur le réseau local", p.nas.liste.find((x) => x.port === 443).portee === "internet" && p.nas.liste.find((x) => x.port === 2283).portee === "reseau" && p.homelab.liste.find((x) => x.port === 41641).portee === "tailscale");
+  controle("ports : machine éteinte, pas de liste inventée", rouge.securite.ports.nas.etat === "muet" && rouge.securite.ports.nas.libres === null && rouge.securite.ports.homelab.etat === "lu");
+  const a = s.ouvert;
+  controle("ouvert : sites publiés, certificats et accès à distance", a.domaines.length === 3 && a.domaines[0].nom === "ancien.exemple.test" && !a.domaines[0].repond && a.domaines[0].cert === 8 && a.distants.length === 3 && a.distants.filter((x) => x.enLigne).length === 2);
+}
+
+/* ---------- vue-securite.js : la page Sécurité et ses fiches ---------- */
+{
+  const onglet = (m, o, ui = {}) => page("securite", m, { "securite.onglet": o, ...ui }), tous = (m, ui) => ["failles", "internet", "ports"].map((o) => onglet(m, o, ui)).join(""), MAUVAIS = /NaN|undefined|null|href="\//;
+  const f = onglet(calme, "failles"), o = onglet(calme, "internet"), p = onglet(calme, "ports"), visees = (h, genre) => [...h.matchAll(new RegExp(`data-ouvre="${genre}" data-id="([^"]*)"`, "g"))].map((x) => x[1].replace(/&#39;/g, "'"));
+  controle("sécurité : rien de lu, rien d'inventé, aucun lien vers l'ancienne interface", ![vide, calme, rouge, panne].some((m) => MAUVAIS.test(tous(m))) && /Premier relevé/.test(onglet(vide, "failles")) && /Premier relevé/.test(onglet(vide, "internet")));
+  controle("sécurité : adresse inconnue, on tombe sur les failles", onglet(calme, "zzz") === f && f.includes('href="#securite/ports"'));
+  controle("failles : le radar porte un point par correction, et la liste commence par la plus grave", (f.match(/class="cible /g) || []).length === 10 && visees(f.slice(f.indexOf("lignes")), "faille")[0] === "nas:ct:films-exemple" && f.includes("data-reverifie"));
+  controle("failles : tri par machine", (() => { const h = onglet(calme, "failles", { "sec.h": "clawhost", "sec.tout": "1" }), l = visees(h.slice(h.indexOf("lignes")), "faille"); return l.length === 2 && l.every((x) => x.startsWith("clawhost")); })());
+  const films = fiche(calme, "faille", "nas:ct:films-exemple"), samba = fiche(calme, "faille", "nas:samba"), cache = fiche(calme, "faille", "nas:expo:cache-exemple");
+  controle("faille corrigeable d'ici : mène à la tâche qui porte le bouton", films.includes('data-ouvre="tache" data-id="maj:lot1"') && films.includes("EX-2023-0101") && /déjà exploitée/i.test(films));
+  controle("faille à corriger soi-même : commandes à copier, et de quoi revérifier", cache.includes("data-copie") && cache.includes("docker compose up -d") && cache.includes('data-reverifie="nas:expo:cache-exemple"') && !cache.includes('data-ouvre="tache"'));
+  controle("faille sans correctif : aucune commande inventée", !samba.includes("data-copie") && samba.includes("Attendre la mise à jour"));
+  const eImm = exemple("calme"); eImm.slow.vulns.actions[5].container = "immich_server"; eImm.slow.vulns.actions[5].title = "Mettre à jour immich_server";
+  const imm = fiche(modele(eImm, 0), "faille", "nas:ct:photos-exemple"); controle("Immich : pas de mise à jour d'ici, la fiche dit pourquoi et ne donne pas la commande", /photos et leur base/.test(imm) && !imm.includes("docker compose pull"));
+  const relu = (focus, garde) => { const e = exemple("calme"); if (!garde) e.slow.vulns.actions.shift(); e.derived.vulns_refresh = { status: "ok", finished: 1699999990, focus: "nas:ct:films-exemple", diff: { before: 10, after: 9, focus: { id: "nas:ct:films-exemple", title: "Mettre à jour films-exemple", host: "nas", ...focus } } }; return fiche(modele(e, 0), "faille", "nas:ct:films-exemple"); };
+  controle("faille disparue : « corrigé » si la machine a été relue, « à confirmer » sinon", /Corrigé/.test(relu({ verdict: "corrige" })) && /À confirmer/.test(relu({ verdict: "incertain", why: "l'inventaire du NAS n'a pas pu être relu" })) && !/Corrigé/.test(relu({ verdict: "incertain", why: "x" })) && /Toujours là/.test(relu({ verdict: "toujours" }, true)));
+  controle("internet : destinations, filtres, et provenance des positions toujours citée", visees(o, "sortie")[0] === "dest-01" && o.includes("DB-IP") && visees(onglet(calme, "internet", { "net.f": "nouvelles" }), "sortie").join() === "dest-02" && visees(onglet(calme, "internet", { "net.pays": "JP" }), "sortie").join() === "dest-09" && /Aucune/.test(onglet(calme, "internet", { "net.q": "zzz" })));
+  controle("internet : machines éteintes, le relevé partiel est dit", /NAS et clawhost/.test(onglet(rouge, "internet")) && !/NAS et clawhost/.test(o));
+  const s1 = fiche(calme, "sortie", "dest-01"); controle("destination : pourquoi, qui parle, comment couper et ce que ça casse", s1.includes("||stats.pisteur.test^") && /rien à l&#39;écran/i.test(s1) && s1.includes('data-ouvre="conteneur" data-id="nas/films-exemple"'));
+  controle("sites publiés : certificat bientôt périmé et site muet en tête", visees(o, "site")[0] === "ancien.exemple.test" && /8\u00a0jours/.test(o) && fiche(calme, "site", "films.exemple.test").includes("films-exemple"));
+  controle("site tenu par une machine éteinte : pas une panne", /éteint/.test(fiche(rouge, "site", "films.exemple.test")) && !/ne répond pas/i.test(fiche(rouge, "site", "films.exemple.test")));
+  controle("ports : conflit d'abord, puis du plus ouvert au plus fermé", p.indexOf("ancien-exemple") < p.indexOf("Depuis Internet") && p.indexOf("Depuis Internet") < p.indexOf("Depuis toute la maison") && p.indexOf("Depuis toute la maison") < p.indexOf("Dans la machine seulement"));
+  controle("ports : par machine et par recherche", onglet(calme, "ports", { "pt.h": "homelab" }).includes("homelab/udp/53") && !onglet(calme, "ports", { "pt.h": "homelab" }).includes("nas/tcp/445") && visees(onglet(calme, "ports", { "pt.q": "postgres" }), "portouvert").length === 1 && p.includes('data-copier="3001"'));
+  controle("ports : machine éteinte, dit sans liste", /éteint|ne répond pas/.test(onglet(rouge, "ports")) && visees(onglet(rouge, "ports"), "portouvert").length === 0);
+  const toutes = (m) => [...m.securite.failles.actions.map((x) => ["faille", x.id]), ...m.securite.sorties.dest.map((x) => ["sortie", x.id]), ...m.securite.ouvert.domaines.map((x) => ["site", x.nom]), ...Object.values(m.securite.ports).flatMap((x) => (x.liste || []).map((k) => ["portouvert", k.cle]))].map((x) => fiche(m, ...x));
+  controle("fiches de sécurité : toutes s'ouvrent, aucune valeur absente à l'écran", [calme, rouge, panne].every((m) => toutes(m).every((h) => h && !MAUVAIS.test(h))) && ["faille", "sortie", "site", "portouvert"].every((g) => fiche(calme, g, "zzz") === ""));
+  const ePiege = exemple("calme"); ePiege.slow.egress.destinations[0].service = "<img src=x>"; ePiege.slow.vulns.actions[0].title = "<img src=x>"; ePiege.slow.public.endpoints[0].domain = "<img src=x>"; ePiege.detail.ports.hosts.nas.ports[0].owner = "<img src=x>"; ePiege.detail.ports.hosts.nas.ports[0].service = "<img src=x>";
+  const mp = modele(ePiege, 0); controle("sécurité : texte piégé neutralisé partout", !/<img/.test(tous(mp) + toutes(mp).join("")));
 }
 
 /* ---------- chaque nom importé existe dans le fichier visé : sans outil de construction, l'erreur ne se verrait qu'à l'écran, et seulement

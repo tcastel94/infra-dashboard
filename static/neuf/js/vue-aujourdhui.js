@@ -63,9 +63,9 @@ export function accueil(m) {
 
 /* ---------- fiches ---------- */
 export const faits = (paires) => `<dl>${paires.filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`;
-const commande = (c) => `<div class="code"><code>${esc(c)}</code><button type="button" data-copie aria-label="Copier la commande">${ic("copier")}</button></div>`;
-const entete = (icone, classe, titre, sous) => `<header><span class="badge grand ${classe}">${icone}</span><div><h2>${phrase(titre)}</h2><p>${phrase(sous)}</p></div></header>`;
-const phraseSecrete = (id) => `<label class="champ" for="${id}">${ic("cle")}<input id="${id}" name="phrase" type="password" autocomplete="off" required placeholder="Phrase secrète" aria-label="Phrase secrète"></label>`;
+export const commande = (c) => `<div class="code"><code>${esc(c)}</code><button type="button" data-copie aria-label="Copier la commande">${ic("copier")}</button></div>`;
+export const entete = (icone, classe, titre, sous) => `<header><span class="badge grand ${classe}">${icone}</span><div><h2>${phrase(titre)}</h2><p>${phrase(sous)}</p></div></header>`;
+export const phraseSecrete = (id) => `<label class="champ" for="${id}">${ic("cle")}<input id="${id}" name="phrase" type="password" autocomplete="off" required placeholder="Phrase secrète" aria-label="Phrase secrète"></label>`;
 /* datetime-local ne connaît pas les fuseaux : la valeur est l'heure affichée par l'appareil (gestes.js la retraduit en horodatage) */
 const retard = `<p class="dit" role="alert"></p>`;
 

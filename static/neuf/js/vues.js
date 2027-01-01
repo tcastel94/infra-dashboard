@@ -7,16 +7,17 @@ import { accueil, FICHES_TRAVAUX } from "./vue-aujourdhui.js";
 import { machines, FICHES_MACHINES } from "./vue-machines.js";
 import { pageHistorique, FICHES_HISTORIQUE } from "./vue-historique.js";
 import { reseau, avecQui, FICHES_RESEAU } from "./vue-reseau.js";
+import { securite, FICHES_SECURITE } from "./vue-securite.js";
 export { etiquette, dansLaBaie, tempo } from "./morceaux.js";
 export { accueil };
 
 /* HTML d'une page ; ui : ce que l'utilisateur a réglé dessus (recherche, filtres, durée), gardé par app.js */
-const PAGES = { aujourdhui: accueil, machines, reseau, historique: pageHistorique };
+const PAGES = { aujourdhui: accueil, machines, reseau, securite, historique: pageHistorique };
 export const page = (nom, m, ui = {}) => PAGES[nom](m, ui);
 
 /* ---------- fiches ---------- */
 const FICHES = {
-  ...FICHES_TRAVAUX, ...FICHES_MACHINES, ...FICHES_HISTORIQUE, ...FICHES_RESEAU,
+  ...FICHES_TRAVAUX, ...FICHES_MACHINES, ...FICHES_HISTORIQUE, ...FICHES_RESEAU, ...FICHES_SECURITE,
   tempo(m) {
     const t = m.tempo, p = portDe(m, "tempo");
     return enTete(t.joignable ? "ok" : "wn", "tempo-pi", t.joignable ? "Il éteint le NAS et clawhost les jours rouges." : "Il ne répond pas : la couleur du jour n'est pas sûre.")
@@ -34,6 +35,9 @@ export function cible(m, [genre, id]) {
   const w = m.travaux, x = genre === "tache" ? w.taches.find((k) => k.cle === id) : genre === "creneau" ? [...w.creneaux, ...w.finis].find((k) => k.id === id) : null;
   if (x) return m.machines[x.machine] ? ["machine", x.machine] : null;
   if (genre === "conteneur") return ["machine", id.split("/")[0]];
+  if (genre === "portouvert") return ["machine", id.split("/")[0]];
+  if (genre === "faille" || genre === "site") { const f = genre === "faille" ? m.securite.failles.actions.find((k) => k.id === id) : m.securite.ouvert.domaines.find((k) => k.nom === id); return f && m.machines[f.machine] ? ["machine", f.machine] : null; }
+  if (genre === "sortie") return ["routeur", ""];
   if (genre === "sauvegarde") return ["machine", "nas"];   // toutes les copies arrivent sur le NAS
   return DANS_LA_BAIE.includes(genre) ? [genre, id] : genre === "domaine" ? ["note", ""] : null;
 }

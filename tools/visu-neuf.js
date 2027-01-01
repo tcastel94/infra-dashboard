@@ -55,9 +55,9 @@ const controle = (nom, fn) => CONTROLES.push({ nom, fn, avec3d: false });
 const controle3d = (nom, fn) => CONTROLES.push({ nom, fn, avec3d: true });
 
 for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) {
-  controle(`${nomTaille} : les 4 pages s'ouvrent, rien ne dépasse, fiche du NAS fermée par Échap, focus rendu`, async (ouvrir) => {
+  controle(`${nomTaille} : les 5 pages s'ouvrent, rien ne dépasse, fiche du NAS fermée par Échap, focus rendu`, async (ouvrir) => {
     const page = await ouvrir("/neuf/?demo=calme", { taille });
-    for (const [id, titre] of [["aujourdhui", ""], ["machines", "Machines"], ["reseau", "Qui parle à qui"], ["historique", "sur 100"]]) {
+    for (const [id, titre] of [["aujourdhui", ""], ["machines", "Machines"], ["reseau", "Qui parle à qui"], ["securite", "corrections urgentes"], ["historique", "sur 100"]]) {
       await page.click(`nav a[href="#${id}"]`);
       await page.waitForTimeout(900);
       verifie(await page.getAttribute("body", "data-page") === id, `page ${id} non affichée`);
@@ -298,6 +298,42 @@ controle("réseau : chercher, filtrer, renommer un appareil, puis annuler", asyn
   await page.click("[data-defaire]"); await page.waitForTimeout(500); verifie(ordres.length === 2 && ordres[1][0].name !== "Grand écran", JSON.stringify(ordres));
 });
 
+/* ---------- Sécurité ---------- */
+for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) controle(`sécurité, ${nomTaille} : trois onglets et leurs fiches sans 3D, rien ne dépasse`, async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=calme#securite", { taille }); await pret(page);
+  for (const [o, mot, f] of [["failles", "corrections urgentes", "faille"], ["internet", "pays", "sortie"], ["internet", "pays", "site"], ["ports", "ports sur NAS", "portouvert"]]) {
+    await page.click(`.onglets a[href="#securite/${o}"]`); await page.waitForTimeout(600); verifie((await texte(page, "#vue h1")).includes(mot), `onglet ${o} : « ${await texte(page, "#vue h1")} »`);
+    let d = await deborde(page); verifie(!d, `onglet ${o} : ${d}`); await photo(page, `securite-${o}-${nomTaille}`);
+    await page.click(`#vue button[data-ouvre="${f}"]`); await page.waitForTimeout(700); d = await deborde(page); verifie(await page.isVisible("#fiche") && !d, `fiche ${f} : ${d || "fermée"}`); await photo(page, `securite-${f}-${nomTaille}`); await page.keyboard.press("Escape"); await page.waitForTimeout(400);
+  }
+});
+/* le serveur joué : relecture en deux temps, et les lectures à la demande */
+const fauxSecurite = (lues, suite) => async (p) => {
+  const etat = EXEMPLE("calme"), d = etat.detail; etat.detail = undefined;
+  await p.route("**/api/state", (r) => r.fulfill({ json: etat }));
+  await p.route("**/api/stream", (r) => r.fulfill({ contentType: "text/event-stream", body: `event: live\ndata: {"t": ${etat.t}, "live": {}}\n\n` }));
+  await p.route(/\/api\/(vulns|ports|pilot|chat)(\/|\?|$)/, (r) => {
+    const q = r.request(), u = new URL(q.url()), ordre = q.method() === "POST"; lues.push(`${q.method()} ${u.pathname}${u.search}${ordre ? ` ${q.postData()} ${q.headers()["x-infradash"]}` : ""}`);
+    const reponses = { "/api/vulns/refresh": () => (ordre ? { accepted: true } : suite()), "/api/vulns": () => ({ ...etat.slow.vulns, ...d.vulns }), "/api/ports": () => ({ ...etat.slow.ports, ...d.ports }), "/api/ports/free": () => (u.searchParams.get("from") === "99" ? { error: "plage refusée" } : { ports: [3001, 3002] }) };
+    return r.fulfill({ json: (reponses[u.pathname] || (() => ({})))() });
+  });
+};
+controle("sécurité : revérifier une faille, avancement dit, verdict du serveur et rien d'autre", async (ouvrir) => {
+  const lues = [], id = EXEMPLE("calme").slow.vulns.actions[0].id; let tour = 0;
+  const fini = { status: "ok", finished: 2, focus: id, diff: { before: 10, after: 9, resolved: [{ id }], focus: { id, title: "x", host: "nas", verdict: "incertain", reason: "le NAS n'a pas pu être relu", reread: false } } };
+  const page = await ouvrir("/neuf/#securite/failles", { avant: fauxSecurite(lues, () => (tour++ < 2 ? { status: "en_cours", phase: "analyse", started: 1, expected_s: 60, focus: id } : fini)) });
+  await page.waitForTimeout(2500); verifie(!lues.length, `lu sans être regardé : ${lues}`);
+  await page.click(`.lignes [data-ouvre="faille"][data-id="${id}"]`); await page.waitForFunction(() => /EX-2023/.test(document.querySelector("#fiche .corps").textContent)); verifie(lues.join() === "GET /api/vulns", lues.join());
+  await page.click("#fiche [data-reverifie]"); await page.waitForSelector("#fiche .relit"); await photo(page, "securite-relecture"); verifie(!/À confirmer/.test(await texte(page, "#fiche")), "verdict avant la fin");
+  await ficheOuverte(page, "À confirmer"); verifie(/pas pu être relu/.test(await texte(page, "#fiche")), "raison absente"); await photo(page, "securite-verdict"); verifie(lues[1] === `POST /api/vulns/refresh {"focus":"${id}"} 1`, lues[1]);
+});
+controle("sécurité : ports lus à l'ouverture, recherche, port libre demandé au serveur", async (ouvrir) => {
+  const lues = [], page = await ouvrir("/neuf/#securite/ports", { avant: fauxSecurite(lues, () => ({})) }); await page.waitForSelector(".tuile"); verifie(lues[0] === "GET /api/ports", lues.join());
+  await page.fill('[data-cherche="pt.q"]', "5432"); await page.waitForTimeout(300); verifie((await page.$$(".tuile")).length === 1, "recherche"); await page.click(".tuile"); await ficheOuverte(page, "Base de données"); await page.keyboard.press("Escape"); await page.fill('[data-cherche="pt.q"]', "");
+  await page.fill('.libre [name="de"]', "99"); await page.keyboard.press("Enter"); await page.waitForSelector(".libre .sortie .wn"); await page.fill('.libre [name="de"]', "3000"); await page.keyboard.press("Enter"); await page.waitForSelector('.libre .sortie [data-copier="3001"]');
+  verifie(lues.includes("GET /api/ports/free?host=nas&from=3000&to=3999&n=10"), lues.join()); await page.waitForTimeout(3500); verifie(await page.isVisible('.libre .sortie [data-copier="3001"]'), "la réponse disparaît à la mise à jour"); await photo(page, "securite-port-libre");
+});
+
 /* ---------- la baie en 3D ---------- */
 const scene = (page, f, arg) => page.evaluate(([code, a]) => new Function("B", "a", `return (${code})(B, a)`)(window.baieInfraDash.scene, a), [f.toString(), arg]);
 const PETIT = { width: 1000, height: 640 };   // moins de points à calculer
@@ -371,7 +407,7 @@ controle3d("3D, plateau : chaque machine et chaque pièce à l'écran, survol, p
   const avant = (await etiquette(page, "piece:Salon")).l; const libre = await page.evaluate(() => { const z = document.querySelector('.etiquettes [data-piece="Salon"] .prise'), r = z.getBoundingClientRect(); for (let y = r.top; y < r.bottom; y += 3) for (let x = r.left; x < r.right; x += 3) if (document.elementFromPoint(x, y) === z) return [x, y]; return null; }); verifie(libre, "aucun point de la pièce n'est cliquable"); await page.mouse.click(...libre); await page.waitForTimeout(1200); verifie((await texte(page, "#vue h1")) === "Salon" && (await etiquette(page, "piece:Salon")).l > avant * 1.4, "le clic sur une pièce ne zoome pas"); await photo(page, "plateau-piece");
   await page.click('.etiquettes [data-cle="ex-tele"] > i'); await ficheOuverte(page, "Télé"); await page.waitForTimeout(900); const tele = await etiquette(page, "ex-tele"), fiche = await page.locator("#fiche").boundingBox(); verifie(tele.x < fiche.x, "l'appareil ouvert est caché derrière sa fiche"); await photo(page, "plateau-fiche");
   await page.keyboard.press("Escape"); await page.waitForTimeout(300); await page.keyboard.press("Escape"); await page.waitForTimeout(900); verifie((await texte(page, "#vue h1")) === "Qui parle à qui", "Échap ne ramène pas à toute la maison");
-  await page.click('nav a[href="#machines"]'); await page.waitForTimeout(1200); verifie(!(await page.isVisible(".etiquettes")) && await scene(page, (B) => !B.surPlateau), "les étiquettes du plateau restent sur la baie"); const [x, y] = await scene(page, (B) => B.centre("nas")); await page.mouse.move(x, y); await page.waitForTimeout(400); verifie(await page.$eval(".nom", (e) => e.classList.contains("on") && e.innerText.length > 2), "la baie ne répond plus au survol");
+  await page.click('nav a[href="#machines"]'); await page.waitForTimeout(1200); verifie(!(await page.isVisible(".etiquettes")) && await scene(page, (B) => !B.decor), "les étiquettes du plateau restent sur la baie"); const [x, y] = await scene(page, (B) => B.centre("nas")); await page.mouse.move(x, y); await page.waitForTimeout(400); verifie(await page.$eval(".nom", (e) => e.classList.contains("on") && e.innerText.length > 2), "la baie ne répond plus au survol");
 });
 controle3d("3D, plateau : serveur coupé, plus aucun échange dessiné", async (ouvrir) => {
   const page = await ouvrir("/neuf/?niveau=1#reseau/flux", { calme: true, taille: PETIT, attendues: REFUS, avant: async (p) => { await p.route("**/api/state", (r) => r.fulfill({ json: EXEMPLE("calme") })); await p.route("**/api/stream", (r) => r.abort()); } }); await pret(page); await page.waitForSelector('.etiquettes [data-cle="nas"]', { state: "attached" });
@@ -381,6 +417,18 @@ controle3d("3D, plateau : carte graphique perdue, la liste reste", async (ouvrir
   const page = await ouvrir("/neuf/?niveau=1&demo=calme#reseau/flux", { calme: true, taille: PETIT }); await pret(page); await page.waitForSelector('.etiquettes [data-cle="nas"]', { state: "attached" });
   await page.evaluate(() => document.querySelector(".scene canvas").getContext("webgl2").getExtension("WEBGL_lose_context").loseContext()); await page.waitForFunction(() => document.body.classList.contains("sans3d"), null, { timeout: 10000 });
   verifie(!(await page.isVisible(".etiquettes")) && await page.isVisible(".meneurs [data-echange]"), "étiquettes sans image, ou liste absente"); await page.click(".meneurs [data-echange]"); await page.waitForTimeout(500); verifie(await page.isVisible("#fiche"), "la fiche ne s'ouvre pas");
+});
+
+controle3d("3D, globe : un pays par étiquette, clic sur un pays, fiche d'un service, retour à la baie", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?niveau=1&demo=calme#securite/internet", { calme: true, taille: PETIT }); await pret(page); await page.waitForSelector(".et-pays.ici", { state: "attached" }); await page.waitForTimeout(1500); await photo(page, "globe");
+  verifie((await page.$$(".et-pays:not(.ici)")).length > 5, "étiquettes de pays absentes");
+  const melange = await page.$$eval(".et-pays:not(.cache):not(.muet) b", (l) => { const r = l.map((e) => e.getBoundingClientRect()); return r.some((a, i) => r.some((c, j) => j > i && a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom)); }); verifie(!melange, "deux noms de pays se chevauchent");
+  const pays = await page.$eval(".et-pays:not(.ici):not(.cache):not(.muet)", (e) => e.dataset.pays); await page.click(`.et-pays[data-pays="${pays}"] > i`); await page.waitForTimeout(1200);
+  const codes = await page.$$eval("#vue [data-ouvre=sortie] .code-pays", (l) => l.map((e) => e.textContent)); verifie(codes.length && codes.every((c) => c === pays), `la liste ne suit pas le pays choisi : ${codes}`); await photo(page, "globe-pays");
+  await page.click("#vue [data-ouvre=sortie]"); await page.waitForTimeout(1200); verifie(await page.isVisible("#fiche"), "fiche fermée"); await photo(page, "globe-fiche");
+  await page.keyboard.press("Escape"); await page.waitForTimeout(300); await page.keyboard.press("Escape"); await page.waitForTimeout(600); verifie((await page.$$("#vue [data-ouvre=sortie]")).length > 3, "Échap ne ramène pas à tous les pays");
+  await page.click('.onglets a[href="#securite/failles"]'); await page.waitForTimeout(900); verifie(!(await page.isVisible(".etiquettes")) && await scene(page, (B) => !B.decor), "le globe reste affiché");
+  await page.click('nav a[href="#reseau"]'); await page.waitForSelector('.etiquettes [data-cle="nas"]', { state: "attached", timeout: 15000 }); verifie(!(await page.$(".et-pays")), "étiquettes du globe sur le plateau");
 });
 
 controle3d("3D : animations réduites, la scène reste immobile", async (ouvrir) => {
