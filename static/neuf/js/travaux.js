@@ -19,6 +19,9 @@ const texte = (v) => (typeof v === "string" ? v : "");
 const textes = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : []);
 const nombre = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
+/* titres fabriqués par le serveur, sans la parenthèse technique que l'écran dit déjà autrement (machine, état du conteneur) */
+const titre = (v) => texte(v).replace(/ \((unhealthy|nas|homelab|clawhost)\)/g, "").replace(/^Redémarrer le conteneur /, "Redémarrer ");
+
 export const MACHINES = { nas: "NAS", homelab: "Homelab", clawhost: "clawhost" };
 const nomMachine = (h) => MACHINES[h] || (h === "infra" || h === "internet" || !h ? "Réseau" : String(h));
 const ACTIFS = ["planifié", "en cours"], JOUR_S = 86400;
@@ -40,7 +43,7 @@ function retourArriere(plan) {
 
 /* une correction qu'InfraDash sait lancer */
 function intervention(run, plan, actif) {
-  return { id: run.id, titre: texte(run.title) || texte(plan.title), contenu: textes(run.titles), minutes: nombre(run.duration_min) ?? nombre(plan.duration_min),
+  return { id: run.id, titre: titre(run.title) || titre(plan.title), contenu: textes(run.titles).map(titre), minutes: nombre(run.duration_min) ?? nombre(plan.duration_min),
     coupure: texte(run.impact) || texte(plan.impact), retour: retourArriere(plan), notes: textes(plan.notes), machine: texte(plan.host),
     creneaux: liste(plan.slots).filter((s) => nombre(s.start) !== null).map((s) => ({ debut: s.start, nom: texte(s.label), raisons: textes(s.reasons) })),
     creneau: actif ? actif.id : null };
@@ -55,9 +58,9 @@ function tache(it, plans, actifs) {
   }
   const gestes = liste(it.safe).filter((s) => texte(s.id)).map((s) => ({ id: s.id, nom: texte(s.title), modifie: s.kind === "change", question: texte(s.confirm), note: texte(s.about) }));
   const role = lancables.some((i) => !i.creneau) || gestes.some((g) => g.modifie) ? "infradash" : lancables.length ? "programme" : "toi";
-  return { cle: it.key, titre: texte(it.title), sousTitre: texte(it.meta), machine: texte(it.host), lieu: nomMachine(it.host), domaine: texte(it.domain),
+  return { cle: it.key, titre: titre(it.title), sousTitre: texte(it.meta), machine: texte(it.host), lieu: nomMachine(it.host), domaine: texte(it.domain),
     urgence: ["now", "week", "later"].includes(it.urgency) ? it.urgency : "later", niveau: ["crit", "warn"].includes(it.level) ? it.level : "info",
-    gain: nombre(it.gain) || 0, effort: texte(it.effort), pourquoi: texte(it.why), constats: textes(it.facts),
+    gain: nombre(it.gain) || 0, effort: texte(it.effort).replace("eleve", "élevé"), pourquoi: texte(it.why), constats: textes(it.facts),
     etapes: liste(it.steps).map((s) => ({ texte: texte(s.text), commande: texte(s.cmd) })), interventions: lancables, gestes, role,
     bloque: interdites.length ? RAISON_SANS_MAJ : texte(it.blocked), page: texte(it.page), statut: texte(it.status), statutTexte: texte(it.status_label), depuis: nombre(it.first_seen) };
 }
@@ -65,8 +68,8 @@ function tache(it, plans, actifs) {
 function creneau(e, moteur) {
   const enCours = e.status === "en cours", run = enCours && moteur.status === "en_cours" ? moteur : {};
   const etapes = liste(run.steps).map((s) => ({ titre: texte(s.text), etat: texte(s.status), duree: nombre(s.dur), depuis: nombre(s.t0) }));
-  return { id: e.id, intervention: texte(e.item_id), titre: texte(e.title), machine: texte(e.host), lieu: nomMachine(e.host), debut: nombre(e.start), fini: nombre(objet(e.result).finished) ?? nombre(e.end) ?? nombre(e.start),
-    etat: texte(e.status), auto: e.auto !== false, phase: texte(e.phase), phaseDepuis: nombre(e.phase_t), detail: texte(e.detail), contenu: textes(e.titles),
+  return { id: e.id, intervention: texte(e.item_id), titre: titre(e.title), machine: texte(e.host), lieu: nomMachine(e.host), debut: nombre(e.start), fini: nombre(objet(e.result).finished) ?? nombre(e.end) ?? nombre(e.start),
+    etat: texte(e.status), auto: e.auto !== false, phase: texte(e.phase), phaseDepuis: nombre(e.phase_t), detail: texte(e.detail), contenu: textes(e.titles).map(titre),
     controles: liste(e.checks).map((c) => ({ ok: c.ok === true, texte: texte(c.text) })), commandes: liste(e.unit_status).map((u) => ({ titre: texte(u.title), etat: texte(u.status), duree: nombre(u.dur) })),
     etapes, sortie: texte(liste(run.steps).filter((s) => s.out).at(-1)?.out).split("\n").slice(-8).join("\n"), alertes: textes(e.warnings), exclues: nombre(e.n_skipped) || 0,
     deroule: liste(e.history).map((h) => ({ t: nombre(h.t), etat: texte(h.status) })), pilote: e.origin === "pilote" };
@@ -81,7 +84,7 @@ function nuit(jobs, t) {
   const s = heureParis(t), debut = t - s + DEBUT_NUIT - (s < DEBUT_NUIT + DUREE_NUIT - JOUR_S ? JOUR_S : 0), fin = debut + DUREE_NUIT, heures = new Map();
   for (const j of liste(jobs)) {
     if (!j.enabled || !["backup", "stockage", "media", "maintenance"].includes(j.cat) || (nombre(j.per_day) || 0) > 30 || !Array.isArray(j.runs24)) continue;
-    for (const r of j.runs24) if (r >= debut && r <= fin) { const l = heures.get(r) || { t: r, titres: [], machines: [] }; l.titres.push(texte(j.title)); if (!l.machines.includes(nomMachine(j.host))) l.machines.push(nomMachine(j.host)); heures.set(r, l); }
+    for (const r of j.runs24) if (r >= debut && r <= fin) { const l = heures.get(r) || { t: r, titres: [], machines: [] }; l.titres.push(titre(j.title)); if (!l.machines.includes(nomMachine(j.host))) l.machines.push(nomMachine(j.host)); heures.set(r, l); }
   }
   const lignes = [...heures.values()].sort((a, b) => a.t - b.t);
   return { debut, fin, taches: lignes.reduce((n, l) => n + l.titres.length, 0), lignes };

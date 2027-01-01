@@ -20,13 +20,13 @@ export function fusion(etat, message, complet) {
 export const doitRecharger = (etat, message) => !!(etat.build && message.build && etat.build !== message.build);
 
 /* Ouvre la lecture. surEtat(etat) à chaque message, surFraicheur(mot, ageS) chaque seconde, surVersion() si le serveur a changé.
-   Rend { fermer }. Sur l'adresse ?demo=calme|rouge|panne : jeu d'exemple inventé, aucun flux, fraîcheur « exemple ». */
+   Rend { fermer, completer, exemple } ; completer(f) remplace l'état par f(état) après une relecture ciblée (gestes.js). Sur l'adresse ?demo=calme|rouge|panne : jeu d'exemple inventé, aucun flux, fraîcheur « exemple ». */
 export function ouvrir({ surEtat, surFraicheur, surVersion }) {
   let etat = {}, dernier = Date.now(), flux = null, reprise = 0, ferme = false;
   const demo = (new URLSearchParams(location.search).get("demo") || "").match(/^(calme|rouge|panne)$/);
   if (demo) {
-    fetch(`/demo/neuf-${demo[1]}.json`).then((r) => r.json()).then((d) => { surFraicheur("exemple", 0); surEtat(d); });
-    return { fermer() {} };
+    fetch(`/demo/neuf-${demo[1]}.json`).then((r) => r.json()).then((d) => { surFraicheur("exemple", 0); etat = d; surEtat(d); });
+    return { fermer() {}, completer(f) { etat = f(etat); surEtat(etat); }, exemple: true };
   }
   const recevoir = (message, complet) => {
     if (ferme) return;
@@ -49,5 +49,5 @@ export function ouvrir({ surEtat, surFraicheur, surVersion }) {
   }, 1000);
   fetch("/api/state", { cache: "no-store" }).then((r) => r.json()).then((d) => recevoir(d, true)).catch(() => { /* le flux prendra le relais */ });
   brancher();
-  return { fermer() { ferme = true; clearInterval(horloge); clearTimeout(reprise); if (flux) flux.close(); } };
+  return { fermer() { ferme = true; clearInterval(horloge); clearTimeout(reprise); if (flux) flux.close(); }, completer(f) { etat = f(etat); surEtat(etat); }, exemple: false };
 }

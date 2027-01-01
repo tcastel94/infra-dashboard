@@ -1,46 +1,14 @@
 /* InfraDash, nouvelle interface : le HTML des pages et des fiches, à partir du seul modèle (donnees.js).
    Fonctions pures : elles rendent du texte, ne touchent ni à la page ni au réseau. Tout texte venu de l'API passe par esc().
    Attributs lus par app.js : data-ouvre + data-id (ouvre une fiche), data-page (change de page), data-cable (allume un câble 3D). */
-import { esc, nombre, duree, ic, borne } from "./outils.js";
+import { esc, nombre, duree, ic } from "./outils.js";
 import { debit } from "./donnees.js";
+import { ETATS, SWITCH, JOUR, DECOR, plein, enPanne, voyant, compteur, mesure, enTete, prises, notes, portDe } from "./morceaux.js";
+import { accueil, FICHES_TRAVAUX } from "./vue-aujourdhui.js";
+export { etiquette, dansLaBaie, tempo } from "./morceaux.js";
+export { accueil };
 
-/* état d'une machine -> [mots affichés, couleur du voyant] */
-const ETATS = { marche: ["en marche", "ok"], prevu: ["éteint, prévu", "off"], a_confirmer: ["à confirmer", "wn"], panne: ["ne répond pas", "cr"], inconnu: ["pas encore lu", "off"] };
-export const DISQUE_PLEIN = 85;   // en %, au-delà le disque passe en ambre
-const plein = (v) => v !== null && v >= DISQUE_PLEIN;
-/* une machine peut tourner et porter un service en panne : c'est alors la panne qu'on montre */
-const enPanne = (m, id) => m.etat.mot === "panne" && m.etat.machine === id;
-const voyant = (m, id) => { const x = m.machines[id]; return enPanne(m, id) ? "cr" : x.etat === "marche" && plein(x.disque) ? "wn" : ETATS[x.etat][1]; };
-
-/* phrase venue de l'API : neutralisée, et sans « : » rejeté seul au début d'une ligne */
-const phrase = (s) => esc(s).replace(/ (?=[:;?!%])/g, "\u00a0");
-/* chiffre qui défile à l'ouverture : app.js part de 0 jusqu'à data-n */
-const compteur = (v, decimales = 0) => (v === null ? "–" : `<em data-n="${v}" data-d="${decimales}">${nombre(v, decimales)}</em>`);
-const jauge = (v) => `<span class="jauge"><i style="--v:${v === null ? 0 : borne(v, 0, 100).toFixed(1)}"></i></span>`;
-const mesure = (nom, v, unite, { decimales = 0, alerte = false, max = 100 } = {}) =>
-  `<div class="mesure${alerte ? " alerte" : ""}"><span>${nom}</span><b>${compteur(v, decimales)}${v === null ? "" : unite}</b>${jauge(v === null ? null : (100 * v) / max)}</div>`;
-const chiffre = (nom, v, unite, decimales = 0) => `<div><h3>${nom}</h3><p class="fig">${compteur(v, decimales)}<small>${unite}</small></p></div>`;
-const enTete = (voyantClasse, titre, phrase) => `<header><span class="voyant ${voyantClasse}"></span><div><h2>${titre}</h2><p>${phrase}</p></div></header>`;
 const detail = (ancre) => `<footer><a class="b2" href="/${ancre}">Voir le détail${ic("suite")}</a></footer>`;
-
-/* ---------- accueil ----------
-   La section « secours » ne se voit que sur téléphone sans 3D : là, ni la baie ni le menu de gauche ne donnent accès aux fiches. */
-function ligneMachine(modele, id) {
-  const m = modele.machines[id], marche = m.etat === "marche", surDisque = marche && plein(m.disque), v = surDisque ? m.disque : m.cpu;
-  const mot = !marche ? ETATS[m.etat][0] : enPanne(modele, id) ? `<span class="cr">un service en panne</span>` : surDisque ? "disque presque plein" : "processeur";
-  return `<button class="ml" data-ouvre="machine" data-id="${id}"><span><b>${m.nom}</b><small>${mot}</small></span>
-    <span class="tank${surDisque ? " wn" : ""}"><i style="--v:${v === null ? 0 : borne(v, 0, 100).toFixed(1)}"></i></span><b class="v${surDisque ? " wn" : ""}">${v === null ? "–" : `${compteur(v)} %`}</b></button>`;
-}
-
-export function accueil(m) {
-  const a = m.afaire, enAttente = (a.now || 0) + (a.week || 0) + (a.later || 0);
-  return `<div class="lead" style="--i:0"><h1>${phrase(m.etat.titre)}</h1><p>${phrase(m.etat.phrase)}</p></div>
-    <section class="card" style="--i:1"><h3>Tes machines</h3>${["nas", "homelab", "clawhost"].map((id) => ligneMachine(m, id)).join("")}</section>
-    <section class="card trio" style="--i:2">${chiffre("Test descendant", m.reseau.down, "Mb/s")}${chiffre("Test montant", m.reseau.up, "Mb/s")}${chiffre("Latence", m.reseau.ping, "ms", 1)}</section>
-    <section class="card" style="--i:3"><div class="trio">${chiffre("À faire maintenant", a.now, "")}${chiffre("Cette semaine", a.week, "")}${chiffre("Quand tu veux", a.later, "")}</div>
-    <footer><a class="b2" href="/#today">${enAttente ? "Voir la liste" : "Ouvrir l'interface actuelle"}${ic("suite")}</a></footer></section>
-    <section class="card mini secours" style="--i:4"><h3>Dans la baie</h3>${dansLaBaie(m, [["note", ""]])}<p class="note">Vue fixe : la 3D n'est pas disponible. Recharge la page pour la retrouver.</p></section>`;
-}
 
 /* ---------- pages livrées plus tard ---------- */
 const PAGES_A_VENIR = {
@@ -57,21 +25,9 @@ export function page(nom, m) {
   return `<div class="lead" style="--i:0"><h1>${titre}</h1><p>${phrase}</p></div>${extra}<div class="suite" style="--i:2"><a class="b2" href="${lien}">Ouvrir dans l'interface actuelle${ic("suite")}</a></div>`;
 }
 
-/* ---------- morceaux partagés ---------- */
-function prises(m) {
-  const actifs = m.ports.filter((p) => p.actif).sort((a, b) => (b.mbps ?? -1) - (a.mbps ?? -1)), max = Math.max(...actifs.map((p) => p.mbps ?? 0), 0.001);
-  return `<ul class="prises">${actifs.map((p) => `<li data-cable="${Number(p.n)}"><span>${esc(p.nom)}</span><small>port ${Number(p.n)}</small><u style="--v:${((100 * (p.mbps ?? 0)) / max).toFixed(1)}"></u><b>${debit(p.mbps)}</b></li>`).join("")}</ul>`;
-}
-const notes = (m) => `<h3>Ta note, par domaine</h3><ul class="prises notes">${m.note.categories.map((c) => `<li><span>${c.nom}</span><u class="${c.note !== null && c.note < 75 ? "wn" : ""}" style="--v:${c.note === null ? 0 : c.note.toFixed(1)}"></u><b>${nombre(c.note, 0)}</b></li>`).join("")}</ul>`;
-const portDe = (m, bout) => m.ports.find((p) => p.actif && p.bout === bout);
-
 /* ---------- fiches ---------- */
-const SWITCH = { lu: "ok", muet: "wn", absent: "off" };   // état du switch -> couleur du voyant
-const JOUR = { bleu: "bleu", blanc: "blanc", rouge: "rouge", inconnu: "inconnu" };
-/* objets de la baie sans mesure : décor, avec un nom au survol */
-const DECOR = { brassage: ["Panneau de brassage", "24 prises"], reserve: ["Switch de réserve", "pas branché"] };
-
 const FICHES = {
+  ...FICHES_TRAVAUX,
   machine(m, id) {
     const x = m.machines[id]; if (!x) return "";
     const marche = x.etat === "marche", c = x.conteneurs;
@@ -120,29 +76,9 @@ const FICHES = {
 /* HTML d'une fiche ; chaîne vide si l'élément n'existe pas (ou plus) */
 export const fiche = (m, genre, id) => (Object.hasOwn(FICHES, genre) ? FICHES[genre](m, id) : "");
 
-/* nom et valeur courte d'un élément : étiquette au survol de la baie, et liste du menu */
-export function etiquette(m, genre, id) {
-  if (genre === "machine") { const x = m.machines[id]; return [x.nom, x.etat === "marche" ? (plein(x.disque) ? `disque ${nombre(x.disque, 0, " %")}` : nombre(x.cpu, 0, " %")) : ETATS[x.etat][0]]; }
-  if (genre === "disque") { const d = m.disques[id]; return d ? [d.nom, d.role === "parite" ? "protège les autres" : d.pct === null ? "–" : `${nombre(d.pct, 0, " %")} rempli`] : ["Disque", "–"]; }
-  if (genre === "port") { const p = portDe(m, id); return p ? [p.nom, debit(p.mbps)] : [id === "ha" ? "Home Assistant" : "Appareil", "–"]; }
-  if (genre === "switch") { const p = portDe(m, "routeur"); return ["Switch", p ? debit(p.mbps) : "–"]; }
-  if (genre === "routeur") return ["Routeur", nombre(m.reseau.ping, 1, " ms")];
-  if (genre === "tempo") return ["tempo-pi", m.tempo.jour === "inconnu" ? "–" : `jour ${m.tempo.jour}`];
-  if (genre === "onduleur") return ["Onduleur", nombre(m.onduleur.minutes, 0, " min")];
-  if (genre === "note") return ["Note générale", nombre(m.note.globale, 0, " sur 100")];
-  return DECOR[id] || ["", ""];
-}
-
-/* liste « Dans la baie » du menu ; enPlus : éléments ajoutés à la fin */
-export function dansLaBaie(m, enPlus = []) {
-  const x = [["machine", "nas"], ["machine", "homelab"], ["machine", "clawhost"], ...(portDe(m, "ha") ? [["port", "ha"]] : []), ["tempo", ""], ["switch", ""], ["routeur", ""], ["onduleur", ""], ...enPlus];
-  const couleur = (g, id) => (g === "machine" ? voyant(m, id) : g === "tempo" ? (m.tempo.joignable ? "ok" : "wn") : g === "onduleur" ? (m.onduleur.secteur === null ? "off" : m.onduleur.secteur ? "ok" : "cr")
-    : g === "routeur" ? (m.reseau.ping === null ? "off" : "ok") : g === "switch" ? SWITCH[m.etatSwitch] : "ok");
-  return x.map(([g, id]) => { const [nom, v] = etiquette(m, g, id); return `<button data-ouvre="${g}" data-id="${id}"><i class="point ${couleur(g, id)}"></i><span>${esc(nom)}</span><small>${esc(v)}</small></button>`; }).join("");
-}
-
-/* pastille Tempo du menu */
-export function tempo(m) {
-  const { jour, demain } = m.tempo;
-  return `<i class="carre ${JOUR[jour]}"></i><i class="carre ${JOUR[demain]}"></i><span>${jour === "inconnu" ? "Tempo inconnu" : `${jour.charAt(0).toUpperCase()}${jour.slice(1)}, demain ${demain === "inconnu" ? "à venir" : demain}`}</span>`;
+/* objet de la baie que la caméra regarde quand une fiche est ouverte ; null : elle garde la vue de la page */
+export function cible(m, [genre, id]) {
+  const w = m.travaux, x = genre === "tache" ? w.taches.find((k) => k.cle === id) : genre === "creneau" ? [...w.creneaux, ...w.finis].find((k) => k.id === id) : null;
+  if (x) return m.machines[x.machine] ? ["machine", x.machine] : null;
+  return Object.hasOwn(FICHES_TRAVAUX, genre) ? null : [genre, id];
 }

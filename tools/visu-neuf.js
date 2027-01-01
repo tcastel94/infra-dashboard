@@ -184,6 +184,63 @@ controle("téléphone sans WebGL : toutes les fiches de la baie restent à port�
   const d = await deborde(page); verifie(!d, d); await page.evaluate(() => document.querySelector(".secours").scrollIntoView()); await photo(page, "tel-sans-webgl");
 });
 
+/* ---------- les boutons qui agissent : le serveur est joué par le contrôle, aucun ordre ne part ---------- */
+const faux = (ordres, repondre) => async (p) => {
+  const etat = EXEMPLE("calme");
+  await p.route("**/api/state", (r) => r.fulfill({ json: etat }));
+  await p.route("**/api/stream", (r) => r.fulfill({ contentType: "text/event-stream", body: `event: live\ndata: {"t": ${etat.t}, "live": {}}\n\n` }));
+  await p.route("**/api/maint", (r) => r.fulfill({ json: { ...etat.slow.maint, agenda: etat.derived.agenda } }));
+  await p.route("**/api/remedy/status", (r) => r.fulfill({ json: { run: etat.derived.remedy || null } }));
+  await p.route(/\/api\/(maint\/|todo\/|actions\/)/, async (r) => {
+    const q = r.request(), corps = q.postDataJSON(); ordres.push([new URL(q.url()).pathname, corps, q.headers()["x-infradash"]]);
+    await r.fulfill({ json: repondre(corps, etat) });
+  });
+};
+const depose = (corps, etat) => { const e = { ...etat.derived.agenda.entries[0], id: `e${etat.derived.agenda.entries.length}`, item_id: corps.item, title: corps.item, host: "nas", start: corps.start || etat.t, status: corps.now ? "en cours" : "planifié" }; etat.derived.agenda.entries.push(e); return { ok: true, entry: e, warnings: [] }; };
+
+controle("actions : phrase secrète refusée puis acceptée, créneau programmé, annulation", async (ouvrir) => {
+  const ordres = [], page = await ouvrir("/neuf/", { avant: faux(ordres, (c, etat) => (c.entry ? (etat.derived.agenda.entries.pop(), { ok: true }) : c.pin === "bonne" ? depose(c, etat) : { ok: false, pin: true, error: "Phrase secrète incorrecte." })) });
+  await page.click('#vue [data-id="maj:lot1"]'); await page.waitForTimeout(700); await photo(page, "action-fiche");
+  const d = await deborde(page); verifie(!d, d);
+  await page.fill("#phrase-secrete", "fausse"); await page.waitForTimeout(4000);   // un message du flux passe toutes les 3 s
+  verifie(await page.inputValue("#phrase-secrete") === "fausse", "la mise à jour de l'écran efface la saisie");
+  await page.keyboard.press("Enter"); await page.waitForFunction(() => document.querySelector(".lancer .dit").textContent !== "");
+  verifie(/incorrecte/.test(await texte(page, ".lancer .dit")) && await page.inputValue("#phrase-secrete") === "", "refus non affiché, ou phrase gardée");
+  await page.fill("#phrase-secrete", "bonne"); await page.click('.lancer [name="quand"] >> nth=0'); await page.waitForFunction(() => document.querySelector("#toast").classList.contains("on"));
+  await page.waitForTimeout(600); verifie(!(await page.isVisible("#fiche")) && /Programmé/.test(await texte(page, "#toast")), "pas de confirmation"); await photo(page, "action-programmee");
+  verifie(ordres.length === 2 && ordres.every(([r, c, h]) => r === "/api/maint/approve" && h === "1" && Number.isInteger(c.start) && !("now" in c)), JSON.stringify(ordres));
+  await page.click("[data-defaire]"); await page.waitForTimeout(600); verifie(ordres[2] && ordres[2][0] === "/api/maint/cancel", "l'annulation n'est pas partie");
+});
+
+controle("actions : lancer maintenant ouvre le suivi", async (ouvrir) => {
+  const ordres = [], page = await ouvrir("/neuf/", { avant: faux(ordres, depose) });
+  await page.click('#vue [data-id="maj:lot1"]'); await page.fill("#phrase-secrete", "x"); await page.click('.lancer [value="now"]');
+  await ficheOuverte(page, "En cours"); verifie(ordres[0][1].now === true && !("start" in ordres[0][1]), JSON.stringify(ordres)); await photo(page, "action-suivi");
+});
+
+controle("actions : tout programmer, une seule phrase, chaque action à son heure", async (ouvrir) => {
+  const ordres = [], page = await ouvrir("/neuf/", { avant: faux(ordres, depose) });
+  await page.click('#vue [data-ouvre="lot"]'); await page.fill("#phrase-lot", "x"); await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#toast").classList.contains("on"));
+  verifie(ordres.length === 2 && ordres[0][1].start !== ordres[1][1].start && ordres.every((o) => o[1].pin === "x"), JSON.stringify(ordres));
+});
+
+controle("actions : geste qui change un réglage, question d'abord ; tâche faite, puis rouverte", async (ouvrir) => {
+  const ordres = [], page = await ouvrir("/neuf/", { avant: faux(ordres, (c, etat) => (c.status ? { ...etat.derived.todo, items: etat.derived.todo.items.filter((i) => c.status === "open" || i.key !== c.key) } : { ok: true, summary: "Réglage appliqué." })) });
+  await page.click('#vue [data-id="parity-tuning"]'); await page.click("[data-geste]"); await page.waitForTimeout(300); verifie(ordres.length === 0, "parti sans confirmation");
+  await photo(page, "action-question"); await page.click("[data-oui]"); await page.waitForFunction(() => /appliqué/.test(document.querySelector(".sortie").textContent));
+  verifie(ordres[0][0] === "/api/actions/run" && ordres[0][1].id === "parity-pause", JSON.stringify(ordres));
+  await page.click('[data-statut="done"]'); await page.waitForTimeout(700); verifie(!(await page.$('#vue [data-id="parity-tuning"]')), "la tâche reste affichée");
+  await page.click("[data-defaire]"); await page.waitForTimeout(500); verifie(ordres[2][1].status === "open" && await page.$('#vue [data-id="parity-tuning"]'), "la tâche n'est pas rouverte");
+});
+
+controle("actions : en exemple, rien n'est envoyé ; retour d'une fiche à l'autre", async (ouvrir) => {
+  let envois = 0; const page = await ouvrir("/neuf/?demo=calme", { avant: (p) => p.on("request", (q) => { if (q.method() === "POST") envois++; }) });
+  await page.click('#vue [data-ouvre="liste"]'); await page.waitForTimeout(500); await page.click('#fiche [data-id="maj:lot1"]'); await page.waitForTimeout(500);
+  await page.fill("#phrase-secrete", "x"); await page.keyboard.press("Enter"); await page.waitForTimeout(300); verifie(/rien n'est envoyé/.test(await texte(page, ".lancer .dit")) && envois === 0, `${envois} envoi(s)`);
+  await page.click("[data-revenir]"); await ficheOuverte(page, "À faire"); verifie(!(await page.isVisible(".revenir")), "bouton Retour de trop");
+});
+
 /* ---------- la baie en 3D ---------- */
 const scene = (page, f, arg) => page.evaluate(([code, a]) => new Function("B", "a", `return (${code})(B, a)`)(window.baieInfraDash.scene, a), [f.toString(), arg]);
 const PETIT = { width: 1000, height: 640 };   // moins de points à calculer

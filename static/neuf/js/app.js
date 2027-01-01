@@ -1,28 +1,34 @@
-/* InfraDash, nouvelle interface : la page elle-même (menu, pages, fiches). Lecture seule : aucune action n'est appelée d'ici.
+/* InfraDash, nouvelle interface : la page elle-même (menu, pages, fiches).
    Le chemin d'une donnée : connexion.js la reçoit, donnees.js la traduit, vues.js en fait du HTML, ce fichier le pose à l'écran.
+   Le chemin d'un ordre : un bouton, gestes.js qui le lit, actions.js qui l'envoie. Aucun ordre ne part d'ici.
    La scène 3D est un complément chargé à part (baie.js) : si elle manque, tout le reste fonctionne. */
 import { ouvrir } from "./connexion.js";
 import { modele, horsLigne } from "./donnees.js";
 import { ic, LOGO, nombre } from "./outils.js";
-import { page, fiche, dansLaBaie, tempo } from "./vues.js";
+import { page, fiche, cible, dansLaBaie, tempo } from "./vues.js";
+import { monter as monterGestes } from "./gestes.js";
 
 const $ = (s) => document.querySelector(s), corps = document.body;
 const CALME = matchMedia("(prefers-reduced-motion: reduce)").matches;   // réglage « réduire les animations » du système
 const petit = () => innerWidth <= 760;
 
 const PAGES = [["aujourdhui", "Aujourd'hui"], ["machines", "Machines"], ["reseau", "Réseau"], ["historique", "Historique"]];
-/* recu : dernier modèle traduit ; m : celui du panneau ; scene : celui de la baie. Les trois sont le même tant que le serveur répond. */
-const S = { recu: modele({}, 0), m: modele({}, 0), scene: modele({}, 0), heure: null, coupe: false, page: null, fiche: null, retour: null, recharger: false };
+/* recu : dernier modèle traduit ; m : celui du panneau ; scene : celui de la baie. Les trois sont le même tant que le serveur répond.
+   fiche : [genre, id] affichée ; pile : celles d'où l'on vient (bouton Retour) ; retour : ce qui reprend le clavier à la fermeture. */
+const S = { recu: modele({}, 0), m: modele({}, 0), scene: modele({}, 0), heure: null, coupe: false, page: null, fiche: null, pile: [], retour: null, recharger: false };
+let gestes = null;   // les boutons qui agissent, voir gestes.js
 let baie = null;   // la scène 3D, quand elle est là : { majour, viser, survol, cable, cadrer }, voir baie.js
 
 /* ---------- mise à jour sans clignotement ----------
    Un message arrive toutes les 2 s. Réécrire tout le HTML ferait repartir les animations et perdre le focus du clavier.
-   On compare donc l'écran au HTML voulu et on ne change que ce qui diffère, comme rsync ne copie que les différences. */
+   On compare donc l'écran au HTML voulu et on ne change que ce qui diffère, comme rsync ne copie que les différences.
+   Un bloc data-garde reste tel quel tant que sa valeur ne change pas : formulaire en cours de frappe, résultat affiché, volet déplié. */
 function accorder(ici, voulu) {
+  if (ici.dataset && ici.dataset.garde && voulu.dataset && ici.dataset.garde === voulu.dataset.garde) return;
   if (ici.nodeType !== voulu.nodeType || ici.nodeName !== voulu.nodeName) { ici.replaceWith(voulu); return; }
   if (ici.nodeType === Node.TEXT_NODE) { if (ici.data !== voulu.data) ici.data = voulu.data; return; }
   for (const { name, value } of [...voulu.attributes || []]) if (ici.getAttribute(name) !== value) ici.setAttribute(name, value);
-  for (const { name } of [...ici.attributes || []]) if (!voulu.hasAttribute(name)) ici.removeAttribute(name);
+  for (const { name } of [...ici.attributes || []]) if (!voulu.hasAttribute(name) && !(name === "open" && ici.nodeName === "DETAILS")) ici.removeAttribute(name);
   const a = [...ici.childNodes], b = [...voulu.childNodes];
   b.forEach((n, i) => { if (a[i]) accorder(a[i], n); else ici.append(n); });
   a.slice(b.length).forEach((n) => n.remove());
@@ -65,17 +71,24 @@ function lentille() {
 function ouvrirFiche(genre, id, depuis) {
   const html = fiche(S.m, genre, id); if (!html) return;
   if (!S.fiche) S.retour = depuis || document.activeElement;
-  S.fiche = [genre, id]; corps.dataset.fiche = genre; $("#tiroir").removeAttribute("inert");
+  else if (depuis && $("#fiche").contains(depuis)) S.pile.push(S.fiche); else S.pile = [];
+  montrerFiche([genre, id], html);
+}
+function montrerFiche(f, html) {
+  S.fiche = f; corps.dataset.fiche = f[0]; $("#tiroir").removeAttribute("inert"); $("#fiche").classList.toggle("empilee", S.pile.length > 0);
   remplacer($("#fiche .corps"), html); $("#fiche").scrollTop = 0; $("#fiche").focus({ preventScroll: true }); viser();
+}
+function revenir() {
+  const f = S.pile.pop(), html = f && fiche(S.m, ...f); if (html) montrerFiche(f, html); else fermerFiche();
 }
 function fermerFiche() {
   if (!S.fiche) return;
-  S.fiche = null; delete corps.dataset.fiche; $("#tiroir").setAttribute("inert", "");
+  S.fiche = null; S.pile = []; delete corps.dataset.fiche; $("#tiroir").setAttribute("inert", "");
   if (S.retour && S.retour.isConnected) S.retour.focus({ preventScroll: true });
   S.retour = null; viser(); if (S.recharger) location.reload();
 }
 /* la caméra suit ce qui est ouvert */
-const viser = () => baie && baie.viser(S.page, S.fiche);
+const viser = () => baie && baie.viser(S.page, S.fiche && cible(S.m, S.fiche));
 
 /* ---------- données ---------- */
 function surEtat(etat) {
@@ -88,7 +101,7 @@ function rendre() {
   corps.dataset.humeur = S.m.etat.mot;
   poser($("#vue"), page(S.page, S.m)); poser($("#mini"), dansLaBaie(S.m)); poser($("#tempo"), tempo(S.m));
   poser($(".note3"), `<b>${nombre(S.scene.note.globale, 0)}</b><small>sur 100</small>`);
-  if (S.fiche) { const html = fiche(S.m, ...S.fiche); if (html) poser($("#fiche .corps"), html); else fermerFiche(); }
+  if (S.fiche && !(gestes && gestes.occupe())) { const html = fiche(S.m, ...S.fiche); if (html) poser($("#fiche .corps"), html); else fermerFiche(); }
   if (baie) baie.majour(S.scene);
 }
 const MOTS = { direct: "En direct", ralenti: "Ralenti", coupe: "Déconnecté", exemple: "Exemple, données inventées" };
@@ -100,7 +113,7 @@ function surFraicheur(mot, ageS) {
 }
 
 /* ---------- montage ---------- */
-$(".marque").innerHTML = `${LOGO}<b>InfraDash</b>`; $(".croix").innerHTML = ic("fermer");
+$(".marque").innerHTML = `${LOGO}<b>InfraDash</b>`; $(".croix").innerHTML = ic("fermer"); $(".revenir").innerHTML = `${ic("retour")}Retour`;
 $("nav").insertAdjacentHTML("beforeend", PAGES.map(([id, nom]) => `<a href="#${id}">${ic(id)}<span>${nom}</span></a>`).join(""));
 const plier = (oui) => {
   corps.dataset.pli = oui ? "1" : ""; $("#plier").innerHTML = `${ic("replier")}<span>Replier</span>`;
@@ -111,12 +124,12 @@ $("#plier").onclick = () => { const oui = !corps.dataset.pli; localStorage.setIt
 
 addEventListener("click", (e) => {
   const b = e.target.closest("[data-ouvre]");
-  if (b) ouvrirFiche(b.dataset.ouvre, b.dataset.id, b); else if (e.target.closest("[data-ferme]")) fermerFiche();
+  if (b) ouvrirFiche(b.dataset.ouvre, b.dataset.id, b); else if (e.target.closest("[data-ferme]")) fermerFiche(); else if (e.target.closest("[data-revenir]")) revenir();
 });
 addEventListener("keydown", (e) => {
-  if (e.key === "Escape") fermerFiche();
+  if (e.key === "Escape") { if (S.pile.length) revenir(); else fermerFiche(); }
   if (e.key === "Tab" && S.fiche) {   // le clavier reste dans la fiche tant qu'elle est ouverte
-    const f = [...$("#fiche").querySelectorAll("button, a[href]")], bord = e.shiftKey ? f[0] : f[f.length - 1];
+    const f = [...$("#fiche").querySelectorAll("button, a[href], input, summary")].filter((x) => x.offsetParent && !x.disabled), bord = e.shiftKey ? f[0] : f[f.length - 1];
     if (document.activeElement === bord || (e.shiftKey && document.activeElement === $("#fiche"))) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
   }
 });
@@ -133,7 +146,8 @@ addEventListener("pointermove", (e) => {   // reflet qui suit la souris sur le b
 addEventListener("hashchange", allerPage); addEventListener("resize", lentille);
 allerPage(); surEtat({});
 document.fonts.ready.then(lentille);
-ouvrir({ surEtat, surFraicheur, surVersion() { S.recharger = true; if (!S.fiche) location.reload(); } });
+const { completer, exemple } = ouvrir({ surEtat, surFraicheur, surVersion() { S.recharger = true; if (!S.fiche) location.reload(); } });
+gestes = monterGestes({ exemple, completer, modele: () => S.m, ouvrirFiche, fermerFiche });
 
 /* la 3D en dernier : la page est déjà lisible pendant qu'elle se prépare */
 import("./baie.js").then((b) => b.monter({ modele: S.scene, calme: CALME, petit, ouvrirFiche, fermerFiche }))

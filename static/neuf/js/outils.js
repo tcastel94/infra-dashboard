@@ -17,6 +17,21 @@ export function duree(s) {
   return `${Math.floor(s / 86400)} j`;
 }
 
+/* minutes -> « 25 min », « 1 h 20 » */
+export const minutes = (n) => (n === null || n === undefined ? "–" : n < 60 ? `${Math.max(1, Math.round(n))} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${String(Math.round(n % 60)).padStart(2, "0")}` : ""}`);
+
+/* Une heure, toujours à Paris, dite par rapport à maintenant : « cette nuit, 02:30 », « demain, 14:00 », « mer. 15/11, 02:30 » */
+const PARIS = { timeZone: "Europe/Paris" };
+const jourParis = (t) => new Date(t * 1000).toLocaleDateString("sv-SE", PARIS);   // AAAA-MM-JJ
+export const heure = (t) => (t === null || t === undefined ? "–" : new Date(t * 1000).toLocaleTimeString("fr-FR", { ...PARIS, hour: "2-digit", minute: "2-digit" }));
+export function quand(t, ref) {
+  if (t === null || t === undefined) return "–";
+  const h = Number(heure(t).slice(0, 2)), ecart = Math.round((Date.parse(jourParis(t)) - Date.parse(jourParis(ref))) / 86400000);
+  const jour = ecart === 0 ? (h < 6 && t >= ref ? "cette nuit" : "aujourd'hui") : ecart === 1 ? (h < 6 ? "cette nuit" : "demain") : ecart === -1 ? "hier"
+    : new Date(t * 1000).toLocaleDateString("fr-FR", { ...PARIS, weekday: "short", day: "2-digit", month: "2-digit" });
+  return `${jour}, ${heure(t)}`;
+}
+
 export const borne = (v, min, max) => Math.max(min, Math.min(max, v));
 
 /* Icônes dessinées pour InfraDash : grille de 24, trait de 1,6. La partie de classe « m » bouge au survol. */
@@ -38,6 +53,14 @@ const ICONES = {
   routeur: '<rect x="3" y="14" width="18" height="6" rx="2"/><path class="m" d="M7 14V5M17 14V5M12 14V8"/><path d="M6.5 17h.01M10 17h.01"/>',
   maison: '<path d="M3.5 11L12 4l8.5 7M6 9.5V20h12V9.5"/><path class="m" d="M10 20v-5h4v5"/>',
   ondes: '<path class="m" d="M3.5 9.5a12 12 0 0 1 17 0M6.5 13a7.700 7.700 0 0 1 11 0M9.5 16.300a3.5 3.5 0 0 1 5 0"/><path d="M12 19.5h.01"/>',
+  relance: '<g class="m"><path d="M20 12a8 8 0 0 1-13.900 5.400"/><path d="M4 12a8 8 0 0 1 13.900-5.400"/><path d="M18.5 2.800v4.200h-4.200M5.5 21.200V17h4.200"/></g>',
+  maj: '<path class="m" d="M12 3.5v11M7.5 10.300l4.500 4.500 4.500-4.500"/><path d="M4.5 16v2.500a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V16"/>',
+  main: '<path d="M8 12V6a1.600 1.600 0 0 1 3.200 0v5M11.200 10.500V4.600a1.600 1.600 0 0 1 3.200 0v6M14.400 11V6.500a1.600 1.600 0 0 1 3.200 0V15a6.500 6.500 0 0 1-12 3.500L3.800 14.300a1.500 1.500 0 0 1 2.600-1.500L8 14.800"/>',
+  reglage: '<path d="M4 7.500h9M17.500 7.500H20M4 16.500h2.500M11 16.500h9"/><circle class="m" cx="15.200" cy="7.500" r="2.300"/><circle class="m" cx="8.800" cy="16.500" r="2.300"/>',
+  copier: '<rect x="8.500" y="8.500" width="12" height="12" rx="2.500"/><path d="M15.500 8.500V6a2.500 2.500 0 0 0-2.500-2.500H6A2.500 2.500 0 0 0 3.500 6v7A2.500 2.500 0 0 0 6 15.500h2.500"/>',
+  retour: '<path class="m" d="M19 12H6M11.500 6.500L6 12l5.500 5.500"/>',
+  attente: '<circle cx="12" cy="12" r="8.500"/><path class="m" d="M12 7.500V12l3 2"/>',
+  cle: '<circle cx="8" cy="15.500" r="4"/><path class="m" d="M11 12.500l8-8M16 7.500l3 3"/>',
   replier: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9 4.5v15"/><path class="m" d="M15.5 9.5L13 12l2.5 2.5"/>',
 };
 export const ic = (nom, classe = "") => `<svg class="ic ${classe}" viewBox="0 0 24 24" aria-hidden="true">${ICONES[nom] || ""}</svg>`;

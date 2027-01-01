@@ -7,11 +7,17 @@
 <title>InfraDash</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='8' r='6' fill='%234A9EFF'/%3E%3Crect x='4' y='17' width='24' height='5' rx='2' fill='%23e6edf7'/%3E%3Crect x='4' y='25' width='24' height='5' rx='2' fill='%23e6edf7'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/neuf.css">
+<link rel="stylesheet" href="css/taches.css">
 <!-- préchargement : sans lui, le navigateur découvrirait les fichiers un par un, en suivant les import -->
 <link rel="modulepreload" href="js/donnees.js">
 <link rel="modulepreload" href="js/connexion.js">
 <link rel="modulepreload" href="js/outils.js">
 <link rel="modulepreload" href="js/vues.js">
+<link rel="modulepreload" href="js/morceaux.js">
+<link rel="modulepreload" href="js/travaux.js">
+<link rel="modulepreload" href="js/vue-aujourdhui.js">
+<link rel="modulepreload" href="js/gestes.js">
+<link rel="modulepreload" href="js/actions.js">
 <script type="module" src="js/app.js"></script>
 </head>
 <!-- États posés sur <body> par app.js et baie.js, lus par la feuille de style :
@@ -43,9 +49,11 @@
   <div class="fond" data-ferme></div>
   <section class="fiche" id="fiche" role="dialog" aria-modal="true" aria-label="Détail" tabindex="-1">
     <button class="croix" data-ferme aria-label="Fermer"></button>
+    <button class="revenir" data-revenir></button>
     <div class="corps"></div>
   </section>
 </div>
+<div class="toast" id="toast" role="status"></div>
 <noscript>InfraDash a besoin de JavaScript.</noscript>
 </body>
 </html>

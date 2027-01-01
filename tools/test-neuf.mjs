@@ -124,6 +124,7 @@ controle("exécution désactivée sur le serveur : on le sait", modele(eNon, 0).
 controle("créneaux finis depuis moins de 24 h, avec leur état", tr.finis.length === 1 && tr.finis[0].etat === "fait" && tr.finis[0].commandes[0].titre.includes("films-exemple"));
 const eVieux = exemple("calme"); eVieux.derived.agenda.entries[1].start -= 2 * 86400; eVieux.derived.agenda.entries[1].result.finished -= 2 * 86400;
 controle("créneau fini il y a deux jours : plus affiché", modele(eVieux, 0).travaux.finis.length === 0);
+controle("titres : sans la parenthèse technique", tr.finis[0].titre === "Redémarrer films-exemple" && lot.titre === "Lot de 3 mises à jour d'images");
 controle("nuit : tâches regroupées par heure, sans les désactivées ni le bruit", tr.nuit.taches === 8 && tr.nuit.lignes.find((l) => l.titres.length === 2).titres[0] === "Analyse de la bibliothèque" && !JSON.stringify(tr.nuit).includes("désactivée") && !JSON.stringify(tr.nuit).includes("fréquent"));
 controle("nuit : 22 h à 8 h, heure de Paris", new Date(tr.nuit.debut * 1000).toISOString() === "2023-11-14T21:00:00.000Z" && tr.nuit.fin - tr.nuit.debut === 36000);
 const eMidi = exemple("calme"); eMidi.t += 12 * 3600; controle("en journée : la nuit qui vient", new Date(modele(eMidi, 0).travaux.nuit.debut * 1000).toISOString() === "2023-11-15T21:00:00.000Z");
@@ -149,7 +150,7 @@ controle("durées", duree(null) === "–" && duree(50) === "moins d'une minute" 
 const eHtml = exemple("panne"); eHtml.derived.alerts.active[1].title = "<img src=x onerror=a>"; eHtml.slow.switch.ports[3].label = "Home Assistant<script>";
 const piege = modele(eHtml, 0);
 controle("titre d'alerte ou nom de port piégé : affiché, pas exécuté", !/<img|<script/.test(accueil(piege) + dansLaBaie(piege) + fiche(piege, "switch") + fiche(piege, "port", "ha")) && accueil(piege).includes("&lt;img"));
-controle("débits Internet : annoncés comme un test, pas comme le trafic du moment", /Test/.test(accueil(calme)) && !/Reçu|Envoyé/.test(accueil(calme) + fiche(calme, "routeur")) && /dernier test/.test(fiche(calme, "routeur")));
+controle("débits Internet : annoncés comme un test, pas comme le trafic du moment", /Test/.test(fiche(calme, "routeur")) && !/Reçu|Envoyé/.test(fiche(calme, "routeur")) && /dernier test/.test(fiche(calme, "routeur")));
 controle("téléphone sans 3D : l'accueil donne accès à toute la baie", ["tempo", "switch", "routeur", "onduleur", "note"].every((g) => accueil(calme).includes(`data-ouvre="${g}"`)));
 controle("switch muet : la fiche le dit", /ne répond plus/.test(fiche({ ...calme, etatSwitch: "muet" }, "switch")));
 const eUn = exemple("calme"); eUn.live.nas_containers = [{ state: "running" }]; eUn.live.homelab_containers = []; eUn.slow.claw_ssh.containers = [];
@@ -163,6 +164,48 @@ controle("élément disparu : pas de fiche, pas d'erreur", fiche(vide, "disque",
 controle("aucune valeur : l'accueil s'affiche quand même", accueil(vide).includes("Lecture en cours") && !/NaN|undefined|null/.test(accueil(vide) + dansLaBaie(vide) + fiche(vide, "machine", "nas") + fiche(vide, "onduleur") + fiche(vide, "routeur") + fiche(vide, "switch") + fiche(vide, "tempo") + fiche(vide, "note")));
 
 controle("façades : modèle du switch et de l'onduleur lus dans l'API, vides sinon", calme.facade.switch === "Switch d'exemple, 16 ports" && calme.facade.onduleur === "Onduleur d'exemple" && vide.facade.switch === "" && rouge.facade.onduleur === "");
+
+/* ---------- vue-aujourdhui.js et actions.js : la page qui agit ---------- */
+const texteDe = (h) => h.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+const hAuj = accueil(calme), fLot = fiche(calme, "tache", "maj:lot1");
+controle("accueil : ce qu'InfraDash peut faire, avec une fiche par ligne", ["container:documents-exemple:unhealthy", "maj:lot1", "parity-tuning"].every((c) => hAuj.includes(`data-ouvre="tache" data-id="${c}"`)) && !hAuj.includes('data-id="offsite"'));
+controle("accueil : créneau validé et nuit à venir", hAuj.includes('data-ouvre="creneau" data-id="c0ffee000001"') && /8 tâches/.test(texteDe(hAuj)) && hAuj.includes('data-ouvre="nuit"'));
+controle("accueil : le reste est à faire à la main, compté", /5 à faire toi-même/.test(texteDe(hAuj)) && hAuj.includes('data-ouvre="liste"'));
+controle("fiche d'une tâche : coupure, durée, retour arrière, phrase secrète", /Coupure/.test(fLot) && /25 min/.test(fLot) && /remise/.test(fLot) && /type="password"/.test(fLot) && fLot.includes('value="now"') && /value="\d{10}"/.test(fLot));
+controle("fiche d'une tâche : les 3 mises à jour du lot sont nommées", ["films-exemple", "musique-exemple", "recettes-exemple"].every((x) => fLot.includes(x)));
+controle("tâche programmée : plus de lancement, mais le créneau", !/type="password"/.test(fiche(calme, "tache", "maj:apt")) && fiche(calme, "tache", "maj:apt").includes('data-id="c0ffee000001"'));
+controle("tâche à la main : les étapes, aucun lancement", !/type="password"/.test(fiche(calme, "tache", "offsite")) && /<ol/.test(fiche(calme, "tache", "offsite")));
+controle("geste sans danger : proposé par son nom", fiche(calme, "tache", "parity-tuning").includes('data-geste="parity-pause"') && fiche(calme, "tache", "ups-shutdown").includes('data-geste="ups"'));
+controle("serveur sans phrase secrète : aucun formulaire, et la raison", !/type="password"/.test(fiche(modele(eNon, 0), "tache", "maj:lot1")) && /n'a pas le droit d'exécuter/.test(fiche(modele(eNon, 0), "tache", "maj:lot1")));
+controle("Immich : la fiche n'a aucun bouton de mise à jour", !/type="password"/.test(fiche(modele(eImm, 0), "tache", "maj:lot1")) && /sauvegard/.test(fiche(modele(eImm, 0), "tache", "maj:lot1")));
+controle("créneau : planifié s'annule, fini ne s'annule plus", fiche(calme, "creneau", "c0ffee000001").includes('data-annule="c0ffee000001"') && !fiche(calme, "creneau", "c0ffee000000").includes("data-annule"));
+const eCours = exemple("calme"); Object.assign(eCours.derived.agenda.entries[0], { status: "en cours", phase: "commande" }); eCours.derived.remedy = { status: "en_cours", steps: [{ text: "apt-get update", status: "ok", dur: 4 }, { text: "apt-get upgrade", status: "en_cours" }] };
+const mCours = modele(eCours, 0);
+controle("créneau en cours : ses étapes, pas d'annulation", /apt-get upgrade/.test(fiche(mCours, "creneau", "c0ffee000001")) && !fiche(mCours, "creneau", "c0ffee000001").includes("data-annule") && /En cours/.test(texteDe(accueil(mCours))));
+const eDoute = exemple("calme"); eDoute.derived.agenda.entries[1].status = "à confirmer";
+controle("résultat non relu : « à confirmer », jamais « fait »", /À confirmer/i.test(texteDe(fiche(modele(eDoute, 0), "creneau", "c0ffee000000"))) && !/Fait et vérifié/.test(texteDe(fiche(modele(eDoute, 0), "creneau", "c0ffee000000"))));
+controle("tout programmer : chaque action, son heure, une seule phrase secrète", (fiche(calme, "lot", "").match(/type="password"/g) || []).length === 1 && (fiche(calme, "lot", "").match(/type="checkbox"/g) || []).length === 2);
+controle("liste à faire soi-même : gain, mises de côté", fiche(calme, "liste", "").includes('data-id="offsite"') && /De côté/.test(texteDe(fiche(calme, "liste", ""))));
+controle("nuit : chaque heure et ses tâches", /02:00|02:30|03:00/.test(fiche(calme, "nuit", "")) && fiche(calme, "nuit", "").includes("Analyse de la bibliothèque"));
+controle("jour rouge : conseils en pause expliqués", /6 conseils en pause/.test(texteDe(accueil(rouge))));
+const ePiege2 = exemple("calme"); ePiege2.derived.todo.items[1].title = ePiege2.derived.todo.items[1].runs[0].titles[0] = ePiege2.derived.todo.items[1].steps[0].cmd = `"><img src=x onerror=a>`; ePiege2.derived.agenda.entries[0].title = "<script>1</script>"; ePiege2.derived.jobs.jobs[0].title = "<script>1</script>";
+const mP2 = modele(ePiege2, 0);
+controle("textes piégés : affichés, pas exécutés", !/<img|<script/.test(accueil(mP2) + fiche(mP2, "tache", "maj:lot1") + fiche(mP2, "creneau", "c0ffee000001") + fiche(mP2, "nuit", "") + fiche(mP2, "lot", "") + fiche(mP2, "liste", "")));
+controle("fiches absentes : rien, sans planter", fiche(calme, "tache", "zzz") === "" && fiche(calme, "creneau", "zzz") === "" && !/NaN|undefined|null/.test(accueil(vide) + fiche(vide, "liste", "") + fiche(vide, "nuit", "")));
+controle("nouvelle interface : aucun lien vers l'ancienne depuis l'accueil et ses fiches", !/href="\//.test(hAuj + fLot + fiche(calme, "liste", "") + fiche(calme, "tache", "cause:db-lan")));
+
+const { quand, minutes } = await depuis("neuf/js/outils.js"), T0 = Date.UTC(2026, 11, 31, 21, 0) / 1000;   // 31/12 à 22 h, heure de Paris
+controle("heures : à Paris, dites par rapport à maintenant", quand(T0 + 4.5 * 3600, T0) === "cette nuit, 02:30" && quand(T0 + 16 * 3600, T0) === "demain, 14:00" && quand(T0 - 3600, T0) === "aujourd'hui, 21:00" && quand(T0 - 24 * 3600, T0) === "hier, 22:00" && /^sam\. 02\/01, 14:00$/.test(quand(T0 + 40 * 3600, T0)) && quand(null, T0) === "–");
+controle("durées en minutes", minutes(25) === "25 min" && minutes(80) === "1 h 20" && minutes(120) === "2 h" && minutes(null) === "–");
+
+const { ROUTES, appeler } = await depuis("neuf/js/actions.js");
+controle("actions : seulement des routes connues", Object.values(ROUTES).every((r) => /^\/api\/(maint\/(approve|cancel)|todo\/set|actions\/run)$/.test(r)));
+controle("actions : en exemple, rien n'est envoyé", (await appeler("valider", { item: "x" }, { exemple: true, envoyer: () => { throw new Error("envoyé !"); } })).ok === false);
+let vu = null; const rep = await appeler("annuler", { entry: "a" }, { envoyer: async (u, o) => { vu = [u, o]; return { ok: true, status: 200, json: async () => ({ ok: true }) }; } });
+controle("actions : en-tête exigé par le serveur", rep.ok === true && vu[0] === "/api/maint/cancel" && vu[1].headers["X-InfraDash"] === "1" && vu[1].method === "POST" && JSON.parse(vu[1].body).entry === "a");
+controle("actions : serveur muet ou en erreur, on le dit", (await appeler("annuler", {}, { envoyer: async () => { throw new TypeError("réseau"); } })).error !== "" && (await appeler("annuler", {}, { envoyer: async () => ({ ok: false, status: 500, json: async () => ({ error: "boum" }) }) })).ok === false
+  && (await appeler("annuler", {}, { envoyer: async () => ({ ok: false, status: 502, json: async () => { throw new Error("pas du JSON"); } }) })).ok === false);
+controle("actions : réponse perdue après un envoi, le doute est dit", /peut-être/.test((await appeler("valider", {}, { envoyer: async () => { throw new TypeError("réseau"); } })).error));
 
 /* ---------- la baie en 3D : ce qui se vérifie sans navigateur ---------- */
 const { niveauSuivant } = await depuis("neuf/js/qualite.js"), { TRAJET, COULEUR, placePort } = await depuis("neuf/js/cables.js");
