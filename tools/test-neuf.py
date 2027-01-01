@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests des adresses de l'interface (server.page_statique) : actuelle sur /, nouvelle sur /neuf/. Aucun serveur lancé, aucune machine
+"""Tests des adresses de l'interface (server.page_statique) : / mène à /neuf/, l'ancienne reste sur /ancien/. Aucun serveur lancé, aucune machine
 contactée.
 
 Lancer :  python3 -I tools/test-neuf.py
@@ -13,8 +13,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import server  # noqa: E402
 
 CAS = [   # (adresse demandée, (fichier sous static/, redirection))
-    ("/", ("/index.html", None)),
-    ("/index.html", ("/index.html", None)),
+    ("/", ("", "/neuf/")),                   # la partie après le « # » (#vulns…) suit toute seule la redirection, dans le navigateur
+    ("/index.html", ("", "/neuf/")),
+    ("/ancien", ("", "/ancien/")),
+    ("/ancien/", ("/index.html", None)),
     ("/kiosk", ("/kiosk.html", None)),
     ("/kiosk/", ("/kiosk.html", None)),
     ("/neuf", ("", "/neuf/")),               # sans la barre finale, les liens relatifs de la page viseraient static/ au lieu de static/neuf/
@@ -25,6 +27,8 @@ CAS = [   # (adresse demandée, (fichier sous static/, redirection))
 CAS_REGLAGES = [   # (adresse, réglages après le « ? », résultat) : la redirection ne doit pas perdre ?mesure=1
     ("/neuf", "mesure=1", ("", "/neuf/?mesure=1")),
     ("/neuf/", "mesure=1", ("/neuf/index.html", None)),
+    ("/", "demo=calme", ("", "/neuf/?demo=calme")),
+    ("/ancien", "demo=calme", ("", "/ancien/?demo=calme")),
 ]
 for demande, reglages, attendu in [(d, "", a) for d, a in CAS] + CAS_REGLAGES:
     lu = server.page_statique(demande, reglages)

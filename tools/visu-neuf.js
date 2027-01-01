@@ -334,6 +334,57 @@ controle("sécurité : ports lus à l'ouverture, recherche, port libre demandé 
   verifie(lues.includes("GET /api/ports/free?host=nas&from=3000&to=3999&n=10"), lues.join()); await page.waitForTimeout(3500); verifie(await page.isVisible('.libre .sortie [data-copier="3001"]'), "la réponse disparaît à la mise à jour"); await photo(page, "securite-port-libre");
 });
 
+/* ---------- assistant, rapports, pilote ---------- */
+for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) controle(`assistant et pilote, ${nomTaille} : chaque fiche s'ouvre en exemple, rien ne dépasse, rien n'est envoyé`, async (ouvrir) => {
+  let envois = 0; const page = await ouvrir("/neuf/?demo=calme", { taille, avant: (p) => p.on("request", (q) => { if (q.method() === "POST") envois++; }) }); await pret(page);
+  for (const f of ["rapport", "pilote"]) {
+    await page.click(`#vue [data-ouvre="${f}"]`); await page.waitForTimeout(700); const d = await deborde(page); verifie(await page.isVisible("#fiche") && !d, `fiche ${f} : ${d || "fermée"}`); await photo(page, `${f}-${nomTaille}`); await page.keyboard.press("Escape"); await page.waitForTimeout(400);
+  }
+  await page.click(".demander"); await page.waitForTimeout(600); await page.click("#fiche [data-demande]"); await page.waitForSelector("#fiche [data-copie-reponse]", { timeout: 15000 });
+  const d = await deborde(page); verifie(!d, `réponse : ${d}`); await photo(page, `assistant-${nomTaille}`); verifie(envois === 0, `${envois} envoi(s)`);
+});
+controle("assistant : la question part une fois, la réponse s'affiche au fil de l'eau, une source mène à la nouvelle page", async (ouvrir) => {
+  const lues = [], page = await ouvrir("/neuf/#machines", { avant: async (p) => {
+    await fauxSecurite(lues, () => ({}))(p);
+    await p.route("**/api/chat/ask", (r) => { const q = r.request(); lues.push([q.postDataJSON(), q.headers()["x-infradash"]]); return r.fulfill({ contentType: "application/x-ndjson", body: [{ type: "start", engine: "local", model: "exemple", notices: [], sources: [{ id: "D1", title: "Failles", text: "Une faille urgente.", view: "vulns" }], logs: [] }, { type: "delta", text: "Une faille <b>urgente</b> [D1]" }, { type: "done", answer: "Une faille <b>urgente</b> [D1]", cited: ["D1"], uncited: false, engine: "local", model: "exemple", can_cloud: false }].map((l) => `${JSON.stringify(l)}\n`).join("") }); });
+  } });
+  await page.keyboard.press("/"); await page.waitForTimeout(500); await page.keyboard.type("Que faire ?"); await page.waitForTimeout(3500); verifie(await page.inputValue("[data-question-ia] textarea") === "Que faire ?", "la mise à jour de l'écran efface la question");
+  await page.keyboard.press("Enter"); await ficheOuverte(page, "urgente"); const q = lues.filter(Array.isArray);
+  verifie(q.length === 1 && q[0][0].question === "Que faire ?" && q[0][0].view === "machines" && q[0][1] === "1", JSON.stringify(q)); verifie(!(await page.$("#fiche .corps b:text-is('urgente')")), "du HTML du modèle est passé tel quel"); await photo(page, "assistant-reponse");
+  await page.click('#fiche summary:has-text("source")').catch(() => {}); await page.click('#fiche a[href="#securite/failles"]'); await page.waitForTimeout(600); verifie(await page.getAttribute("body", "data-page") === "securite" && !(await page.isVisible("#fiche")), "la source ne mène pas à la page Sécurité");
+});
+controle("pilote : signature refusée puis acceptée, et arrêt sans phrase secrète", async (ouvrir) => {
+  const ordres = [], lu = EXEMPLE("calme").detail.pilote, page = await ouvrir("/neuf/", { avant: async (p) => {
+    await fauxSecurite([], () => ({}))(p);
+    await p.route(/\/api\/pilot(\/|$)/, (r) => {
+      const q = r.request(), chemin = new URL(q.url()).pathname; if (q.method() === "GET") return r.fulfill({ json: lu });
+      const c = q.postDataJSON(); ordres.push([chemin, c, q.headers()["x-infradash"]]);
+      if (chemin === "/api/pilot/stop") { lu.stopped = true; return r.fulfill({ json: { ok: true } }); }
+      if (c.pin !== "bonne") return r.fulfill({ json: { ok: false, pin: true, error: "Phrase secrète incorrecte." } });
+      Object.assign(lu.classes.find((x) => x.id === c.classe), { mode: c.mode, effective: c.mode, mandate_expires: lu.classes[0].mandate_expires }); return r.fulfill({ json: { ok: true } });
+    });
+  } });
+  await page.click('#vue [data-ouvre="pilote"]'); await page.click('[data-regle="pi.maj_images"][data-val="préavis"]'); const champ = '[data-signe="maj_images"] input[name="phrase"]';
+  await page.fill(champ, "fausse"); await page.waitForTimeout(3500); verifie(await page.inputValue(champ) === "fausse", "la mise à jour de l'écran efface la saisie"); await page.keyboard.press("Enter"); await ficheOuverte(page, "incorrecte");
+  verifie(await page.inputValue(champ) === "", "phrase gardée après un refus"); await page.fill(champ, "bonne"); await page.keyboard.press("Enter"); await page.waitForSelector('[data-regle="pi.maj_images"][data-val="préavis"].en-place'); await photo(page, "pilote-signe");
+  await page.click('[data-pilote="arreter"]'); await ficheOuverte(page, "Il ne lance plus rien"); await photo(page, "pilote-arrete");
+  verifie(ordres.map((o) => o[0]).join() === "/api/pilot/mandate,/api/pilot/mandate,/api/pilot/stop" && ordres.every((o) => o[2] === "1" && !("via" in o[1])) && ordres[1][1].mode === "préavis", JSON.stringify(ordres));
+});
+
+/* ---------- la page d'accueil ---------- */
+controle("accueil : « / » et les anciennes adresses mènent à la bonne page, aucun lien vers l'ancienne interface, qui marche encore sur /ancien/", async (ouvrir) => {
+  const page = await ouvrir("/?demo=calme");
+  for (const [de, vers] of [["/?demo=calme", "/neuf/?demo=calme"], ["/?demo=calme#insights", "/neuf/?demo=calme#aujourdhui"], ["/?demo=calme#vulns", "/neuf/?demo=calme#securite/failles"], ["/?demo=calme#flows/nas", "/neuf/?demo=calme#reseau/flux"], ["/neuf/?demo=calme#lan", "/neuf/?demo=calme#reseau/appareils"]]) {
+    await page.goto("about:blank"); await page.goto(BASE + de); await page.waitForSelector("#vue h1"); verifie(page.url() === BASE + vers, `${de} arrive sur ${page.url().replace(BASE, "")}`);
+    verifie(await page.getAttribute("body", "data-page") === (vers.split("#")[1] || "aujourdhui").split("/")[0], `${de} : mauvaise page affichée`);
+  }
+  for (const p of ["aujourdhui", "machines", "reseau/appareils", "securite/failles", "historique"]) {
+    await page.evaluate((h) => { location.hash = h; }, p); await page.waitForTimeout(400);
+    const dehors = await page.$$eval("a[href]", (l) => l.map((a) => a.getAttribute("href")).filter((h) => !/^#(aujourdhui|machines|reseau|securite|historique)/.test(h) && !/^https:/.test(h))); verifie(!dehors.length, `page ${p} : ${dehors}`);
+  }
+  await page.goto("about:blank"); await page.goto(`${BASE}/ancien?demo=calme#flows`); await page.waitForFunction(() => typeof S !== "undefined" && S.ready, null, { timeout: 15000 }); verifie(page.url() === `${BASE}/ancien/?demo=calme#flows`, page.url());
+});
+
 /* ---------- la baie en 3D ---------- */
 const scene = (page, f, arg) => page.evaluate(([code, a]) => new Function("B", "a", `return (${code})(B, a)`)(window.baieInfraDash.scene, a), [f.toString(), arg]);
 const PETIT = { width: 1000, height: 640 };   // moins de points à calculer

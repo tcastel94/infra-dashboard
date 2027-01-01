@@ -42,7 +42,7 @@ async function openPage(opts = {}) {
   return page;
 }
 async function goto(page, url) {
-  await page.goto(BASE + url, { waitUntil: "load" });
+  await page.goto(BASE + "/ancien" + url, { waitUntil: "load" });
   await page.waitForFunction(() => typeof S !== "undefined" && S.ready, null, { timeout: 15000 });
 }
 const shot = (page, name) => page.screenshot({ path: path.join(OUT, name + ".png") });

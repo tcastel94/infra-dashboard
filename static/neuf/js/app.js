@@ -6,6 +6,7 @@ import { ouvrir } from "./connexion.js";
 import { modele, horsLigne } from "./donnees.js";
 import { ic, LOGO, nombre } from "./outils.js";
 import { page, fiche, cible, dansLaBaie, tempo } from "./vues.js";
+import { adresse } from "./morceaux.js";
 import { ongletReseau } from "./vue-reseau.js";
 import { ongletSecurite, destinations } from "./vue-securite.js";
 import { monter as monterLectures } from "./lectures.js";
@@ -66,6 +67,8 @@ function remplacer(boite, html) {
 
 /* ---------- pages ---------- */
 function allerPage() {
+  const avant = PAGES.some(([p]) => location.hash.slice(1).split("/")[0] === p) ? null : adresse(location.hash.split("/")[0]);   // ancienne adresse (favori, lien d'une alerte) : « #vulns »
+  if (avant) history.replaceState(null, "", avant.lien);
   const [voulue, onglet = ""] = location.hash.slice(1).split("/"), nom = PAGES.some(([p]) => p === voulue) ? voulue : "aujourdhui";   // « #reseau/appareils » : page, puis onglet
   if (nom === S.page && (S.ui[`${nom}.onglet`] || "") === onglet) return;
   fermerFiche(); S.page = S.ui.page = nom; corps.dataset.page = nom; S.ui[`${nom}.onglet`] = onglet; corps.dataset.onglet = ONGLETS[nom] ? ONGLETS[nom](S.ui) : ""; if (corps.dataset.onglet !== "flux") S.ui["flux.piece"] = null;
