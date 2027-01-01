@@ -270,4 +270,17 @@ controle("un trajet et une couleur pour chaque bout de câble", BOUTS.every((b) 
 controle("trajets : des points en trois dimensions, deux câbles de même bout ne se superposent pas", BOUTS.every((b) => { const a = TRAJET[b](0), c = TRAJET[b](1); return a.length >= 3 && a.concat(c).every((p) => p.length === 3 && p.every(Number.isFinite)) && JSON.stringify(a) !== JSON.stringify(c); }));
 controle("16 ports, 16 places différentes sur la façade", new Set(Array.from({ length: 16 }, (_, i) => placePort(i + 1).join())).size === 16);
 
+/* ---------- chaque nom importé existe dans le fichier visé : sans outil de construction, l'erreur ne se verrait qu'à l'écran, et seulement
+   sur un appareil avec WebGL pour les fichiers de la baie (elle y retombe sur l'image fixe sans rien casser d'autre) ---------- */
+{
+  const dossier = new URL("../static/neuf/js/", import.meta.url), { readdirSync, readFileSync } = await import("node:fs"), lit = (f) => readFileSync(new URL(f, dossier), "utf8");
+  /* « export const A = 1, B = 2 » compte aussi : on cherche le nom suivi de « = » ou de « ( » sur une ligne qui commence par export */
+  const exporte = (f, nom) => new RegExp(`^export .*\\b${nom}\\b(?: =|\\(| extends| \\{|,| \\})`, "m").test(lit(f));
+  const absents = [];
+  for (const f of readdirSync(dossier).filter((n) => n.endsWith(".js"))) for (const [, noms, cible] of lit(f).matchAll(/^import \{([^}]*)\} from "\.\/([\w-]+\.js)"/gm)) {
+    for (const nom of noms.split(",").map((x) => x.trim().split(" as ")[0]).filter(Boolean)) if (!exporte(cible, nom)) absents.push(`${f} : ${nom} absent de ${cible}`);
+  }
+  controle(`imports : chaque nom importé existe ${absents.join(" ; ")}`.trim(), !absents.length);
+}
+
 console.log(`${n} contrôles passés.`);

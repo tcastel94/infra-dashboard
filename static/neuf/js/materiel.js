@@ -4,7 +4,7 @@
    Cotes : 1 unité = 10 cm environ, façade de la baie en z = 0. */
 import { T, V, PI, teinte, police, jeter, VERT } from "./outils3d.js";
 import { placePort, placePrise, Y_SWITCH, Y_BRASSAGE } from "./cables.js";
-import { DISQUE_PLEIN } from "./vues.js";
+import { DISQUE_PLEIN } from "./morceaux.js";
 import { nombre } from "./outils.js";
 
 const BAS = 2.35, HAUT = 7.1, SOMMET = BAS + HAUT, LARGEUR = 5.7, FOND = 4.4;   // la baie : pied, hauteur, dessus, largeur, profondeur

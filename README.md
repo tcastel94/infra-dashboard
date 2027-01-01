@@ -2991,3 +2991,50 @@ Trois écarts relevés sur le homelab le soir de la mise en service :
 
 Piège : les événements « a redémarré » écrits avant cette mise à jour restent dans le journal. Une fausse alerte déjà affichée disparaît une heure
 après le dernier d'entre eux, pas au redémarrage d'InfraDash.
+
+## /neuf/ : Aujourd'hui, Machines et Historique agissent sur place (2027-01-01)
+
+Livraisons 2, 3 et 5 de la refonte. Ces pages n'envoient plus vers l'interface actuelle : tout se lit et se lance depuis `/neuf/`.
+Il reste un lien en haut de l'écran et un autre sur la page Réseau, retirés avec les prochaines livraisons.
+
+| Page | Ce qu'on y fait |
+|---|---|
+| Aujourd'hui | les tâches à faire, chacune avec sa fiche : lancer maintenant, choisir un créneau, tout programmer, annuler, ranger, remettre à plus tard |
+| Machines | les trois machines, les baies de disques, la recherche dans les conteneurs, les sauvegardes, les courbes dans chaque fiche |
+| Historique | la note jour par jour et ce qui la fait baisser, les courbes sur 24 h, 7 j ou 30 j, les alertes à ranger, le journal |
+
+### Ce que les boutons appellent
+
+**Aucun nouveau droit** : ce sont les routes de l'interface actuelle (`/api/maint/approve`, `/api/maint/cancel`, `/api/actions/run`,
+`/api/todo/set`, `/api/alerts/ack`, `/api/settings`), avec l'en-tête `X-InfraDash: 1`, la phrase secrète et tous les contrôles du serveur.
+La liste est fermée dans `static/neuf/js/actions.js`, et `tools/test-neuf.mjs` échoue si une autre route y entre. C'est une seconde télécommande
+pour le même moteur.
+
+- La phrase secrète n'est jamais gardée : le champ est vidé après chaque envoi, réussi ou non.
+- « Lancer maintenant » ouvre le suivi. Le résultat affiché est celui du serveur : « à confirmer » si la machine n'a pas pu être relue.
+- Immich ne propose que ce que le serveur propose. Pas de bouton « Redémarrer » ajouté sur chaque conteneur.
+- Avec `?demo=…`, les boutons répondent mais rien n'est envoyé.
+
+### Qui fait quoi dans le code
+
+- `travaux.js`, `parc.js`, `historique.js` : trois traducteurs (tâches et créneaux, machines, passé) appelés par `donnees.js`. Une valeur absente
+  y devient `null`, puis « – » à l'écran.
+- `vue-aujourdhui.js`, `vue-machines.js`, `vue-historique.js` : le texte des pages et des fiches, sans aucun appel réseau.
+- `gestes.js` : le seul fichier qui relie un bouton à une route ; `courbes.js` : le seul qui lit `/api/history`, gardé 60 s en mémoire.
+
+### Corrigé au passage
+
+- **Courbes de clawhost** : InfraDash n'enregistrait pas son processeur, sa mémoire ni son réseau dans VictoriaMetrics (`vm.push`). L'historique
+  commence donc à la mise en service de cette version, rien ne peut être reconstitué avant.
+- **Alerte « redémarre en boucle » qui clignotait** (`watch.restart_loops`) : avec deux rafales de même taille, la règle gardait la plus ancienne.
+  L'alerte passait « résolue » dès que celle-ci avait plus d'une heure, puis revenait au plantage suivant. Seules les rafales encore visibles
+  comptent maintenant, et la plus récente l'emporte.
+
+### Vérifier après mise en service
+
+```bash
+curl -fsS 'http://127.0.0.1:7070/api/history?key=cpu&host=clawhost&range=1h' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d["series"]), "série(s)")'   # attendu : 1, quelques minutes après le redémarrage
+```
+
+Puis dans `/neuf/` : ouvrir une tâche, lire la fiche et la fermer sans rien lancer. Retour arrière : celui de la section « le socle », rien n'est
+changé dans les données ni dans les réglages.

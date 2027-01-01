@@ -57,7 +57,7 @@ const controle3d = (nom, fn) => CONTROLES.push({ nom, fn, avec3d: true });
 for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) {
   controle(`${nomTaille} : les 4 pages s'ouvrent, rien ne dépasse, fiche du NAS fermée par Échap, focus rendu`, async (ouvrir) => {
     const page = await ouvrir("/neuf/?demo=calme", { taille });
-    for (const [id, titre] of [["aujourdhui", ""], ["machines", "Machines"], ["reseau", "Réseau"], ["historique", "Historique"]]) {
+    for (const [id, titre] of [["aujourdhui", ""], ["machines", "Machines"], ["reseau", "Réseau"], ["historique", "sur 100"]]) {
       await page.click(`nav a[href="#${id}"]`);
       await page.waitForTimeout(900);
       verifie(await page.getAttribute("body", "data-page") === id, `page ${id} non affichée`);
@@ -65,7 +65,7 @@ for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) {
       const d = await deborde(page); verifie(!d, `page ${id} : ${d}`);
       await photo(page, `${nomTaille}-${id}`);
     }
-    await page.click('nav a[href="#aujourdhui"]');
+    await page.click('nav a[href="#machines"]');
     await page.click('#vue [data-ouvre="machine"][data-id="nas"]');
     await page.waitForTimeout(900);
     verifie(await page.isVisible("#fiche"), "la fiche ne s'ouvre pas");
@@ -80,7 +80,7 @@ for (const [nomTaille, taille] of [["pc", PC], ["tel", TEL]]) {
 }
 
 controle("fiche fermée par le fond et par la croix", async (ouvrir) => {
-  const page = await ouvrir("/neuf/?demo=calme", { taille: TEL });
+  const page = await ouvrir("/neuf/?demo=calme#machines", { taille: TEL });
   for (const fermer of [() => page.touchscreen.tap(195, 60), () => page.click(".croix")]) {
     await page.click('#vue [data-ouvre="machine"][data-id="clawhost"]'); await page.waitForTimeout(700);
     verifie(await page.isVisible("#fiche"), "la fiche ne s'ouvre pas");
@@ -107,7 +107,9 @@ controle("jour rouge : machines éteintes, aucune couleur de panne", async (ouvr
   const page = await ouvrir("/neuf/?demo=rouge"); await page.waitForTimeout(1000);
   verifie(await page.getAttribute("body", "data-humeur") !== "panne", "l'état est « panne »");
   verifie(!(await page.$(".cr")), "un voyant de panne est affiché");
-  verifie((await texte(page, "#vue")).includes("éteint, prévu"), "« éteint, prévu » absent");
+  verifie((await texte(page, "#mini")).includes("éteint, prévu"), "« éteint, prévu » absent du menu");
+  await page.click('nav a[href="#machines"]'); await page.waitForTimeout(500);
+  verifie((await texte(page, "#vue")).includes("éteint, prévu") && !(await page.$(".cr")), "page Machines : « éteint, prévu » absent, ou couleur de panne");
 });
 
 controle("panne : visible sur l'accueil et dans le menu", async (ouvrir) => {
@@ -145,7 +147,7 @@ controle("serveur coupé : « Déconnecté », puis reprise seule", async (ouvri
 
 controle("nouvelle version du serveur : rechargement attendu tant qu'une fiche est ouverte", async (ouvrir) => {
   const etat = EXEMPLE("calme"); let chargements = 0;
-  const page = await ouvrir("/neuf/", { attendues: REFUS, avant: async (p) => {
+  const page = await ouvrir("/neuf/#machines", { attendues: REFUS, avant: async (p) => {
     p.on("load", () => chargements++);
     await p.route("**/api/state", (r) => r.fulfill({ json: { ...etat, build: "a" } }));
     await p.route("**/api/stream", async (r) => {
@@ -239,6 +241,43 @@ controle("actions : en exemple, rien n'est envoyé ; retour d'une fiche à l'aut
   await page.click('#vue [data-ouvre="liste"]'); await page.waitForTimeout(500); await page.click('#fiche [data-id="maj:lot1"]'); await page.waitForTimeout(500);
   await page.fill("#phrase-secrete", "x"); await page.keyboard.press("Enter"); await page.waitForTimeout(300); verifie(/rien n'est envoyé/.test(await texte(page, ".lancer .dit")) && envois === 0, `${envois} envoi(s)`);
   await page.click("[data-revenir]"); await ficheOuverte(page, "À faire"); verifie(!(await page.isVisible(".revenir")), "bouton Retour de trop");
+});
+
+/* ---------- Machines et Historique ---------- */
+controle("machines : la recherche filtre et garde le clavier, les boutons choisissent la machine", async (ouvrir) => {
+  const page = await ouvrir("/neuf/?demo=calme#machines"), lignes = () => page.$$eval('#vue [data-ouvre="conteneur"]', (l) => l.map((b) => b.dataset.id));
+  await page.click("[data-cherche]"); await page.keyboard.type("phototh", { delay: 30 });
+  verifie(JSON.stringify(await lignes()) === '["nas/photos-exemple"]' && await page.evaluate(() => document.activeElement.matches("[data-cherche]")), `${await lignes()}`);
+  await page.fill("[data-cherche]", ""); await page.click('[data-regle="ct.h"][data-val="homelab"]');
+  verifie((await lignes()).length === 3 && (await lignes()).every((id) => id.startsWith("homelab/")), `${await lignes()}`);
+  verifie(await page.getAttribute(`[data-regle="ct.h"][data-val="homelab"]`, "aria-pressed") === "true", "le bouton choisi ne reste pas enfoncé"); await page.waitForTimeout(300); await photo(page, "machines-filtre");
+});
+
+const COURBES = EXEMPLE("courbes");
+controle("courbes : lues par /api/history, trou respecté, valeurs au survol, panne de l'historique dite", async (ouvrir) => {
+  const lues = []; let casse = false;
+  const page = await ouvrir("/neuf/#historique", { attendues: REFUS, avant: async (p) => {
+    await faux([], () => ({}))(p);
+    await p.route("**/api/history?*", (r) => { const q = new URL(r.request().url()).searchParams; lues.push(`${q.get("key")}|${q.get("host")}|${q.get("range")}`); return r.fulfill({ json: casse ? { error: "requête inconnue" } : COURBES[`${q.get("key")}|${q.get("host")}`] }); });
+  } });
+  await page.waitForSelector('[data-courbe="cpu|*|24h"] .trait'); await page.waitForTimeout(4500);   // deux messages du flux passent : rien n'est relu
+  verifie(lues.sort().join() === "cpu|clawhost|24h,cpu|homelab|24h,cpu|nas|24h", lues.join());
+  verifie((await page.$eval('[data-courbe="cpu|*|24h"] .trait', (e) => e.getAttribute("d"))).match(/M/g).length === 2, "le trou du NAS est relié");
+  await page.locator('[data-courbe="cpu|*|24h"] .zone').scrollIntoViewIfNeeded(); const z = await page.locator('[data-courbe="cpu|*|24h"] .zone').boundingBox();
+  await page.mouse.move(z.x + z.width * 0.43, z.y + 30); await page.waitForTimeout(200); const dit = await texte(page, '[data-courbe="cpu|*|24h"]');
+  verifie(/pas de mesure/.test(dit) && /\d\d:\d\d/.test(dit), dit); await photo(page, "courbe-survol");
+  casse = true; await page.click('[data-regle="h.mesure"][data-val="mem"]'); await page.waitForFunction(() => /indisponible/.test(document.querySelector('[data-courbe^="mem"]').innerText));
+});
+
+controle("historique : alerte rangée puis rouverte, réglage d'envoi", async (ouvrir) => {
+  const ordres = [], etat = EXEMPLE("panne"), cle = etat.derived.alerts.active[0].key;
+  const page = await ouvrir("/neuf/#historique", { avant: async (p) => {
+    await p.route("**/api/state", (r) => r.fulfill({ json: etat })); await p.route("**/api/stream", (r) => r.fulfill({ contentType: "text/event-stream", body: `event: live\ndata: {"t": ${etat.t}, "live": {}}\n\n` })); await p.route("**/api/history?*", (r) => r.fulfill({ json: { series: [], step: 300 } }));
+    await p.route(/\/api\/(alerts\/ack|settings)$/, (r) => { const c = r.request().postDataJSON(); ordres.push(c); if (c.key) { const a = etat.derived.alerts.active.find((x) => x.key === c.key); a.acked = !c.undo; } return r.fulfill({ json: c.key ? etat.derived.alerts : { notify_unraid: true } }); });
+  } });
+  await page.click(`[data-acquitte="${cle}"]`); await page.waitForSelector(`[data-acquitte="${cle}"][data-rouvre]`); await page.click("[data-defaire]"); await page.waitForSelector(`[data-acquitte="${cle}"]:not([data-rouvre])`);
+  await page.click('#vue [data-ouvre="reglages"]'); await page.click('[data-envoi="notify_unraid"]'); await page.waitForTimeout(300);
+  verifie(JSON.stringify(ordres) === JSON.stringify([{ key: cle }, { key: cle, undo: true }, { notify_unraid: true }]), JSON.stringify(ordres));
 });
 
 /* ---------- la baie en 3D ---------- */
