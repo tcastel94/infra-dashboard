@@ -259,6 +259,31 @@ controle("journal filtré par machine", !page("historique", calme, { "j.h": "hom
 controle("fiche d'un domaine de la note : ce qui coûte, et quoi faire", /Limiter l&#39;adresse/.test(fiche(calme, "domaine", "securite")) && /16/.test(fiche(calme, "domaine", "securite")) && fiche(calme, "domaine", "x") === "");
 const hAl = page("historique", panne, {}); controle("alertes actives : bouton pour les ranger", hAl.includes("data-acquitte=") && !/NaN|undefined|null/.test(hAl + hHist + page("historique", vide, {})));
 
+/* ---------- reseau.js : appareils de la maison et échanges ---------- */
+const { lan, USAGES, trouver, signal } = await depuis("neuf/js/reseau.js");
+const R = calme.lan, chez = (x) => trouver(R, `ex-${x}`), ech = (a, b, u) => R.echanges.find((e) => e.a === a && e.b === b && e.usage === u);
+controle("réseau : rien de lu, rien d'inventé", vide.lan.appareils.length === 0 && vide.lan.lu === false && vide.lan.comptes.presents === null && vide.lan.echanges.length === 0 && vide.lan.scan.t === null && vide.lan.noeuds.nas === null);
+controle("réseau : un appareil traduit", chez("enceinte").nom === "Enceinte" && chez("enceinte").piece === "Salon" && chez("enceinte").lien === "wifi" && chez("enceinte").via === "routeur" && chez("enceinte").signal === 4 && chez("prise").signal === 1 && chez("prise").via === "repeteur" && chez("salle-ampli").port === 8 && chez("salle-ampli").via === "switch" && chez("salle-ampli").signal === null);
+controle("signal Wi-Fi : quatre barres, absent = null", signal(-50) === 4 && signal(-60) === 3 && signal(-70) === 2 && signal(-80) === 1 && signal(null) === null);
+controle("réseau : les machines du dessin sont reconnues, pas rangées dans une pièce", ["nas", "homelab", "clawhost", "ha", "routeur", "tempo", "switch", "repeteur"].every((x) => R.appareils.some((a) => a.machine === x)) && R.pieces.every((p) => p.appareils.every((c) => !trouver(R, c).machine)));
+controle("réseau : deux cartes du même appareil, une seule ligne", R.appareils.filter((a) => a.nom === "Home Assistant").length === 1 && chez("ha").autres.length === 1 && R.appareils.filter((a) => a.nom === "Portable").length === 1 && chez("portable-2").piece === "Bureau" && chez("portable-2").autres[0].cle === "ex-portable" && chez("portable").nom === "Portable");
+const eDeux = exemple("calme"), invDe = (e, k) => e.slow.lan_inventory.devices.find((d) => d.mac === `ex-${k}`);
+invDe(eDeux, "portable").alive = true; controle("réseau : deux appareils du même nom tous deux allumés restent deux", modele(eDeux, 0).lan.appareils.filter((a) => a.nom === "Portable").length === 2);
+const eAilleurs = exemple("calme"); invDe(eAilleurs, "portable-2").room = "Salon"; controle("réseau : même nom dans deux pièces différentes, ce sont deux appareils", modele(eAilleurs, 0).lan.appareils.filter((a) => a.nom === "Portable").length === 2);
+controle("réseau : comptes", R.comptes.total === R.appareils.length && R.comptes.presents + R.comptes.absents === R.comptes.total && R.comptes.inconnus === 2 && R.comptes.faible === 2 && R.comptes.cable + R.comptes.wifi <= R.comptes.presents);
+controle("réseau : pièces, la plus remplie d'abord, « sans pièce » à la fin", R.pieces[0].nom === "Salon" && R.pieces[0].appareils.length === 6 && R.pieces.at(-1).nom === "" && R.pieces.find((p) => p.nom === "Salon").via.includes("repeteur"));
+controle("échanges : regroupés par paire et par usage, en Mb/s, dans le sens le plus fort", Math.abs(ech("nas", "ex-tele", "video").mbps - 2.08) < 1e-9 && ech("nas", "ex-tele", "video").noms.join() === "films-exemple" && Math.abs(ech("homelab", "nas", "services").aller - 0.0344) < 1e-9 && Math.abs(ech("homelab", "nas", "services").mbps - 0.508) < 1e-9 && ech("nas", "ex-pc", "fichiers") && ech("homelab", "routeur", "services"));
+controle("échanges : le flux vers un groupe de pièces n'est pas compté une seconde fois", !R.echanges.some((e) => /^lan\d/.test(e.a + e.b)) && R.echanges.filter((e) => e.usage === "video" && e.b === "ex-tele").length === 1);
+controle("échanges : un accès Tailscale passe par Internet, et garde son nom", ech("homelab", "internet", "services").noms.includes("Mobiles (Tailscale)"));
+controle("échanges : non identifié, mesuré sur le câble", ech("routeur", "nas", "na") && Math.abs(ech("routeur", "nas", "na").mbps - 1.68) < 1e-9 && !ech("routeur", "nas", "na").estime);
+controle("usages : total de chacun, décroissant", R.usages.length >= 4 && R.usages.every((u, i) => USAGES[u.id] && (!i || R.usages[i - 1].mbps >= u.mbps)) && Math.abs(R.usages.find((u) => u.id === "video").mbps - R.echanges.filter((e) => e.usage === "video").reduce((s, e) => s + e.mbps, 0)) < 1e-9);
+controle("débit des machines : celui du câble, le même que dans « Les câbles »", R.noeuds.homelab === 4.2 && R.noeuds.tempo === 0.04 && Math.abs(R.noeuds.nas - 9.44) < 1e-9 && rouge.lan.noeuds.nas === null);
+controle("jour rouge : aucun échange avec les machines éteintes", !rouge.lan.echanges.some((e) => ["nas", "clawhost"].includes(e.a) || ["nas", "clawhost"].includes(e.b)) && rouge.lan.echanges.length > 0);
+controle("scan : dernier passage, et un scan en cours", R.scan.enCours === false && R.scan.t === 1700000000 - 1900 && lan({ lan_scan: { status: "en_cours", progress: { phase: "balayage", done: 90, total: 254 } } }, {}, {}).scan.pct === 35);
+const ePiege = exemple("calme"); ePiege.slow.lan_inventory.devices.push(null, 3, { mac: "x" }, { name: "sans adresse" }); ePiege.derived.flowmap.flows.push(null, { a: 1 }); ePiege.derived.flowmap.devices.push({ id: "x", links: "?" });
+controle("réseau : données abîmées, l'écran tient", trouver(modele(ePiege, 0).lan, "x").nom === "Appareil inconnu" && modele(ePiege, 0).lan.appareils.length === R.appareils.length + 1);
+const eCoupe = horsLigne(calme, "21:14"); controle("déconnecté : plus aucun échange dessiné, les appareils restent en liste", eCoupe.scene.lan.echanges.length === 0 && eCoupe.panneau.lan.appareils.length === R.appareils.length);
+
 /* ---------- la baie en 3D : ce qui se vérifie sans navigateur ---------- */
 const { niveauSuivant } = await depuis("neuf/js/qualite.js"), { TRAJET, COULEUR, placePort } = await depuis("neuf/js/cables.js");
 controle("qualité : baisse quand ça rame", niveauSuivant({ niveau: 3, moyenneMs: 40, images: 120 }) === 2);

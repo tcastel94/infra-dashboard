@@ -569,6 +569,56 @@
      "errors": 0
     }
    ]
+  },
+  "lan_inventory": {
+   "t": 1699999991,
+   "devices": [
+    {"mac": "ex-nas", "ip": "", "alive": true, "name": "NAS", "custom_name": true, "hostname": "nas", "vendor": "Marque d'exemple", "infra": "nas", "cat": "Ordinateurs & serveurs", "icon": "nas", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-homelab", "ip": "", "alive": true, "name": "Homelab", "custom_name": true, "hostname": "homelab", "vendor": "Marque d'exemple", "infra": "homelab", "cat": "Ordinateurs & serveurs", "icon": "server", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 6, "role": "direct", "others": 0}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-clawhost", "ip": "", "alive": true, "name": "clawhost", "custom_name": true, "hostname": "clawhost", "vendor": "Marque d'exemple", "infra": "clawhost", "cat": "Ordinateurs & serveurs", "icon": "claw", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 5, "role": "direct", "others": 0}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-ha", "ip": "", "alive": true, "name": "Home Assistant", "custom_name": true, "hostname": "ha", "vendor": "Marque d'exemple", "infra": "ha", "cat": "Ordinateurs & serveurs", "icon": "home", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 4, "role": "direct", "others": 0}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-ha-ancien", "ip": "", "alive": false, "name": "Home Assistant", "custom_name": true, "hostname": "ha-ancien", "vendor": "Marque d'exemple", "infra": null, "cat": "Ordinateurs & serveurs", "icon": "home", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": null, "link": {"type": "unknown", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699222400, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-routeur", "ip": "", "alive": true, "name": "Routeur", "custom_name": true, "hostname": "routeur", "vendor": "Marque d'exemple", "infra": "box", "cat": "Réseau", "icon": "router", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-tempo", "ip": "", "alive": true, "name": "tempo-pi", "custom_name": true, "hostname": "tempo", "vendor": "Marque d'exemple", "infra": null, "cat": "Ordinateurs & serveurs", "icon": "server", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 10, "role": "direct", "others": 0}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-switch", "ip": "", "alive": true, "name": "Switch", "custom_name": true, "hostname": "switch", "vendor": "Marque d'exemple", "infra": null, "cat": "Réseau", "icon": "router", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-repeteur", "ip": "", "alive": true, "name": "Répéteur", "custom_name": true, "hostname": "repeteur", "vendor": "Marque d'exemple", "infra": null, "cat": "Réseau", "icon": "router", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 12, "role": "répéteur", "others": 0}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-tele", "ip": "", "alive": true, "name": "Télé", "custom_name": true, "hostname": "tele", "vendor": "Marque d'exemple", "infra": null, "cat": "Multimédia", "icon": "tv", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 12, "role": "répéteur", "others": 0}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salon", "is_new": false, "flags": []},
+    {"mac": "ex-enceinte", "ip": "", "alive": true, "name": "Enceinte", "custom_name": true, "hostname": "enceinte", "vendor": "Marque d'exemple", "infra": null, "cat": "Multimédia", "icon": "speaker", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -52}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salon", "is_new": false, "flags": []},
+    {"mac": "ex-pont", "ip": "", "alive": true, "name": "Pont domotique", "custom_name": true, "hostname": "pont", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "home", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salon", "is_new": false, "flags": []},
+    {"mac": "ex-lampe", "ip": "", "alive": true, "name": "Lampe d'angle", "custom_name": true, "hostname": "lampe", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "bulb", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Répéteur", "band": "5 GHz", "rssi": -61}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salon", "is_new": false, "flags": []},
+    {"mac": "ex-prise", "ip": "", "alive": true, "name": "Prise du sapin", "custom_name": true, "hostname": "prise", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "plug", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Répéteur", "band": "5 GHz", "rssi": -83}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salon", "is_new": false, "flags": []},
+    {"mac": "ex-console", "ip": "", "alive": false, "name": "Console", "custom_name": true, "hostname": "console", "vendor": "Marque d'exemple", "infra": null, "cat": "Multimédia", "icon": "gamepad", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": null, "link": {"type": "wifi", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699222400, "note": "", "room": "Salon", "is_new": false, "flags": []},
+    {"mac": "ex-salle-ampli", "ip": "", "alive": true, "name": "Ampli", "custom_name": true, "hostname": "salle-ampli", "vendor": "Marque d'exemple", "infra": null, "cat": "Multimédia", "icon": "speaker", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 8, "role": "partagé", "others": 1}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salle d'exemple", "is_new": false, "flags": []},
+    {"mac": "ex-salle-lecteur", "ip": "", "alive": true, "name": "Lecteur vidéo", "custom_name": true, "hostname": "salle-lecteur", "vendor": "Marque d'exemple", "infra": null, "cat": "Multimédia", "icon": "tv", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "switch", "confidence": "forte", "evidence": ["vu par le switch"], "speed_mbps": null}, "ap": null, "sw": {"port": 8, "role": "partagé", "others": 1}, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Salle d'exemple", "is_new": false, "flags": []},
+    {"mac": "ex-pc", "ip": "", "alive": true, "name": "PC fixe", "custom_name": true, "hostname": "pc", "vendor": "Marque d'exemple", "infra": null, "cat": "Ordinateurs & serveurs", "icon": "pc", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [{"port": 445, "service": "SMB", "risk": null}, {"port": 3389, "service": "RDP", "risk": "Bureau à distance ouvert"}], "rtt": {"avg": 3.2}, "link": {"type": "wired", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Bureau", "is_new": false, "flags": []},
+    {"mac": "ex-imprimante", "ip": "", "alive": true, "name": "Imprimante", "custom_name": true, "hostname": "imprimante", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "printer", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [{"port": 80, "service": "HTTP", "risk": null}, {"port": 9100, "service": "Impression", "risk": null}], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -58}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Bureau", "is_new": false, "flags": []},
+    {"mac": "ex-portable", "ip": "", "alive": false, "name": "Portable", "custom_name": true, "hostname": "portable", "vendor": "Marque d'exemple", "infra": null, "cat": "Ordinateurs & serveurs", "icon": "laptop", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": null, "link": {"type": "wifi", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699222400, "note": "", "room": "Bureau", "is_new": false, "flags": []},
+    {"mac": "ex-portable-2", "ip": "", "alive": true, "name": "Portable", "custom_name": true, "hostname": "portable-2", "vendor": "Marque d'exemple", "infra": null, "cat": "Ordinateurs & serveurs", "icon": "laptop", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -49}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-camera", "ip": "", "alive": true, "name": "Caméra du jardin", "custom_name": true, "hostname": "camera", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "camera", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Répéteur", "band": "5 GHz", "rssi": -77}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Jardin", "is_new": false, "flags": []},
+    {"mac": "ex-serrure", "ip": "", "alive": true, "name": "Serrure", "custom_name": true, "hostname": "serrure", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "lock", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -66}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Entrée", "is_new": false, "flags": []},
+    {"mac": "ex-tel-1", "ip": "", "alive": true, "name": "Téléphone d'Alex", "custom_name": true, "hostname": "tel-1", "vendor": "Marque d'exemple", "infra": null, "cat": "Mobiles", "icon": "phone", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -57}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-tel-2", "ip": "", "alive": true, "name": "Téléphone de Camille", "custom_name": true, "hostname": "tel-2", "vendor": "Marque d'exemple", "infra": null, "cat": "Mobiles", "icon": "phone", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-tablette", "ip": "", "alive": true, "name": "Tablette", "custom_name": true, "hostname": "tablette", "vendor": "Marque d'exemple", "infra": null, "cat": "Mobiles", "icon": "tablet", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -63}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "Cuisine", "is_new": false, "flags": []},
+    {"mac": "ex-montre", "ip": "", "alive": false, "name": "Montre", "custom_name": true, "hostname": "montre", "vendor": "Marque d'exemple", "infra": null, "cat": "Mobiles", "icon": "watch", "custom_icon": false, "custom_conn": "", "known": true, "trusted": false, "ports": [], "rtt": null, "link": {"type": "wifi", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699222400, "note": "", "room": "", "is_new": false, "flags": []},
+    {"mac": "ex-mystere", "ip": "", "alive": true, "name": "Appareil inconnu", "custom_name": false, "hostname": "", "vendor": "", "infra": null, "cat": "Autres", "icon": "unknown", "custom_icon": false, "custom_conn": "", "known": false, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "faible", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": null, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": true, "flags": ["nouveau", "à identifier"]},
+    {"mac": "ex-mystere-2", "ip": "", "alive": true, "name": "esp-exemple", "custom_name": false, "hostname": "mystere-2", "vendor": "Marque d'exemple", "infra": null, "cat": "Maison connectée", "icon": "plug", "custom_icon": false, "custom_conn": "", "known": false, "trusted": false, "ports": [], "rtt": {"avg": 3.2}, "link": {"type": "wifi", "source": "indices", "confidence": "forte", "evidence": ["temps de réponse régulier"], "speed_mbps": null}, "ap": {"node": "Box", "band": "5 GHz", "rssi": -70}, "sw": null, "first_seen": 1682720000, "last_seen": 1699999980, "note": "", "room": "", "is_new": false, "flags": ["à identifier"]}
+   ],
+   "scan_t": 1699998100,
+   "new": 1
+  },
+  "lan_scan": {
+   "status": "idle",
+   "progress": null,
+   "last": {
+    "t": 1699998100,
+    "alive": 25,
+    "new": 1,
+    "duration_s": 41,
+    "deep": true
+   },
+   "error": null,
+   "started": 1699998059,
+   "deep_t": 1699998100
   }
  },
  "derived": {
@@ -1309,6 +1359,77 @@
      "available": false
     }
    }
+  },
+  "flowmap": {
+   "t": 1699999997,
+   "waiting": false,
+   "nodes": {
+    "internet": {
+     "label": "Internet",
+     "rate": 363000,
+     "up": null
+    },
+    "box": {
+     "label": "Routeur",
+     "rate": 1900000,
+     "ms": 0.4
+    },
+    "switch": {
+     "label": "Switch",
+     "rate": 1440000
+    },
+    "repeater": {
+     "label": "Répéteur",
+     "rate": 550000
+    }
+   },
+   "flows": [
+    {"id": "1", "kind": "app", "host": "homelab", "app": "dns-exemple", "a": "homelab", "b": "box", "via": null, "path": [], "proto": "dns", "ab": 9000, "ba": 6000, "rate": 15000, "est": true},
+    {"id": "2", "kind": "hote", "host": null, "app": null, "a": "homelab", "b": "internet", "via": null, "path": [], "proto": "https", "ab": 2000, "ba": 31000, "rate": 33000, "est": false},
+    {"id": "3", "kind": "hote", "host": null, "app": null, "a": "homelab", "b": "mobile", "via": null, "path": [], "proto": "tailscale", "ab": 7000, "ba": 900, "rate": 7900, "est": false},
+    {"id": "4", "kind": "hote", "host": null, "app": null, "a": "homelab", "b": "nas", "via": null, "path": [], "proto": "metrics", "ab": 4000, "ba": 62000, "rate": 66000, "est": false},
+    {"id": "5", "kind": "hote", "host": null, "app": null, "a": "homelab", "b": "nas", "via": null, "path": [], "proto": "ssh", "ab": 300, "ba": 1500, "rate": 1800, "est": false},
+    {"id": "6", "kind": "app", "host": "nas", "app": "films-exemple", "a": "nas", "b": "internet", "via": null, "path": [], "proto": "https", "ab": 52000, "ba": 8000, "rate": 60000, "est": true},
+    {"id": "7", "kind": "app", "host": "nas", "app": "telechargement-exemple", "a": "nas", "b": "internet", "via": null, "path": [], "proto": "torrent", "ab": 30000, "ba": 240000, "rate": 270000, "est": true},
+    {"id": "8", "kind": "app", "host": "nas", "app": "films-exemple", "a": "nas", "b": "lan4", "via": "repeater", "path": [], "proto": "media", "ab": 260000, "ba": 9000, "rate": 269000, "est": true},
+    {"id": "9", "kind": "app", "host": "nas", "app": "camera-exemple", "a": "nas", "b": "ha", "via": null, "path": [], "proto": "domotique", "ab": 900, "ba": 2100, "rate": 3000, "est": true},
+    {"id": "10", "kind": "hote", "host": null, "app": null, "a": "homelab", "b": "clawhost", "via": null, "path": [], "proto": "ssh", "ab": 200, "ba": 900, "rate": 1100, "est": false},
+    {"id": "11", "kind": "hote", "host": null, "app": null, "a": "nas", "b": "clawhost", "via": null, "path": [], "proto": "smb", "ab": 48000, "ba": 3000, "rate": 51000, "est": false}
+   ],
+   "devices": [
+    {"id": "ex-ha-ancien", "name": "Home Assistant", "icon": "home", "cat": "Ordinateurs & serveurs", "room": "", "present": false, "via": "", "port": null, "links": []},
+    {"id": "ex-tempo", "name": "tempo-pi", "icon": "server", "cat": "Ordinateurs & serveurs", "room": "", "present": true, "via": "switch", "port": 10, "links": []},
+    {"id": "ex-switch", "name": "Switch", "icon": "router", "cat": "Réseau", "room": "", "present": true, "via": "box", "port": null, "links": []},
+    {"id": "ex-repeteur", "name": "Répéteur", "icon": "router", "cat": "Réseau", "room": "", "present": true, "via": "switch", "port": 12, "links": []},
+    {"id": "ex-tele", "name": "Télé", "icon": "tv", "cat": "Multimédia", "room": "Salon", "present": true, "via": "repeater", "port": 12, "links": [{"host": "nas", "proto": "media", "app": "films-exemple", "ab": 260000, "ba": 9000, "rate": 269000, "est": true}, {"host": "homelab", "proto": "https", "app": null, "ab": 4000, "ba": 1500, "rate": 5500, "est": false}]},
+    {"id": "ex-enceinte", "name": "Enceinte", "icon": "speaker", "cat": "Multimédia", "room": "Salon", "present": true, "via": "box", "port": null, "links": []},
+    {"id": "ex-pont", "name": "Pont domotique", "icon": "home", "cat": "Maison connectée", "room": "Salon", "present": true, "via": "repeater", "port": null, "links": []},
+    {"id": "ex-lampe", "name": "Lampe d'angle", "icon": "bulb", "cat": "Maison connectée", "room": "Salon", "present": true, "via": "repeater", "port": null, "links": []},
+    {"id": "ex-prise", "name": "Prise du sapin", "icon": "plug", "cat": "Maison connectée", "room": "Salon", "present": true, "via": "repeater", "port": null, "links": []},
+    {"id": "ex-console", "name": "Console", "icon": "gamepad", "cat": "Multimédia", "room": "Salon", "present": false, "via": "repeater", "port": null, "links": []},
+    {"id": "ex-salle-ampli", "name": "Ampli", "icon": "speaker", "cat": "Multimédia", "room": "Salle d'exemple", "present": true, "via": "switch", "port": 8, "links": []},
+    {"id": "ex-salle-lecteur", "name": "Lecteur vidéo", "icon": "tv", "cat": "Multimédia", "room": "Salle d'exemple", "present": true, "via": "switch", "port": 8, "links": [{"host": "nas", "proto": "media", "app": "films-exemple", "ab": 3200, "ba": 400, "rate": 3600, "est": true}]},
+    {"id": "ex-pc", "name": "PC fixe", "icon": "pc", "cat": "Ordinateurs & serveurs", "room": "Bureau", "present": true, "via": "box", "port": null, "links": [{"host": "nas", "proto": "smb", "app": null, "ab": 480000, "ba": 30000, "rate": 510000, "est": false}, {"host": "homelab", "proto": "http", "app": null, "ab": 6000, "ba": 900, "rate": 6900, "est": false}]},
+    {"id": "ex-imprimante", "name": "Imprimante", "icon": "printer", "cat": "Maison connectée", "room": "Bureau", "present": true, "via": "box", "port": null, "links": []},
+    {"id": "ex-portable", "name": "Portable", "icon": "laptop", "cat": "Ordinateurs & serveurs", "room": "Bureau", "present": false, "via": "box", "port": null, "links": []},
+    {"id": "ex-portable-2", "name": "Portable", "icon": "laptop", "cat": "Ordinateurs & serveurs", "room": "", "present": true, "via": "box", "port": null, "links": [{"host": "nas", "proto": "https", "app": "photos-exemple", "ab": 21000, "ba": 2600, "rate": 23600, "est": true}]},
+    {"id": "ex-camera", "name": "Caméra du jardin", "icon": "camera", "cat": "Maison connectée", "room": "Jardin", "present": true, "via": "repeater", "port": null, "links": [{"host": "nas", "proto": "tcp", "app": "camera-exemple", "ab": 1500, "ba": 52000, "rate": 53500, "est": true}]},
+    {"id": "ex-serrure", "name": "Serrure", "icon": "lock", "cat": "Maison connectée", "room": "Entrée", "present": true, "via": "box", "port": null, "links": []},
+    {"id": "ex-tel-1", "name": "Téléphone d'Alex", "icon": "phone", "cat": "Mobiles", "room": "", "present": true, "via": "box", "port": null, "links": [{"host": "homelab", "proto": "https", "app": null, "ab": 5000, "ba": 800, "rate": 5800, "est": false}]},
+    {"id": "ex-tel-2", "name": "Téléphone de Camille", "icon": "phone", "cat": "Mobiles", "room": "", "present": true, "via": "", "port": null, "links": []},
+    {"id": "ex-tablette", "name": "Tablette", "icon": "tablet", "cat": "Mobiles", "room": "Cuisine", "present": true, "via": "box", "port": null, "links": []},
+    {"id": "ex-montre", "name": "Montre", "icon": "watch", "cat": "Mobiles", "room": "", "present": false, "via": "box", "port": null, "links": []},
+    {"id": "ex-mystere", "name": "Appareil inconnu", "icon": "unknown", "cat": "Autres", "room": "", "present": true, "via": "", "port": null, "links": []},
+    {"id": "ex-mystere-2", "name": "esp-exemple", "icon": "plug", "cat": "Maison connectée", "room": "", "present": true, "via": "box", "port": null, "links": []}
+   ],
+   "tracks": [
+    {"id": "box-switch", "a": "box", "b": "switch", "ab": 387500, "ba": 1050000, "rate": 1437500, "strands": []},
+    {"id": "switch-homelab", "a": "switch", "b": "homelab", "ab": 325000, "ba": 525000, "rate": 850000, "strands": [{"proto": "na", "ab": 180000, "ba": 260000, "est": false}]},
+    {"id": "switch-ha", "a": "switch", "b": "ha", "ab": 112500, "ba": 37500, "rate": 150000, "strands": [{"proto": "na", "ab": 110000, "ba": 35000, "est": false}]},
+    {"id": "switch-repeater", "a": "switch", "b": "repeater", "ab": 137500, "ba": 412500, "rate": 550000, "strands": []},
+    {"id": "box-nas", "a": "box", "b": "nas", "ab": 420000, "ba": 1180000, "rate": 1600000, "strands": [{"proto": "na", "ab": 70000, "ba": 210000, "est": false}]},
+    {"id": "switch-clawhost", "a": "switch", "b": "clawhost", "ab": 150000, "ba": 100000, "rate": 250000, "strands": [{"proto": "na", "ab": 101000, "ba": 96000, "est": false}]}
+   ]
   }
  },
  "events": [

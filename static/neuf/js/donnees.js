@@ -24,6 +24,7 @@ import { objet, liste, texte, nombre, part, remplissage } from "./lire.js";
 import { travaux, MACHINES as NOMS } from "./travaux.js";
 import { parc } from "./parc.js";
 import { historique } from "./historique.js";
+import { lan } from "./reseau.js";
 
 const CATEGORIES = [["sante", "Santé"], ["securite", "Sécurité"], ["resilience", "Résilience"], ["maintenance", "Maintenance"], ["confidentialite", "Confidentialité"]];
 const JOURS = ["bleu", "blanc", "rouge"];
@@ -156,12 +157,13 @@ export function modele(etat, maintenant) {
   const notes = new Map(liste(sc.categories).map((c) => [c.id, c])), mb = (v) => (nombre(v) === null ? null : v / 1e6);
   const t = nombre(e.t) ?? maintenant, sw = objet(slow.switch), etatSwitch = lireSwitch(sw, t), statut = texte(ups.STATUS);
   // relevé de la veille (tempo-pi muet depuis hier) : ses couleurs ne sont plus celles d'aujourd'hui
+  const lesPorts = ports(sw, etatSwitch);
   const dateLue = texte(objet(slow.tempo).date), perime = dateLue !== "" && dateLue !== dateParis(t), jour = (j) => (!perime && JOURS.includes(j) ? j : "inconnu");
   return {
     t, etat: etatGeneral(m, objet(der.alerts), tempo, afaire),
     note: { globale: nombre(sg.score), lettre: texte(sg.grade) || null,
       categories: CATEGORIES.map(([id, nom]) => { const c = objet(notes.get(id)); return { id, nom, note: nombre(c.score), lettre: texte(c.grade) || null }; }) },
-    machines: m, disques: disques(nasLent, lisible), ports: ports(sw, etatSwitch), etatSwitch,
+    machines: m, disques: disques(nasLent, lisible), ports: lesPorts, etatSwitch, lan: lan(slow, der, { ports: lesPorts }),
     tempo: { jour: jour(tempo.couleur), demain: jour(tempo.demain), joignable: tempo.ok === true },
     reseau: { down: mb(sp.download), up: mb(sp.upload), ping: nombre(objet(objet(live.latency).internet).ms) },
     onduleur: { batterie: nombre(ups.BCHARGE), minutes: nombre(ups.TIMELEFT), secteur: /ONLINE/.test(statut) ? true : /ONBATT/.test(statut) ? false : null, statut },
