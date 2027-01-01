@@ -20,19 +20,37 @@
     "name": "dns-exemple",
     "state": "running",
     "cpu": 0.5,
-    "mem": 314572800
+    "mem": 314572800,
+    "desc": "DNS de la maison",
+    "project": "dns",
+    "image": "exemple/dns:0.107",
+    "rx": 2100,
+    "tx": 2600,
+    "net_measured": true
    },
    {
     "name": "graphes-exemple",
     "state": "running",
     "cpu": 0.5,
-    "mem": 314572800
+    "mem": 314572800,
+    "desc": "Tableaux de bord",
+    "project": "supervision",
+    "image": "exemple/graphes:11.2",
+    "rx": 120,
+    "tx": 800,
+    "net_measured": true
    },
    {
     "name": "mesures-exemple",
     "state": "running",
     "cpu": 0.5,
-    "mem": 314572800
+    "mem": 314572800,
+    "desc": "Base de mesures",
+    "project": "supervision",
+    "image": "exemple/mesures:1.96",
+    "rx": 41000,
+    "tx": 900,
+    "net_measured": false
    }
   ],
   "nas": {
@@ -45,25 +63,61 @@
     "name": "photos-exemple",
     "state": "running",
     "cpu": 1.2,
-    "mem": 943718400
+    "mem": 943718400,
+    "desc": "Photothèque",
+    "project": "photos",
+    "image": "exemple/photos:3.1.2",
+    "rx": 52000,
+    "tx": 310000,
+    "net_measured": true,
+    "status": "Up 5 days",
+    "health": "healthy",
+    "ports": ""
    },
    {
     "name": "films-exemple",
     "state": "running",
     "cpu": 3.4,
-    "mem": 1258291200
+    "mem": 1258291200,
+    "desc": "Médiathèque",
+    "project": "media",
+    "image": "exemple/films:10.9",
+    "rx": 4200,
+    "tx": 7800000,
+    "net_measured": true,
+    "status": "Up 5 days",
+    "health": "healthy",
+    "ports": "0.0.0.0:8096->8096/tcp"
    },
    {
     "name": "documents-exemple",
     "state": "running",
     "cpu": 0.5,
-    "mem": 314572800
+    "mem": 314572800,
+    "desc": "Gestion de documents",
+    "project": "documents",
+    "image": "exemple/documents:2.4",
+    "rx": 300,
+    "tx": 900,
+    "net_measured": true,
+    "status": "Up 5 days (unhealthy)",
+    "health": "unhealthy",
+    "ports": ""
    },
    {
     "name": "ancien-exemple",
     "state": "exited",
     "cpu": 0,
-    "mem": 0
+    "mem": 0,
+    "desc": "",
+    "project": "",
+    "image": "exemple/ancien:1.0",
+    "rx": 0,
+    "tx": 0,
+    "net_measured": true,
+    "status": "Exited (0) 3 weeks ago",
+    "health": "",
+    "ports": ""
    }
   ],
   "clawhost": {
@@ -537,6 +591,22 @@
    ],
    "jobs": {},
    "profiles": {}
+  },
+  "homelab_apt": {
+   "pending": 12
+  },
+  "homelab": {
+   "kernel": "6.12.57+deb13-amd64",
+   "reboot_required": true,
+   "mounts": [
+    {
+     "target": "/",
+     "source": "/dev/exemple",
+     "fstype": "ext4",
+     "size": 236223201280,
+     "used": 126701535232
+    }
+   ]
   }
  },
  "derived": {
@@ -551,31 +621,361 @@
      "id": "sante",
      "label": "Santé",
      "score": 92,
-     "grade": "A"
+     "grade": "A",
+     "items": [
+      {
+       "label": "documents-exemple : contrôle de santé en échec",
+       "penalty": 5,
+       "detail": "Depuis 40 minutes.",
+       "fix": "Redémarrer le conteneur."
+      },
+      {
+       "label": "Disque 3 presque plein",
+       "penalty": 3,
+       "detail": "88 %.",
+       "fix": "Déplacer des fichiers vers le disque 4."
+      }
+     ]
     },
     {
      "id": "securite",
      "label": "Sécurité",
      "score": 74,
-     "grade": "C"
+     "grade": "C",
+     "items": [
+      {
+       "label": "Bases de données publiées sur tout le réseau",
+       "penalty": 16,
+       "detail": "2 bases répondent à toute la maison.",
+       "fix": "Limiter l'adresse d'écoute."
+      },
+      {
+       "label": "3 images en retard",
+       "penalty": 10,
+       "detail": "",
+       "fix": "Lancer la mise à jour."
+      }
+     ]
     },
     {
      "id": "resilience",
      "label": "Résilience",
      "score": 85,
-     "grade": "B"
+     "grade": "B",
+     "items": [
+      {
+       "label": "Aucune copie hors de la maison",
+       "penalty": 15,
+       "detail": "",
+       "fix": "Ajouter une destination distante."
+      }
+     ]
     },
     {
      "id": "maintenance",
      "label": "Maintenance",
      "score": 81,
-     "grade": "B"
+     "grade": "B",
+     "items": [
+      {
+       "label": "12 paquets en attente sur le homelab",
+       "penalty": 12,
+       "detail": "",
+       "fix": ""
+      },
+      {
+       "label": "Contrôle de parité en journée",
+       "penalty": 7,
+       "detail": "",
+       "fix": ""
+      }
+     ]
     },
     {
      "id": "confidentialite",
      "label": "Confidentialité",
      "score": 95,
-     "grade": "A"
+     "grade": "A",
+     "items": [
+      {
+       "label": "Un appareil envoie des statistiques",
+       "penalty": 5,
+       "detail": "",
+       "fix": ""
+      }
+     ]
+    }
+   ],
+   "history": [
+    {
+     "date": "2023-10-16",
+     "global": 71.0,
+     "sante": 84.0,
+     "securite": 52.0,
+     "resilience": 85,
+     "maintenance": 70.0,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-17",
+     "global": 72.6,
+     "sante": 84.3,
+     "securite": 52.8,
+     "resilience": 85,
+     "maintenance": 70.4,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-18",
+     "global": 73.3,
+     "sante": 84.6,
+     "securite": 53.5,
+     "resilience": 85,
+     "maintenance": 70.8,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-19",
+     "global": 73.0,
+     "sante": 84.8,
+     "securite": 54.3,
+     "resilience": 85,
+     "maintenance": 71.1,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-20",
+     "global": 72.2,
+     "sante": 85.1,
+     "securite": 55.0,
+     "resilience": 85,
+     "maintenance": 71.5,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-21",
+     "global": 71.9,
+     "sante": 85.4,
+     "securite": 55.8,
+     "resilience": 85,
+     "maintenance": 71.9,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-22",
+     "global": 72.7,
+     "sante": 85.7,
+     "securite": 56.6,
+     "resilience": 85,
+     "maintenance": 72.3,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-23",
+     "global": 74.2,
+     "sante": 85.9,
+     "securite": 57.3,
+     "resilience": 85,
+     "maintenance": 72.7,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-24",
+     "global": 75.8,
+     "sante": 86.2,
+     "securite": 58.1,
+     "resilience": 85,
+     "maintenance": 73.0,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-25",
+     "global": 76.5,
+     "sante": 86.5,
+     "securite": 58.8,
+     "resilience": 85,
+     "maintenance": 73.4,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-26",
+     "global": 76.2,
+     "sante": 86.8,
+     "securite": 59.6,
+     "resilience": 85,
+     "maintenance": 73.8,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-27",
+     "global": 75.4,
+     "sante": 87.0,
+     "securite": 60.3,
+     "resilience": 85,
+     "maintenance": 74.2,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-28",
+     "global": 75.1,
+     "sante": 87.3,
+     "securite": 61.1,
+     "resilience": 85,
+     "maintenance": 74.6,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-29",
+     "global": 75.9,
+     "sante": 87.6,
+     "securite": 61.9,
+     "resilience": 85,
+     "maintenance": 74.9,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-30",
+     "global": 77.5,
+     "sante": 87.9,
+     "securite": 62.6,
+     "resilience": 85,
+     "maintenance": 75.3,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-10-31",
+     "global": 79.0,
+     "sante": 88.1,
+     "securite": 63.4,
+     "resilience": 85,
+     "maintenance": 75.7,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-01",
+     "global": 79.7,
+     "sante": 88.4,
+     "securite": 64.1,
+     "resilience": 85,
+     "maintenance": 76.1,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-02",
+     "global": 79.4,
+     "sante": 88.7,
+     "securite": 64.9,
+     "resilience": 85,
+     "maintenance": 76.4,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-03",
+     "global": 78.6,
+     "sante": 89.0,
+     "securite": 65.7,
+     "resilience": 85,
+     "maintenance": 76.8,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-04",
+     "global": 78.3,
+     "sante": 89.2,
+     "securite": 66.4,
+     "resilience": 85,
+     "maintenance": 77.2,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-05",
+     "global": 79.1,
+     "sante": 89.5,
+     "securite": 67.2,
+     "resilience": 85,
+     "maintenance": 77.6,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-06",
+     "global": 80.7,
+     "sante": 89.8,
+     "securite": 67.9,
+     "resilience": 85,
+     "maintenance": 78.0,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-07",
+     "global": 82.2,
+     "sante": 90.1,
+     "securite": 68.7,
+     "resilience": 85,
+     "maintenance": 78.3,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-08",
+     "global": 82.9,
+     "sante": 90.3,
+     "securite": 69.4,
+     "resilience": 85,
+     "maintenance": 78.7,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-09",
+     "global": 82.5,
+     "sante": 90.6,
+     "securite": 70.2,
+     "resilience": 85,
+     "maintenance": 79.1,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-10",
+     "global": 81.8,
+     "sante": 90.9,
+     "securite": 71.0,
+     "resilience": 85,
+     "maintenance": 79.5,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-11",
+     "global": 81.5,
+     "sante": 91.2,
+     "securite": 71.7,
+     "resilience": 85,
+     "maintenance": 79.9,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-12",
+     "global": 82.3,
+     "sante": 91.4,
+     "securite": 72.5,
+     "resilience": 85,
+     "maintenance": 80.2,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-13",
+     "global": 83.9,
+     "sante": 91.7,
+     "securite": 73.2,
+     "resilience": 85,
+     "maintenance": 80.6,
+     "confidentialite": 95
+    },
+    {
+     "date": "2023-11-14",
+     "global": 84.3,
+     "sante": 92,
+     "securite": 74,
+     "resilience": 85,
+     "maintenance": 81,
+     "confidentialite": 95
     }
    ]
   },
@@ -590,6 +990,17 @@
      "host": "nas",
      "first_seen": 1699990000,
      "acked": false
+    }
+   ],
+   "resolved": [
+    {
+     "key": "x",
+     "level": "crit",
+     "title": "clawhost ne répond plus",
+     "host": "clawhost",
+     "source": "supervision",
+     "first_seen": 1699891280.0,
+     "resolved_t": 1699892000
     }
    ]
   },
@@ -876,6 +1287,214 @@
      "human": "chaque nuit"
     }
    ]
+  },
+  "backups": {
+   "chains": [
+    {
+     "id": "homelab",
+     "label": "Homelab → NAS",
+     "src": "Configuration et conteneurs",
+     "dest": "NAS, 30 archives",
+     "when": "03:30 chaque nuit",
+     "method": "tar.gz",
+     "last_time": 1699929080.0,
+     "age_h": 19.7,
+     "last_size": 222298112,
+     "size_delta": 1.4,
+     "count": 30,
+     "total": 6668943360,
+     "status": "ok",
+     "sizes": []
+    },
+    {
+     "id": "clawhost",
+     "label": "clawhost → NAS",
+     "src": "Configuration, projets, base",
+     "dest": "NAS, un dossier par nuit",
+     "when": "03:30 chaque nuit",
+     "method": "timer systemd",
+     "last_time": 1699929440.0,
+     "age_h": 19.6,
+     "last_size": 1503238553.6,
+     "size_delta": 1.4,
+     "count": 21,
+     "total": 31568009625.6,
+     "status": "ok",
+     "sizes": []
+    },
+    {
+     "id": "appdata",
+     "label": "Applications du NAS",
+     "src": "Données de toutes les applications",
+     "dest": "NAS",
+     "when": "04:00 chaque nuit",
+     "method": "un dossier par nuit",
+     "last_time": 1699845200,
+     "age_h": 43,
+     "last_size": 40802189312,
+     "size_delta": 1.4,
+     "count": 7,
+     "total": 285615325184,
+     "status": "warn",
+     "sizes": [],
+     "problem": "La dernière nuit manque."
+    }
+   ],
+   "offsite": false,
+   "t": 1700000000
+  },
+  "actions": {
+   "modops": {},
+   "results": {},
+   "running": false,
+   "parity": {
+    "state": "en_cours",
+    "pct": 41.0
+   },
+   "actions": {
+    "smart": {
+     "id": "smart",
+     "title": "Lire l'état de santé des disques",
+     "kind": "diagnostic",
+     "host": "nas",
+     "for": [],
+     "confirm": null,
+     "about": "Un disque en veille n'est pas réveillé.",
+     "available": true
+    },
+    "shutdowns": {
+     "id": "shutdowns",
+     "title": "Chercher les arrêts brutaux",
+     "kind": "diagnostic",
+     "host": "nas",
+     "for": [],
+     "confirm": null,
+     "about": "Lecture des journaux.",
+     "available": true
+    },
+    "ups": {
+     "id": "ups",
+     "title": "Lire la configuration d'arrêt",
+     "kind": "diagnostic",
+     "host": "nas",
+     "for": [],
+     "confirm": null,
+     "about": "Lecture seule.",
+     "available": true
+    },
+    "appdata": {
+     "id": "appdata",
+     "title": "Vérifier la configuration de la sauvegarde",
+     "kind": "diagnostic",
+     "host": "nas",
+     "for": [],
+     "confirm": null,
+     "about": "Lecture seule.",
+     "available": true
+    },
+    "parity-pause": {
+     "id": "parity-pause",
+     "title": "Mettre le contrôle de parité en pause",
+     "kind": "change",
+     "host": "nas",
+     "for": [],
+     "confirm": "Mettre en pause le contrôle de parité en cours ? Il reprendra où il s'est arrêté.",
+     "about": "Script officiel d'Unraid.",
+     "available": true
+    },
+    "parity-resume": {
+     "id": "parity-resume",
+     "title": "Reprendre le contrôle de parité",
+     "kind": "change",
+     "host": "nas",
+     "for": [],
+     "confirm": "Reprendre le contrôle de parité ?",
+     "about": "Script officiel d'Unraid.",
+     "available": false
+    }
+   }
   }
- }
+ },
+ "events": [
+  {
+   "t": 1699733600,
+   "level": "warn",
+   "host": "nas",
+   "title": "Disque 3 au-dessus de 85 %",
+   "detail": "",
+   "kind": "forecast"
+  },
+  {
+   "t": 1699820000,
+   "level": "info",
+   "host": "dashboard",
+   "title": "InfraDash mis à jour",
+   "detail": "",
+   "kind": "info"
+  },
+  {
+   "t": 1699891280.0,
+   "level": "ok",
+   "host": "clawhost",
+   "title": "clawhost répond de nouveau",
+   "detail": "",
+   "kind": "host"
+  },
+  {
+   "t": 1699892000,
+   "level": "crit",
+   "host": "clawhost",
+   "title": "clawhost ne répond plus",
+   "detail": "",
+   "kind": "host"
+  },
+  {
+   "t": 1699906400,
+   "level": "info",
+   "host": "lan",
+   "title": "Nouvel appareil sur le réseau",
+   "detail": "Nom inconnu.",
+   "kind": "lan"
+  },
+  {
+   "t": 1699931600,
+   "level": "ok",
+   "host": "homelab",
+   "title": "Sauvegarde du homelab terminée",
+   "detail": "212 Mo",
+   "kind": "backup"
+  },
+  {
+   "t": 1699967600,
+   "level": "info",
+   "host": "homelab",
+   "title": "12 paquets à mettre à jour",
+   "detail": "",
+   "kind": "maint"
+  },
+  {
+   "t": 1699982000,
+   "level": "warn",
+   "host": "nas",
+   "title": "documents-exemple : contrôle de santé en échec",
+   "detail": "",
+   "kind": "container"
+  },
+  {
+   "t": 1699995680.0,
+   "level": "ok",
+   "host": "nas",
+   "title": "Action terminée : Redémarrer films-exemple",
+   "detail": "Relu en marche.",
+   "kind": "remedy"
+  },
+  {
+   "t": 1699998560.0,
+   "level": "info",
+   "host": "nas",
+   "title": "Conteneur redémarré : films-exemple",
+   "detail": "Par InfraDash, sur ta demande.",
+   "kind": "container"
+  }
+ ]
 }

@@ -85,6 +85,18 @@ export function monter({ exemple, completer, modele, ouvrirFiche, fermerFiche })
     fermerFiche(); completer((e) => ({ ...e, derived: { ...e.derived, todo } })); dire(RANGE[status], status === "open" ? null : () => ranger(key, "open"));
   }
 
+  /* alertes : « J'ai vu » la range sans la faire disparaître ; le serveur rend la liste à jour */
+  async function acquitter(key, undo) {
+    const { ok, error, ...alerts } = await ordre("acquitter", undo ? { key, undo: true } : { key });
+    if (!ok) { dire(error); return; }
+    completer((e) => ({ ...e, derived: { ...e.derived, alerts } })); dire(undo ? "Alerte rouverte" : "Alerte rangée", undo ? null : () => acquitter(key, true));
+  }
+  async function reglerEnvoi(c) {
+    c.disabled = true; const r = await ordre("reglages", { [c.dataset.envoi]: c.checked }); c.disabled = false;
+    if (!r.ok) { c.checked = !c.checked; document.querySelector("#fiche .dit").textContent = r.error; }
+  }
+
+  addEventListener("change", (e) => { if (e.target.dataset && e.target.dataset.envoi) reglerEnvoi(e.target); });
   addEventListener("submit", (e) => {
     const f = e.target.closest("form.lancer"); if (!f) return;
     e.preventDefault(); if (f.getAttribute("aria-busy") === "true") return;
@@ -94,6 +106,7 @@ export function monter({ exemple, completer, modele, ouvrirFiche, fermerFiche })
     const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
     if ("geste" in d) geste(b);
     else if (d.statut) ranger(d.id, d.statut);
+    else if (d.acquitte) acquitter(d.acquitte, "rouvre" in d);
     else if (d.annule) { const pied = b.closest("footer"); bloquer(pied, true); const r = await ordre("annuler", { entry: d.annule }); bloquer(pied, false); if (r.ok) { await relire(); fermerFiche(); dire("Créneau annulé"); } else pied.querySelector(".dit").textContent = r.error; }
     else if ("copie" in d) { await copier(b.parentElement.querySelector("code").textContent); b.innerHTML = ic("ok"); setTimeout(() => { b.innerHTML = ic("copier"); }, 1500); }
     else if ("defaire" in d) { const f = defaire; toast.classList.remove("on"); defaire = null; if (f) f(); }

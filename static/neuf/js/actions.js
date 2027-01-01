@@ -6,6 +6,8 @@ export const ROUTES = {
   annuler: "/api/maint/cancel",    // { entry }
   ranger: "/api/todo/set",         // { key, status: done | later | ignore | open }
   geste: "/api/actions/run",       // { id } d'une action du catalogue, sans danger
+  acquitter: "/api/alerts/ack",    // { key, undo }
+  reglages: "/api/settings",       // { notify_unraid | notify_warn }
 };
 const SANS_REPONSE = "Pas de réponse du serveur. L'ordre est peut-être parti : regarde la liste avant de recommencer.";
 

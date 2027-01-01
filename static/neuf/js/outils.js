@@ -17,6 +17,13 @@ export function duree(s) {
   return `${Math.floor(s / 86400)} j`;
 }
 
+/* octets -> « 1,2 Go », « 300 Mo » (par pas de 1024, comme df -h) ; c'est une taille, les débits restent en bits par seconde (donnees.js) */
+export function octets(v) {
+  if (v === null || v === undefined || Number.isNaN(v)) return "–";
+  const unites = ["Ko", "Mo", "Go", "To"]; let n = v / 1024, i = 0; while (n >= 1000 && i < 3) { n /= 1024; i++; }
+  return nombre(n, n < 10 && i > 0 ? 1 : 0, ` ${unites[i]}`);
+}
+
 /* minutes -> « 25 min », « 1 h 20 » */
 export const minutes = (n) => (n === null || n === undefined ? "–" : n < 60 ? `${Math.max(1, Math.round(n))} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${String(Math.round(n % 60)).padStart(2, "0")}` : ""}`);
 
@@ -61,6 +68,7 @@ const ICONES = {
   retour: '<path class="m" d="M19 12H6M11.500 6.500L6 12l5.500 5.500"/>',
   attente: '<circle cx="12" cy="12" r="8.500"/><path class="m" d="M12 7.500V12l3 2"/>',
   cle: '<circle cx="8" cy="15.500" r="4"/><path class="m" d="M11 12.500l8-8M16 7.500l3 3"/>',
+  cherche: '<circle cx="10.500" cy="10.500" r="6.500"/><path class="m" d="M15.500 15.500L20.500 20.500"/>',
   replier: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9 4.5v15"/><path class="m" d="M15.5 9.5L13 12l2.5 2.5"/>',
 };
 export const ic = (nom, classe = "") => `<svg class="ic ${classe}" viewBox="0 0 24 24" aria-hidden="true">${ICONES[nom] || ""}</svg>`;

@@ -7,6 +7,7 @@ import { modele, horsLigne } from "./donnees.js";
 import { ic, LOGO, nombre } from "./outils.js";
 import { page, fiche, cible, dansLaBaie, tempo } from "./vues.js";
 import { monter as monterGestes } from "./gestes.js";
+import { monter as monterCourbes } from "./courbes.js";
 
 const $ = (s) => document.querySelector(s), corps = document.body;
 const CALME = matchMedia("(prefers-reduced-motion: reduce)").matches;   // réglage « réduire les animations » du système
@@ -14,9 +15,11 @@ const petit = () => innerWidth <= 760;
 
 const PAGES = [["aujourdhui", "Aujourd'hui"], ["machines", "Machines"], ["reseau", "Réseau"], ["historique", "Historique"]];
 /* recu : dernier modèle traduit ; m : celui du panneau ; scene : celui de la baie. Les trois sont le même tant que le serveur répond.
-   fiche : [genre, id] affichée ; pile : celles d'où l'on vient (bouton Retour) ; retour : ce qui reprend le clavier à la fermeture. */
-const S = { recu: modele({}, 0), m: modele({}, 0), scene: modele({}, 0), heure: null, coupe: false, page: null, fiche: null, pile: [], retour: null, recharger: false };
-let gestes = null;   // les boutons qui agissent, voir gestes.js
+   fiche : [genre, id] affichée ; pile : celles d'où l'on vient (bouton Retour) ; retour : ce qui reprend le clavier à la fermeture.
+   ui : ce qui est réglé sur les pages (recherche, filtres, durée des courbes) ; perdu au rechargement, c'est voulu. */
+const S = { recu: modele({}, 0), m: modele({}, 0), scene: modele({}, 0), heure: null, coupe: false, page: null, fiche: null, pile: [], retour: null, recharger: false, ui: {} };
+let gestes = null;    // les boutons qui agissent, voir gestes.js
+let courbes = null;   // l'historique, voir courbes.js
 let baie = null;   // la scène 3D, quand elle est là : { majour, viser, survol, cable, cadrer }, voir baie.js
 
 /* ---------- mise à jour sans clignotement ----------
@@ -51,7 +54,7 @@ function compter(boite) {
 }
 /* contenu neuf : arrivée en cascade (classe « entre »), puis chiffres qui défilent */
 function remplacer(boite, html) {
-  boite.innerHTML = html; boite.classList.remove("entre"); void boite.offsetWidth; boite.classList.add("entre"); compter(boite);
+  boite.innerHTML = html; boite.classList.remove("entre"); void boite.offsetWidth; boite.classList.add("entre"); compter(boite); if (courbes) courbes.remplir();
 }
 
 /* ---------- pages ---------- */
@@ -60,7 +63,7 @@ function allerPage() {
   if (nom === S.page) return;
   fermerFiche(); S.page = nom; corps.dataset.page = nom;
   document.querySelectorAll("nav a").forEach((a) => { if (a.hash === `#${nom}`) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
-  lentille(); remplacer($("#vue"), page(nom, S.m)); viser(); if (petit()) scrollTo(0, 0);
+  lentille(); remplacer($("#vue"), page(nom, S.m, S.ui)); $("#vue").scrollTop = 0; viser(); if (petit()) scrollTo(0, 0);
 }
 /* la pastille lumineuse du menu glisse sous la page choisie */
 function lentille() {
@@ -99,9 +102,10 @@ function surEtat(etat) {
 function rendre() {
   if (S.coupe) ({ panneau: S.m, scene: S.scene } = horsLigne(S.recu, S.heure)); else S.m = S.scene = S.recu;
   corps.dataset.humeur = S.m.etat.mot;
-  poser($("#vue"), page(S.page, S.m)); poser($("#mini"), dansLaBaie(S.m)); poser($("#tempo"), tempo(S.m));
+  poser($("#vue"), page(S.page, S.m, S.ui)); poser($("#mini"), dansLaBaie(S.m)); poser($("#tempo"), tempo(S.m));
   poser($(".note3"), `<b>${nombre(S.scene.note.globale, 0)}</b><small>sur 100</small>`);
   if (S.fiche && !(gestes && gestes.occupe())) { const html = fiche(S.m, ...S.fiche); if (html) poser($("#fiche .corps"), html); else fermerFiche(); }
+  if (courbes) courbes.remplir();
   if (baie) baie.majour(S.scene);
 }
 const MOTS = { direct: "En direct", ralenti: "Ralenti", coupe: "Déconnecté", exemple: "Exemple, données inventées" };
@@ -123,9 +127,12 @@ plier((localStorage.getItem("infradash.neuf.pli") ?? (innerWidth < 1240 ? "1" : 
 $("#plier").onclick = () => { const oui = !corps.dataset.pli; localStorage.setItem("infradash.neuf.pli", oui ? "1" : ""); plier(oui); };
 
 addEventListener("click", (e) => {
-  const b = e.target.closest("[data-ouvre]");
-  if (b) ouvrirFiche(b.dataset.ouvre, b.dataset.id, b); else if (e.target.closest("[data-ferme]")) fermerFiche(); else if (e.target.closest("[data-revenir]")) revenir();
+  const b = e.target.closest("[data-ouvre]"), r = e.target.closest("[data-regle]");
+  if (r) regler(r.dataset.regle, r.dataset.val); else if (b) ouvrirFiche(b.dataset.ouvre, b.dataset.id, b); else if (e.target.closest("[data-ferme]")) fermerFiche(); else if (e.target.closest("[data-revenir]")) revenir();
 });
+/* un réglage de page change : on redessine, la mise à jour ne touche que ce qui diffère (la recherche garde donc le clavier) */
+function regler(cle, valeur) { S.ui[cle] = valeur; rendre(); }
+addEventListener("input", (e) => { const c = e.target.closest("[data-cherche]"); if (c) regler(c.dataset.cherche, c.value); });
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") { if (S.pile.length) revenir(); else fermerFiche(); }
   if (e.key === "Tab" && S.fiche) {   // le clavier reste dans la fiche tant qu'elle est ouverte
@@ -147,6 +154,7 @@ addEventListener("hashchange", allerPage); addEventListener("resize", lentille);
 allerPage(); surEtat({});
 document.fonts.ready.then(lentille);
 const { completer, exemple } = ouvrir({ surEtat, surFraicheur, surVersion() { S.recharger = true; if (!S.fiche) location.reload(); } });
+courbes = monterCourbes({ exemple, modele: () => S.m }); courbes.remplir();
 gestes = monterGestes({ exemple, completer, modele: () => S.m, ouvrirFiche, fermerFiche });
 
 /* la 3D en dernier : la page est déjà lisible pendant qu'elle se prépare */

@@ -1,0 +1,110 @@
+/* InfraDash, nouvelle interface : commandes de page (recherche, choix), courbes, journal et alertes (vue-machines.js, vue-historique.js, courbes.js).
+   Couleurs, courbes et tailles communes : neuf.css ; lignes, boutons et formulaires : taches.css. */
+
+.vue .val { color: var(--doux); font-size: 14px; white-space: nowrap; }
+.fiche .val { color: var(--doux); font-size: 14px; white-space: nowrap; }
+.prises b.cr { color: #ff8488; }
+.prises .part { display: grid; grid-template-columns: minmax(0,1fr) 110px 52px; gap: 12px; align-items: center; min-height: 37px; }
+.prises.notes li { display: block; }
+.prises.notes button { grid-template-columns: minmax(0,1fr) 110px 52px; }
+/* les disques comme dans la tour : une baie par disque, remplie à sa hauteur */
+.baies { display: flex; gap: 6px; margin-top: 12px; }
+.baies button { flex: 1 1 0; min-width: 0; display: grid; justify-items: center; gap: 5px; font-size: 13px; }
+.baies i { position: relative; width: 100%; max-width: 46px; height: 74px; border-radius: 9px; overflow: hidden; background: var(--plage); box-shadow: inset 0 0 0 1px var(--trait); transition: box-shadow .2s; }
+.baies i::after { content: ""; position: absolute; inset: auto 0 0; height: calc(var(--v) * 1%); background: linear-gradient(0deg, color-mix(in srgb, var(--acc) 45%, transparent), var(--acc)); transition: height .8s var(--glisse); }
+.baies .wn i::after { background: linear-gradient(0deg, color-mix(in srgb, var(--attention) 45%, transparent), var(--attention)); }
+.baies .cr i { box-shadow: inset 0 0 0 2px var(--panne); }
+.baies .parite i::after { inset: 0; height: auto; background: repeating-linear-gradient(135deg, rgba(255,255,255,.13) 0 3px, transparent 3px 8px); }
+.baies button:hover i { box-shadow: inset 0 0 0 1.5px var(--acc); }
+.baies b { font-weight: 500; }
+.baies .wn b { color: var(--attention); }
+.baies .cr b { color: #ff8488; }
+.baies small { color: var(--doux); font-size: 12.5px; }
+.entre .baies i::after { animation: remplir 1s var(--glisse) .15s both; }
+@keyframes remplir { from { transform: translateY(100%); } }
+.tank.fine { height: 5px; margin-top: 10px; }
+
+/* ---------- commandes ---------- */
+.outils { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.card > .outils:first-child { margin-top: 0; }
+.champ.petit { flex: 1 1 130px; min-height: 42px; padding: 0 13px; border-radius: 13px; }
+.champ.petit input { height: 40px; font-size: 15px; }
+.champ input::-webkit-search-cancel-button { appearance: none; }
+.segments { display: flex; flex: 0 1 auto; padding: 3px; border-radius: 13px; background: rgba(0,0,0,.28); box-shadow: inset 0 0 0 1px var(--trait); }
+.segments button { flex: 1 1 auto; min-height: 36px; padding: 0 12px; border-radius: 10px; color: var(--doux); font-size: 14px; font-weight: 500; text-align: center; white-space: nowrap; transition: color .2s, background .2s; }
+.segments button:hover { color: var(--texte); }
+.segments [aria-pressed=true] { background: rgba(255,255,255,.14); color: var(--texte); box-shadow: inset 0 1px 0 rgba(255,255,255,.14); }
+/* interrupteur */
+.inter { display: flex; align-items: center; gap: 16px; min-height: 64px; border-bottom: 1px solid var(--trait); cursor: pointer; }
+.fiche header + .inter { margin-top: 14px; }
+.inter input { appearance: none; position: relative; width: 46px; height: 28px; flex: none; margin: 0; border-radius: 99px; background: rgba(255,255,255,.18); cursor: pointer; transition: background .25s; }
+.inter input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #f3f6fb; transition: transform .3s var(--glisse); }
+.inter input:checked { background: var(--acc); }
+.inter input:checked::after { transform: translateX(18px); }
+
+/* ---------- courbes ---------- */
+.courbe { margin: 0; }
+.fiche .courbe { margin-top: 22px; }
+.outils + .courbe { margin-top: 14px; }
+.courbe figcaption { display: flex; align-items: baseline; gap: 12px; min-height: 22px; }
+.courbe h3 { margin: 0; }
+.courbe h3:empty { display: none; }
+.courbe output { margin-left: auto; font-weight: 500; white-space: nowrap; }
+.zone { position: relative; touch-action: pan-y; cursor: crosshair; }
+.bande + .bande { margin-top: 12px; }
+.tete { display: flex; align-items: baseline; gap: 14px; min-height: 24px; }
+.tete b { font-weight: 500; }
+.tete b + .lu { margin-left: auto; }
+.lu { color: var(--doux); font-size: 13.5px; white-space: nowrap; }
+.lu em { color: var(--texte); font-weight: 500; }
+.bande svg { display: block; width: 100%; height: 84px; margin-top: 6px; overflow: visible; border-bottom: 1px solid var(--trait); }
+.groupe svg, .bande svg:has(+ .bas), .bande .bas { height: 50px; }
+.groupe svg:has(+ .bas), .groupe .bas { height: 32px; }
+/* réseau : ce qui entre monte, ce qui sort descend, de part et d'autre de la même ligne */
+.bande .bas { transform: scaleY(-1); margin-top: 0; border: 0; }
+.bas .trait { stroke: #a9cdf6; }
+.courbe .trait { fill: none; stroke: var(--acc); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.courbe .aire { fill: var(--acc); opacity: .13; }
+.echelle { display: block; color: var(--doux); font-size: 12.5px; }
+.zone { border-top: 1px dashed transparent; }
+.zone:not(.groupe):not(:has(.tete)) { border-color: var(--trait); margin-top: 4px; }
+.zone:not(.groupe):not(:has(.tete)) svg { margin-top: 0; }
+.sans-aire .aire { display: none; }   /* échelle qui ne part pas de 0 : une surface pleine mentirait sur les proportions */
+.courbe ~ .courbe .trou { display: none; }   /* dit une fois suffit */
+.fil { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,.5); opacity: 0; pointer-events: none; }
+.suivie .fil { opacity: 1; }
+.axe { position: relative; height: 20px; margin-top: 6px; color: var(--doux); font-size: 12px; }
+.axe span { position: absolute; white-space: nowrap; }
+.axe .fin { right: 0; }
+.trou, .rien { color: var(--doux); font-size: 13px; }
+.trou { margin-top: 6px; }
+.rien { padding: 14px 0; }
+.attend { height: calc(var(--n) * 104px); border-radius: 12px; background: linear-gradient(90deg, transparent, var(--plage), transparent) 0 0 / 200% 100%; animation: glisser 1.6s linear infinite; }
+@keyframes glisser { to { background-position: -200% 0; } }
+.neuve .bande svg { animation: devoiler 1s var(--glisse) both; }
+@keyframes devoiler { from { clip-path: inset(-4px 100% -4px 0); } to { clip-path: inset(-4px -4px -4px 0); } }
+
+/* ---------- alertes, journal, points perdus ---------- */
+.alertes, .journal { margin-top: 8px; }
+.al { display: flex; align-items: center; gap: 14px; min-height: 58px; }
+.al.vue-deja .tt { opacity: .55; }
+.al .lien { white-space: nowrap; }
+h4 { margin: 16px 0 2px; font-size: 13.5px; font-weight: 500; color: var(--doux); }
+.journal li { display: grid; grid-template-columns: 42px 8px minmax(0,1fr); gap: 13px; align-items: baseline; padding: 8px 0; }
+.journal time { color: var(--doux); font-size: 13.5px; }
+.journal .point { animation: none; align-self: start; margin-top: 7px; }
+.journal .tt small { white-space: normal; }
+.pertes { display: grid; gap: 18px; }
+.pertes li { display: grid; grid-template-columns: 48px minmax(0,1fr); gap: 8px; }
+.pertes em { color: var(--attention); font-weight: 500; font-size: 17px; }
+.pertes .tt small { white-space: normal; }
+.pertes p { margin-top: 6px; color: #cdd6e3; }
+
+@media (max-width: 760px) {
+  .axe span:nth-last-child(2) { display: none; }   /* la dernière heure toucherait « maintenant » */
+  .segments { flex: 1 1 100%; }
+  .segments button { padding: 0 6px; min-height: 40px; }
+  .prises .part, .prises.notes button { grid-template-columns: minmax(0,1fr) 90px 48px; }
+}
+
+.geste .note { margin-top: 8px; }

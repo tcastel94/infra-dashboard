@@ -15,10 +15,10 @@ const programmables = (m) => faisables(m).flatMap((x) => x.interventions.filter(
 const ET = new Intl.ListFormat("fr", { type: "conjunction" });
 
 /* ---------- lignes ---------- */
-const ligne = (ouvre, id, icone, classe, titre, sous, bout = ic("suite", "va")) =>
+export const ligne = (ouvre, id, icone, classe, titre, sous, bout = ic("suite", "va")) =>
   `<button class="ligne" data-ouvre="${ouvre}" data-id="${esc(id)}"><span class="badge ${classe}">${icone}</span><span class="tt"><b>${phrase(titre)}</b><small>${phrase(sous)}</small></span>${bout}</button>`;
 const iconeTache = (x) => (x.role === "toi" ? "main" : x.role === "programme" ? "nuit" : x.interventions.some((i) => !i.creneau && i.retour.startsWith("Rien à défaire")) ? "relance" : x.interventions.length ? "maj" : "reglage");
-function ligneTache(x) {
+export function ligneTache(x) {
   const duree = x.interventions.reduce((n, i) => n + (i.minutes || 0), 0);
   const sous = x.role === "toi" ? [x.lieu, x.bloque || (x.effort ? `effort ${x.effort}` : "")] : [x.lieu, duree ? `environ ${minutes(duree)}` : x.interventions.length ? "" : "réglage immédiat"];
   return ligne("tache", x.cle, ic(iconeTache(x)), x.urgence === "now" ? "cr" : x.role === "toi" ? "gris" : "", x.titre, sous.filter(Boolean).join(", "),
@@ -29,7 +29,7 @@ function ligneTache(x) {
 const ETAT_CRENEAU = { "planifié": ["Programmé", "ok"], "en cours": ["En cours", "ok"], fait: ["Fait et vérifié", "ok"], "échec": ["Échec", "cr"], "à confirmer": ["À confirmer", "wn"],
   "reporté": ["Reporté, rien n'a été lancé", "wn"], "périmé": ["Périmé, rien n'a été lancé", "wn"], "simulé": ["Simulé, rien n'a été lancé", "off"], "rappel envoyé": ["Rappel envoyé", "off"], "annulé": ["Annulé", "off"] };
 const etatCreneau = (c) => ETAT_CRENEAU[c.etat] || [majuscule(c.etat), "off"];
-function ligneCreneau(c, t) {
+export function ligneCreneau(c, t) {
   const [mot, v] = etatCreneau(c), cours = c.etat === "en cours";
   return ligne("creneau", c.id, cours ? '<i class="roue"></i>' : ic(c.etat === "planifié" ? "nuit" : v === "ok" ? "ok" : "alerte"), cours || c.etat === "planifié" ? "" : v === "ok" ? "vert" : v === "off" ? "gris" : v,
     c.titre, c.etat === "planifié" ? `${majuscule(quand(c.debut, t))}, ${c.lieu}` : `${mot}, ${c.lieu}${cours ? "" : `, ${quand(c.fini, t)}`}`);
@@ -62,7 +62,7 @@ export function accueil(m) {
 }
 
 /* ---------- fiches ---------- */
-const faits = (paires) => `<dl>${paires.filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`;
+export const faits = (paires) => `<dl>${paires.filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`;
 const commande = (c) => `<div class="code"><code>${esc(c)}</code><button type="button" data-copie aria-label="Copier la commande">${ic("copier")}</button></div>`;
 const entete = (icone, classe, titre, sous) => `<header><span class="badge grand ${classe}">${icone}</span><div><h2>${phrase(titre)}</h2><p>${phrase(sous)}</p></div></header>`;
 const phraseSecrete = (id) => `<label class="champ" for="${id}">${ic("cle")}<input id="${id}" name="phrase" type="password" autocomplete="off" required placeholder="Phrase secrète" aria-label="Phrase secrète"></label>`;
@@ -88,7 +88,7 @@ function blocIntervention(m, x, i, seule) {
     + (c ? `<div class="lignes">${ligneCreneau(c, m.t)}</div>` : m.travaux.execution ? formulaire(x, i, m.t)
       : `<p class="note wn">${m.travaux.execution === null ? "Lecture en cours." : "Ce serveur n'a pas le droit d'exécuter : aucune phrase secrète n'y est configurée. Les commandes sont plus bas."}</p>`) + "</section>";
 }
-const geste = (g) => `<div class="bloc geste" data-garde="geste:${esc(g.id)}"><button class="b2" data-geste="${esc(g.id)}"${g.modifie ? ` data-question="${esc(g.question || "Confirmer ?")}"` : ""}>${ic(g.modifie ? "reglage" : "attente")}${phrase(g.nom)}</button>${g.note ? `<p class="note">${phrase(g.note)}</p>` : ""}<div class="sortie" role="status"></div></div>`;
+export const geste = (g) => `<div class="bloc geste" data-garde="geste:${esc(g.id)}"><button class="b2" data-geste="${esc(g.id)}"${g.modifie ? ` data-question="${esc(g.question || "Confirmer ?")}"` : ""}>${ic(g.modifie ? "reglage" : "attente")}${phrase(g.nom)}</button>${g.note ? `<p class="note">${phrase(g.note)}</p>` : ""}<div class="sortie" role="status"></div></div>`;
 
 const ROLE = { infradash: ["", "InfraDash peut s'en charger"], programme: ["", "Déjà programmé"], toi: ["gris", "À faire toi-même"] };
 const rangement = (x) => `<footer>${x.statut ? `<span class="note">${phrase(x.statutTexte || "Mis de côté")}</span><button class="b2" data-statut="open" data-id="${esc(x.cle)}">Remettre dans la liste</button>`

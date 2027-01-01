@@ -5,37 +5,26 @@
 
    Règle d'or : une valeur absente vaut null (affichée « – »), jamais 0. Une machine muette n'a plus de chiffres : les derniers sont périmés.
 
-   Ce qu'il y a à faire et les créneaux sont traduits à côté, dans travaux.js.
+   Traduits à côté : ce qu'il y a à faire et les créneaux (travaux.js), ce que portent les machines (parc.js),
+   ce qui s'est passé (historique.js).
 
    Modele = {
      t, etat: { mot: "ok" | "attention" | "panne" | "inconnu", titre, phrase, machine: "nas" | "homelab" | "clawhost" | null },
      note: { globale, lettre, categories: [{ id, nom, note, lettre }] },          toujours les 5 catégories, dans l'ordre de scores.py
      machines: { nas, homelab, clawhost },                                        voir machine()
-     disques: [{ nom, role: "donnees" | "parite" | "cache", to, pct, temp, defaut }],
+     disques: [{ cle, nom, role: "donnees" | "parite" | "cache", to, pct, temp, defaut }],
      ports: [{ n, actif, mbps, bout, nom }],                                      [] si le switch n'a jamais été lu
      etatSwitch: "lu" | "muet" | "absent",                                        muet : derniers branchements connus, débits inconnus
      tempo: { jour, demain, joignable }, reseau: { down, up, ping }, onduleur: { batterie, minutes, secteur: true | false | null, statut },
      afaire: { now, week, later },
-     travaux: voir travaux.js,
+     travaux: voir travaux.js, parc: voir parc.js, historique: voir historique.js,
      facade: { switch, onduleur } }                                               modèles lus sur les appareils, écrits sur leur façade en 3D */
 
-import { travaux } from "./travaux.js";
+import { objet, liste, texte, nombre, part, remplissage } from "./lire.js";
+import { travaux, MACHINES as NOMS } from "./travaux.js";
+import { parc } from "./parc.js";
+import { historique } from "./historique.js";
 
-const objet = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
-const liste = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
-const texte = (v) => (typeof v === "string" ? v : "");
-/* nombre fini ou null ; accepte « 34 » et « 62.0 Minutes » (Unraid et l'onduleur écrivent leurs chiffres en texte) */
-const nombre = (v) => {
-  if (typeof v === "number") return Number.isFinite(v) ? v : null;
-  const lu = typeof v === "string" ? parseFloat(v) : NaN;
-  return Number.isFinite(lu) ? lu : null;
-};
-const part = (utilise, total) => (utilise === null || !total ? null : (100 * utilise) / total);
-/* remplissage d'un disque, comme la colonne « Use% » de df : utilisé / (utilisé + libre). Le système réserve environ 5 % à root ; rapporté à
-   la taille totale, un disque à 89 % s'afficherait à 85 %. Sans l'espace utilisé, il reste taille moins libre. */
-const remplissage = (utilise, libre, total) => (utilise !== null && libre !== null ? part(utilise, utilise + libre) : utilise !== null ? part(utilise, total) : libre !== null && total ? part(total - libre, total) : null);
-
-const NOMS = { nas: "NAS", homelab: "Homelab", clawhost: "clawhost" };
 const CATEGORIES = [["sante", "Santé"], ["securite", "Sécurité"], ["resilience", "Résilience"], ["maintenance", "Maintenance"], ["confidentialite", "Confidentialité"]];
 const JOURS = ["bleu", "blanc", "rouge"];
 /* seules ces sources du centre d'alertes décrivent un service ou une machine qui ne marche plus ; une faille ou une prévision critique
@@ -92,7 +81,7 @@ function disques(nasLent, lisible) {
     .sort(([a], [b]) => rang(a) - rang(b) || num(a) - num(b) || a.localeCompare(b))
     .map(([k, d]) => {
       const role = d.type === "Parity" ? "parite" : d.type === "Data" ? "donnees" : "cache", fs = nombre(d.fsSize);
-      return { nom: role === "parite" ? `Parité ${num(k)}` : role === "donnees" ? `Disque ${num(k)}` : k.charAt(0).toUpperCase() + k.slice(1), role,
+      return { cle: k, nom: role === "parite" ? `Parité ${num(k)}` : role === "donnees" ? `Disque ${num(k)}` : k.charAt(0).toUpperCase() + k.slice(1), role,
         to: (nombre(d.size) * 1024) / 1e12, pct: lisible && fs ? remplissage(nombre(d.fsUsed), nombre(d.fsFree), fs) : null,
         temp: lisible ? nombre(d.temp) : null, defaut: lisible && !!d.status && d.status !== "DISK_OK" };
     });
@@ -176,7 +165,7 @@ export function modele(etat, maintenant) {
     tempo: { jour: jour(tempo.couleur), demain: jour(tempo.demain), joignable: tempo.ok === true },
     reseau: { down: mb(sp.download), up: mb(sp.upload), ping: nombre(objet(objet(live.latency).internet).ms) },
     onduleur: { batterie: nombre(ups.BCHARGE), minutes: nombre(ups.TIMELEFT), secteur: /ONLINE/.test(statut) ? true : /ONBATT/.test(statut) ? false : null, statut },
-    afaire, travaux: travaux(slow, der, t),
+    afaire, travaux: travaux(slow, der, t), parc: parc(live, slow, der, m, t), historique: historique(der, e.events),
     facade: { switch: texte(sw.model).trim(), onduleur: texte(ups.MODEL).trim() },
   };
 }

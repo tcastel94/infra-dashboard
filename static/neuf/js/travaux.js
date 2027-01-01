@@ -13,11 +13,7 @@
      nuit: { debut, fin, taches, lignes: [{ t, titres, machines }] } }
    Tache.role : « infradash » (un bouton peut la régler), « programme » (créneau déjà validé), « toi » (à faire à la main). */
 
-const objet = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
-const liste = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
-const texte = (v) => (typeof v === "string" ? v : "");
-const textes = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : []);
-const nombre = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+import { objet, liste, texte, textes, nombre } from "./lire.js";
 
 /* titres fabriqués par le serveur, sans la parenthèse technique que l'écran dit déjà autrement (machine, état du conteneur) */
 const titre = (v) => texte(v).replace(/ \((unhealthy|nas|homelab|clawhost)\)/g, "").replace(/^Redémarrer le conteneur /, "Redémarrer ");

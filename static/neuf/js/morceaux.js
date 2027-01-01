@@ -37,7 +37,6 @@ export function prises(m) {
   const actifs = m.ports.filter((p) => p.actif).sort((a, b) => (b.mbps ?? -1) - (a.mbps ?? -1)), max = Math.max(...actifs.map((p) => p.mbps ?? 0), 0.001);
   return `<ul class="prises">${actifs.map((p) => `<li data-cable="${Number(p.n)}"><span>${esc(p.nom)}</span><small>port ${Number(p.n)}</small><u style="--v:${((100 * (p.mbps ?? 0)) / max).toFixed(1)}"></u><b>${debit(p.mbps)}</b></li>`).join("")}</ul>`;
 }
-export const notes = (m) => `<h3>Ta note, par domaine</h3><ul class="prises notes">${m.note.categories.map((c) => `<li><span>${c.nom}</span><u class="${c.note !== null && c.note < 75 ? "wn" : ""}" style="--v:${c.note === null ? 0 : c.note.toFixed(1)}"></u><b>${nombre(c.note, 0)}</b></li>`).join("")}</ul>`;
 export const portDe = (m, bout) => m.ports.find((p) => p.actif && p.bout === bout);
 
 /* nom et valeur courte d'un élément : étiquette au survol de la baie, et liste du menu */

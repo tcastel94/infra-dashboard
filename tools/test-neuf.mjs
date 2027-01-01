@@ -133,6 +133,33 @@ controle("jour rouge : conseils en pause annoncés avec leurs machines", rouge.t
 const eTravauxTordus = exemple("calme"); eTravauxTordus.derived.todo = { items: [null, 3, { key: 4 }, { key: "x", runs: "a", steps: {}, safe: [null] }], parked: "b" }; eTravauxTordus.derived.agenda = { entries: [{}, null] }; eTravauxTordus.slow.maint = { items: [null, {}] }; eTravauxTordus.derived.jobs = { jobs: [{ runs24: "x" }, null] };
 controle("travaux incohérents : ne plante pas", modele(eTravauxTordus, 0).travaux.taches.length === 1);
 
+/* ---------- parc.js : conteneurs, sauvegardes, disques dur et détails des machines ---------- */
+const pc = calme.parc, ct = (m, id) => m.parc.conteneurs.find((c) => c.id === id);
+controle("parc vide : rien d'inventé", vide.parc.conteneurs.length === 0 && vide.parc.sauvegardes.length === 0 && vide.parc.array === null && vide.parc.gpu === null && vide.parc.gestes.size === 0);
+controle("conteneurs : les trois machines, le malade d'abord, puis les plus gros", pc.conteneurs.length === 8 && pc.conteneurs[0].nom === "documents-exemple" && pc.conteneurs[0].etat === "malade" && pc.conteneurs[1].nom === "films-exemple" && pc.conteneurs.at(-1).etat === "arrete");
+controle("conteneur de clawhost : état lu en SSH, mesures prises en direct", ct(calme, "clawhost/projet-exemple").cpu === 2.1 && ct(calme, "clawhost/projet-exemple").image === "exemple/projet:1");
+controle("conteneur sans mesure du réseau : inconnu, pas 0", ct(calme, "homelab/mesures-exemple").recu === null && ct(calme, "nas/films-exemple").emis === 7800000);
+controle("conteneur arrêté : aucune mesure", ct(calme, "nas/ancien-exemple").mem === null && ct(calme, "nas/ancien-exemple").cpu === null);
+controle("jour rouge : pas de conteneurs d'une machine éteinte", rouge.parc.conteneurs.every((c) => c.machine === "homelab") && rouge.parc.array === null);
+controle("ports publiés : numéros seuls", ct(calme, "nas/films-exemple").ports.join() === "8096");
+controle("sauvegardes : niveau, âge, prochaine nuit", pc.sauvegardes.length === 3 && pc.sauvegardes[0].niveau === "cr" === false && pc.sauvegardes.find((x) => x.id === "appdata").niveau === "wn" && Math.round((calme.t - pc.sauvegardes.find((x) => x.id === "homelab").derniere) / 3600) === 20);
+controle("array : contrôle de parité en cours, avancement", pc.array.demarre === true && Math.round(pc.array.controle.pct) === 41 && pc.array.erreurs === 0);
+const eFixe = exemple("calme"); eFixe.live.nas.array.mdResyncPos = "0"; controle("array : pas de contrôle en cours", modele(eFixe, 0).parc.array.controle === null);
+controle("carte graphique et détails système", pc.gpu.total === 12288 && pc.systeme.homelab.some(([k, v]) => k === "Redémarrage conseillé" && v === "oui") && pc.systeme.clawhost.some(([, v]) => v.includes("Ubuntu")));
+controle("gestes : seulement ceux du moment", pc.gestes.has("parity-pause") && !pc.gestes.has("parity-resume") && pc.gestes.get("smart").modifie === false);
+const eParcTordu = exemple("calme"); eParcTordu.live.nas_containers = [null, 3, { name: 4 }, { name: "x" }]; eParcTordu.derived.backups = { chains: [null, {}] }; eParcTordu.derived.actions = { actions: [1] }; eParcTordu.slow.nas_sched = { df: "a" }; eParcTordu.live.nas.array = null;
+controle("parc incohérent : ne plante pas", modele(eParcTordu, 0).parc.conteneurs.some((c) => c.nom === "x"));
+
+/* ---------- historique.js : note jour par jour, alertes, journal ---------- */
+const hs = calme.historique;
+controle("historique vide : rien d'inventé", vide.historique.notes.length === 0 && vide.historique.journal.length === 0 && vide.historique.alertes === null);
+controle("note jour par jour, du plus ancien au plus récent", hs.notes.length === 30 && hs.notes.at(-1).note === 84.3 && hs.notes[0].t < hs.notes[1].t && Math.round((hs.notes[1].t - hs.notes[0].t) / 86400) === 1);
+controle("ce qui coûte des points, le plus cher d'abord", hs.pertes.get("securite")[0].perte === 16 && hs.pertes.get("securite")[0].conseil.length > 0 && hs.pertes.get("sante").length === 2);
+controle("journal : le plus récent d'abord, machine nommée", hs.journal[0].t > hs.journal.at(-1).t && hs.journal[0].lieu === "NAS" && hs.journal.find((e) => e.machine === "lan").lieu === "Réseau");
+controle("alertes : actives et résolues", hs.alertes.actives.length === 0 && hs.alertes.resolues.length === 1 && hs.alertes.resolues[0].resolue === 1699892000 && panne.historique.alertes.actives.length > 0);
+const eHistTordu = exemple("calme"); eHistTordu.events = [null, 3, { t: "x" }, { t: 5, title: 4 }]; eHistTordu.derived.scores.history = [null, { date: "hier", global: "x" }, 4]; eHistTordu.derived.scores.categories[0].items = "x"; eHistTordu.derived.alerts.active = [null, {}];
+controle("historique incohérent : ne plante pas", modele(eHistTordu, 0).historique.notes.length === 0);
+
 /* ---------- connexion.js : lecture en direct ---------- */
 const { fusion, fraicheur, doitRecharger } = await depuis("neuf/js/connexion.js");
 controle("fraîcheur : 6 s et 20 s", fraicheur(5) === "direct" && fraicheur(6) === "ralenti" && fraicheur(19) === "ralenti" && fraicheur(20) === "coupe");
@@ -199,13 +226,38 @@ controle("heures : à Paris, dites par rapport à maintenant", quand(T0 + 4.5 * 
 controle("durées en minutes", minutes(25) === "25 min" && minutes(80) === "1 h 20" && minutes(120) === "2 h" && minutes(null) === "–");
 
 const { ROUTES, appeler } = await depuis("neuf/js/actions.js");
-controle("actions : seulement des routes connues", Object.values(ROUTES).every((r) => /^\/api\/(maint\/(approve|cancel)|todo\/set|actions\/run)$/.test(r)));
+controle("actions : seulement des routes connues", Object.values(ROUTES).every((r) => /^\/api\/(maint\/(approve|cancel)|todo\/set|actions\/run|alerts\/ack|settings)$/.test(r)));
 controle("actions : en exemple, rien n'est envoyé", (await appeler("valider", { item: "x" }, { exemple: true, envoyer: () => { throw new Error("envoyé !"); } })).ok === false);
 let vu = null; const rep = await appeler("annuler", { entry: "a" }, { envoyer: async (u, o) => { vu = [u, o]; return { ok: true, status: 200, json: async () => ({ ok: true }) }; } });
 controle("actions : en-tête exigé par le serveur", rep.ok === true && vu[0] === "/api/maint/cancel" && vu[1].headers["X-InfraDash"] === "1" && vu[1].method === "POST" && JSON.parse(vu[1].body).entry === "a");
 controle("actions : serveur muet ou en erreur, on le dit", (await appeler("annuler", {}, { envoyer: async () => { throw new TypeError("réseau"); } })).error !== "" && (await appeler("annuler", {}, { envoyer: async () => ({ ok: false, status: 500, json: async () => ({ error: "boum" }) }) })).ok === false
   && (await appeler("annuler", {}, { envoyer: async () => ({ ok: false, status: 502, json: async () => { throw new Error("pas du JSON"); } }) })).ok === false);
 controle("actions : réponse perdue après un envoi, le doute est dit", /peut-être/.test((await appeler("valider", {}, { envoyer: async () => { throw new TypeError("réseau"); } })).error));
+
+/* ---------- vue-machines.js ---------- */
+const { page } = await depuis("neuf/js/vues.js"), { octets } = await depuis("neuf/js/outils.js");
+const hMach = page("machines", calme, {});
+controle("octets lisibles", octets(1258291200) === "1,2 Go" && octets(314572800) === "300 Mo" && octets(null) === "–" && octets(900) === "1 Ko" && octets(38 * 1024 ** 3) === "38 Go");
+controle("page Machines : trois machines, disques, conteneurs, sauvegardes", ["nas", "homelab", "clawhost"].every((x) => hMach.includes(`data-ouvre="machine" data-id="${x}"`)) && hMach.includes('data-ouvre="disque"') && hMach.includes('data-ouvre="conteneur" data-id="nas/documents-exemple"') && hMach.includes('data-ouvre="sauvegarde" data-id="appdata"'));
+controle("conteneurs : recherche sans accents ni majuscules, et tri par machine", page("machines", calme, { "ct.q": "MEDIATHEQUE" }).includes("nas/films-exemple") && !page("machines", calme, { "ct.q": "MEDIATHEQUE" }).includes("nas/documents-exemple") && !page("machines", calme, { "ct.h": "homelab" }).includes("nas/films-exemple"));
+controle("recherche sans résultat : dite, et texte piégé neutralisé", /Aucun conteneur/.test(page("machines", calme, { "ct.q": "zzz" })) && !/<img/.test(page("machines", calme, { "ct.q": "<img src=x>" })));
+controle("fiche d'un conteneur malade : ses mesures et sa tâche", /documents-exemple/.test(fiche(calme, "conteneur", "nas/documents-exemple")) && fiche(calme, "conteneur", "nas/documents-exemple").includes('data-ouvre="tache" data-id="container:documents-exemple:unhealthy"'));
+controle("fiche d'un conteneur arrêté : dit arrêté, sans chiffre", /Arrêté/i.test(fiche(calme, "conteneur", "nas/ancien-exemple")) && !/\d\s?%/.test(fiche(calme, "conteneur", "nas/ancien-exemple")));
+controle("fiche d'une machine : courbes, conteneurs, tâches de cette machine", fiche(calme, "machine", "nas").includes('data-courbe="cpu|nas|24h"') && fiche(calme, "machine", "nas").includes('data-id="maj:lot1"') && !fiche(calme, "machine", "homelab").includes('data-id="maj:lot1"'));
+controle("fiche d'un disque : température dans le temps et état de santé", fiche(calme, "disque", 4).includes('data-courbe="disk_temp|nas|24h|disk3"') && fiche(calme, "disque", 4).includes('data-geste="smart"') && fiche(calme, "disque", 0).includes('data-geste="parity-pause"'));
+controle("fiche d'une sauvegarde en retard : le problème et la vérification", /manque/.test(fiche(calme, "sauvegarde", "appdata")) && fiche(calme, "sauvegarde", "appdata").includes('data-geste="appdata"') && !fiche(calme, "sauvegarde", "homelab").includes("data-geste"));
+controle("machines et fiches : aucun lien vers l'ancienne interface", !/href="\//.test(hMach + ["nas", "homelab", "clawhost"].map((x) => fiche(calme, "machine", x)).join("") + fiche(calme, "disque", 1) + fiche(calme, "onduleur") + fiche(calme, "tempo") + fiche(calme, "sauvegarde", "homelab") + fiche(calme, "conteneur", "nas/films-exemple")));
+controle("machines sans rien de lu : pas de valeur inventée", !/NaN|undefined|null/.test(page("machines", vide, {}) + page("machines", rouge, {}) + fiche(rouge, "machine", "nas")));
+const { morceler } = await depuis("neuf/js/courbes.js");
+controle("courbe : un trou de mesure coupe le trait", morceler([[0, 1], [60, 2], [600, 3], [660, 4]], 60).length === 2 && morceler([[0, 1], [60, 2], [120, 3]], 60).length === 1 && morceler([], 60).length === 0);
+
+/* ---------- vue-historique.js ---------- */
+const hHist = page("historique", calme, {});
+controle("page Historique : note, courbes des trois machines, journal", hHist.includes('data-courbe="note|') && hHist.includes('data-courbe="cpu|*|24h"') && hHist.includes("clawhost ne répond plus") && !/href="\//.test(hHist));
+controle("courbes : mesure et durée choisies", page("historique", calme, { "h.mesure": "reseau", "h.duree": "7d" }).includes('data-courbe="reseau|*|7d"') && page("historique", calme, { "h.mesure": "x", "h.duree": "<b>" }).includes('data-courbe="cpu|*|24h"'));
+controle("journal filtré par machine", !page("historique", calme, { "j.h": "homelab" }).includes("clawhost ne répond plus") && page("historique", calme, { "j.h": "homelab" }).includes("Sauvegarde du homelab"));
+controle("fiche d'un domaine de la note : ce qui coûte, et quoi faire", /Limiter l&#39;adresse/.test(fiche(calme, "domaine", "securite")) && /16/.test(fiche(calme, "domaine", "securite")) && fiche(calme, "domaine", "x") === "");
+const hAl = page("historique", panne, {}); controle("alertes actives : bouton pour les ranger", hAl.includes("data-acquitte=") && !/NaN|undefined|null/.test(hAl + hHist + page("historique", vide, {})));
 
 /* ---------- la baie en 3D : ce qui se vérifie sans navigateur ---------- */
 const { niveauSuivant } = await depuis("neuf/js/qualite.js"), { TRAJET, COULEUR, placePort } = await depuis("neuf/js/cables.js");
