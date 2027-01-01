@@ -19,7 +19,7 @@ import subprocess
 import threading
 import time
 
-from . import switch, wifi
+from . import genre, switch, wifi
 from .config import DATA_DIR, HOSTS, KNOWN_IPS
 from .state import STATE
 
@@ -384,9 +384,11 @@ def _random_mac(mac):
 _WIFI_HINTS = ("espressif", "tuya", "shelly", "xiaomi", "lumi", "dreame", "smart innovation", "watch", "iphone", "ipad", "android", "galaxy", "pixel")
 
 
-def classify_link(d, rtt, ov, host_link=None, ap=None):
+def classify_link(d, rtt, ov, host_link=None, ap=None, sw=None):
     """Type de liaison avec ses indices ; jamais de certitude affichée quand les indices divergent.
-    `ap` : fiche du client lue sur le routeur (voir wifi.snapshot), source « routeur » juste après le réglage manuel."""
+    `ap` : fiche du client lue sur le routeur (voir wifi.snapshot), source « routeur » juste après le réglage manuel.
+    `sw` : port du switch où l'appareil est vu (voir _sw_field). Seul sur son port, il y est branché par câble. À plusieurs, un point
+    d'accès Wi-Fi peut être au bout : câble, mais moins sûr, et sans valeur pour une adresse aléatoire (téléphone, montre)."""
     if ov:
         return {"type": ov, "source": "manuel", "confidence": "forte", "evidence": ["défini par vous"], "speed_mbps": (host_link or {}).get("speed_mbps")}
     if ap:
@@ -398,6 +400,10 @@ def classify_link(d, rtt, ov, host_link=None, ap=None):
     if host_link:
         return {"type": host_link["type"], "source": "interface locale", "confidence": "forte", "speed_mbps": host_link.get("speed_mbps"),
                 "evidence": [f"interface {host_link.get('iface', '?')} lue sur la machine" + (f", {host_link['speed_mbps']} Mb/s négociés" if host_link.get("speed_mbps") else "")]}
+    role = (sw or {}).get("role")
+    if role == "direct" or (role == "partagé" and not _random_mac(d["mac"])):
+        return {"type": "wired", "source": "switch", "confidence": "forte" if role == "direct" else "moyenne", "speed_mbps": None,
+                "evidence": [f"switch : vu sur le port {sw.get('port')}" + ("" if role == "direct" else ", avec d'autres appareils")]}
     wired = wifi = 0
     ev = []
     ns = d.get("ns_conn")
@@ -466,21 +472,12 @@ def _base_name(r, d):
     return r.get("name") or d.get("name") or r.get("hostname") or d.get("vendor") or "Appareil inconnu"
 
 
+_ICONE_MACHINE = {"nas": "nas", "homelab": "server", "clawhost": "claw", "ha": "home", "box": "router", "switch": "router", "pc": "pc"}
+
+
 def _guess_icon(d, ports):
-    from .netscan import _cat
-    inf = d.get("infra")
-    if inf:
-        return {"nas": "nas", "homelab": "server", "clawhost": "claw", "ha": "home", "box": "router", "pc": "pc"}.get(inf, "server")
-    low = f"{d.get('name', '')} {d.get('vendor', '')} {d.get('ns_type', '')}".lower()
-    for keys, ic in ((("camera", "cam", "indoorcam", "ezviz", "hikvision"), "camera"), (("printer", "brw", "epson", "canon", "hp ", "brother"), "printer"),
-                     (("tv", "webos", "apple tv", "shield", "roku", "chromecast", "yamaha", "rx-a", "samsung"), "tv"),
-                     (("sonos", "speaker", "bose", "audiocast", "google-home", "google-mini", "fuchsia", "nest", "echo"), "speaker"), (("hue", "philips", "lighting", "lumi", "ampoule"), "bulb"),
-                     (("watch", "montre"), "watch"), (("ipad", "tablet", "tab "), "tablet"), (("iphone", "pixel", "galaxy", "android", "phone", "s25", "s24"), "phone"),
-                     (("nintendo", "xbox", "playstation", "ps5"), "gamepad"), (("nuki",), "lock"), (("router", "switch", "d-link", "dgs-", "ubiquiti", "tp-link"), "router"),
-                     (("espressif", "tuya", "shelly", "smart innovation", "iot", "plug"), "plug"), (("mac", "win-", "laptop", "pc"), "laptop")):
-        if any(k in low for k in keys):
-            return ic
-    return {"Réseau": "router", "Multimédia": "tv", "Maison connectée": "plug", "Mobiles": "phone", "Ordinateurs & serveurs": "pc"}.get(_cat(d.get("name"), d.get("ns_type"), d.get("vendor")), "unknown")
+    """Icône d'un appareil : son rôle si c'est une machine suivie, sinon voir genre.py (la même table donne sa famille)."""
+    return _ICONE_MACHINE.get(d.get("infra"), "server") if d.get("infra") else genre.deviner(d.get("name"), d.get("ns_type"), d.get("vendor"))[0]
 
 
 def publish():
@@ -497,9 +494,8 @@ def publish():
                      "known": True, "risk": "safe", "services": [], "flags": [], "in_ns": False}
     for mac, h in scan.items():
         if mac not in base:
-            from .netscan import _cat
             base[mac] = {"mac": mac, "ip": h["ip"], "alive": h["alive"], "name": h.get("hostname") or "Appareil inconnu", "vendor": "", "infra": None,
-                         "cat": _cat(h.get("hostname")), "known": False, "risk": "safe", "services": [], "flags": ["nouveau", "à identifier"], "in_ns": False}
+                         "cat": genre.deviner(h.get("hostname"))[1], "known": False, "risk": "safe", "services": [], "flags": ["nouveau", "à identifier"], "in_ns": False}
     hostlinks = STATE.get("slow", "host_links") or {}
     hl = {HOME_IP: local_link() and dict(local_link(), host="homelab")}
     for hk, v in hostlinks.items():
@@ -519,7 +515,8 @@ def publish():
         ports = h.get("ports")
         ban = h.get("banners") or {}
         rec = snap["clients"].get(mac) if snap["fresh"] else None
-        link = classify_link(d, h.get("rtt"), r.get("conn") or None, hl.get(d.get("ip")), ap=rec)
+        sw = _sw_field(mac, ssnap)
+        link = classify_link(d, h.get("rtt"), r.get("conn") or None, hl.get(d.get("ip")), ap=rec, sw=sw)
         flags = list(d.get("flags") or [])
         is_new = bool(r) and not r.get("ack") and not r.get("baseline")
         if is_new and "nouveau" not in flags:
@@ -536,7 +533,7 @@ def publish():
             "icon": r.get("icon") or _guess_icon(d, ports), "custom_icon": bool(r.get("icon")), "custom_conn": r.get("conn") or "", "known": known, "trusted": trusted,
             "risk": d.get("risk") or "safe", "risk_score": d.get("risk_score"), "risk_factors": d.get("risk_factors") or [],
             "services": d.get("services") or [], "ports": ri, "banners": {str(k): v for k, v in ban.items()}, "ports_t": h.get("deep_t"),
-            "rtt": h.get("rtt"), "link": link, "ap": _ap_field(link["type"], rec, snap, bool(d.get("alive"))), "ns_conn": d.get("ns_conn"), "ns_mbps": d.get("ns_mbps"), "switch_port": d.get("switch_port"), "sw": _sw_field(mac, ssnap),
+            "rtt": h.get("rtt"), "link": link, "ap": _ap_field(link["type"], rec, snap, bool(d.get("alive"))), "ns_conn": d.get("ns_conn"), "ns_mbps": d.get("ns_mbps"), "switch_port": d.get("switch_port"), "sw": sw,
             "random_mac": _random_mac(mac), "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen"), "ips": r.get("ips") or [],
             "note": r.get("note") or "", "room": clean_room(r.get("room")), "is_new": is_new, "flags": flags, "ns_ip": d.get("ns_ip"), "in_ns": d.get("in_ns"), "ns_id": d.get("ns_id"),
             "state": h.get("state")})
