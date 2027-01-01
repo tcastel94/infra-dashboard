@@ -180,6 +180,9 @@ body:is([data-onglet=flux], [data-onglet=internet]) :is(.note3, .nom) { display:
   body[data-onglet=flux]:not(.sans3d) .fiche { pointer-events: auto; }
   body[data-onglet=flux]:not(.sans3d) .fond { display: none; }
 }
+@media (min-width: 761px) and (max-height: 880px) {   /* écran bas : la dernière ligne de la liste toucherait la dalle du bureau */
+  body:not(.sans3d) .meneurs:not(.piece) li:nth-child(n+5) { display: none; }
+}
 @media (min-width: 761px) and (max-width: 1240px), (min-width: 761px) and (max-height: 760px) {   /* fenêtre réduite : la liste laisse la place aux pièces */
   body:not(.sans3d) .meneurs:not(.piece) { width: 236px; }
   body:not(.sans3d) .meneurs:not(.piece) li:nth-child(n+4) { display: none; }
