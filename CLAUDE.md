@@ -41,7 +41,7 @@ node tools/test-nav.js
 node tools/test-neuf.mjs && python3 -I tools/test-neuf.py
 
 # Règles de veille, opérateur de nuit et créneaux de maintenance : exemples écrits à la main, ni machine ni IA contactée
-python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-wifi.py && python3 -I tools/test-widget.py && python3 -I tools/test-switch.py && python3 -I tools/test-cablage.py && python3 -I tools/test-tempo.py && python3 -I tools/test-todo.py && python3 -I tools/test-distro.py
+python3 -I tools/test-watch.py && python3 -I tools/test-night.py && python3 -I tools/test-maint.py && python3 -I tools/test-agenda.py && python3 -I tools/test-tgbot.py && python3 -I tools/test-remedy.py && python3 -I tools/test-pilot.py && python3 -I tools/test-flowmap.py && python3 -I tools/test-wifi.py && python3 -I tools/test-widget.py && python3 -I tools/test-switch.py && python3 -I tools/test-cablage.py && python3 -I tools/test-tempo.py && python3 -I tools/test-todo.py && python3 -I tools/test-distro.py && python3 -I tools/test-lan.py
 ```
 
 Le banc de l'IA (`tools/night-bench.py`) interroge l'Ollama du NAS : il ne tourne que sur le homelab, jamais dans le cloud.
@@ -57,12 +57,12 @@ INFRADASH_STAGING=1 INFRADASH_HOST=127.0.0.1 python3 -I server.py
 
 - `INFRADASH_STAGING=1` : aucune écriture dans VictoriaMetrics, pas d'IA Ollama (GPU), aucune notification Unraid.
 - `INFRADASH_HOST=127.0.0.1` : le port 7070 n'est pas exposé sur toutes les interfaces.
-- Ouvrir `http://127.0.0.1:7070` (Playwright préinstallé). Le contrôle d'en-tête `Host` accepte les IP et `localhost`.
+- Ouvrir `http://127.0.0.1:7070` (Playwright préinstallé) : il renvoie vers `/neuf/` ; l'ancienne interface est sur `/ancien/`, la vue iPad sur `/kiosk`. Le contrôle d'en-tête `Host` accepte les IP et `localhost`.
 - L'écran est « dégradé » : on vérifie la mise en page et l'absence d'erreur JS, pas les valeurs.
-- Vue « Flux live » avec un jeu d'exemple (chiffres écrits à la main, aucune machine contactée) : `http://127.0.0.1:7070/?demo=calme#flows`, ou `?demo=sature` ; focus sur une pièce : `http://127.0.0.1:7070/?demo=calme#flows/lan4`.
+- Vue « Flux live » avec un jeu d'exemple (chiffres écrits à la main, aucune machine contactée) : `http://127.0.0.1:7070/ancien/?demo=calme#flows`, ou `?demo=sature` ; focus sur une pièce : `http://127.0.0.1:7070/ancien/?demo=calme#flows/lan4`.
 - Contrôle visuel de « Flux live » (serveur de test lancé, session cloud seulement, jamais sur le homelab) : `node tools/visu-flux.js <dossier hors dépôt>` ; la dernière ligne doit dire « N contrôles passés. », sans aucune ligne « ÉCHEC ».
 - Contrôle visuel de la carte « Switch » (mêmes contraintes) : `node tools/visu-switch.js <dossier hors dépôt>` ; dernière ligne « N contrôles passés. », sans aucune ligne « ÉCHEC ».
-- Contrôle visuel de la nouvelle interface (mêmes contraintes, environ 1 min 30) : `node tools/visu-neuf.js <dossier hors dépôt>` ; dernière ligne « N contrôles passés. ». `SEUL="<mot>"` n'en rejoue qu'une partie.
+- Contrôle visuel de la nouvelle interface (mêmes contraintes, plusieurs minutes) : `node tools/visu-neuf.js <dossier hors dépôt>` ; dernière ligne « N contrôles passés. ». `SEUL="<mot>"` n'en rejoue qu'une partie.
 - Arrêter le serveur et ne rien committer de `data/` ni `logs/` (déjà dans `.gitignore`).
 
 ## Validation sur le homelab (à donner à l'utilisateur)

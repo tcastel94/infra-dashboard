@@ -144,10 +144,13 @@ function ficheListe(m) {
     + (main.some((x) => x.gain) ? `<p class="note">À droite : les points gagnés sur ta note.</p>` : "");
 }
 
+/* la porte vers la liste complète, sur la page Machines et au pied de la fiche de la nuit ; la liste est dans vue-machines.js */
+export const lignePlanning = (m) => { const n = m.travaux.planning.filter((x) => x.active).length; return ligne("planning", "", ic("attente"), "", "Toutes les tâches planifiées", `${n} active${n > 1 ? "s" : ""}, leurs horaires et leurs commandes`); };
 function ficheNuit(m) {
   const n = m.travaux.nuit;
   return entete(ic("nuit"), "", m.t >= n.debut ? "Cette nuit" : "La nuit prochaine", n.taches ? `${n.taches} tâches entre 22 h et 8 h.` : "Aucune tâche connue entre 22 h et 8 h.")
-    + `<ul class="horaire">${n.lignes.map((l) => `<li><b>${heure(l.t)}</b><span>${phrase(l.titres.join(", "))}</span><small>${esc(l.machines.join(", "))}</small></li>`).join("")}</ul>`;
+    + `<ul class="horaire">${n.lignes.map((l) => `<li><b>${heure(l.t)}</b><span>${phrase(l.titres.join(", "))}</span><small>${esc(l.machines.join(", "))}</small></li>`).join("")}</ul>`
+    + (m.travaux.planning.length ? `<div class="lignes">${lignePlanning(m)}</div>` : "");
 }
 
 export const FICHES_TRAVAUX = { tache: ficheTache, creneau: ficheCreneau, lot: ficheLot, liste: ficheListe, nuit: ficheNuit };

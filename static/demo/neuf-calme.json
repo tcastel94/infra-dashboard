@@ -1981,126 +1981,16 @@
   },
   "jobs": {
    "jobs": [
-    {
-     "id": "Sauvegarde de clawhost",
-     "title": "Sauvegarde de clawhost",
-     "host": "nas",
-     "cat": "backup",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700015400
-     ],
-     "human": "chaque nuit"
-    },
-    {
-     "id": "Sauvegarde des applications",
-     "title": "Sauvegarde des applications",
-     "host": "nas",
-     "cat": "backup",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700017200
-     ],
-     "human": "chaque nuit"
-    },
-    {
-     "id": "Déplacement du cache vers les disques",
-     "title": "Déplacement du cache vers les disques",
-     "host": "nas",
-     "cat": "stockage",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700016000
-     ],
-     "human": "chaque nuit"
-    },
-    {
-     "id": "Analyse de la bibliothèque",
-     "title": "Analyse de la bibliothèque",
-     "host": "nas",
-     "cat": "media",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700010000
-     ],
-     "human": "chaque nuit"
-    },
-    {
-     "id": "Vérification des films",
-     "title": "Vérification des films",
-     "host": "nas",
-     "cat": "media",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700010000
-     ],
-     "human": "chaque nuit"
-    },
-    {
-     "id": "Nettoyage des journaux",
-     "title": "Nettoyage des journaux",
-     "host": "homelab",
-     "cat": "maintenance",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700002800
-     ],
-     "human": "chaque nuit"
-    },
-    {
-     "id": "Sauvegarde du homelab",
-     "title": "Sauvegarde du homelab",
-     "host": "homelab",
-     "cat": "backup",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700013600
-     ],
-     "human": "chaque nuit"
-    },
-    {
-     "id": "Renouvellement des certificats",
-     "title": "Renouvellement des certificats",
-     "host": "homelab",
-     "cat": "maintenance",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700025300
-     ],
-     "human": "chaque nuit"
-    },
-    {
-     "id": "Relevé très fréquent",
-     "title": "Relevé très fréquent",
-     "host": "homelab",
-     "cat": "supervision",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700006400
-     ],
-     "human": "chaque nuit"
-    },
-    {
-     "id": "Tâche désactivée",
-     "title": "Tâche désactivée",
-     "host": "nas",
-     "cat": "backup",
-     "enabled": false,
-     "per_day": 1,
-     "runs24": [
-      1700020800
-     ],
-     "human": "chaque nuit"
-    }
+    {"id": "nas:1000", "title": "Sauvegarde de clawhost", "host": "nas", "cat": "backup", "enabled": true, "per_day": 1, "runs24": [1700015400], "human": "tous les jours à 03:30", "schedule": "30 3 * * *", "user": "root", "verified": true, "note": "", "source": "cron", "command": "/boot/exemple/tache-1.sh", "desc": "", "next": 1700015400, "prev": 1699929000},
+    {"id": "nas:1001", "title": "Sauvegarde des applications", "host": "nas", "cat": "backup", "enabled": true, "per_day": 1, "runs24": [1700017200], "human": "tous les jours à 04:00", "schedule": "0 4 * * *", "user": "root", "verified": true, "note": "", "source": "cron", "command": "/boot/exemple/tache-2.sh", "desc": "", "next": 1700017200, "prev": 1699930800},
+    {"id": "nas:1002", "title": "Déplacement du cache vers les disques", "host": "nas", "cat": "stockage", "enabled": true, "per_day": 1, "runs24": [1700016000], "human": "tous les jours à 03:40", "schedule": "40 3 * * *", "user": "root", "verified": true, "note": "", "source": "cron", "command": "/boot/exemple/tache-3.sh", "desc": "", "next": 1700016000, "prev": 1699929600},
+    {"id": "nas:1003", "title": "Analyse de la bibliothèque", "host": "nas", "cat": "media", "enabled": true, "per_day": 1, "runs24": [1700010000], "human": "tous les jours à 02:00", "schedule": "0 2 * * *", "user": "root", "verified": true, "note": "", "source": "cron", "command": "/boot/exemple/tache-4.sh", "desc": "", "next": 1700010000, "prev": 1699923600},
+    {"id": "nas:1004", "title": "Vérification des films", "host": "nas", "cat": "media", "enabled": true, "per_day": 1, "runs24": [1700010000], "human": "tous les jours à 02:00", "schedule": "0 2 * * *", "user": "root", "verified": true, "note": "", "source": "cron", "command": "/boot/exemple/tache-5.sh", "desc": "", "next": 1700010000, "prev": 1699923600},
+    {"id": "homelab:1005", "title": "Nettoyage des journaux", "host": "homelab", "cat": "maintenance", "enabled": true, "per_day": 1, "runs24": [1700002800], "human": "tous les jours à 00:00", "schedule": "0 0 * * *", "user": "root", "verified": true, "note": "", "source": "crontab root", "command": "/home/exemple/tache-6.sh", "desc": "", "next": 1700002800, "prev": 1699916400},
+    {"id": "homelab:1006", "title": "Sauvegarde du homelab", "host": "homelab", "cat": "backup", "enabled": true, "per_day": 1, "runs24": [1700013600], "human": "tous les jours à 03:00", "schedule": "0 3 * * *", "user": "root", "verified": true, "note": "", "source": "crontab root", "command": "/home/exemple/tache-7.sh", "desc": "Archive la configuration, puis la copie sur le NAS.", "next": 1700013600, "prev": 1699927200},
+    {"id": "homelab:1007", "title": "Renouvellement des certificats", "host": "homelab", "cat": "maintenance", "enabled": true, "per_day": 1, "runs24": [1700025300], "human": "tous les jours à 06:15", "schedule": "15 6 * * *", "user": "root", "verified": true, "note": "", "source": "crontab root", "command": "/home/exemple/tache-8.sh", "desc": "", "next": 1700025300, "prev": 1699938900},
+    {"id": "homelab:1008", "title": "Relevé très fréquent", "host": "homelab", "cat": "supervision", "enabled": true, "per_day": 288, "runs24": [1700006400], "human": "toutes les 5 min", "schedule": "*/5 * * * *", "user": "root", "verified": true, "note": "", "source": "timer systemd", "command": "/home/exemple/tache-9.sh", "desc": "", "next": 1700006400, "prev": 1699920000},
+    {"id": "nas:1009", "title": "Tâche désactivée", "host": "nas", "cat": "backup", "enabled": false, "per_day": 1, "runs24": [1700020800], "human": "désactivé", "schedule": "0 5 * * *", "user": "root", "verified": true, "note": "", "source": "cron", "command": "/boot/exemple/tache-10.sh", "desc": ""}
    ]
   },
   "actions": {

@@ -1,4 +1,4 @@
-/* InfraDash, nouvelle interface : la page Machines et ses fiches (machine, disque, conteneur, sauvegarde, onduleur).
+/* InfraDash, nouvelle interface : la page Machines et ses fiches (machine, disque, conteneur, sauvegarde, onduleur, tâches planifiées).
    Fonctions pures : du modèle vers du HTML. ui : ce que l'utilisateur a réglé sur la page (recherche, filtre, liste dépliée), voir app.js ;
    les commandes qui le changent portent data-regle + data-val (bouton) ou data-cherche (champ). */
 import { esc, nombre, duree, octets, quand, ic } from "./outils.js";
@@ -7,7 +7,7 @@ import { MACHINES } from "./travaux.js";
 import { courbe } from "./courbes.js";
 import { ETATS, plein, enPanne, voyant, phrase, mesure, enTete, ligneMachine } from "./morceaux.js";
 import { avecQui } from "./vue-reseau.js";
-import { ligne, ligneTache, ligneCreneau, geste, faits } from "./vue-aujourdhui.js";
+import { ligne, ligneTache, ligneCreneau, lignePlanning, commande, geste, faits } from "./vue-aujourdhui.js";
 
 const COURTE = 5;   // conteneurs montrés avant « Voir tout »
 const sansAccent = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -48,7 +48,8 @@ export function machines(m, ui = {}) {
     + `<section class="card" style="--i:1">${Object.keys(MACHINES).map((id) => ligneMachine(m, id)).join("")}</section>`
     + (m.disques.length ? `<section class="card" style="--i:2"><h3>Disques du NAS</h3><div class="baies">${m.disques.map(baieDisque).join("")}</div>${phraseArray(m)}</section>` : "")
     + carteConteneurs(m, ui)
-    + (p.sauvegardes.length ? `<section class="card" style="--i:4"><h3>Sauvegardes</h3><div class="lignes">${p.sauvegardes.map((s) => ligneSauvegarde(s, m.t)).join("")}</div></section>` : "");
+    + (p.sauvegardes.length ? `<section class="card" style="--i:4"><h3>Sauvegardes</h3><div class="lignes">${p.sauvegardes.map((s) => ligneSauvegarde(s, m.t)).join("")}</div></section>` : "")
+    + (m.travaux.planning.length ? `<section class="card" style="--i:5"><div class="lignes">${lignePlanning(m)}</div></section>` : "");
 }
 
 /* ---------- fiches ---------- */
@@ -106,4 +107,21 @@ function ficheOnduleur(m) {
     + `<div class="mesures deux">${mesure("Batterie", o.batterie, " %")}${mesure("Autonomie", o.minutes, " min", { max: 120 })}</div>` + gestes(m, ["ups", "shutdowns"]);
 }
 
-export const FICHES_MACHINES = { machine: ficheMachine, disque: ficheDisque, conteneur: ficheConteneur, sauvegarde: ficheSauvegarde, onduleur: ficheOnduleur };
+/* ---------- tâches planifiées ---------- */
+const lignePlanifiee = (x, t) => ligne("planifiee", x.id, ic(x.active ? "attente" : "stop"), x.active ? "" : "gris", x.titre, [x.lieu, x.rythme].filter(Boolean).join(", "), x.prochaine === null ? "" : `<em class="val">${quand(x.prochaine, t)}</em>`);
+function fichePlanning(m, id, ui = {}) {
+  const tous = m.travaux.planning, q = sansAccent(ui["pl.q"] || "").trim(), h = ui["pl.h"] || "", presentes = Object.keys(MACHINES).filter((x) => tous.some((j) => j.machine === x)), actives = tous.filter((x) => x.active).length;
+  const vus = tous.filter((x) => (!h || x.machine === h) && (!q || sansAccent([x.titre, x.detail, x.commande].join(" ")).includes(q)));
+  return enTete("ok", "Tâches planifiées", tous.length ? `${pluriel(actives, "active")}${tous.length > actives ? `, ${pluriel(tous.length - actives, "désactivée")}` : ""}. La prochaine d'abord.` : "Aucune tâche lue pour l'instant.")
+    + (tous.length ? `<div class="outils"><label class="champ petit">${ic("cherche")}<input type="search" data-cherche="pl.q" value="${esc(ui["pl.q"] || "")}" placeholder="Chercher" aria-label="Chercher une tâche planifiée"></label>${presentes.length > 1 ? segments("pl.h", h, [["", "Toutes"], ...presentes.map((x) => [x, MACHINES[x]])], "Machine") : ""}</div>` : "")
+    + (vus.length || !tous.length ? lignes(vus.map((x) => lignePlanifiee(x, m.t))) : `<p class="note">Aucune tâche ne correspond.</p>`);
+}
+function fichePlanifiee(m, id) {
+  const x = m.travaux.planning.find((k) => k.id === id); if (!x) return "";
+  return enTete(x.active ? "ok" : "off", phrase(x.titre), x.active ? `Sur ${x.lieu}${x.rythme ? `, ${phrase(x.rythme)}` : ""}.` : `Désactivée, sur ${x.lieu}.`)
+    + (x.detail ? `<p class="dire">${phrase(x.detail)}</p>` : "") + (x.sure ? "" : `<p class="note wn">Horaire lu dans une sauvegarde ou à l'installation, pas relu sur la machine : à confirmer.</p>`)
+    + faits([["Prochaine", x.prochaine === null ? "–" : quand(x.prochaine, m.t)], ["Précédente", x.precedente === null ? "" : quand(x.precedente, m.t)], ["Cron", x.cron ? `<code>${esc(x.cron)}</code>` : ""], ["Lancée par", esc(x.par)], ["Définie dans", esc(x.source)]])
+    + (x.commande ? `<h3>Commande</h3>${commande(x.commande)}` : "");
+}
+
+export const FICHES_MACHINES = { machine: ficheMachine, disque: ficheDisque, conteneur: ficheConteneur, sauvegarde: ficheSauvegarde, onduleur: ficheOnduleur, planning: fichePlanning, planifiee: fichePlanifiee };

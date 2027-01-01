@@ -253,6 +253,13 @@ controle("machines : la recherche filtre et garde le clavier, les boutons choisi
   verifie(await page.getAttribute(`[data-regle="ct.h"][data-val="homelab"]`, "aria-pressed") === "true", "le bouton choisi ne reste pas enfoncé"); await page.waitForTimeout(300); await photo(page, "machines-filtre");
 });
 
+controle("tâches planifiées : recherche dans la fiche sans perdre le clavier, détail, retour à la liste filtrée", async (ouvrir) => {
+  const page = await ouvrir("/neuf/#machines", { taille: TEL, avant: faux([], () => ({})) }), lignes = () => page.$$eval('#fiche [data-ouvre="planifiee"]', (l) => l.length);
+  await page.click('#vue [data-ouvre="planning"]'); await page.click('#fiche [data-cherche="pl.q"]'); await page.keyboard.type("sauvegarde", { delay: 30 }); await page.waitForTimeout(3500);
+  verifie(await lignes() === 3 && await page.evaluate(() => document.activeElement.dataset.cherche) === "pl.q", `${await lignes()} lignes, ou clavier perdu`);
+  await page.click('#fiche [data-ouvre="planifiee"]'); await ficheOuverte(page, "Commande"); const d = await deborde(page); verifie(!d, d); await photo(page, "planifiee"); await page.click("[data-revenir]"); await ficheOuverte(page, "Tâches planifiées"); verifie(await lignes() === 3, "la recherche est perdue au retour");
+});
+
 const COURBES = EXEMPLE("courbes");
 controle("courbes : lues par /api/history, trou respecté, valeurs au survol, panne de l'historique dite", async (ouvrir) => {
   const lues = []; let casse = false;

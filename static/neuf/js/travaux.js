@@ -10,7 +10,10 @@
      pause: { n, machines: [nom] },      conseils suspendus parce que leur machine est éteinte
      creneaux: [Creneau],                en cours d'abord, puis par heure
      finis: [Creneau],                   finis depuis moins de 24 h, le plus récent d'abord
-     nuit: { debut, fin, taches, lignes: [{ t, titres, machines }] } }
+     nuit: { debut, fin, taches, lignes: [{ t, titres, machines }] },
+     planning: [Planifiee] }             toutes les tâches planifiées (cron, timers, User Scripts), la prochaine d'abord, les désactivées à la fin
+   Planifiee = { id, titre, detail, machine, lieu, rythme, cron, prochaine, precedente, active, sure, par, source, commande }
+     sure : false si l'horaire vient d'une sauvegarde ou de l'installation, et n'a pas été relu sur la machine.
    Tache.role : « infradash » (un bouton peut la régler), « programme » (créneau déjà validé), « toi » (à faire à la main). */
 
 import { objet, liste, texte, textes, nombre } from "./lire.js";
@@ -86,6 +89,13 @@ function nuit(jobs, t) {
   return { debut, fin, taches: lignes.reduce((n, l) => n + l.titres.length, 0), lignes };
 }
 
+/* la commande est affichée telle que le serveur l'envoie : il en a déjà retiré les mots de passe (redact, dans infradash/model.py) */
+const planifiee = (j) => ({
+  id: texte(j.id), titre: titre(j.title) || "Tâche sans nom", detail: texte(j.desc), machine: texte(j.host), lieu: nomMachine(j.host), rythme: texte(j.human), cron: texte(j.schedule),
+  prochaine: j.enabled ? nombre(j.next) : null, precedente: nombre(j.prev), active: j.enabled === true, sure: j.verified !== false, par: texte(j.user), source: texte(j.source), commande: texte(j.command),
+});
+const planning = (jobs) => liste(jobs).filter((j) => texte(j.id)).map(planifiee).sort((a, b) => b.active - a.active || (a.prochaine ?? Infinity) - (b.prochaine ?? Infinity) || a.titre.localeCompare(b.titre, "fr"));
+
 export function travaux(slow, der, t) {
   const todo = objet(der.todo), agenda = objet(der.agenda), moteur = objet(der.remedy), caps = objet(agenda.caps);
   const plans = new Map(liste(objet(slow.maint).items).filter((i) => i.id).map((i) => [i.id, i]));
@@ -98,6 +108,6 @@ export function travaux(slow, der, t) {
     pause: { n: nombre(objet(todo.counts).suspended) || 0, machines: textes(todo.suspended_hosts).map(nomMachine) },
     creneaux: actives.map((e) => creneau(e, moteur)).sort((a, b) => (a.etat === "en cours" ? 0 : 1) - (b.etat === "en cours" ? 0 : 1) || a.debut - b.debut),
     finis: entrees.filter((e) => !ACTIFS.includes(e.status) && e.status !== "annulé").map((e) => creneau(e, moteur)).filter((c) => c.fini !== null && t - c.fini < JOUR_S).sort((a, b) => b.fini - a.fini),
-    nuit: nuit(objet(der.jobs).jobs, t),
+    nuit: nuit(objet(der.jobs).jobs, t), planning: planning(objet(der.jobs).jobs),
   };
 }

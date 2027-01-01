@@ -1547,54 +1547,10 @@
   },
   "jobs": {
    "jobs": [
-    {
-     "id": "Nettoyage des journaux",
-     "title": "Nettoyage des journaux",
-     "host": "homelab",
-     "cat": "maintenance",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700002800
-     ],
-     "human": "chaque nuit"
-    },
-    {
-     "id": "Sauvegarde du homelab",
-     "title": "Sauvegarde du homelab",
-     "host": "homelab",
-     "cat": "backup",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700013600
-     ],
-     "human": "chaque nuit"
-    },
-    {
-     "id": "Renouvellement des certificats",
-     "title": "Renouvellement des certificats",
-     "host": "homelab",
-     "cat": "maintenance",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700025300
-     ],
-     "human": "chaque nuit"
-    },
-    {
-     "id": "Relevé très fréquent",
-     "title": "Relevé très fréquent",
-     "host": "homelab",
-     "cat": "supervision",
-     "enabled": true,
-     "per_day": 1,
-     "runs24": [
-      1700006400
-     ],
-     "human": "chaque nuit"
-    }
+    {"id": "homelab:1000", "title": "Nettoyage des journaux", "host": "homelab", "cat": "maintenance", "enabled": true, "per_day": 1, "runs24": [1700002800], "human": "tous les jours à 00:00", "schedule": "0 0 * * *", "user": "root", "verified": true, "note": "", "source": "crontab root", "command": "/home/exemple/tache-1.sh", "desc": "", "next": 1700002800, "prev": 1699916400},
+    {"id": "homelab:1001", "title": "Sauvegarde du homelab", "host": "homelab", "cat": "backup", "enabled": true, "per_day": 1, "runs24": [1700013600], "human": "tous les jours à 03:00", "schedule": "0 3 * * *", "user": "root", "verified": true, "note": "", "source": "crontab root", "command": "/home/exemple/tache-2.sh", "desc": "Archive la configuration, puis la copie sur le NAS.", "next": 1700013600, "prev": 1699927200},
+    {"id": "homelab:1002", "title": "Renouvellement des certificats", "host": "homelab", "cat": "maintenance", "enabled": true, "per_day": 1, "runs24": [1700025300], "human": "tous les jours à 06:15", "schedule": "15 6 * * *", "user": "root", "verified": true, "note": "", "source": "crontab root", "command": "/home/exemple/tache-3.sh", "desc": "", "next": 1700025300, "prev": 1699938900},
+    {"id": "homelab:1003", "title": "Relevé très fréquent", "host": "homelab", "cat": "supervision", "enabled": true, "per_day": 288, "runs24": [1700006400], "human": "toutes les 5 min", "schedule": "*/5 * * * *", "user": "root", "verified": true, "note": "", "source": "timer systemd", "command": "/home/exemple/tache-4.sh", "desc": "", "next": 1700006400, "prev": 1699920000}
    ]
   },
   "backups": {
