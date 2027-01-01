@@ -44,7 +44,7 @@ function traduire(d, flux, tempo) {
     ms: present ? nombre(objet(d.rtt).avg) : null, vitesse: nombre(lk.speed_mbps), marque: texte(d.vendor), hote: texte(d.hostname),
     inconnu: drapeaux.includes("à identifier") || (d.known !== true && !d.infra), nouveau: d.is_new === true, confiance: d.trusted === true, note: texte(d.note),
     ports: liste(d.ports).filter((p) => nombre(p.port) !== null).map((p) => ({ port: nombre(p.port), service: texte(p.service), risque: texte(p.risk) })),
-    vu: nombre(d.last_seen), depuis: nombre(d.first_seen), preuves: textes(lk.evidence), sur: texte(lk.confidence), perso: { icone: d.custom_icon === true, nom: d.custom_name === true, lien: texte(d.custom_conn) }, autres: [],
+    vu: nombre(d.last_seen), depuis: nombre(d.first_seen), preuves: textes(lk.evidence), sur: texte(lk.confidence), perso: { icone: d.custom_icon === true, famille: !!d.auto_cat && d.auto_cat !== d.cat, nom: d.custom_name === true, lien: texte(d.custom_conn) }, autres: [],
   };
 }
 /* Un même appareil a souvent deux cartes réseau (câble et Wi-Fi), ou une ancienne adresse : le serveur voit alors deux appareils du même nom.

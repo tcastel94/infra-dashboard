@@ -3,6 +3,7 @@
    elle part une fois vers le serveur et le champ est vidé. */
 import { appeler } from "./actions.js";
 import { resultat } from "./vue-aujourdhui.js";
+import { trouver } from "./reseau.js";
 import { esc, ic, quand } from "./outils.js";
 
 const VEILLE_MS = 2000;   // pendant une exécution, relecture toutes les 2 s : le flux normal ne pousse l'agenda que par à-coups
@@ -42,7 +43,7 @@ export function monter({ exemple, completer, modele, ouvrirFiche, fermerFiche })
     await relire(); const rate = reponses.find((r) => !r.ok);
     dire(rate ? rate.error : ids.length > 1 ? `${ids.length} créneaux annulés` : "Créneau annulé"); return !rate;
   };
-  const bloquer = (boite, oui) => { boite.setAttribute("aria-busy", oui); boite.querySelectorAll("button, input").forEach((b) => { b.disabled = oui; }); };
+  const bloquer = (boite, oui) => { boite.setAttribute("aria-busy", oui); boite.querySelectorAll("button, input, select").forEach((b) => { b.disabled = oui; }); };
 
   /* une action : tout de suite, au créneau conseillé, ou à une heure choisie */
   async function lancer(f, choix) {
@@ -96,8 +97,49 @@ export function monter({ exemple, completer, modele, ouvrirFiche, fermerFiche })
     if (!r.ok) { c.checked = !c.checked; document.querySelector("#fiche .dit").textContent = r.error; }
   }
 
+  /* fiche d'un appareil : seuls les champs changés partent ; une valeur vide rend la main à la détection automatique */
+  async function nommer(f) {
+    const mot = f.querySelector(".dit"), mac = f.dataset.appareil, perso = trouver(modele().lan, mac).perso || {}, corps = {}, avant = {};
+    const auto = { name: !perso.nom, icon: !perso.icone, cat: !perso.famille };
+    for (const c of f.elements) {
+      if (!c.name) continue;
+      const defaut = c.type === "checkbox" ? c.defaultChecked : c.tagName === "SELECT" ? ([...c.options].find((o) => o.defaultSelected) || c.options[0]).value : c.defaultValue, v = c.type === "checkbox" ? c.checked : c.value.trim();
+      if (v !== defaut) { corps[c.name] = v; avant[c.name] = auto[c.name] ? "" : defaut; }
+    }
+    if (!Object.keys(corps).length) { mot.textContent = "Rien n'a changé."; return; }
+    mot.textContent = ""; bloquer(f, true); const r = await noterAppareil(mac, corps); bloquer(f, false);
+    if (!r.ok) { mot.textContent = r.error; return; }
+    fermerFiche(); dire("Appareil enregistré", async () => { const x = await noterAppareil(mac, avant); dire(x.ok ? "Remis comme avant" : x.error); });
+  }
+  async function noterAppareil(mac, corps) {
+    const r = await ordre("appareil", { mac, ...corps });
+    if (r.ok && r.device) completer((e) => { const inv = (e.slow || {}).lan_inventory || {}; return { ...e, slow: { ...e.slow, lan_inventory: { ...inv, devices: (inv.devices || []).map((d) => (d && d.mac === mac ? r.device : d)) } } }; });
+    return r;
+  }
+  /* scan du réseau : environ une minute ; l'avancement est relu toutes les 1,5 s, puis la liste des appareils une fois fini */
+  let suivi = false;
+  async function suivreScan() {
+    if (suivi) return; suivi = true; const lire = (u) => fetch(u, { cache: "no-store" }).then((r) => r.json());
+    try {
+      for (let i = 0; i < 400; i++) {
+        const lan_scan = await lire("/api/lan/scan"); completer((e) => ({ ...e, slow: { ...e.slow, lan_scan } }));
+        if (lan_scan.status !== "en_cours") {
+          const lan_inventory = await lire("/api/lan/inventory"); completer((e) => ({ ...e, slow: { ...e.slow, lan_inventory } }));
+          const d = lan_scan.last || {}; dire(lan_scan.error ? `Scan en échec : ${lan_scan.error}` : `${d.alive} appareils vus${d.new ? `, dont ${d.new} nouveau${d.new > 1 ? "x" : ""}` : ""}`); break;
+        }
+        await new Promise((ok) => { setTimeout(ok, 1500); });
+      }
+    } catch { dire("Scan lancé, mais le serveur ne répond plus."); }
+    suivi = false;
+  }
+  async function scanner(b) {
+    b.disabled = true; const r = await ordre("scanner", { deep: true }); b.disabled = false;
+    if (r.ok || /déjà en cours/.test(r.error)) suivreScan(); else dire(r.error);
+  }
+
   addEventListener("change", (e) => { if (e.target.dataset && e.target.dataset.envoi) reglerEnvoi(e.target); });
   addEventListener("submit", (e) => {
+    const n = e.target.closest("form.nommer"); if (n) { e.preventDefault(); if (n.getAttribute("aria-busy") !== "true") nommer(n); return; }
     const f = e.target.closest("form.lancer"); if (!f) return;
     e.preventDefault(); if (f.getAttribute("aria-busy") === "true") return;
     if ("lots" in f.dataset) lancerLots(f); else lancer(f, e.submitter ? e.submitter.value : "");
@@ -105,6 +147,7 @@ export function monter({ exemple, completer, modele, ouvrirFiche, fermerFiche })
   addEventListener("click", async (e) => {
     const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
     if ("geste" in d) geste(b);
+    else if ("scan" in d) scanner(b);
     else if (d.statut) ranger(d.id, d.statut);
     else if (d.acquitte) acquitter(d.acquitte, "rouvre" in d);
     else if (d.annule) { const pied = b.closest("footer"); bloquer(pied, true); const r = await ordre("annuler", { entry: d.annule }); bloquer(pied, false); if (r.ok) { await relire(); fermerFiche(); dire("Créneau annulé"); } else pied.querySelector(".dit").textContent = r.error; }

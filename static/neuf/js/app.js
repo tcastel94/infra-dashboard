@@ -6,6 +6,7 @@ import { ouvrir } from "./connexion.js";
 import { modele, horsLigne } from "./donnees.js";
 import { ic, LOGO, nombre } from "./outils.js";
 import { page, fiche, cible, dansLaBaie, tempo } from "./vues.js";
+import { ongletReseau } from "./vue-reseau.js";
 import { monter as monterGestes } from "./gestes.js";
 import { monter as monterCourbes } from "./courbes.js";
 
@@ -59,9 +60,9 @@ function remplacer(boite, html) {
 
 /* ---------- pages ---------- */
 function allerPage() {
-  const voulue = location.hash.slice(1), nom = PAGES.some(([p]) => p === voulue) ? voulue : "aujourdhui";
-  if (nom === S.page) return;
-  fermerFiche(); S.page = nom; corps.dataset.page = nom;
+  const [voulue, onglet = ""] = location.hash.slice(1).split("/"), nom = PAGES.some(([p]) => p === voulue) ? voulue : "aujourdhui";   // « #reseau/appareils » : page, puis onglet
+  if (nom === S.page && (S.ui[`${nom}.onglet`] || "") === onglet) return;
+  fermerFiche(); S.page = nom; corps.dataset.page = nom; S.ui[`${nom}.onglet`] = onglet; corps.dataset.onglet = nom === "reseau" ? ongletReseau(S.ui) : "";
   document.querySelectorAll("nav a").forEach((a) => { if (a.hash === `#${nom}`) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   lentille(); remplacer($("#vue"), page(nom, S.m, S.ui)); $("#vue").scrollTop = 0; viser(); if (petit()) scrollTo(0, 0);
 }
@@ -91,7 +92,7 @@ function fermerFiche() {
   S.retour = null; viser(); if (S.recharger) location.reload();
 }
 /* la caméra suit ce qui est ouvert */
-const viser = () => baie && baie.viser(S.page, S.fiche && cible(S.m, S.fiche));
+const viser = () => { if (baie) { baie.cadrer(); baie.viser(corps.dataset.onglet === "appareils" ? "aujourdhui" : S.page, S.fiche && cible(S.m, S.fiche)); } };
 
 /* ---------- données ---------- */
 function surEtat(etat) {
@@ -128,7 +129,8 @@ $("#plier").onclick = () => { const oui = !corps.dataset.pli; localStorage.setIt
 
 addEventListener("click", (e) => {
   const b = e.target.closest("[data-ouvre]"), r = e.target.closest("[data-regle]");
-  if (r) regler(r.dataset.regle, r.dataset.val); else if (b) ouvrirFiche(b.dataset.ouvre, b.dataset.id, b); else if (e.target.closest("[data-ferme]")) fermerFiche(); else if (e.target.closest("[data-revenir]")) revenir();
+  const p = e.target.closest("[data-piece]");
+  if (r) regler(r.dataset.regle, "sans" in r.dataset ? null : r.dataset.val); else if (p) { S.ui["flux.piece"] = p.dataset.piece; location.hash = "#reseau/flux"; } else if (b) ouvrirFiche(b.dataset.ouvre, b.dataset.id, b); else if (e.target.closest("[data-ferme]")) fermerFiche(); else if (e.target.closest("[data-revenir]")) revenir();
 });
 /* un réglage de page change : on redessine, la mise à jour ne touche que ce qui diffère (la recherche garde donc le clavier) */
 function regler(cle, valeur) { S.ui[cle] = valeur; rendre(); }

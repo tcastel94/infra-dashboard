@@ -6,6 +6,7 @@ import { debit } from "./donnees.js";
 import { MACHINES } from "./travaux.js";
 import { courbe } from "./courbes.js";
 import { ETATS, plein, enPanne, voyant, phrase, mesure, enTete, ligneMachine } from "./morceaux.js";
+import { avecQui } from "./vue-reseau.js";
 import { ligne, ligneTache, ligneCreneau, geste, faits } from "./vue-aujourdhui.js";
 
 const COURTE = 5;   // conteneurs montrés avant « Voir tout »
@@ -63,7 +64,7 @@ function ficheMachine(m, id) {
   const parts = m.parc.partitions[id];
   return enTete(voyant(m, id), x.nom, marche ? (enPanne(m, id) ? `En marche, mais : ${esc(m.etat.titre)}. ${esc(m.etat.phrase)}` : "En marche.") : `${ETATS[x.etat][0]}. ${esc(x.texte)}`)
     + `<div class="mesures">${mesure("Processeur", x.cpu, " %")}${mesure("Mémoire", x.mem, " %")}${mesure("Disque", x.disque, " %", { alerte: plein(x.disque) })}${mesure("Température", x.temp, " °C")}</div>`
-    + courbe(`cpu|${id}|24h`) + courbe(`reseau|${id}|24h`)
+    + courbe(`cpu|${id}|24h`) + courbe(`reseau|${id}|24h`) + (marche ? avecQui(m, id) : "")
     + titre("Ce qu'InfraDash peut faire", lignes([...creneaux, ...taches]))
     + titre("Les plus gros conteneurs", lignes(siens.filter((k) => k.mem !== null).sort((a, b) => b.mem - a.mem).slice(0, 4).map(ligneConteneur)))
     + (details.length || parts.length ? `<details class="bloc" data-garde="systeme:${id}"><summary>Système et espaces de stockage</summary>${details.length ? faits(details) : ""}${parts.length ? `<ul class="prises disques">${parts.map((k) => `<li><div class="part"><span>${esc(k.nom)}</span><u style="--v:${(k.pct ?? 0).toFixed(1)}" class="${plein(k.pct) ? "wn" : ""}"></u><b>${nombre(k.pct, 0, " %")}</b></div></li>`).join("")}</ul>` : ""}</details>` : "");

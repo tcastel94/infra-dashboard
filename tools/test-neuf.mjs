@@ -226,7 +226,7 @@ controle("heures : à Paris, dites par rapport à maintenant", quand(T0 + 4.5 * 
 controle("durées en minutes", minutes(25) === "25 min" && minutes(80) === "1 h 20" && minutes(120) === "2 h" && minutes(null) === "–");
 
 const { ROUTES, appeler } = await depuis("neuf/js/actions.js");
-controle("actions : seulement des routes connues", Object.values(ROUTES).every((r) => /^\/api\/(maint\/(approve|cancel)|todo\/set|actions\/run|alerts\/ack|settings)$/.test(r)));
+controle("actions : seulement des routes connues", Object.values(ROUTES).every((r) => /^\/api\/(maint\/(approve|cancel)|todo\/set|actions\/run|alerts\/ack|settings|lan\/(scan|device))$/.test(r)));
 controle("actions : en exemple, rien n'est envoyé", (await appeler("valider", { item: "x" }, { exemple: true, envoyer: () => { throw new Error("envoyé !"); } })).ok === false);
 let vu = null; const rep = await appeler("annuler", { entry: "a" }, { envoyer: async (u, o) => { vu = [u, o]; return { ok: true, status: 200, json: async () => ({ ok: true }) }; } });
 controle("actions : en-tête exigé par le serveur", rep.ok === true && vu[0] === "/api/maint/cancel" && vu[1].headers["X-InfraDash"] === "1" && vu[1].method === "POST" && JSON.parse(vu[1].body).entry === "a");
@@ -283,6 +283,27 @@ controle("scan : dernier passage, et un scan en cours", R.scan.enCours === false
 const ePiege = exemple("calme"); ePiege.slow.lan_inventory.devices.push(null, 3, { mac: "x" }, { name: "sans adresse" }); ePiege.derived.flowmap.flows.push(null, { a: 1 }); ePiege.derived.flowmap.devices.push({ id: "x", links: "?" });
 controle("réseau : données abîmées, l'écran tient", trouver(modele(ePiege, 0).lan, "x").nom === "Appareil inconnu" && modele(ePiege, 0).lan.appareils.length === R.appareils.length + 1);
 const eCoupe = horsLigne(calme, "21:14"); controle("déconnecté : plus aucun échange dessiné, les appareils restent en liste", eCoupe.scene.lan.echanges.length === 0 && eCoupe.panneau.lan.appareils.length === R.appareils.length);
+
+/* ---------- vue-reseau.js ---------- */
+const pr = (ui, m = calme) => page("reseau", m, ui), ong = (o, ui = {}, m = calme) => pr({ "reseau.onglet": o, ...ui }, m), fa = (x, m = calme) => fiche(m, "appareil", `ex-${x}`);
+controle("page Réseau : trois onglets, « Les flux » d'abord", ["#reseau/flux", "#reseau/appareils", "#reseau/cables"].every((x) => pr({}).includes(`href="${x}"`)) && /href="#reseau\/flux"[^>]*aria-current="true"/.test(pr({})) && /Qui parle à qui/.test(pr({})));
+controle("flux : les échanges les plus forts, et le total par usage", pr({}).includes("films-exemple") && (pr({}).match(/data-echange=/g) || []).length === 5 && pr({}).includes('data-usage="video"') && /2,1 Mb\/s/.test(pr({})));
+const hApp = ong("appareils");
+controle("appareils : compte, familles, cartes qui ouvrent une fiche", /17 appareils allumés/.test(hApp) && hApp.includes("Multimédia") && hApp.includes('data-ouvre="appareil" data-id="ex-enceinte"') && !hApp.includes('data-id="ex-console"') && /signal faible/i.test(hApp));
+controle("appareils : rangés par pièce, filtrés, cherchés", ong("appareils", { "lan.g": "piece" }).includes("<h4>Salon") && ong("appareils", { "lan.f": "absents" }).includes('data-id="ex-console"') && !ong("appareils", { "lan.f": "absents" }).includes('data-id="ex-enceinte"') && (ong("appareils", { "lan.f": "inconnus" }).match(/data-ouvre="appareil"/g) || []).length === 2
+  && ong("appareils", { "lan.q": "TELEPHONE" }).includes("ex-tel-1") && !ong("appareils", { "lan.q": "telephone" }).includes("ex-enceinte") && /Aucun appareil/.test(ong("appareils", { "lan.q": "zzz" })) && ong("appareils", { "lan.f": "x", "lan.g": "<b>" }).includes("ex-enceinte"));
+controle("appareils : scanner, avec l'avancement", hApp.includes("data-scan") && /Balayage, 35/.test(ong("appareils", {}, (() => { const e = exemple("calme"); e.slow.lan_scan = { status: "en_cours", progress: { phase: "balayage", done: 90, total: 254 } }; return modele(e, 0); })())));
+controle("câbles : une ligne par port, et sa fiche", ong("cables").includes('data-cable="8"') && ong("cables").includes('data-ouvre="prise" data-id="8"') && ong("cables").includes('data-ouvre="machine" data-id="homelab"') && /Ampli/.test(fiche(calme, "prise", "8")) && fiche(calme, "prise", "7") === "");
+controle("fiche d'un appareil : liaison, échanges, formulaire de nom", /port 8/.test(fa("salle-ampli")) && fa("tele").includes("films-exemple") && fa("tele").includes('data-appareil="ex-tele"') && fa("tele").includes('value="Salon"') && fa("x") === "");
+controle("fiche d'un appareil : ports ouverts et risque dit", /Bureau à distance ouvert/.test(fa("pc")) && /3389/.test(fa("pc")) && /SMB/.test(fa("pc")));
+controle("fiche d'un appareil : ses autres cartes réseau", fa("portable-2").includes('data-id="ex-portable"') && /carte/i.test(fa("portable-2")));
+controle("fiches des machines : avec qui elles parlent", fiche(calme, "machine", "nas").includes('data-id="ex-tele"') && fiche(calme, "port", "repeteur").includes("Télé") && fiche(calme, "routeur", "").includes('data-courbe="speed_dl|'));
+const ePirate = exemple("calme"); invDe(ePirate, "tele").name = '"><img src=x>'; invDe(ePirate, "tele").room = "<script>"; const pirate = modele(ePirate, 0);
+controle("réseau : un nom d'appareil piégé est neutralisé partout", !/<img|<script/.test(pr({}, pirate) + ong("appareils", { "lan.g": "piece" }, pirate) + ong("cables", {}, pirate) + fa("tele", pirate) + fiche(pirate, "machine", "nas")));
+const tousOnglets = (m) => ["flux", "appareils", "cables"].map((o) => ong(o, {}, m)).join("");
+controle("réseau : rien de lu, pas de valeur inventée, et aucun lien vers l'ancienne interface", ![vide, rouge, calme, panne].some((m) => /NaN|undefined|null|href="\//.test(tousOnglets(m))) && !/NaN|undefined|null|href="\//.test(calme.lan.appareils.map((a) => fiche(calme, "appareil", a.cle)).join("")));
+const { ICONES_APPAREILS } = await depuis("neuf/js/icones.js"), lanPy = readFileSync(new URL("../infradash/lan.py", import.meta.url), "utf8");
+controle("icônes : une pour chaque nom connu du serveur", lanPy.match(/^ICONS = \[([^\]]*)\]/m)[1].match(/"(\w+)"/g).every((x) => ICONES_APPAREILS[x.slice(1, -1)]));
 
 /* ---------- la baie en 3D : ce qui se vérifie sans navigateur ---------- */
 const { niveauSuivant } = await depuis("neuf/js/qualite.js"), { TRAJET, COULEUR, placePort } = await depuis("neuf/js/cables.js");

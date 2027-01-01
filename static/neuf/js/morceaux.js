@@ -35,8 +35,10 @@ export function ligneMachine(modele, id) {
 
 export function prises(m) {
   const actifs = m.ports.filter((p) => p.actif).sort((a, b) => (b.mbps ?? -1) - (a.mbps ?? -1)), max = Math.max(...actifs.map((p) => p.mbps ?? 0), 0.001);
-  return `<ul class="prises">${actifs.map((p) => `<li data-cable="${Number(p.n)}"><span>${esc(p.nom)}</span><small>port ${Number(p.n)}</small><u style="--v:${((100 * (p.mbps ?? 0)) / max).toFixed(1)}"></u><b>${debit(p.mbps)}</b></li>`).join("")}</ul>`;
+  return `<ul class="prises cables">${actifs.map((p) => { const [g, id] = ouvreBout(p); return `<li data-cable="${Number(p.n)}"><button data-ouvre="${g}" data-id="${id}"><span>${esc(p.nom)}</span><small>port ${Number(p.n)}</small><u style="--v:${((100 * (p.mbps ?? 0)) / max).toFixed(1)}"></u><b>${debit(p.mbps)}</b></button></li>`; }).join("")}</ul>`;
 }
+/* la fiche de ce qui est au bout d'un câble ; une prise murale ou un appareil muet ont celle du port */
+export const ouvreBout = (p) => ({ nas: ["machine", "nas"], homelab: ["machine", "homelab"], clawhost: ["machine", "clawhost"], ha: ["port", "ha"], repeteur: ["port", "repeteur"], tempo: ["tempo", ""], routeur: ["routeur", ""] })[p.bout] || ["prise", String(Number(p.n))];
 export const portDe = (m, bout) => m.ports.find((p) => p.actif && p.bout === bout);
 
 /* nom et valeur courte d'un élément : étiquette au survol de la baie, et liste du menu */

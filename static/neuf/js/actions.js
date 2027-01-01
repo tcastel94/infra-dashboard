@@ -8,6 +8,8 @@ export const ROUTES = {
   geste: "/api/actions/run",       // { id } d'une action du catalogue, sans danger
   acquitter: "/api/alerts/ack",    // { key, undo }
   reglages: "/api/settings",       // { notify_unraid | notify_warn }
+  scanner: "/api/lan/scan",        // { deep } : balayage du réseau local, ne modifie aucun appareil
+  appareil: "/api/lan/device",     // { mac, name | room | icon | cat | conn | trusted } : fiche tenue par InfraDash, rien n'est envoyé à l'appareil
 };
 const SANS_REPONSE = "Pas de réponse du serveur. L'ordre est peut-être parti : regarde la liste avant de recommencer.";
 
