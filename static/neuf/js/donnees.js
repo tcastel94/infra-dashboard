@@ -5,6 +5,8 @@
 
    Règle d'or : une valeur absente vaut null (affichée « – »), jamais 0. Une machine muette n'a plus de chiffres : les derniers sont périmés.
 
+   Ce qu'il y a à faire et les créneaux sont traduits à côté, dans travaux.js.
+
    Modele = {
      t, etat: { mot: "ok" | "attention" | "panne" | "inconnu", titre, phrase, machine: "nas" | "homelab" | "clawhost" | null },
      note: { globale, lettre, categories: [{ id, nom, note, lettre }] },          toujours les 5 catégories, dans l'ordre de scores.py
@@ -14,7 +16,10 @@
      etatSwitch: "lu" | "muet" | "absent",                                        muet : derniers branchements connus, débits inconnus
      tempo: { jour, demain, joignable }, reseau: { down, up, ping }, onduleur: { batterie, minutes, secteur: true | false | null, statut },
      afaire: { now, week, later },
+     travaux: voir travaux.js,
      facade: { switch, onduleur } }                                               modèles lus sur les appareils, écrits sur leur façade en 3D */
+
+import { travaux } from "./travaux.js";
 
 const objet = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 const liste = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
@@ -171,7 +176,7 @@ export function modele(etat, maintenant) {
     tempo: { jour: jour(tempo.couleur), demain: jour(tempo.demain), joignable: tempo.ok === true },
     reseau: { down: mb(sp.download), up: mb(sp.upload), ping: nombre(objet(objet(live.latency).internet).ms) },
     onduleur: { batterie: nombre(ups.BCHARGE), minutes: nombre(ups.TIMELEFT), secteur: /ONLINE/.test(statut) ? true : /ONBATT/.test(statut) ? false : null, statut },
-    afaire,
+    afaire, travaux: travaux(slow, der, t),
     facade: { switch: texte(sw.model).trim(), onduleur: texte(ups.MODEL).trim() },
   };
 }

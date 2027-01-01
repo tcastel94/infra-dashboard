@@ -166,7 +166,7 @@
    "ups": {
     "STATUS": "ONLINE",
     "MODEL": "Onduleur d'exemple",
-     "BCHARGE": "100.0 Percent",
+    "BCHARGE": "100.0 Percent",
     "TIMELEFT": "62.0 Minutes",
     "LOADPCT": "6.0 Percent"
    },
@@ -381,6 +381,65 @@
    "download": 620000000.0,
    "upload": 310000000.0,
    "ping": 7.5
+  },
+  "maint": {
+   "t": 1700000000,
+   "items": [
+    {
+     "id": "restart:nas:photos-exemple",
+     "title": "Redémarrer le conteneur photos-exemple (unhealthy)",
+     "host": "nas",
+     "priority": "moyenne",
+     "kind": "restart",
+     "duration_min": 11,
+     "impact": "le service est coupé le temps du redémarrage (moins d'une minute en général)",
+     "auto": true,
+     "actions": [
+      "restart:nas:photos-exemple"
+     ],
+     "titles": [
+      "Redémarrer le conteneur photos-exemple (unhealthy)"
+     ],
+     "exposure": null,
+     "notes": [],
+     "remote_ok": false,
+     "slots": [
+      {
+       "start": 1700010000,
+       "end": 1700010660,
+       "score": 96,
+       "label": "mercredi 15/11, 02:00 à 02:11",
+       "reasons": [
+        "Aucune activité à cette heure sur les 4 dernières semaines",
+        "Après la sauvegarde de la nuit"
+       ]
+      },
+      {
+       "start": 1700055000,
+       "end": 1700055660,
+       "score": 82,
+       "label": "mercredi 15/11, 14:30 à 14:41",
+       "reasons": [
+        "Peu d'activité d'habitude"
+       ]
+      },
+      {
+       "start": 1700096400,
+       "end": 1700097060,
+       "score": 80,
+       "label": "jeudi 16/11, 02:00 à 02:11",
+       "reasons": [
+        "Aucune activité à cette heure sur les 4 dernières semaines",
+        "Après la sauvegarde de la nuit"
+       ]
+      }
+     ],
+     "alt": [],
+     "confidence": "normale"
+    }
+   ],
+   "jobs": {},
+   "profiles": {}
   }
  },
  "derived": {
@@ -455,6 +514,63 @@
    "suspendus": []
   },
   "todo": {
+   "t": 1700000000,
+   "items": [
+    {
+     "key": "container:photos-exemple:unhealthy",
+     "cause": null,
+     "title": "Stabiliser photos-exemple",
+     "meta": "Contrôle de santé en échec",
+     "level": "crit",
+     "urgency": "now",
+     "urgency_label": "maintenant",
+     "score": 1,
+     "host": "nas",
+     "domain": "Santé",
+     "effort": "faible",
+     "gain": 0,
+     "why": "Le service ne répond plus depuis 12 minutes.",
+     "facts": [],
+     "steps": [
+      {
+       "text": "Commande du plan de correction",
+       "cmd": "docker restart photos-exemple"
+      }
+     ],
+     "safe": [],
+     "sources": [],
+     "page": "#insights",
+     "first_seen": null,
+     "members": [
+      "container:photos-exemple:unhealthy"
+     ],
+     "n_members": 1,
+     "btn": {
+      "kind": "run",
+      "label": "Lancer"
+     },
+     "runs": [
+      {
+       "id": "restart:nas:photos-exemple",
+       "title": "Redémarrer le conteneur photos-exemple (unhealthy)",
+       "titles": [
+        "Redémarrer le conteneur photos-exemple (unhealthy)"
+       ],
+       "impact": "le service est coupé le temps du redémarrage (moins d'une minute en général)",
+       "duration_min": 11,
+       "slot": "mercredi 15/11, 02:00 à 02:11",
+       "entry": null
+      }
+     ],
+     "blocked": "",
+     "acked": false,
+     "status": "",
+     "status_t": null,
+     "until": null,
+     "status_label": ""
+    }
+   ],
+   "parked": [],
    "counts": {
     "active": 10,
     "now": 1,
@@ -463,7 +579,140 @@
     "parked": 1,
     "suspended": 0
    },
-   "items": []
+   "suspended_hosts": []
+  },
+  "agenda": {
+   "entries": [],
+   "refused": {},
+   "caps": {
+    "enabled": true
+   },
+   "staging": false,
+   "t": 1700000000
+  },
+  "jobs": {
+   "jobs": [
+    {
+     "id": "Sauvegarde de clawhost",
+     "title": "Sauvegarde de clawhost",
+     "host": "nas",
+     "cat": "backup",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700015400
+     ],
+     "human": "chaque nuit"
+    },
+    {
+     "id": "Sauvegarde des applications",
+     "title": "Sauvegarde des applications",
+     "host": "nas",
+     "cat": "backup",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700017200
+     ],
+     "human": "chaque nuit"
+    },
+    {
+     "id": "Déplacement du cache vers les disques",
+     "title": "Déplacement du cache vers les disques",
+     "host": "nas",
+     "cat": "stockage",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700016000
+     ],
+     "human": "chaque nuit"
+    },
+    {
+     "id": "Analyse de la bibliothèque",
+     "title": "Analyse de la bibliothèque",
+     "host": "nas",
+     "cat": "media",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700010000
+     ],
+     "human": "chaque nuit"
+    },
+    {
+     "id": "Vérification des films",
+     "title": "Vérification des films",
+     "host": "nas",
+     "cat": "media",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700010000
+     ],
+     "human": "chaque nuit"
+    },
+    {
+     "id": "Nettoyage des journaux",
+     "title": "Nettoyage des journaux",
+     "host": "homelab",
+     "cat": "maintenance",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700002800
+     ],
+     "human": "chaque nuit"
+    },
+    {
+     "id": "Sauvegarde du homelab",
+     "title": "Sauvegarde du homelab",
+     "host": "homelab",
+     "cat": "backup",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700013600
+     ],
+     "human": "chaque nuit"
+    },
+    {
+     "id": "Renouvellement des certificats",
+     "title": "Renouvellement des certificats",
+     "host": "homelab",
+     "cat": "maintenance",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700025300
+     ],
+     "human": "chaque nuit"
+    },
+    {
+     "id": "Relevé très fréquent",
+     "title": "Relevé très fréquent",
+     "host": "homelab",
+     "cat": "supervision",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700006400
+     ],
+     "human": "chaque nuit"
+    },
+    {
+     "id": "Tâche désactivée",
+     "title": "Tâche désactivée",
+     "host": "nas",
+     "cat": "backup",
+     "enabled": false,
+     "per_day": 1,
+     "runs24": [
+      1700020800
+     ],
+     "human": "chaque nuit"
+    }
+   ]
   }
  }
 }

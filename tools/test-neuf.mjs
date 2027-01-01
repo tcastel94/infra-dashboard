@@ -99,6 +99,39 @@ controle("bout du câble", boutCable({ role: "routeur" }) === "routeur" && boutC
 const eTordu = { live: { nas: [], homelab: null, nas_containers: {}, latency: 3 }, slow: { nas: { disks: [] }, switch: { status: "ok", ports: null } }, derived: { alerts: { active: "x" }, tempo: null, scores: { categories: null } } };
 controle("état incohérent : ne plante pas", ["inconnu", "attention", "ok", "panne"].includes(modele(eTordu, 0).etat.mot));
 
+/* ---------- travaux.js : ce qu'il y a à faire, les créneaux, la nuit ---------- */
+const tr = calme.travaux, tache = (m, cle) => m.travaux.taches.find((x) => x.cle === cle);
+controle("travaux vides : rien d'inventé", vide.travaux.taches.length === 0 && vide.travaux.creneaux.length === 0 && vide.travaux.nuit.lignes.length === 0 && vide.travaux.execution === null);
+controle("rôle de chaque tâche : InfraDash, programmée, ou toi", tache(calme, "maj:lot1").role === "infradash" && tache(calme, "parity-tuning").role === "infradash" && tache(calme, "maj:apt").role === "programme"
+  && ["offsite", "maj:unraid", "ups-shutdown", "cause:db-lan"].every((c) => tache(calme, c).role === "toi"));
+const lot = tache(calme, "maj:lot1").interventions[0];
+controle("intervention : contenu, durée, créneaux, retour arrière annoncés", lot.contenu.length === 3 && lot.minutes === 25 && lot.creneaux.length === 2 && lot.creneaux[0].debut > calme.t && /remise/.test(lot.retour) && lot.coupure !== "");
+/* l'agenda fait foi : la file « À faire » n'est recalculée que toutes les 20 à 30 s */
+const ePris = exemple("calme"); ePris.derived.agenda.entries.unshift({ ...ePris.derived.agenda.entries[0], id: "c0ffee000009", item_id: "lot:nas:app:1", title: "Lot de 3", host: "nas" });
+controle("créneau tout juste validé : la tâche n'est plus proposée", tache(modele(ePris, 0), "maj:lot1").role === "programme" && tache(modele(ePris, 0), "maj:lot1").interventions[0].creneau === "c0ffee000009" && modele(ePris, 0).travaux.creneaux.length === 2);
+const eAnnule = exemple("calme"); eAnnule.derived.agenda.entries[0].status = "annulé";
+controle("créneau annulé : la tâche est de nouveau proposée", tache(modele(eAnnule, 0), "maj:apt").role === "infradash" && modele(eAnnule, 0).travaux.creneaux.length === 0);
+/* Immich : « Redémarrer » est le seul bouton possible tant que la sauvegarde des photos ne se vérifie pas d'ici */
+const eImm = exemple("calme"); eImm.slow.maint.items[1].titles[1] = "Mettre à jour Immich"; eImm.derived.todo.items[1].runs[0].titles[1] = "Mettre à jour Immich";
+const imm = tache(modele(eImm, 0), "maj:lot1");
+controle("Immich : aucune mise à jour à lancer, et la raison est donnée", imm.role === "toi" && imm.interventions.length === 0 && /sauvegard/.test(imm.bloque));
+const eImmR = exemple("calme"); eImmR.slow.maint.items[0].title = eImmR.derived.todo.items[0].runs[0].title = "Redémarrer le conteneur immich_server (unhealthy)";
+controle("Immich : redémarrer reste possible", tache(modele(eImmR, 0), "container:documents-exemple:unhealthy").role === "infradash");
+const eSansPlan = exemple("calme"); delete eSansPlan.slow.maint; eSansPlan.derived.todo.items[1].runs[0].title = "Mettre à jour Immich";
+controle("Immich : pas de bouton non plus quand le genre d'action est inconnu", tache(modele(eSansPlan, 0), "maj:lot1").interventions.length === 0);
+const eNon = exemple("calme"); eNon.derived.agenda.caps.enabled = false;
+controle("exécution désactivée sur le serveur : on le sait", modele(eNon, 0).travaux.execution === false && calme.travaux.execution === true);
+controle("créneaux finis depuis moins de 24 h, avec leur état", tr.finis.length === 1 && tr.finis[0].etat === "fait" && tr.finis[0].commandes[0].titre.includes("films-exemple"));
+const eVieux = exemple("calme"); eVieux.derived.agenda.entries[1].start -= 2 * 86400; eVieux.derived.agenda.entries[1].result.finished -= 2 * 86400;
+controle("créneau fini il y a deux jours : plus affiché", modele(eVieux, 0).travaux.finis.length === 0);
+controle("nuit : tâches regroupées par heure, sans les désactivées ni le bruit", tr.nuit.taches === 8 && tr.nuit.lignes.find((l) => l.titres.length === 2).titres[0] === "Analyse de la bibliothèque" && !JSON.stringify(tr.nuit).includes("désactivée") && !JSON.stringify(tr.nuit).includes("fréquent"));
+controle("nuit : 22 h à 8 h, heure de Paris", new Date(tr.nuit.debut * 1000).toISOString() === "2023-11-14T21:00:00.000Z" && tr.nuit.fin - tr.nuit.debut === 36000);
+const eMidi = exemple("calme"); eMidi.t += 12 * 3600; controle("en journée : la nuit qui vient", new Date(modele(eMidi, 0).travaux.nuit.debut * 1000).toISOString() === "2023-11-15T21:00:00.000Z");
+const eMatin = exemple("calme"); eMatin.t += 4 * 3600; controle("à 3 h du matin : la nuit en cours", new Date(modele(eMatin, 0).travaux.nuit.debut * 1000).toISOString() === "2023-11-14T21:00:00.000Z");
+controle("jour rouge : conseils en pause annoncés avec leurs machines", rouge.travaux.pause.n === 6 && rouge.travaux.pause.machines.join() === "clawhost,NAS");
+const eTravauxTordus = exemple("calme"); eTravauxTordus.derived.todo = { items: [null, 3, { key: 4 }, { key: "x", runs: "a", steps: {}, safe: [null] }], parked: "b" }; eTravauxTordus.derived.agenda = { entries: [{}, null] }; eTravauxTordus.slow.maint = { items: [null, {}] }; eTravauxTordus.derived.jobs = { jobs: [{ runs24: "x" }, null] };
+controle("travaux incohérents : ne plante pas", modele(eTravauxTordus, 0).travaux.taches.length === 1);
+
 /* ---------- connexion.js : lecture en direct ---------- */
 const { fusion, fraicheur, doitRecharger } = await depuis("neuf/js/connexion.js");
 controle("fraîcheur : 6 s et 20 s", fraicheur(5) === "direct" && fraicheur(6) === "ralenti" && fraicheur(19) === "ralenti" && fraicheur(20) === "coupe");

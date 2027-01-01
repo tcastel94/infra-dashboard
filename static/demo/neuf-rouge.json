@@ -160,7 +160,7 @@
    "ups": {
     "STATUS": "ONLINE",
     "MODEL": "Onduleur d'exemple",
-     "BCHARGE": "100.0 Percent",
+    "BCHARGE": "100.0 Percent",
     "TIMELEFT": "62.0 Minutes",
     "LOADPCT": "6.0 Percent"
    },
@@ -375,6 +375,168 @@
    "download": 620000000.0,
    "upload": 310000000.0,
    "ping": 7.5
+  },
+  "maint": {
+   "t": 1700000000,
+   "items": [
+    {
+     "id": "restart:nas:documents-exemple",
+     "title": "Redémarrer le conteneur documents-exemple (unhealthy)",
+     "host": "nas",
+     "priority": "moyenne",
+     "kind": "restart",
+     "duration_min": 11,
+     "impact": "le service est coupé le temps du redémarrage (moins d'une minute en général)",
+     "auto": true,
+     "actions": [
+      "restart:nas:documents-exemple"
+     ],
+     "titles": [
+      "Redémarrer le conteneur documents-exemple (unhealthy)"
+     ],
+     "exposure": null,
+     "notes": [],
+     "remote_ok": false,
+     "slots": [
+      {
+       "start": 1700010000,
+       "end": 1700010660,
+       "score": 96,
+       "label": "mercredi 15/11, 02:00 à 02:11",
+       "reasons": [
+        "Aucune activité à cette heure sur les 4 dernières semaines",
+        "Après la sauvegarde de la nuit"
+       ]
+      },
+      {
+       "start": 1700055000,
+       "end": 1700055660,
+       "score": 82,
+       "label": "mercredi 15/11, 14:30 à 14:41",
+       "reasons": [
+        "Peu d'activité d'habitude"
+       ]
+      },
+      {
+       "start": 1700096400,
+       "end": 1700097060,
+       "score": 80,
+       "label": "jeudi 16/11, 02:00 à 02:11",
+       "reasons": [
+        "Aucune activité à cette heure sur les 4 dernières semaines",
+        "Après la sauvegarde de la nuit"
+       ]
+      }
+     ],
+     "alt": [],
+     "confidence": "normale"
+    },
+    {
+     "id": "lot:nas:app:1",
+     "title": "Lot de 3 mises à jour d'images (nas)",
+     "host": "nas",
+     "priority": "basse",
+     "kind": "lot",
+     "duration_min": 25,
+     "impact": "les conteneurs concernés redémarrent l'un après l'autre",
+     "auto": true,
+     "actions": [
+      "a1",
+      "a2",
+      "a3"
+     ],
+     "titles": [
+      "Mettre à jour films-exemple",
+      "Mettre à jour musique-exemple",
+      "Mettre à jour recettes-exemple"
+     ],
+     "exposure": null,
+     "notes": [],
+     "remote_ok": false,
+     "slots": [
+      {
+       "start": 1700011800,
+       "end": 1700013300,
+       "score": 94,
+       "label": "mercredi 15/11, 02:30 à 02:55",
+       "reasons": [
+        "Aucune activité à cette heure sur les 4 dernières semaines",
+        "Après la sauvegarde de la nuit"
+       ]
+      },
+      {
+       "start": 1700098200,
+       "end": 1700099700,
+       "score": 90,
+       "label": "jeudi 16/11, 02:30 à 02:55",
+       "reasons": [
+        "Aucune activité à cette heure sur les 4 dernières semaines",
+        "Après la sauvegarde de la nuit"
+       ]
+      }
+     ],
+     "alt": [],
+     "confidence": "normale"
+    },
+    {
+     "id": "apt:homelab",
+     "title": "Mettre à jour 12 paquets du homelab",
+     "host": "homelab",
+     "priority": "basse",
+     "kind": "apt-homelab",
+     "duration_min": 15,
+     "impact": "tous les paquets en attente sont mis à jour ; DNS coupé quelques minutes si Docker en fait partie",
+     "auto": true,
+     "actions": [
+      "apt:homelab"
+     ],
+     "titles": [
+      "Mettre à jour 12 paquets du homelab"
+     ],
+     "exposure": null,
+     "notes": [],
+     "remote_ok": false,
+     "slots": [
+      {
+       "start": 1700019000,
+       "end": 1700019900,
+       "score": 91,
+       "label": "mercredi 15/11, 04:30 à 04:45",
+       "reasons": [
+        "Aucune activité à cette heure sur les 4 dernières semaines",
+        "Après la sauvegarde de la nuit"
+       ]
+      }
+     ],
+     "alt": [],
+     "confidence": "normale"
+    },
+    {
+     "id": "unraid-os",
+     "title": "Mettre à jour Unraid",
+     "host": "nas",
+     "priority": "basse",
+     "kind": "unraid-os",
+     "duration_min": 60,
+     "impact": "le NAS redémarre",
+     "auto": false,
+     "actions": [
+      "unraid-os"
+     ],
+     "titles": [
+      "Mettre à jour Unraid"
+     ],
+     "exposure": null,
+     "notes": [],
+     "remote_ok": false,
+     "slots": [],
+     "alt": [],
+     "confidence": "normale",
+     "blocked": "redémarrage de la machine"
+    }
+   ],
+   "jobs": {},
+   "profiles": {}
   }
  },
  "derived": {
@@ -451,15 +613,269 @@
    ]
   },
   "todo": {
+   "t": 1700000000,
+   "items": [
+    {
+     "key": "maj:apt",
+     "cause": null,
+     "title": "Mettre à jour 12 paquets du homelab",
+     "meta": "",
+     "level": "info",
+     "urgency": "later",
+     "urgency_label": "quand tu veux",
+     "score": 1,
+     "host": "homelab",
+     "domain": "Maintenance",
+     "effort": "faible",
+     "gain": 0,
+     "why": "",
+     "facts": [],
+     "steps": [],
+     "safe": [],
+     "sources": [],
+     "page": "#insights",
+     "first_seen": null,
+     "members": [
+      "maj:apt"
+     ],
+     "n_members": 1,
+     "btn": {
+      "kind": "scheduled",
+      "label": "Prévu 15/11 04:30"
+     },
+     "runs": [
+      {
+       "id": "apt:homelab",
+       "title": "Mettre à jour 12 paquets du homelab",
+       "titles": [
+        "Mettre à jour 12 paquets du homelab"
+       ],
+       "impact": "tous les paquets en attente sont mis à jour ; DNS coupé quelques minutes si Docker en fait partie",
+       "duration_min": 15,
+       "slot": "mercredi 15/11, 04:30 à 04:45",
+       "entry": {
+        "id": "c0ffee000001",
+        "start": 1700019000,
+        "status": "planifié"
+       }
+      }
+     ],
+     "blocked": "",
+     "acked": false,
+     "status": "",
+     "status_t": null,
+     "until": null,
+     "status_label": ""
+    },
+    {
+     "key": "netscan:unknown",
+     "cause": null,
+     "title": "Valider 2 appareils nouveaux sur le réseau",
+     "meta": "",
+     "level": "info",
+     "urgency": "later",
+     "urgency_label": "quand tu veux",
+     "score": 1,
+     "host": "infra",
+     "domain": "Sécurité",
+     "effort": "faible",
+     "gain": 0,
+     "why": "",
+     "facts": [],
+     "steps": [],
+     "safe": [],
+     "sources": [],
+     "page": "#lan",
+     "first_seen": null,
+     "members": [
+      "netscan:unknown"
+     ],
+     "n_members": 1,
+     "btn": {
+      "kind": "page",
+      "label": "Valider",
+      "page": "#lan"
+     },
+     "runs": [],
+     "blocked": "",
+     "acked": false,
+     "status": "",
+     "status_t": null,
+     "until": null,
+     "status_label": ""
+    }
+   ],
+   "parked": [],
    "counts": {
-    "active": 9,
+    "active": 2,
     "now": 0,
-    "week": 3,
-    "later": 6,
-    "parked": 1,
-    "suspended": 0
+    "week": 0,
+    "later": 2,
+    "parked": 0,
+    "suspended": 6
    },
-   "items": []
+   "suspended_hosts": [
+    "clawhost",
+    "nas"
+   ]
+  },
+  "agenda": {
+   "entries": [
+    {
+     "id": "c0ffee000001",
+     "item_id": "apt:homelab",
+     "title": "Mettre à jour 12 paquets du homelab",
+     "host": "homelab",
+     "auto": true,
+     "start": 1700019000,
+     "end": 1700019900,
+     "duration_min": 15,
+     "origin": "proposé",
+     "status": "planifié",
+     "detail": "Validé : exécution le mercredi 15/11 à 04:30 (1 commande).",
+     "ip": "",
+     "warnings": [],
+     "titles": [
+      "Mettre à jour 12 paquets du homelab"
+     ],
+     "created": 1699997400,
+     "result": null,
+     "mandate": null,
+     "n_units": 1,
+     "n_skipped": 0,
+     "phase": null,
+     "phase_t": null,
+     "checks": [],
+     "unit_status": [
+      {
+       "title": "Mettre à jour 12 paquets du homelab",
+       "status": "attente",
+       "dur": null
+      }
+     ],
+     "history": [],
+     "actions": [
+      "apt:homelab"
+     ]
+    },
+    {
+     "id": "c0ffee000000",
+     "item_id": "restart:nas:films-exemple",
+     "title": "Redémarrer le conteneur films-exemple (unhealthy)",
+     "host": "nas",
+     "auto": true,
+     "start": 1699966920,
+     "end": 1699967580,
+     "duration_min": 11,
+     "origin": "proposé",
+     "status": "fait",
+     "detail": "Relu en marche, sans erreur, à deux relevés d'écart.",
+     "ip": "",
+     "warnings": [],
+     "titles": [
+      "Redémarrer le conteneur films-exemple (unhealthy)"
+     ],
+     "created": 1699945320,
+     "result": {
+      "done": 1,
+      "total": 1,
+      "finished": 1699967160,
+      "undo": null,
+      "launched": true
+     },
+     "mandate": null,
+     "n_units": 1,
+     "n_skipped": 0,
+     "phase": null,
+     "phase_t": null,
+     "checks": [
+      {
+       "ok": true,
+       "text": "Machine joignable"
+      }
+     ],
+     "unit_status": [
+      {
+       "title": "docker restart films-exemple",
+       "status": "ok",
+       "dur": 9
+      }
+     ],
+     "history": [
+      {
+       "t": 1699966920,
+       "status": "en cours",
+       "msg": ""
+      },
+      {
+       "t": 1699967160,
+       "status": "fait",
+       "msg": ""
+      }
+     ],
+     "actions": [
+      "restart:nas:films-exemple"
+     ]
+    }
+   ],
+   "refused": {},
+   "caps": {
+    "enabled": true
+   },
+   "staging": false,
+   "t": 1700000000
+  },
+  "jobs": {
+   "jobs": [
+    {
+     "id": "Nettoyage des journaux",
+     "title": "Nettoyage des journaux",
+     "host": "homelab",
+     "cat": "maintenance",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700002800
+     ],
+     "human": "chaque nuit"
+    },
+    {
+     "id": "Sauvegarde du homelab",
+     "title": "Sauvegarde du homelab",
+     "host": "homelab",
+     "cat": "backup",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700013600
+     ],
+     "human": "chaque nuit"
+    },
+    {
+     "id": "Renouvellement des certificats",
+     "title": "Renouvellement des certificats",
+     "host": "homelab",
+     "cat": "maintenance",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700025300
+     ],
+     "human": "chaque nuit"
+    },
+    {
+     "id": "Relevé très fréquent",
+     "title": "Relevé très fréquent",
+     "host": "homelab",
+     "cat": "supervision",
+     "enabled": true,
+     "per_day": 1,
+     "runs24": [
+      1700006400
+     ],
+     "human": "chaque nuit"
+    }
+   ]
   }
  }
 }
