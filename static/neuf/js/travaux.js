@@ -5,6 +5,7 @@
 
    Travaux = {
      execution: true | false | null,     le serveur a-t-il le droit d'exécuter (phrase secrète configurée) ; null : pas encore lu
+     propose: bool,                      le serveur a-t-il calculé ses propositions ; false dans les minutes qui suivent son démarrage
      essai: bool,                        serveur de test : rien ne s'exécute
      taches: [Tache], rangees: [Tache],  à faire, et mises de côté
      pause: { n, machines: [nom] },      conseils suspendus parce que leur machine est éteinte
@@ -98,12 +99,12 @@ const planning = (jobs) => liste(jobs).filter((j) => texte(j.id)).map(planifiee)
 
 export function travaux(slow, der, t) {
   const todo = objet(der.todo), agenda = objet(der.agenda), moteur = objet(der.remedy), caps = objet(agenda.caps);
-  const plans = new Map(liste(objet(slow.maint).items).filter((i) => i.id).map((i) => [i.id, i]));
+  const maint = objet(slow.maint), plans = new Map(liste(maint.items).filter((i) => i.id).map((i) => [i.id, i]));
   const entrees = liste(agenda.entries).filter((e) => typeof e.id === "string" && e.status), actives = entrees.filter((e) => ACTIFS.includes(e.status));
   // l'agenda est publié dans la seconde, la file « À faire » toutes les 20 à 30 s : c'est l'agenda qui dit si un créneau existe
   const actifs = new Map(actives.map((e) => [e.item_id, e])), lire = (l) => liste(l).filter((i) => typeof i.key === "string").map((i) => tache(i, plans, actifs));
   return {
-    execution: typeof caps.enabled === "boolean" ? caps.enabled : null, essai: agenda.staging === true,
+    execution: typeof caps.enabled === "boolean" ? caps.enabled : null, propose: Array.isArray(maint.items) && maint.pending !== true, essai: agenda.staging === true,
     taches: lire(todo.items), rangees: lire(todo.parked),
     pause: { n: nombre(objet(todo.counts).suspended) || 0, machines: textes(todo.suspended_hosts).map(nomMachine) },
     creneaux: actives.map((e) => creneau(e, moteur)).sort((a, b) => (a.etat === "en cours" ? 0 : 1) - (b.etat === "en cours" ? 0 : 1) || a.debut - b.debut),

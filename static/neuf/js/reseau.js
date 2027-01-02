@@ -34,14 +34,21 @@ function machineDe(d, nom, tempo) {
   if (d.cat !== "Réseau") return null;
   return /\bswitch\b|\bdgs-/i.test(nom) ? "switch" : /r[ée]p[ée]teur|repeater|extender/i.test(nom) ? "repeteur" : null;
 }
+/* Un appareil que personne n'a nommé s'annonce parfois par un identifiant (UUID, suite hexadécimale, adresse) : illisible, donc pas un nom.
+   La marque le remplace, l'identifiant reste dans la fiche. Le suffixe du réseau (« .home », « .local ») saute ; un nom choisi à la main ne change jamais. */
+const TECHNIQUE = /^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,}|([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|(\d{1,3}\.){3}\d{1,3})$/i;
+function nommer(d) {
+  const brut = texte(d.name).trim(), marque = texte(d.vendor).split(",")[0].trim(), nom = d.custom_name === true ? brut : brut.replace(/\.(home|lan|local|localdomain|home\.arpa)$/i, "");
+  return nom && nom !== SANS_NOM && (d.custom_name === true || !TECHNIQUE.test(nom)) ? { nom, anonyme: false, brut } : { nom: marque ? `Appareil ${marque}` : SANS_NOM, anonyme: true, brut: brut === SANS_NOM ? "" : brut };
+}
 function traduire(d, flux, tempo) {
-  const nom = texte(d.name).trim() || SANS_NOM, lk = objet(d.link), ap = objet(d.ap), sw = objet(d.sw), drapeaux = textes(d.flags), present = d.alive === true, rssi = nombre(ap.rssi);
+  const { nom, anonyme, brut } = nommer(d), lk = objet(d.link), ap = objet(d.ap), sw = objet(d.sw), drapeaux = textes(d.flags), present = d.alive === true, rssi = nombre(ap.rssi);
   const lien = lk.type === "wired" ? "cable" : lk.type === "wifi" ? "wifi" : null, f = objet(flux.get(d.mac));
   const via = { box: "routeur", repeater: "repeteur", switch: "switch" }[f.via] || (lien === "cable" && sw.port && ["direct", "partagé"].includes(sw.role) ? "switch" : sw.role === "répéteur" ? "repeteur" : null);
   return {
-    cle: d.mac, nom, ip: texte(d.ip), piece: texte(d.room).trim(), famille: texte(d.cat) || "Autres", icone: texte(d.icon) || "unknown", present, machine: machineDe(d, nom, tempo),
+    cle: d.mac, nom, anonyme, ip: texte(d.ip), piece: texte(d.room).trim(), famille: texte(d.cat) || "Autres", icone: texte(d.icon) || "unknown", present, machine: machineDe(d, nom, tempo),
     lien, via, port: via === "switch" ? nombre(sw.port) : null, signal: lien === "wifi" && present ? signal(rssi) : null, rssi, acces: [texte(ap.node), texte(ap.band)].filter((x) => x && x !== "?").join(", "),
-    ms: present ? nombre(objet(d.rtt).avg) : null, vitesse: nombre(lk.speed_mbps), marque: texte(d.vendor), hote: texte(d.hostname),
+    ms: present ? nombre(objet(d.rtt).avg) : null, vitesse: nombre(lk.speed_mbps), marque: texte(d.vendor), hote: texte(d.hostname) || (anonyme ? brut : ""),
     inconnu: drapeaux.includes("à identifier") || (d.known !== true && !d.infra), nouveau: d.is_new === true, confiance: d.trusted === true, note: texte(d.note),
     ports: liste(d.ports).filter((p) => nombre(p.port) !== null).map((p) => ({ port: nombre(p.port), service: texte(p.service), risque: texte(p.risk) })),
     vu: nombre(d.last_seen), depuis: nombre(d.first_seen), preuves: textes(lk.evidence), sur: texte(lk.confidence), perso: { icone: d.custom_icon === true, famille: !!d.auto_cat && d.auto_cat !== d.cat, nom: d.custom_name === true, lien: texte(d.custom_conn) }, autres: [],
@@ -51,7 +58,7 @@ function traduire(d, flux, tempo) {
    On n'en garde qu'un si un seul au plus est allumé et si leurs pièces ne se contredisent pas ; les autres restent listés dans sa fiche. */
 function regrouper(tous) {
   const parNom = new Map();
-  for (const a of tous) { const k = a.nom === SANS_NOM ? a.cle : simple(a.nom) || a.cle; parNom.set(k, [...(parNom.get(k) || []), a]); }
+  for (const a of tous) { const k = a.anonyme ? a.cle : simple(a.nom) || a.cle; parNom.set(k, [...(parNom.get(k) || []), a]); }
   return [...parNom.values()].flatMap((g) => {
     const pieces = new Set(g.map((a) => a.piece).filter(Boolean));
     if (g.length < 2 || g.filter((a) => a.present).length > 1 || pieces.size > 1) return g;

@@ -3080,6 +3080,14 @@ Ce qui reste seulement sur `/ancien/` : la frise des tâches sur 24 h, la carte 
 - **Câble ou Wi-Fi** : un appareil vu sur un port du switch est câblé, même si le reste laissait penser au Wi-Fi.
 - **Charge d'un serveur** : calculée sur la vitesse réelle de sa carte réseau (2,5 Gb/s par exemple), plus sur 1 Gb/s pour tous.
 
+### Corrigé après le contrôle sur les vraies données (2027-01-01, soir)
+
+- **« Rien à lancer » trop tôt** : après un redémarrage, le serveur met quelques minutes à calculer ses propositions. « Aujourd'hui » le dit maintenant
+  (« Propositions pas encore calculées ») au lieu d'affirmer qu'il n'y a rien à faire (`travaux.propose`, faux tant que `slow.maint` n'existe pas).
+- **Identifiants illisibles** : un appareil que personne n'a nommé s'annonce parfois par un UUID ou par son adresse. L'écran affiche « Appareil » suivi de sa
+  marque, avec son adresse dessous ; l'identifiant reste dans sa fiche (« Nom annoncé »). Un nom choisi à la main n'est jamais remplacé.
+- **Consoles Sony** reconnues par leur fabricant, et « télé » reconnu dans un nom (`genre.py`).
+
 ### Qui fait quoi dans le code
 
 - `lectures.js` : ce qui est lourd (failles, ports, pilote, assistant) est lu seulement quand l'écran le montre, comme un montage à la demande.

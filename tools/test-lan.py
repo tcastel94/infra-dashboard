@@ -45,6 +45,8 @@ CAS = [
     (("android-1234", "phone", "NVIDIA"), ("tv", "Multimédia")),
     (("android-5678", "phone", ""), ("phone", "Mobiles")),
     (("Nintendo Switch", "", ""), ("gamepad", "Multimédia")),
+    (("nom-interne-de-puce", "unknown", "Sony Interactive Entertainment"), ("gamepad", "Multimédia")),
+    (("Télé exemple", "", "Sony Corporation"), ("tv", "Multimédia")),
     (("Switch exemple", "", "D-Link"), ("router", "Réseau")),
     (("Machine à laver", "", "Tuya"), ("plug", "Maison connectée")),
     (("MacBook exemple", "", "Apple"), ("laptop", "Ordinateurs & serveurs")),

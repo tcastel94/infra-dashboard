@@ -100,6 +100,7 @@ const eTordu = { live: { nas: [], homelab: null, nas_containers: {}, latency: 3 
 controle("état incohérent : ne plante pas", ["inconnu", "attention", "ok", "panne"].includes(modele(eTordu, 0).etat.mot));
 
 /* ---------- travaux.js : ce qu'il y a à faire, les créneaux, la nuit ---------- */
+const texteDe = (h) => h.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 const tr = calme.travaux, tache = (m, cle) => m.travaux.taches.find((x) => x.cle === cle);
 controle("travaux vides : rien d'inventé", vide.travaux.taches.length === 0 && vide.travaux.creneaux.length === 0 && vide.travaux.nuit.lignes.length === 0 && vide.travaux.execution === null);
 controle("rôle de chaque tâche : InfraDash, programmée, ou toi", tache(calme, "maj:lot1").role === "infradash" && tache(calme, "parity-tuning").role === "infradash" && tache(calme, "maj:apt").role === "programme"
@@ -193,8 +194,10 @@ controle("aucune valeur : l'accueil s'affiche quand même", accueil(vide).includ
 controle("façades : modèle du switch et de l'onduleur lus dans l'API, vides sinon", calme.facade.switch === "Switch d'exemple, 16 ports" && calme.facade.onduleur === "Onduleur d'exemple" && vide.facade.switch === "" && rouge.facade.onduleur === "");
 
 /* ---------- vue-aujourdhui.js et actions.js : la page qui agit ---------- */
-const texteDe = (h) => h.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 const hAuj = accueil(calme), fLot = fiche(calme, "tache", "maj:lot1");
+const eRelance = exemple("calme"); delete eRelance.slow.maint; eRelance.derived.todo = { items: [], parked: [], counts: {} };   // le serveur vient de redémarrer : ses propositions ne sont pas encore calculées
+const hRelance = texteDe(accueil(modele(eRelance, 0))), eRienLa = exemple("calme"); eRienLa.slow.maint.items = []; eRienLa.derived.todo = { items: [], parked: [], counts: {} };
+controle("juste après un redémarrage : « en cours de calcul », jamais « rien à lancer »", !/Rien à lancer/.test(hRelance) && /pas encore calculées/.test(hRelance) && /Rien à lancer en ce moment/.test(texteDe(accueil(modele(eRienLa, 0)))) && modele(eRelance, 0).travaux.propose === false && calme.travaux.propose === true);
 controle("accueil : ce qu'InfraDash peut faire, avec une fiche par ligne", ["container:documents-exemple:unhealthy", "maj:lot1", "parity-tuning"].every((c) => hAuj.includes(`data-ouvre="tache" data-id="${c}"`)) && !hAuj.includes('data-id="offsite"'));
 controle("accueil : créneau validé et nuit à venir", hAuj.includes('data-ouvre="creneau" data-id="c0ffee000001"') && /8 tâches/.test(texteDe(hAuj)) && hAuj.includes('data-ouvre="nuit"'));
 controle("accueil : le reste est à faire à la main, compté", /5 à faire toi-même/.test(texteDe(hAuj)) && hAuj.includes('data-ouvre="liste"'));
@@ -276,6 +279,14 @@ controle("réseau : deux cartes du même appareil, une seule ligne", R.appareils
 const eDeux = exemple("calme"), invDe = (e, k) => e.slow.lan_inventory.devices.find((d) => d.mac === `ex-${k}`);
 invDe(eDeux, "portable").alive = true; controle("réseau : deux appareils du même nom tous deux allumés restent deux", modele(eDeux, 0).lan.appareils.filter((a) => a.nom === "Portable").length === 2);
 const eAilleurs = exemple("calme"); invDe(eAilleurs, "portable-2").room = "Salon"; controle("réseau : même nom dans deux pièces différentes, ce sont deux appareils", modele(eAilleurs, 0).lan.appareils.filter((a) => a.nom === "Portable").length === 2);
+const eTech = exemple("calme"), baptiser = (k, name, vendor, plus = {}) => Object.assign(invDe(eTech, k), { name, vendor, custom_name: false, hostname: "" }, plus);   // noms que la machine se donne toute seule
+baptiser("enceinte", "0a1b2c3d-1111-2222-3333-0123456789ab.home", "Exemple, Inc."); baptiser("prise", "192.0.2.7", "", { ip: "192.0.2.7" }); baptiser("tele", "0A1B2C3D0123456789ABCDEF01234567", "Exemple, Inc."); baptiser("portable", "portable-exemple.local", "Exemple");
+const Tech = modele(eTech, 0), nomT = (k) => trouver(Tech.lan, `ex-${k}`).nom;
+controle("réseau : un identifiant technique n'est pas un nom, la marque le remplace", nomT("enceinte") === "Appareil Exemple" && nomT("prise") === "Appareil inconnu" && nomT("portable") === "portable-exemple" && trouver(Tech.lan, "ex-enceinte").hote.startsWith("0a1b2c3d"));
+controle("réseau : deux appareils sans vrai nom de la même marque restent deux", trouver(Tech.lan, "ex-tele").nom === "Appareil Exemple" && trouver(Tech.lan, "ex-tele").autres.length === 0 && trouver(Tech.lan, "ex-tele").cle !== trouver(Tech.lan, "ex-enceinte").cle);
+controle("réseau : sa fiche propose un champ vide, et garde l'identifiant annoncé", /name="name"[^>]*value=""/.test(fiche(Tech, "appareil", "ex-enceinte")) && fiche(Tech, "appareil", "ex-enceinte").includes("0a1b2c3d-1111"));
+controle("réseau : sans vrai nom, la carte montre l'adresse pour le retrouver", />Appareil inconnu<\/b><small>[^<]*192\.0\.2\.7/.test(page("reseau", Tech, { "reseau.onglet": "appareils" })));
+baptiser("enceinte", "192.0.2.9", "", { custom_name: true }); controle("réseau : un nom choisi à la main n'est jamais remplacé", trouver(modele(eTech, 0).lan, "ex-enceinte").nom === "192.0.2.9");
 controle("réseau : comptes", R.comptes.total === R.appareils.length && R.comptes.presents + R.comptes.absents === R.comptes.total && R.comptes.inconnus === 2 && R.comptes.faible === 2 && R.comptes.cable + R.comptes.wifi <= R.comptes.presents);
 controle("réseau : pièces, la plus remplie d'abord, « sans pièce » à la fin", R.pieces[0].nom === "Salon" && R.pieces[0].appareils.length === 6 && R.pieces.at(-1).nom === "" && R.pieces.find((p) => p.nom === "Salon").via.includes("repeteur"));
 controle("échanges : regroupés par paire et par usage, en Mb/s, dans le sens le plus fort", Math.abs(ech("nas", "ex-tele", "video").mbps - 2.08) < 1e-9 && ech("nas", "ex-tele", "video").noms.join() === "films-exemple" && Math.abs(ech("homelab", "nas", "services").aller - 0.0344) < 1e-9 && Math.abs(ech("homelab", "nas", "services").mbps - 0.508) < 1e-9 && ech("nas", "ex-pc", "fichiers") && ech("homelab", "routeur", "services"));

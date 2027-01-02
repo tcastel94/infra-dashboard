@@ -18,7 +18,7 @@ _MULTI, _MAISON, _MOBILE, _ORDI, _RESEAU = "Multimédia", "Maison connectée", "
 # (expression cherchée, icône, famille) ; \b = bord de mot : « mac » ne doit pas reconnaître « machine à laver »
 TABLE = [(re.compile(rx, re.I), icone, famille) for rx, icone, famille in [
     (r"home.?assistant|\bhaos\b", "home", _ORDI),
-    (r"nintendo|xbox|playstation|\bps[345]\b|steam ?deck", "gamepad", _MULTI),
+    (r"nintendo|xbox|playstation|\bps[345]\b|sony interactive|steam ?deck", "gamepad", _MULTI),
     (r"eufy|cam[ée]ra|cam\b|ezviz|hikvision|reolink|hangzhou|sonnette|doorbell", "camera", _MAISON),
     (r"printer|imprimante|\bbrw|epson|canon|\bhp\b|brother", "printer", _MAISON),
     (r"watch|montre|\bsm-[lr]\d", "watch", _MOBILE),
@@ -26,7 +26,7 @@ TABLE = [(re.compile(rx, re.I), icone, famille) for rx, icone, famille in [
     (r"harmony|rm ?mini|broadlink|\bir\b|t[ée]l[ée]commande", "home", _MAISON),
     (r"google.?(home|nest|mini)|\bnest\b|alexa|amazon|\becho\b|sonos|speaker|enceinte|homepod|\bbose\b|audiocast|fuchsia", "speaker", _MULTI),
     (r"freebox ?(server|serveur|delta|r[ée]volution)", "router", _RESEAU),
-    (r"\btv|tv\b|webos|bravia|roku|chromecast|shield|nvidia|freebox|\bampli|yamaha|denon|\brx-[av]", "tv", _MULTI),
+    (r"\btv|tv\b|\bt[ée]l[ée]s?\b|t[ée]l[ée]vis|webos|bravia|roku|chromecast|shield|nvidia|freebox|\bampli|yamaha|denon|\brx-[av]", "tv", _MULTI),
     (r"phone|t[ée]l[ée]phone|pixel|galaxy|\bsm-[sagf]\d|\bs2\d\b", "phone", _MOBILE),
     (r"samsung", "tv", _MULTI),
     (r"\bhue\b|philips|lighting|signify|\blumi\b|ampoule|\blampe", "bulb", _MAISON),

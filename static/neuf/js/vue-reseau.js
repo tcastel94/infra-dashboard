@@ -68,7 +68,7 @@ function liaison(a, t) {
   return `<em class="liaison ${faible ? "faible" : a.lien}">${ic(a.lien === "cable" ? "cable" : "ondes")}${[a.lien === "cable" ? "Ethernet" : "Wi-Fi", faible ? "signal faible" : passage(a)].filter(Boolean).join(" · ")}</em>`;
 }
 const carte = (a, classe, t) => `<li><button class="appareil${a.inconnu ? " neuf" : ""}${a.present ? "" : " absent"}" data-ouvre="appareil" data-id="${esc(a.cle)}"><span class="rond">${ic(a.icone)}<i></i></span>
-  <span class="tt"><b>${esc(a.nom)}</b><small>${esc([classe === "piece" ? "" : a.piece, a.marque].filter(Boolean).join(" · ") || (classe === "piece" ? a.famille : "sans pièce"))}</small>${liaison(a, t)}</span>${barres(a.signal)}</button></li>`;
+  <span class="tt"><b>${esc(a.nom)}</b><small>${esc([classe === "piece" ? "" : a.piece, a.anonyme ? a.ip : a.marque].filter(Boolean).join(" · ") || (classe === "piece" ? a.famille : "sans pièce"))}</small>${liaison(a, t)}</span>${barres(a.signal)}</button></li>`;
 function appareils(m, ui) {
   const r = m.lan, c = r.comptes, maison = r.appareils.filter((a) => !a.machine), f = Object.hasOwn(FILTRES, ui["lan.f"] || "") ? ui["lan.f"] || "" : "", g = ui["lan.g"] === "piece" ? "piece" : "famille", q = sansAccent(ui["lan.q"] || "").trim();
   if (!r.lu) return tete("Les appareils", "Premier relevé en cours.", "appareils");
@@ -111,7 +111,7 @@ const TYPES = { server: "Serveur", nas: "NAS", pc: "Ordinateur fixe", laptop: "O
   thermo: "Thermostat", gamepad: "Console de jeux", router: "Routeur, switch", wifi: "Borne Wi-Fi", lock: "Serrure", home: "Domotique", cloud: "Cloud", claw: "clawhost", unknown: "Inconnu" };
 const choix = (nom, libelle, actuel, options) => `<label class="champ"><span>${libelle}</span><select name="${nom}">${options.map(([v, mot]) => `<option value="${esc(v)}"${v === actuel ? " selected" : ""}>${esc(mot)}</option>`).join("")}</select></label>`;
 function formulaire(m, a) {
-  const sansNom = a.nom === "Appareil inconnu", liste = `pieces-${esc(a.cle)}`;
+  const sansNom = a.anonyme, liste = `pieces-${esc(a.cle)}`;
   return `<form class="nommer" data-appareil="${esc(a.cle)}" data-garde="nommer:${esc(a.cle)}"><h3>${a.inconnu ? "C'est quoi ?" : "Le ranger"}</h3>
     <label class="champ"><span>Nom</span><input name="name" maxlength="48" autocomplete="off" value="${sansNom ? "" : esc(a.nom)}" placeholder="${sansNom ? "Donne-lui un nom" : ""}"></label>
     <label class="champ"><span>Pièce</span><input name="room" maxlength="40" autocomplete="off" list="${liste}" value="${esc(a.piece)}" placeholder="${SANS_PIECE}"></label><datalist id="${liste}">${m.lan.pieces.filter((p) => p.nom).map((p) => `<option value="${esc(p.nom)}"></option>`).join("")}</datalist>
